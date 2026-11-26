@@ -9,6 +9,11 @@ describe("conversion inline duplicate checks", () => {
     mocks.execute.mockResolvedValueOnce([{ companyName: "Acme Sdn Bhd", name: "Contact" }]).mockResolvedValueOnce([{ registrationDuplicate: true, codeDuplicate: true }])
     expect(await checkConversionDuplicates("lead", "SSM-123", "ACME")).toEqual({ registrationDuplicate: true, codeDuplicate: true })
   })
+  it("checks a code before SSM entry for a reviewer without Sales submission permission", async () => {
+    mocks.can.mockImplementation(key => key !== "lead.convert")
+    mocks.execute.mockResolvedValueOnce([{companyName: "Demo", name: "Contact"}]).mockResolvedValueOnce([{codeDuplicate: false}])
+    expect(await checkConversionDuplicates("lead", "", "ASDAS")).toMatchObject({codeDuplicate: false})
+  })
   it("refuses a lead outside the caller's scope before searching accounts", async () => {
     mocks.execute.mockResolvedValueOnce([])
     await expect(checkConversionDuplicates("hidden", "SSM")).rejects.toThrow("Lead not available")
@@ -16,7 +21,7 @@ describe("conversion inline duplicate checks", () => {
   })
   it("requires review permissions for account code lookups", async () => {
     mocks.execute.mockResolvedValueOnce([{ companyName: "Acme Sdn Bhd", name: "Contact" }]); mocks.can.mockReturnValue(false)
-    await expect(checkConversionDuplicates("lead", "SSM", "CODE")).rejects.toThrow("Not permitted")
-    expect(mocks.execute).toHaveBeenCalledTimes(1)
+    expect(await checkConversionDuplicates("lead", "SSM", "CODE")).toMatchObject({error: expect.stringContaining("account reviewer")})
+    expect(mocks.execute).not.toHaveBeenCalled()
   })
 })

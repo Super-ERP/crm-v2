@@ -53,7 +53,7 @@ export function PaymentMilestoneDetailBody({
   const editor = useRecordEditor({ initial, onSave: async (_draft, changes) => updateFunnelMilestone(initial.id, changes) })
   const milestone = editor.record
   const plannedMoney = (amount: string) => milestone.currency ? formatMoney(amount, milestone.currency) : `${amount} (currency unavailable)`
-  const saveField = (patch: Partial<Pick<PaymentMilestoneDetail, "amount" | "title" | "dueDate" | "description" | "expectedInvoiceMonth" | "expectedInvoiceYear">>) => { editor.stage(patch) }
+  const saveField = (patch: Partial<Pick<PaymentMilestoneDetail, "soNumber" | "amount" | "title" | "dueDate" | "description" | "expectedInvoiceMonth" | "expectedInvoiceYear">>) => { editor.stage(patch) }
   const saveStatus = useSaveField((patch: FunnelMilestoneUpdateInput) =>
     updateFunnelMilestone(milestone.id, patch)
   )
@@ -178,6 +178,9 @@ export function PaymentMilestoneDetailBody({
                   </FieldRow>
                   <FieldRow label="Expected invoice year">
                     {editable && editor.editing ? <InlineValue type="number" value={String(milestone.expectedInvoiceYear ?? "")} display={milestone.expectedInvoiceYear ?? "Not set"} onSave={year => saveField({ expectedInvoiceYear: Number(year) })} /> : milestone.expectedInvoiceYear || "Not set"}
+                  </FieldRow>
+                  <FieldRow label="Finance SO number">
+                    {editable && editor.editing ? <Input aria-label="Finance SO number" maxLength={100} value={milestone.soNumber ?? ""} onChange={event => saveField({soNumber: event.target.value || null})}/> : milestone.soNumber || "—"}
                   </FieldRow>
                   <details open={editor.editing} className="border-t pt-3 sm:col-span-2"><summary className="cursor-pointer rounded-sm text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">Remarks &amp; Due Date</summary><div className="mt-4 grid gap-4 sm:grid-cols-2">                  <FieldRow label="Payment due date">
                     {editable && editor.editing ? (

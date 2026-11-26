@@ -1,10 +1,11 @@
 import {beforeEach,expect,it,vi} from 'vitest'
-const mocks=vi.hoisted(()=>({stage:vi.fn(),mine:vi.fn(),quotation:vi.fn(),lead:vi.fn(),voids:vi.fn(),records:vi.fn()}))
+const mocks=vi.hoisted(()=>({stage:vi.fn(),mine:vi.fn(),quotation:vi.fn(),lead:vi.fn(),voids:vi.fn(),records:vi.fn(),funnels:vi.fn()}))
 vi.mock('@/app/(app)/approvals/actions',()=>({listIncomingApprovals:mocks.stage,listMyApprovals:mocks.mine}))
 vi.mock('@/app/(app)/approvals/quotation-actions',()=>({listQuotationApprovals:mocks.quotation}))
 vi.mock('@/app/(app)/approvals/lead-conversion-actions',()=>({listLeadConversionApprovals:mocks.lead}))
 vi.mock('@/app/(app)/approvals/void-actions',()=>({listFunnelVoidApprovals:mocks.voids}))
 vi.mock('@/app/(app)/record-void-actions',()=>({listUniversalVoidRequests:mocks.records}))
+vi.mock('@/app/(app)/approvals/funnel-creation-actions',()=>({listFunnelCreationApprovals:mocks.funnels}))
 import {listApprovalQueue} from '@/app/(app)/approvals/queue-actions'
 import {decodeApprovalCursor} from '@/lib/approval-queue'
 const id=(n:number)=>`00000000-0000-4000-8000-${n.toString().padStart(12,'0')}`
@@ -15,8 +16,16 @@ it('merges bounded candidates from existing scoped readers, oldest first across 
  mocks.lead.mockResolvedValue({rows:[{id:id(3),queueSortKey:'3000000'}],total:1})
  const page=await listApprovalQueue()
  expect(page.items.map(i=>i.kind)).toEqual(['quotation','stage','lead'])
- expect(page.counts).toEqual({stage:1,quotation:1,lead:1,void:0,record_void:0})
+ expect(page.counts).toEqual({stage:1,quotation:1,lead:1,void:0,record_void:0,funnel_create:0})
  expect(mocks.stage).toHaveBeenCalledWith(0,{order:'oldest',search:'',cursor:null})
+})
+it('includes new Funnel requests in the shared queue',async()=>{
+ mocks.funnels.mockResolvedValue({rows:[{id:id(4),queueSortKey:'500000'}],total:1})
+ mocks.quotation.mockResolvedValue({rows:[{id:id(1),queueSortKey:'1000000'}],total:1})
+ const page=await listApprovalQueue({tab:'mine'})
+ expect(page.items.map(i=>i.kind)).toEqual(['funnel_create','quotation'])
+ expect(page.counts.funnel_create).toBe(1)
+ expect(mocks.funnels).toHaveBeenCalledWith('mine',{order:'oldest',search:'',cursor:null})
 })
 it('returns 25 requests with a cursor for the last displayed request, not the lookahead',async()=>{
  mocks.stage.mockResolvedValue({rows:Array.from({length:26},(_,i)=>({id:id(i),queueSortKey:String(1000000+i)})),total:40})

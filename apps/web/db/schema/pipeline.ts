@@ -158,7 +158,7 @@ export const opportunities = pgTable(
     projectNatureCode: text("project_nature_code"),
     /** Full set of project natures (first = primary). */
     projectNatures: jsonb("project_natures").$type<string[]>(),
-    /** Internal delivery code (`YYYY-ENTITY-ACCOUNT-NATURE-NNN`, via
+    /** Internal delivery code (`YY-ENTITY-ACCOUNT-NATURE-NNN`, via
      *  nextProjectCode) generated on the first eligible entry (4A or Won).
      *  Separate from imported funnel identifiers; visible as CRM project code
      *  only through active, accessible sales relationships. */
@@ -368,6 +368,7 @@ export const funnelStageHistory = pgTable(
     toStageId: uuid("to_stage_id")
       .notNull()
       .references(() => pipelineStages.id, { onDelete: "restrict" }),
+    notifiedManagerId: text("notified_manager_id").references(() => member.id, { onDelete: "set null" }),
     changedByMemberId: text("changed_by_member_id").references(() => member.id, {
       onDelete: "set null",
     }),

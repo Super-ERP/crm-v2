@@ -13,12 +13,12 @@ A pending conversion request does not set the lead to Converted. The request has
 
 | Request status | What happens to the lead and linked records |
 | --- | --- |
-| Pending | The saved conversion awaits review. The lead remains unconverted; no linked records are created. |
+| Pending | The saved conversion awaits Sales Admin account confirmation, then Sales Manager approval. The lead remains unconverted; no linked records are created. |
 | Approved | Conversion and approval commit together; the lead becomes Converted and links to its resulting records. |
 | Rejected | The required rejection reason is saved. No linked records are created; correct and submit a new request. |
 | Cancelled | The requester withdrew the request. No linked records are created; a new submission is allowed. |
 
-An eligible top manager's direct conversion does not create a pending request. A changed lead or failed conversion leaves a queued request pending until corrected through cancellation/resubmission or successfully approved. See [Lead conversion](https://jienweng.gitbook.io/q-app/docs/customer-records/02-leads-management#approval-before-conversion).
+Every conversion creates a pending request. If the requester has final approval permission and no manager above them, Sales Admin's account confirmation completes it. If the Lead's name, email, phone, mobile, company, country or owner changes after submission, approval is blocked: the reviewer rejects with a note, or the requester cancels, and the requester converts again. A failed conversion leaves the request pending. See [Lead conversion](https://jienweng.gitbook.io/q-app/docs/customer-records/02-leads-management#approval-before-conversion).
 
 ## Funnel stages
 
@@ -33,11 +33,11 @@ These are the standard stage labels. Your organization can customize labels and 
 | `4a` — Commit | The pursuit is near commitment. | The deal is still open until its outcome is recorded. |
 | Closed Won | The deal is won. | Terminal: stage changes are no longer allowed. Milestones are configured explicitly after customer acceptance at 4a or Won; recording Won does not create or change their status. |
 | Closed Lost | The deal is lost. | Terminal: stage changes are no longer allowed. Record close remarks. |
-| KIV — Keep In View | The pursuit is parked for later follow-up. | Record the reason. Reopening follows manager approval policy; a queued approval applies only while the original transition is current. |
+| KIV — Keep In View | The pursuit is parked for later follow-up. | Record the reason. Reopening to an open stage counts as moving back, so it needs manager approval; a queued approval applies only while the original transition is current. |
 
 For the field-by-stage matrix, Won exceptions, and KIV reopening, read [Fields and gates by stage](https://jienweng.gitbook.io/q-app/docs/sales/04-opportunities-and-funnel#fields-and-gates-by-stage).
 
-Open-stage rollback skips forward-entry gates. Forward changes can require fields and approval. Follow [Stage movement](https://jienweng.gitbook.io/q-app/docs/sales/04-opportunities-and-funnel#stage-advancement-and-rollback-rules) for the workflow.
+The approval rule is fixed rather than set per stage. Moving back to an earlier stage (including reopening from KIV) always needs approval and skips forward-entry field gates. Moving from below 4a into 4a or a later open stage, or to Closed Won, needs approval. Other forward moves below 4a, and moves to Closed Lost or KIV, apply directly once required fields are complete; moves below 4a notify the manager. Members with **Approve stage advances** and no manager above them move directly. Follow [Stage movement](https://jienweng.gitbook.io/q-app/docs/sales/04-opportunities-and-funnel#stage-advancement-and-rollback-rules) for the workflow.
 
 ## Quotation statuses
 
@@ -63,7 +63,7 @@ See [Quotations and revisions](https://jienweng.gitbook.io/q-app/docs/sales/05-q
 | Pending invoicing | An agreed milestone awaiting invoicing. | Created explicitly after quotation acceptance at stage 4a or Closed Won. An authorized user can mark it Invoiced. |
 | Invoiced | Billing has been recorded for this milestone. | Forward-only; it cannot return to Pending invoicing. |
 
-Closing Won does not create a schedule or change milestone status. Moving below 4a, to Lost or On Hold hides the active schedule and blocks new invoicing. Historical invoiced milestones remain accessible under the usual record scope. See [Managing milestones](https://jienweng.gitbook.io/q-app/docs/sales/06-payment-milestones#managing-milestones).
+Closing Won does not create a schedule or change milestone status. Moving below 4a, to Lost or KIV hides the active schedule and blocks new invoicing. Historical invoiced milestones remain accessible under the usual record scope. See [Managing milestones](https://jienweng.gitbook.io/q-app/docs/sales/06-payment-milestones#managing-milestones).
 
 ## Decisions that are separate
 

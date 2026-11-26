@@ -26,7 +26,7 @@ describe("lead conversion service approval boundary", () => {
     mocks.manager.mockResolvedValue("manager")
     execute.mockImplementation(async q => {
       const query = new PgDialect().sqlToQuery(q)
-      if (query.sql.includes('FROM membership_profiles profile')) return [{ memberId: "manager" }]
+      if (query.sql.includes('FROM membership_profiles profile')) return [{ memberId: "manager" }, { memberId: "sales-admin" }]
       if (query.sql.includes('INSERT INTO lead_conversion_approval_requests')) return [{ id: "request" }]
       return []
     })
@@ -40,6 +40,14 @@ describe("lead conversion service approval boundary", () => {
     expect(query.sql).toContain("INSERT INTO lead_conversion_approval_requests")
     expect(query.params).toContain(JSON.stringify(lead))
     expect(query.params).toContain(JSON.stringify(input))
+  })
+  it("blocks submission when the only Sales Admin is also the requester's Sales Manager", async () => {
+    execute.mockImplementation(async q => new PgDialect().sqlToQuery(q).sql.includes('FROM membership_profiles profile') ? [{ memberId: "manager" }] : [])
+    await expect(convertLead(ctx, input)).rejects.toThrow("other than you and your Sales Manager")
+  })
+  it("blocks submission when the requester has no Sales Manager", async () => {
+    mocks.route.mockRejectedValue(new Error("No eligible manager is available."))
+    await expect(convertLead(ctx, input)).rejects.toThrow("no reporting Sales Manager")
   })
   it("rejects duplicate pending submissions", async () => {
     execute.mockImplementationOnce(async () => []).mockImplementationOnce(async () => []).mockImplementationOnce(async () => [{ id: "pending" }])

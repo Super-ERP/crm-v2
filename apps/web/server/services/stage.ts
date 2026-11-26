@@ -310,6 +310,9 @@ async function applyStageMove(
     fromStageId: opp.currentStageId,
     toStageId: toStage.id,
     changedByMemberId: ctx.memberId,
+    notifiedManagerId: source === "manual" && toStage.kind === "OPEN" && commitStage[0] &&
+      toStage.sortOrder < commitStage[0].sortOrder && ctx.memberId
+      ? await findManagerApprover(tx, ctx.memberId, PERMISSIONS.STAGE_ADVANCE_APPROVE) : null,
     approvalRequestId: approvalRequestId ?? null,
     probabilityAtChange: toStage.probability,
     valueAtChange: opp.amount,
@@ -471,7 +474,9 @@ export async function requestStageAdvance(
         .where(eq(funnels.id, opp.id))
     }
 
-    const route = requiresApprovalForTransition(from, target)
+    if (!ctx.memberId && !ctx.isSuperadmin) throw new Error("An active member is required to change stage")
+    // Approvers with no superior act directly; everyone else routes to their reporting manager.
+    const route = requiresApprovalForTransition(from, target, allStages)
       ? await resolveApprovalRoute(tx, ctx, PERMISSIONS.STAGE_ADVANCE_APPROVE)
       : { direct: true, approverMemberId: null }
 

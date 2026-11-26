@@ -35,7 +35,7 @@ Navigate to **CRM → Accounts** in the sidebar.
 
 #### Start a new account
 
-Click **+ New Account**.
+Click **New account**.
 
 {% endstep %}
 {% step %}
@@ -44,12 +44,16 @@ Click **+ New Account**.
 
 Fill in the organization details:
 
-* **Company Name**: Official registered company name.
-* **Account Code**: Required manual identifier, unique within the organization: 2–6 letters or digits (e.g., `ACME01`). Only Sales Admin, Admin and above with the code-management permission can assign or change it. Sales users request new accounts through Lead conversion review.
-* **Account Type**: Select **Client** or **Reseller**.
-* **Currency**: Select the standard ISO Currency (e.g., `MYR`, `USD`, `SGD`, `EUR`).
-* **Phone & Website**: Primary office contact channels.
-* **Billing Address**: Street address, city, state/province, postal code, and country.
+* **Name** (required): Official registered company name. An account with the same name blocks creation.
+* **Account code** (required): Manual identifier, unique within the organization: 2–6 letters or digits (e.g., `ACME01`). Only members with **Assign and edit account codes (Sales Admin)** can assign or change it; by default these are Owner, Admin and Sales Admin. Without it you cannot create an account manually. Sales users request new accounts through Lead conversion review.
+* **Company registration number**: The SSM number. An account with the same number blocks creation.
+* **Type**: Select **Client (end user)** or **Reseller (channel)**. A reseller can also have a **Default end user (optional)**.
+* **Parent account** and **Industry**: Optional.
+* **Currency** (required): Select one of the currencies configured for your workspace.
+* **Office phone & Website**: Primary office contact channels.
+* **Billing address**: Address lines, Country (required), State/Province, City/Town and Postcode.
+
+You become the account owner. Change the owner later from the account detail page.
 
 {% endstep %}
 {% step %}
@@ -78,7 +82,7 @@ Opening any Account presents a comprehensive 360-degree customer view:
 
 Account details open in **view mode**: values are read-only, and linked records open their corresponding pages.
 
-Account details appear once, in the left-hand card. Click **Edit** in the header of that card to enable pencil controls in the existing field positions. The right side contains related records, activity and documents; there is no duplicate Details tab. Click a field to change it. **Type** lets you switch between **Client** and **Reseller**; switching to Client clears the optional default end-user link. Code, owner, parent, currency, contact details and billing address remain editable. The layout stays the same; there is no replacement edit form.
+Account details appear once, in the left-hand card. Click **Edit** in the header of that card to enable pencil controls in the existing field positions. The right side contains related records, activity and documents; there is no duplicate Details tab. Click a field to change it. **Type** lets you switch between **Client** and **Reseller**; switching to Client clears the optional default end-user link. Owner, parent, currency, contact details and billing address remain editable. Code is editable only with **Assign and edit account codes (Sales Admin)**. The layout stays the same; there is no replacement edit form.
 
 Changes remain in one local draft until **Save changes**. **Cancel** discards the draft. Validation failures keep edit mode and the draft available for correction. Leaving with unsaved changes prompts before discarding; saving disables the controls. Changing the owner transfers related contacts and sales records under the existing ownership rules. The Accounts list’s **Edit** action opens this same mode; the record header offers **More (⋯) → Void**, without repeated Void buttons on list rows. Creating an account still uses the creation dialog.
 
@@ -104,7 +108,7 @@ Some imported accounts have blank addresses. A blank CRM field does not prove th
 
 ### Changing the account owner
 
-Edit **Account owner** on the account detail page to transfer responsibility. Active contacts, Opportunities, and Funnels under the account receive the new owner in the same transaction. Quotations and payment milestones inherit access through their Funnel.
+Edit **Account owner** on the account detail page to transfer responsibility. Active contacts, Opportunities, Funnels, Projects and Contracts under the account receive the new owner in the same transaction. Quotations and payment milestones inherit access through their Funnel.
 
 Pending stage requests are cancelled, and pending quotations return to Draft with a resubmission explanation. The new account owner can submit them again so approval reaches their eligible reporting manager. Completed approval decisions remain historical records.
 
@@ -121,7 +125,7 @@ A **Contact** represents an individual stakeholder employed by an Account (e.g.,
 
 #### Open Contacts
 
-Navigate to **CRM → Contacts** (or click **+ Add Contact** from within an Account's detail view).
+Navigate to **CRM → Contacts** and click **New contact** (or click **Add contact** on an Account's **Contacts** tab).
 
 {% endstep %}
 {% step %}
@@ -130,12 +134,13 @@ Navigate to **CRM → Contacts** (or click **+ Add Contact** from within an Acco
 
 Enter the stakeholder's information:
 
-* **First Name** (required) and **Last Name** (optional)
-* **Job Title**: (e.g., *Head of IT, Procurement Director, CFO*)
-* **Email Address**: Optional on the manual contact form; required for lead conversion.
-* **Phone Number**: Direct office or mobile line.
-* **Account**: The parent company this contact belongs to.
-* **Primary Contact**: Toggle on if this individual is the primary point of contact for proposals and invoice attention.
+* **Account** (required): The parent company this contact belongs to.
+* **First name** (required) and **Last name** (optional)
+* **Title**: (e.g., *Head of IT, Procurement Director, CFO*)
+* **Department**: Optional.
+* **Email**: Optional on the manual contact form; required for lead conversion.
+* **Phone**: Direct office or mobile line.
+* **Primary contact for this account**: Toggle on if this individual is the primary point of contact for proposals and invoice attention. Turning it on clears the previous primary contact.
 
 {% endstep %}
 {% step %}

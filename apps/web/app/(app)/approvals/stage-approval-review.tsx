@@ -11,7 +11,7 @@ import {AlertDialog,AlertDialogAction,AlertDialogCancel,AlertDialogContent,Alert
 import {AttachmentList} from "@/components/attachments/attachment-upload"
 import {listEntityAttachments,type AttachmentRow} from "@/app/(app)/_shared/attachment-actions"
 import {decideApprovalAction,type ApprovalRow} from "./actions"
-import {ApprovalReviewFrame,ApprovalRequestMetadata} from "./approval-review-parts"
+import {ApprovalReviewFrame,ApprovalRequestMetadata,ApprovalSection,ApprovalOutcome} from "./approval-review-parts"
 function Attachments({ requestId }: { requestId: string }) {
   const [open, setOpen] = React.useState(false)
   const [items, setItems] = React.useState<AttachmentRow[] | null>(null)
@@ -142,7 +142,7 @@ function DecisionDialog({
           />
         </div>
         <AlertDialogFooter>
-          <AlertDialogCancel className="min-h-11" disabled={pending}>Cancel</AlertDialogCancel>
+          <AlertDialogCancel className="min-h-11" disabled={pending}>Back</AlertDialogCancel>
           <AlertDialogAction
             className="min-h-11"
             variant={approve ? "default" : "destructive"}
@@ -187,7 +187,7 @@ function CancelDialog({ row }: { row: ApprovalRow }) {
       <AlertDialogTrigger
         render={
           <Button className="min-h-10 max-sm:min-h-11" variant="outline">
-            Cancel
+            Cancel request
           </Button>
         }
       />
@@ -222,10 +222,10 @@ function CancelDialog({ row }: { row: ApprovalRow }) {
 
 export function StageApprovalReview({row,incoming}:{row:ApprovalRow;incoming:boolean}) {
  return <ApprovalReviewFrame kind="stage" title={row.opportunityName} subtitle={<StagePath row={row}/>} status={row.status} recordHref={`/funnel/${row.funnelId}`} recordLabel="View funnel" actions={row.status==='pending'?(incoming?<><DecisionDialog row={row} decision="rejected"/><DecisionDialog row={row} decision="approved"/></>:<CancelDialog row={row}/>):null}>
-  <section className="space-y-2"><h3 className="text-sm font-semibold">What approval does</h3><p className="text-sm text-muted-foreground">Lets this funnel advance to {row.targetStageName}. Rejection keeps it in its current stage.</p></section>
-  <section className="space-y-2"><h3 className="text-sm font-semibold">Reason for request</h3><p className="whitespace-pre-wrap text-sm">{row.reason||'No reason provided.'}</p></section>
+  {row.status==='pending'?<ApprovalSection title="What approval does"><p className="text-sm text-muted-foreground">Moves this Funnel to {row.targetStageName}. Rejection keeps it at its current stage.</p></ApprovalSection>:null}
+  <ApprovalSection title="Reason for request"><p className="whitespace-pre-wrap text-sm">{row.reason||'No reason provided.'}</p></ApprovalSection>
   <ApprovalRequestMetadata row={row} incoming={incoming}/>
   <Attachments requestId={row.id}/>
-  {row.decisionNote?<section className="space-y-1"><h3 className="text-sm font-semibold">Decision note</h3><p className="whitespace-pre-wrap text-sm text-muted-foreground">{row.decisionNote}</p></section>:null}
+  <ApprovalOutcome label="Decision note" text={row.decisionNote} tone={row.status==='rejected'?'danger':'neutral'}/>
  </ApprovalReviewFrame>
 }

@@ -29,40 +29,42 @@ Plan billing events and record when confirmed milestones have been invoiced.
 
 ## Setting Up Milestones
 
-Milestones are configured explicitly within the Funnel after its quotation is customer Accepted and its stage is 4a or Closed Won. The Payment Milestones tab is hidden below 4a and while the quotation is unaccepted.
+The Funnel's **Payment Milestones** tab is shown to users with **View payment milestones**, at any stage, so a payment plan prepared before 4a is visible there. Adding milestones directly on the Funnel, splitting and **Mark invoiced** require **Add / edit / delete payment milestones** and an eligible Funnel: its quotation is customer Accepted and its stage is 4a or Closed Won.
 
 {% stepper %}
 {% step %}
 
 #### Open the eligible Funnel
 
-Open **Sales → Funnel**, select the deal, then open its **Payment Milestones** tab. The quotation page records customer acceptance; schedule editing takes place on the Funnel. You need milestone-management permission to add or edit rows.
+Open **Sales → Funnel**, select the deal, then open its **Payment Milestones** tab. You need milestone-management permission to add or edit rows. When the Funnel has a primary quotation, the tab links to it and **Edit payment plan** opens the plan on that quotation's **Payment Milestones** tab; see [Billing schedules](#billing-schedules-and-invoice-forecast-periods). The direct steps below apply to a Funnel without a primary quotation.
 
 {% endstep %}
 {% step %}
 
 #### Add a milestone
 
-In the **Payment Milestones** tab, click **Add milestone**. This immediately saves a row named **New milestone** with amount 0 and no due date.
+In the **Payment Milestones** tab, click **Add milestone**. A new row opens for you to fill in; nothing is saved until you choose **Save milestone**. Add one milestone at a time.
 
 {% endstep %}
 {% step %}
 
 #### Edit the new row
 
-Select each editable value in the row and enter:
+Enter:
 
-* **Milestone Title**: e.g., *"1st Payment: 30% Advance Deposit upon PO"*.
-* **Amount**: A currency amount. Calculate a percentage into an amount before entering it; the shared schedule does not offer a percentage field.
-* **Due date**: Target billing date.
-* **Description**: Describe the billing condition, such as Contract Execution or UAT Sign-off. This is planning text, not an automated trigger.
+* **Milestone** title: e.g., *"1st Payment: 30% Advance Deposit upon PO"*.
+* **Amount**: A positive currency amount, excluding tax. Calculate a percentage into an amount before entering it; the schedule does not offer a percentage field.
+* **Expected invoice** month and year.
+* **Remarks** (optional): describe the billing condition, such as Contract Execution or UAT Sign-off. This is planning text, not an automated trigger.
+
+A new milestone is saved without a due date. After saving, use **Edit milestone** on the row (or the milestone detail page) to set the **Payment due date**.
 
 {% endstep %}
 {% step %}
 
 #### Verify the saved schedule
 
-Save each inline change and check the resulting title, amount and due date. Adding a blank row does not allocate the remaining deal value automatically. Review the allocated total against the accepted quotation’s net value before recording billing.
+Check the resulting title, amount and expected invoice period. Adding a row does not allocate the remaining deal value automatically. Review the allocated total against the accepted quotation’s net value before recording billing.
 
 {% endstep %}
 {% endstepper %}
@@ -71,9 +73,9 @@ Save each inline change and check the resulting title, amount and due date. Addi
 
 ## Creating a schedule and splitting
 
-Stage changes, quotation changes, project creation and sales-order approval do not create milestones automatically. Eligible funnels without a schedule show **Payment schedule not configured**. Use **Create payment schedule** to enter at least two titled amounts totaling the full net value of the Accepted quotation (after discounts, excluding tax), or add a single milestone directly. Set due dates after setup.
+Stage changes, quotation changes, project creation and sales-order approval do not create milestones automatically. Eligible funnels without a schedule show **Payment schedule not configured**. On a Funnel without a primary quotation, use **Create payment schedule** to enter at least two titled amounts totaling the full net value of the Accepted quotation (after discounts, excluding tax), or add a single milestone directly. Set due dates after setup.
 
-**Split payment** is available for one uninvoiced milestone matching the full current value. Invoiced milestones cannot be split.
+**Split payment** is available for one uninvoiced milestone matching the full current value. An individual uninvoiced row can also be split with **More actions → Split milestone**. Invoiced milestones cannot be split.
 
 ## The Milestone Lifecycle
 
@@ -130,8 +132,10 @@ After billing, the supported manual status transition is **Pending invoicing →
 {% endstepper %}
 
 {% hint style="info" %}
-**Record billing:** use **Mark invoiced** on the milestone detail page or shared payment schedule. The action requires milestone-management permission and an eligible schedule; clicking a status badge does not change it.
+**Record billing:** use **Mark invoiced** on the milestone detail page, or in the row's **More actions** menu on the Funnel's payment schedule. The action requires milestone-management permission and an eligible schedule; clicking a status badge does not change it.
 {% endhint %}
+
+**Finance SO number:** when editing a milestone on its detail page, you can record the Finance SO number (up to 100 characters). A milestone with an SO number is treated like an invoiced milestone when it is voided.
 
 **Check the result:** confirm the status saved as Invoiced after an authorized update. Keep the invoice and billing reference in your billing system; a milestone status change does not issue an invoice or receipt.
 
@@ -142,7 +146,7 @@ After billing, the supported manual status transition is **Pending invoicing →
 
 ## Void instead of deleting history
 
-Select **More (⋯) → Void** on a milestone row or in its detail header. The record and invoice snapshot are retained after approval and stop consuming active project/quotation allocation. Invoiced or legacy-invoice milestones require an authorised financial reversal reviewer, and any linked live finance documents must be resolved first. Voiding a schedule does not cancel an external invoice or refund money. Splitting a schedule preserves archived rows. See [Void records](07-void-records.md).
+Select **More actions → Void…** on a milestone row or in its detail header. The record and invoice snapshot are retained after approval and stop consuming active project/quotation allocation. Invoiced or legacy-invoice milestones require an authorised financial reversal reviewer, and any linked live finance documents must be resolved first. Voiding a schedule does not cancel an external invoice or refund money. Splitting a schedule preserves archived rows. See [Void records](07-void-records.md).
 
 ## Planning amounts versus finance documents
 
@@ -165,8 +169,8 @@ The plan total must equal the quotation net amount excluding tax, in its own cur
 
 ### Start from quotation items
 
-Choose **Create milestones** on the primary quotation. The draft starts with one milestone for each positive-value quotation item, using its net amount after an allocated share of any quotation-level discount. Enter an expected invoice month and year on every row.
+Choose **Create payment plan** on the primary quotation's **Payment Milestones** tab. The draft starts with one milestone for each positive-value quotation item, using its net amount after an allocated share of any quotation-level discount. Enter an expected invoice month and year on every row.
 
-Use a row's **Split** action to divide it into instalments linked to the same quotation item. Adjust titles, amounts and invoice periods as needed. Each item's instalments must match that item's allocated net, and the entire plan must match quotation net excluding tax. Save checks both. Existing invoices/finance history protect amounts and source links; permitted forecast-period corrections remain available.
+Use a row's **Split** action to divide it into instalments linked to the same quotation item. Adjust titles, amounts and invoice periods as needed. Each item's instalments must match that item's allocated net, and the entire plan must match quotation net excluding tax. **Save payment plan** checks both. Existing invoices/finance history protect amounts and source links; permitted forecast-period corrections remain available.
 
-From a Funnel, **Edit quotation payment plan** opens the same workspace for financial changes. Standalone Project schedules and legacy records without quotation-item detail retain their existing workflows.
+From a Funnel's **Payment Milestones** tab, **Edit payment plan** opens the same workspace for financial changes. Standalone Project schedules and legacy records without quotation-item detail retain their existing workflows.

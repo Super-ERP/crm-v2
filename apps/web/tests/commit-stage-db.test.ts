@@ -13,7 +13,8 @@ vi.mock('@/server/services/activity',()=>({logActivity:vi.fn()}))
 vi.mock('@/lib/modules.server',()=>({getEntitledModuleMap:async()=>({finance:false})}))
 import {updateQuotationLines} from '@/server/services/quotation-lines'
 import {computeQuotation} from '@/server/services/quotation-math'
-import {requestStageAdvance} from '@/server/services/stage'
+vi.mock('@/server/services/approval-routing',async(importOriginal)=>({...await importOriginal<typeof import('@/server/services/approval-routing')>(),requireManagerApprover:async()=> 'commit-manager'}))
+import {requestStageAdvance,decideApproval} from '@/server/services/stage'
 import {assignFunnelProjectCode,availableProjectCodes,sharedProjectCodeImpact,renameSharedProjectCode} from '@/server/services/project-code-assignment'
 const url=process.env.TEST_DATABASE_ADMIN_URL
 
@@ -26,6 +27,8 @@ describe.skipIf(!url)('commit setup transaction',()=>{
   await pg`insert into organization(id,name,slug) values(${tenant},'Commit test',${tenant})`
   await pg`insert into "user"(id,name,email) values('commit-owner','Owner','commit@example.invalid')`
   await pg`insert into member(id,organization_id,user_id) values('commit-owner',${tenant},'commit-owner')`
+  await pg`insert into "user"(id,name,email) values('commit-manager','Manager','manager@example.invalid')`
+  await pg`insert into member(id,organization_id,user_id) values('commit-manager',${tenant},'commit-manager')`
   await pg`insert into tenant_settings(organization_id,entity_code,product_types) values(${tenant},'QM','[{"code":"L","name":"License"}]')`
   await pg`insert into accounts(id,tenant_id,name,code,owner_member_id) values(${account},${tenant},'Customer','ACME','commit-owner')`
   await pg`insert into opportunities(id,tenant_id,account_id,owner_member_id,opportunity_year,opportunity_number,code,name) values(${parent},${tenant},${account},'commit-owner',2026,1,'QMOPP-1','QMOPP-1')`
@@ -47,7 +50,9 @@ describe.skipIf(!url)('commit setup transaction',()=>{
   const choice={mode:'new' as const}
   await expect(requestStageAdvance(ctx,{funnelId:funnel,targetStageId:commit,projectCodeChoice:choice,billingSchedule:[{title:'Deposit',amount:'100',expectedInvoiceMonth:'',expectedInvoiceYear:2026}]})).rejects.toThrow('month and year')
   expect((await pg`select project_code from funnels where id=${funnel}`)[0].project_code).toBeNull()
-  await expect(requestStageAdvance(ctx,{funnelId:funnel,targetStageId:commit,projectCodeChoice:choice,billingSchedule:[{title:'Deposit',amount:'40',expectedInvoiceMonth:'November',expectedInvoiceYear:2026},{title:'Balance',amount:'60',expectedInvoiceMonth:'December',expectedInvoiceYear:2026}]})).resolves.toEqual({moved:true})
+  const queued=await requestStageAdvance(ctx,{funnelId:funnel,targetStageId:commit,projectCodeChoice:choice,billingSchedule:[{title:'Deposit',amount:'40',expectedInvoiceMonth:'November',expectedInvoiceYear:2026},{title:'Balance',amount:'60',expectedInvoiceMonth:'December',expectedInvoiceYear:2026}]})
+  if (!("approvalRequestId" in queued) || !queued.approvalRequestId) throw new Error("Expected manager approval")
+  await decideApproval({...ctx,memberId:"commit-manager",userId:"commit-manager"},{requestId:queued.approvalRequestId,decision:"approved"})
   const [saved]=await pg`select project_code,current_stage_id,expected_invoice_month from funnels where id=${funnel}`
   expect(saved.project_code).toMatch(/^26-QM-ACME-L-/);expect(saved.current_stage_id).toBe(commit);expect(saved.expected_invoice_month).toBe('November')
   expect(await pg`select id from payment_milestones where funnel_id=${funnel} and deleted_at is null`).toHaveLength(2)

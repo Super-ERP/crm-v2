@@ -4,6 +4,7 @@ import {
   uuid,
   text,
   bigint,
+  jsonb,
   timestamp,
   index,
 } from "drizzle-orm/pg-core"
@@ -17,6 +18,21 @@ export const approvalStatus = pgEnum("approval_status", [
   "rejected",
   "cancelled",
 ])
+
+export const funnelCreationRequests = pgTable("funnel_creation_requests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: text("tenant_id").notNull().references(() => organization.id),
+  requester: text("requester").notNull().references(() => member.id),
+  /** Member whose reporting manager reviews the request: the Funnel owner when Sales Admin creates it for them. Null means the requester. */
+  routeMember: text("route_member").references(() => member.id),
+  input: jsonb("input").notNull(),
+  status: approvalStatus("status").notNull().default("pending"),
+  decidedBy: text("decided_by").references(() => member.id),
+  decisionNote: text("decision_note"),
+  funnelId: uuid("funnel_id").references(() => funnels.id),
+  requestedAt: timestamp("requested_at", {withTimezone: true}).notNull().defaultNow(),
+  decidedAt: timestamp("decided_at", {withTimezone: true}),
+})
 
 export const attachableType = pgEnum("attachable_type", [
   "stage_approval_request",

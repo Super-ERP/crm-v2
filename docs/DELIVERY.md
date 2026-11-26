@@ -2,10 +2,10 @@
 
 Merge a PR after its checks pass. The main commit is checked once as an integration gate. The release builder reuses that exact commit's successful verification rather than running the tests a third time.
 
-- ERP changes build signed images, smoke-test the production bundle locally, then deploy Quandatics.
+- ERP changes create the next release tag, build signed images, smoke-test the signed production bundle on the staging runner, then automatically promote the same release tag to deploy-production. PR labels `release:minor` and `release:major` choose the version bump (patch by default); `release:none` skips the release.
 - Vendor-only changes deploy Cloudflare without building ERP images.
 - Shared or unclassified changes release both, with ERP deployed before the vendor update. Protocol changes must remain backward compatible during this interval.
-- Documentation and test-only changes run checks without releasing.
+- Documentation-only (`docs/`, README) and test-only changes run checks without releasing.
 
 GitHub Actions → deploy-production → Run workflow offers **Deploy latest** and **Roll back**. Deploy latest accepts an optional specific release tag. Roll back requires a prior release tag and is blocked if its database migration version is older than the installed version. Database recovery across migrations uses the existing backup/restore procedure.
 

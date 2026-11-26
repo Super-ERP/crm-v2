@@ -28,8 +28,8 @@ export const projectStatus = pgEnum("project_status", [
 
 /**
  * A delivery project created from a won (or any) funnel/opportunity.
- * Project code format: {YYYY}-{EntityCode}-{AccountCode}-{ProjectNature}-{running}
- * (e.g. 2026-DEMO-ACME-WEB-001). The running number resets per year per tenant
+ * Project code format: {YY}-{EntityCode}-{AccountCode}-{ProjectNature}-{running}
+ * (e.g. 26-DEMO-ACME-WEB-001). The running number resets per year per tenant
  * (see `projectCounters`).
  */
 export const projects = pgTable(

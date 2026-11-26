@@ -272,9 +272,14 @@ export function OpportunityForm({
         showActionError(res)
         return
       }
-      toast.success("Funnel created")
       setOpen(false)
-      router.push(`/funnel/${res.data.id}`)
+      if (res.data.pending) {
+        toast.success("Funnel submitted for manager approval")
+        router.push("/approvals?tab=mine")
+      } else {
+        toast.success("Funnel created")
+        router.push(`/funnel/${res.data.id}`)
+      }
     } else if (opportunity) {
       const res = await updateOpportunity(opportunity.id, {
         name: values.name,
@@ -314,7 +319,7 @@ export function OpportunityForm({
           </DialogTitle>
           <DialogDescription>
             {mode === "create"
-              ? "Create a Funnel and choose its stage."
+              ? "Your reporting manager reviews new Funnels before they are created. Managers with no one above them create Funnels directly."
               : "Update this Funnel's details."}
           </DialogDescription>
         </DialogHeader>
@@ -861,7 +866,7 @@ export function OpportunityForm({
                 Cancel
               </Button>
               <Button type="submit" disabled={form.formState.isSubmitting}>
-                {mode === "create" ? "Create" : "Save"}
+                {mode === "create" ? "Submit Funnel" : "Save"}
               </Button>
             </DialogFooter>
           </form>

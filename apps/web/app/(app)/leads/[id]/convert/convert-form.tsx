@@ -1,20 +1,21 @@
 "use client"
 
-import { LocationFields } from "@/components/location-fields"
+import { AttachmentUpload } from "@/components/attachments/attachment-upload"
 
-import { useConversionDuplicateCheck } from "@/components/use-conversion-duplicate-check"
+
 import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
-import { Building2Icon, TargetIcon, CheckCircle2Icon, TriangleAlertIcon, LoaderCircleIcon } from "lucide-react"
+import { LeadConversionSection } from "@/components/lead-conversion-section"
+import { ApprovalProgress } from "@/app/(app)/approvals/approval-review-parts"
 import { showActionError } from "@/lib/show-action-error"
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Badge } from "@/components/ui/badge"
+
 import { Combobox } from "@/components/ui/combobox"
 import {
   AlertDialog,
@@ -26,7 +27,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { OBJECT_TILES } from "@/components/object-tile"
+
 import type { Option, CountryOption } from "@/lib/lookups"
 import { convertLeadAction, updateLead, type Lead, type LeadInput } from "../../actions"
 
@@ -70,18 +71,7 @@ export function ConvertForm({
   const [accountId, setAccountId] = React.useState<string>(() =>
     matchingAccountId(lead.companyName, accountOptions)
   )
-  const [newType, setNewType] = React.useState<"client" | "reseller">("client")
-  const [registrationNumber, setRegistrationNumber] = React.useState("")
   const [projectNatureCode, setProjectNatureCode] = React.useState("")
-  const [newPhone, setNewPhone] = React.useState("")
-  const [addr, setAddr] = React.useState({
-    line1: "",
-    locationCityId: "",
-    city: "",
-    state: "",
-    postcode: "",
-    country: "",
-  })
   const [submitting, setSubmitting] = React.useState(false)
   const [emailValue, setEmailValue] = React.useState(lead.email ?? "")
   const [emailSaving, setEmailSaving] = React.useState(false)
@@ -89,7 +79,6 @@ export function ConvertForm({
   const [confirmOpen, setConfirmOpen] = React.useState(false)
 
   const creatingNew = accountId === NEW_ACCOUNT
-  const duplicate = useConversionDuplicateCheck(lead.id, registrationNumber, undefined, creatingNew && !!registrationNumber.trim())
   const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailValue.trim())
   const missingEmail = !validEmail
   const selectedAccountName = creatingNew
@@ -106,14 +95,12 @@ export function ConvertForm({
   const missing = [
     missingEmail ? "a lead email" : null,
     !accountId ? "Account" : null,
-    creatingNew && !registrationNumber.trim() ? "SSM registration number" : null,
     !projectNatureCode ? "Project Nature" : null,
-    creatingNew && !addr.country.trim() ? "Country" : null,
     !opportunityName.trim() ? "Opportunity name" : null,
     !funnelName.trim() ? "Funnel name" : null,
   ].filter((m): m is string => m !== null)
 
-  const blocked = submitting || missing.length > 0 || duplicate.blocked
+  const blocked = submitting || missing.length > 0
 
   async function saveLeadEmail() {
     const email = emailValue.trim()
@@ -156,21 +143,7 @@ export function ConvertForm({
         expectedCloseDate: expectedCloseDate || null,
         projectNatureCode,
         existingAccountId: creatingNew ? null : accountId,
-        newAccount: creatingNew
-          ? {
-              accountType: newType,
-              registrationNumber,
-              phone: newPhone || null,
-              address: {
-                line1: addr.line1 || null,
-                locationCityId: addr.locationCityId || null,
-                city: addr.city || null,
-                state: addr.state || null,
-                postcode: addr.postcode || null,
-                country: addr.country || null,
-              },
-            }
-          : null,
+        newAccount: null,
       })
       if (!res.ok) {
         showActionError(res)
@@ -236,17 +209,7 @@ export function ConvertForm({
         </div>
       ) : null}
 
-      <Card>
-        <CardHeader className="flex flex-row items-center gap-2.5 space-y-0">
-          <div className={`flex size-8 shrink-0 items-center justify-center rounded-md text-white ${OBJECT_TILES.account.color}`}>
-            <Building2Icon className="size-4" />
-          </div>
-          <div className="grid gap-0.5">
-            <CardTitle className="text-base"><h2>Account</h2></CardTitle>
-            <CardDescription>Contact: {lead.name}</CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent className="grid gap-4">
+      <LeadConversionSection kind="account" description={`Contact: ${lead.name}`}>
           <div className="grid gap-2">
             <Label required htmlFor="convert-account">Account</Label>
             <Combobox
@@ -261,82 +224,20 @@ export function ConvertForm({
               searchPlaceholder="Search accounts…"
               emptyMessage="No accounts found."
             />
-
+            {creatingNew ? <p className="text-xs text-muted-foreground">Sales Admin enters the SSM number, Account Code and billing address during account review.</p> : null}
           </div>
 
-          {creatingNew ? (
-            <div className="grid gap-4 border-t pt-4">
-              <h3 className="text-sm font-medium">Account Details</h3>
-              <div className="grid items-start gap-4 sm:grid-cols-3">
-                <div className="grid gap-2">
-                  <Label htmlFor="new-acct-type">Type</Label>
-                  <Combobox
-                    id="new-acct-type"
-                    value={newType}
-                    onChange={(v) => setNewType(v === "reseller" ? "reseller" : "client")}
-                    options={[
-                      { value: "client", label: "Client (end user)" },
-                      { value: "reseller", label: "Reseller (channel)" },
-                    ]}
-                    placeholder="Client (end user)"
-                  />
-                </div>
-                <div className="grid gap-2">
-                  <Label required htmlFor="new-acct-ssm">SSM registration number</Label>
-                  <Input required id="new-acct-ssm" aria-invalid={!!duplicate.registrationDuplicate} aria-describedby={registrationNumber.trim() ? "new-acct-ssm-status" : undefined} value={registrationNumber} onChange={e => setRegistrationNumber(e.target.value)} maxLength={120} />
-
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="new-acct-phone">Office phone</Label>
-                  <Input
-                    id="new-acct-phone"
-                    value={newPhone}
-                    onChange={(e) => setNewPhone(e.target.value)}
-                    placeholder="03-2782 2100"
-                  />
-                </div>
-              </div>
-
-              {registrationNumber.trim() ? <div id="new-acct-ssm-status" role="status" className="flex flex-wrap items-center gap-2 text-xs">
-                {duplicate.checking ? <span className="inline-flex items-center gap-1 text-muted-foreground"><LoaderCircleIcon className="size-3 animate-spin" aria-hidden="true"/>Checking existing accounts…</span> : duplicate.error ? <span className="text-destructive">Could not check. Edit the SSM number to retry.</span> : <>
-                  <Badge variant="outline" className={duplicate.registrationDuplicate ? "text-destructive" : "text-muted-foreground"}>{duplicate.registrationDuplicate ? <TriangleAlertIcon aria-hidden="true"/> : <CheckCircle2Icon aria-hidden="true"/>}{duplicate.registrationDuplicate ? "SSM already exists — select the existing account" : "No SSM match in CRM"}</Badge>
-                  <Badge variant="outline" className={duplicate.similarName ? "text-warning" : "text-muted-foreground"}>{duplicate.similarName ? <TriangleAlertIcon aria-hidden="true"/> : <CheckCircle2Icon aria-hidden="true"/>}{duplicate.similarName ? "Similar company name found" : "No similar company name"}</Badge>
-                  {duplicate.registrationDuplicate || duplicate.similarName ? <Link className="link" href="/accounts" target="_blank" rel="noreferrer">Review accounts ↗</Link> : null}
-                </>}
-              </div> : null}
-              <h3 className="text-sm font-medium">Address</h3>
-              <div className="grid gap-4">
-                <div className="grid gap-2">
-                  <Label htmlFor="new-acct-line1">Street address</Label>
-                  <Input
-                    id="new-acct-line1"
-                    value={addr.line1}
-                    onChange={(e) => setAddr((a) => ({ ...a, line1: e.target.value }))}
-                    placeholder="Level 10, Menara ABC, Jalan Sultan Ismail"
-                  />
-                </div>
-                <LocationFields idPrefix="new-acct" countryRequired value={addr} onChange={next=>setAddr(a=>({...a,country:next.country ?? "",state:next.state ?? "",city:next.city ?? "",locationCityId:next.locationCityId ?? ""}))}>
-                  <div className="grid gap-2"><Label htmlFor="new-acct-postcode">Postcode</Label><Input id="new-acct-postcode" value={addr.postcode} onChange={e=>setAddr(a=>({...a,postcode:e.target.value}))}/></div>
-                </LocationFields>
-              </div>
+          <div className="grid gap-2 border-t pt-4">
+            <div className="grid gap-0.5">
+              <h3 className="text-sm font-medium">Supporting documents</h3>
+              <p className="text-xs text-muted-foreground">Attach the SSM certificate, PO or a photo. Reviewers can open these files.</p>
             </div>
-          ) : null}
-        </CardContent>
-      </Card>
+            <AttachmentUpload attachableType="lead" attachableId={lead.id} allowCamera />
+          </div>
 
-      <Card>
-        <CardHeader className="flex flex-row items-center gap-2.5 space-y-0">
-          <div className={`flex size-8 shrink-0 items-center justify-center rounded-md text-white ${OBJECT_TILES.opportunity.color}`}>
-            <TargetIcon className="size-4" />
-          </div>
-          <div className="grid gap-0.5">
-            <CardTitle className="text-base"><h2>Opportunity &amp; Funnel</h2></CardTitle>
-            <CardDescription>
-              Created together in the Sales Funnel at its first stage.
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent className="grid gap-4">
+      </LeadConversionSection>
+
+      <LeadConversionSection kind="opportunity" description="Created together in the Sales Funnel at its first stage.">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="grid gap-2"><Label required htmlFor="conversion-nature">Project Nature</Label><Combobox aria-required="true" id="conversion-nature" value={projectNatureCode} onChange={setProjectNatureCode} options={projectNatures.map(n => ({ value: n.code, label: n.name }))} placeholder="Select Project Nature" /></div>
             <div className="grid gap-2">
@@ -372,8 +273,7 @@ export function ConvertForm({
             </div>
 
           </div>
-        </CardContent>
-      </Card>
+      </LeadConversionSection>
 
       <div className="flex items-center justify-end gap-2">
         <Button
@@ -396,9 +296,9 @@ export function ConvertForm({
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Convert this lead?</AlertDialogTitle>
+            <AlertDialogTitle>Submit this conversion?</AlertDialogTitle>
             <AlertDialogDescription>
-              Submit for Sales Admin review. Records are created after approval.
+              Nothing is created until your Sales Manager approves. You can cancel the request while it is in review.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <dl className="grid gap-3 rounded-md border p-3 text-sm">
@@ -406,7 +306,7 @@ export function ConvertForm({
               <dt className="text-muted-foreground">Account</dt>
               <dd className="font-medium break-words">{selectedAccountName}</dd>
               <dd className="text-xs text-muted-foreground">
-                {creatingNew ? "A new account will be created." : "The contact will be added to this account."}
+                {creatingNew ? "Sales Admin completes the new account during review." : "The contact will be added to this account."}
               </dd>
             </div>
             <div className="grid gap-0.5">
@@ -424,6 +324,11 @@ export function ConvertForm({
               <dd className="font-medium break-words">{funnelName}</dd>
             </div>
           </dl>
+          <ApprovalProgress label="What happens next" steps={[
+            { label: "You submit", state: "current" },
+            { label: "Sales Admin confirms account", state: "upcoming" },
+            { label: "Sales Manager approves", state: "upcoming" },
+          ]} />
           <AlertDialogFooter>
             <AlertDialogCancel disabled={submitting}>Back to edit</AlertDialogCancel>
             <AlertDialogAction onClick={handleConvert} disabled={blocked}>

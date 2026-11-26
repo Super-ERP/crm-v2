@@ -34,10 +34,13 @@ integration("quotation numbering PostgreSQL boundary", () => {
     sql = postgres(targetUrl.toString(), { max: 4 })
     db = drizzle(sql)
     await sql.unsafe(`
+      CREATE TABLE accounts(id uuid PRIMARY KEY, tenant_id text NOT NULL, code text);
+      CREATE TABLE persons(id uuid PRIMARY KEY, tenant_id text NOT NULL, account_id uuid REFERENCES accounts(id));
       CREATE TABLE "funnels" (
         "id" uuid PRIMARY KEY,
         "quote_running_number" integer,
         "tenant_id" text,
+        "account_id" uuid,
         "deleted_at" timestamp with time zone,
         "updated_at" timestamp with time zone NOT NULL DEFAULT now()
       );
@@ -166,7 +169,7 @@ integration("quotation numbering PostgreSQL boundary", () => {
       await tx.execute(query`INSERT INTO quotations (id,funnel_id,quote_number,version,series_key,created_at) VALUES (${randomUUID()},${funnelId},${result.quoteNumber},${result.version},${result.seriesKey},now())`)
       return result
     })
-    expect(revision).toEqual({quoteNumber:fresh.quoteNumber.replace(/-1$/,'-2'),version:2,seriesKey:fresh.seriesKey})
+    expect(revision).toEqual({quoteNumber:fresh.quoteNumber+'-R1',version:2,seriesKey:fresh.seriesKey})
     const original=await db.transaction(tx=>nextQuoteNumber(tx as unknown as Tx,ctx,funnelId,{sourceQuoteNumber:'Q10100-1'}))
     expect(original).toEqual({quoteNumber:'Q10100-4',version:4,seriesKey:'Q10100'})
     const defaultSeries=await db.transaction(tx=>nextQuoteNumber(tx as unknown as Tx,ctx,funnelId))
@@ -193,6 +196,24 @@ integration("quotation numbering PostgreSQL boundary", () => {
     await sql`INSERT INTO quotations(id,funnel_id,quote_number,version,created_at) VALUES (${id},${funnelId},'Q19998-1',1,now())`
     expect(await sql`SELECT series_key FROM quotations WHERE id=${id}`).toEqual([{series_key:'Q19998'}])
     await expect(sql`INSERT INTO quotations(id,funnel_id,quote_number,version,series_key,created_at) VALUES (${randomUUID()},${funnelId},'different-number',1,'Q19998',now())`).rejects.toMatchObject({code:'23505'})
+  })
+
+  it("uses the attention company code only for an outside account and keeps it on revision", async () => {
+    const customer = randomUUID(), reseller = randomUUID()
+    const internal = randomUUID(), external = randomUUID()
+    await sql`INSERT INTO accounts VALUES (${customer},${tenantId},'BUYER'),(${reseller},${tenantId},'PARTNR')`
+    await sql`INSERT INTO persons VALUES (${internal},${tenantId},${customer}),(${external},${tenantId},${reseller})`
+    await sql`UPDATE funnels SET account_id=${customer} WHERE id=${funnelId}`
+    const ctx = {tenantId} as Parameters<typeof nextQuoteNumber>[1]
+    await db.transaction(async tx => {
+      const allocate = (attentionContactId: string) => nextQuoteNumber(tx as unknown as Tx,ctx,funnelId,{newSeries:true,attentionContactId})
+      expect((await allocate(internal)).quoteNumber).toMatch(/^Q-\d+$/)
+      const first = await allocate(external)
+      expect(first.quoteNumber).toMatch(/^Q-\d+-PARTNR$/)
+      await tx.execute(query`INSERT INTO quotations(id,funnel_id,quote_number,version,series_key,created_at) VALUES (${randomUUID()},${funnelId},${first.quoteNumber},1,${first.seriesKey},now())`)
+      const revised = await nextQuoteNumber(tx as unknown as Tx,ctx,funnelId,{sourceSeriesKey:first.seriesKey})
+      expect(revised.quoteNumber).toBe(first.quoteNumber+"-R1")
+    })
   })
 
   it("does not allocate a number for an archived or foreign-tenant funnel", async () => {

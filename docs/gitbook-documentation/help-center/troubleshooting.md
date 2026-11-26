@@ -16,6 +16,8 @@ Start with the problem that matches what you see. Keep the exact error message; 
 * [Account creation needs a currency](#account-creation-needs-a-currency)
 * [A milestone cannot become Invoiced](#a-milestone-cannot-become-invoiced)
 * [The quotation PDF looks wrong](#the-quotation-pdf-looks-wrong)
+* [A new Funnel is waiting for approval](#a-new-funnel-is-waiting-for-approval)
+* [A lead conversion cannot be submitted or approved](#a-lead-conversion-request-cannot-be-approved)
 
 ## A module, button, or record is missing
 
@@ -89,14 +91,14 @@ Read the requirements shown in the stage-change dialog. Requirements are configu
 
 #### Save missing information
 
-Complete the listed fields on the opportunity or funnel, save, and retry.
+Complete the listed fields on the opportunity or funnel, save, and retry. Advancing to 4a also needs a configured Project Nature and an Account Code on the account; ask Sales Admin to assign a missing code.
 
 {% endstep %}
 {% step %}
 
 #### Check the approval request
 
-If approval is required, check **Sales → Approvals → My requests**. The approver uses **Needs my review**.
+Approval is required to move back to an earlier stage (including reopening from KIV), to move from below 4a into 4a or a later open stage, and to jump to Closed Won from below 4a. Other forward moves apply directly; moves below 4a notify your reporting manager. If approval is required, check **Sales → Approvals → My requests**. The approver uses **Needs my review**. Members with **Approve stage advances** and no manager above them move directly.
 
 {% endstep %}
 {% step %}
@@ -118,11 +120,11 @@ Check the exact missing field, not only the completion badge. Power Sponsor note
 
 ### A KIV reopen request became obsolete
 
-KIV reopening follows manager approval policy. The assigned eligible reviewer can approve a pending reopen; eligible top managers can reopen directly. A request becomes obsolete if its original transition is no longer current. See [KIV](../04-opportunities-and-funnel.md#kiv-keep-in-view).
+Reopening from KIV counts as moving back, so it always needs manager approval. The assigned eligible reviewer can approve a pending reopen; eligible top managers can reopen directly. A request becomes obsolete if its original transition is no longer current. See [KIV](../04-opportunities-and-funnel.md#kiv-keep-in-view).
 
 ### A stage advances without the expected PPVVC fields
 
-Check whether the move came from the Kanban board, which skips certain qualification presets, or used the Won shortcut. Administrators should also inspect **Funnel Stages**: newly created organizations may have empty required-field lists. These are separate from approval flags.
+Check whether the move came from the Kanban board, which skips certain qualification presets, or used the Won shortcut. Administrators should also inspect **Funnel Stages**: newly created organizations may have empty required-field lists. Stage approval follows the 4a rule, not required-field lists.
 
 ## A quotation cannot be edited
 
@@ -183,7 +185,7 @@ Check the milestone's current status. Only **Pending invoicing → Invoiced** is
 
 #### Check the linked funnel
 
-The quotation must be customer Accepted and the funnel at 4a or Closed Won. Moving below 4a, to Lost or On Hold blocks new invoicing. Closing Won does not change milestone status.
+The quotation must be customer Accepted and the funnel at 4a or Closed Won. Moving below 4a, to Lost or KIV blocks new invoicing. Closing Won does not change milestone status.
 
 {% endstep %}
 {% step %}
@@ -257,13 +259,19 @@ Send your administrator or support contact the module name, record identifier, e
 ## A lead-conversion request cannot be approved
 
 * Check **Sales → Approvals → My requests**, filtered to **Lead conversions** and the lead detail request card.
-* If the lead changed after submission, cancel the pending request and submit the current details again. The reviewer cannot approve the stale snapshot.
-* Check that the requester remains active, has **Convert leads**, and can still access the lead and selected existing account. The reviewer needs **Approve lead conversions** and access to those records.
-* A deleted, converted or disqualified lead cannot be converted through an old request. A new account code that has since been used must be corrected through a new submission.
+* If the Lead's name, email, phone, mobile, company, country or owner changed after submission, approval is blocked. Cancel the pending request and convert again (or the reviewer rejects with a note). The reviewer cannot approve the stale snapshot.
+* If submission fails with *You have no reporting Sales Manager who can approve conversions*, ask an administrator to set your reporting manager. If it fails with *No independent Sales Admin can review this conversion*, the organization needs an active Sales Admin who is neither you nor your Sales Manager.
+* A new account needs an SSM registration number and a 2–6 character Account Code; Sales Admin enters or confirms both when confirming the account. A selected existing account must already have an SSM registration number, an Account Code and an account owner. A Sales Admin who is also the requester's final approver cannot confirm; another Sales Admin must do it.
+* Check that the requester remains active, has **Convert leads**, and can still access the lead and selected existing account. Sales Admin needs **Review lead conversion accounts** and **Assign and edit account codes (Sales Admin)**; the Sales Manager needs **Give final sales manager approval for lead conversions**. Both need access to those records. If the review panel shows a red notice, it names the problem; reject with a note when the requester must fix and resubmit.
+* A deleted, converted or disqualified lead cannot be converted through an old request. If a new Account Code has since been used by another account, the Sales Manager rejects so Sales Admin can assign a new code on resubmission.
 * If the reporting line changes, lead-conversion and quotation review follows the current eligible manager. Stage requests also require their stored assigned reviewer, so cancel and resubmit a stale stage request.
 * A manager with a superior still needs approval. If no superior is eligible, correct the reporting configuration; missing approval permission does not enable a direct action.
-* Conversion and the decision are one transaction. A failed conversion leaves the request pending without partial linked records; resolve the error or cancel and resubmit.
+* Final approval and conversion are one transaction. A failed conversion leaves the request pending without partial linked records; resolve the error, or reject so the requester can resubmit.
 
+
+## A new Funnel is waiting for approval
+
+Creating a Funnel with **Submit Funnel** sends a **New Funnel** request to your reporting manager with **Approve stage advances**; no Funnel exists until it is approved. Track it in **Sales → Approvals → My requests**, filtered to **New Funnels**, where you can **Cancel request**. The manager uses **Approve Funnel** or **Reject** (a reason is required). Members with that permission and no manager above them create Funnels directly. If submission is blocked, ask an administrator to set your reporting manager and their approval permission.
 
 ## A Saved View no longer applies
 

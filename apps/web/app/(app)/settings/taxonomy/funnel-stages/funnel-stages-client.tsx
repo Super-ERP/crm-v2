@@ -594,23 +594,6 @@ function StageDialog({
 
             <FormField
               control={form.control}
-              name="requiresApprovalToEnter"
-              render={({ field }) => (
-                <FormItem className="flex flex-row items-center justify-between gap-4 space-y-0">
-                  <FormLabel className="font-normal">
-                    Requires approval to enter
-                  </FormLabel>
-                  <FormControl>
-                    <Switch
-                      checked={field.value}
-                      onCheckedChange={field.onChange}
-                    />
-                  </FormControl>
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
               name="includeInForecast"
               render={({ field }) => (
                 <FormItem className="flex flex-row items-center justify-between gap-4 space-y-0">
@@ -889,16 +872,6 @@ function FunnelStagesCard({
       cell: ({ row }) => formatPercent(row.original.probability),
     },
     {
-      id: "approval",
-      header: "Approval",
-      cell: ({ row }) =>
-        row.original.requiresApprovalToEnter ? (
-          <Badge variant="outline">Required</Badge>
-        ) : (
-          <span className="text-muted-foreground">—</span>
-        ),
-    },
-    {
       id: "forecast",
       header: "Forecast",
       cell: ({ row }) =>
@@ -935,7 +908,10 @@ function FunnelStagesCard({
             : "No default funnel configured."}
         </CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="grid gap-4">
+        <p className="text-sm text-muted-foreground">
+          Stage approval follows a fixed rule and is not set per stage. A reporting manager approves moves that enter or pass 4a from an earlier stage, jump to Won from below 4a, or go back to an earlier stage. Managers with approval permission and no one above them move directly.
+        </p>
         <DataTable
           columns={columns}
           data={rows}

@@ -792,6 +792,27 @@
 			"when": 1794960000000,
 			"tag": "0112_quotation_record_acceptance",
 			"breakpoints": true
+		},
+		{
+			"idx": 113,
+			"version": "7",
+			"when": 1795046400000,
+			"tag": "0113_lead_conversion_manager_review",
+			"breakpoints": true
+		},
+		{
+			"idx": 114,
+			"version": "7",
+			"when": 1795046401000,
+			"tag": "0114_funnel_creation_review",
+			"breakpoints": true
+		},
+		{
+			"idx": 115,
+			"version": "7",
+			"when": 1795046402000,
+			"tag": "0115_sales_admin_void_review",
+			"breakpoints": true
 		}
 	]
 }

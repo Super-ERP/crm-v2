@@ -215,6 +215,7 @@ export type FunnelMilestoneCreateInput = {
 }
 
 export type FunnelMilestoneUpdateInput = {
+  soNumber?: string | null
   title?: string
   description?: string | null
   amount?: string | null
@@ -415,6 +416,7 @@ export async function updateFunnelMilestone(
         if (input.amount !== undefined && (!input.amount || !/^\d+(\.\d{1,2})?$/.test(input.amount) || Number(input.amount) <= 0)) throw new Error("Enter a positive amount in whole cents")
         if (input.expectedInvoiceMonth !== undefined && (!input.expectedInvoiceMonth || !(BILLING_MONTHS as readonly string[]).includes(input.expectedInvoiceMonth))) throw new Error("Invalid expected invoice month")
         if (input.expectedInvoiceYear !== undefined && (input.expectedInvoiceYear === null || !Number.isInteger(input.expectedInvoiceYear) || input.expectedInvoiceYear < 1900 || input.expectedInvoiceYear > 9999)) throw new Error("Invalid expected invoice year")
+        if (input.soNumber != null && (typeof input.soNumber !== "string" || input.soNumber.trim().length > 100)) throw new Error("Enter an SO number of up to 100 characters")
         const rewriting = Object.keys(input).some(key => key !== "status")
         if (rewriting) {
           const linked = await tx.execute(sql`select 1 from finance_docs where milestone_id = ${id} and tenant_id = ${ctx.tenantId} limit 1`)
@@ -466,6 +468,7 @@ export async function updateFunnelMilestone(
           .update(paymentMilestones)
           .set({
             title: nextTitle,
+            ...(input.soNumber !== undefined && { soNumber: input.soNumber?.trim() || null }),
             description:
               input.description === undefined
                 ? existing.description

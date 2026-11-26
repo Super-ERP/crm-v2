@@ -7,6 +7,8 @@ describe("lead conversion approval validation", () => {
   })
   it("accepts unchanged snapshots irrespective of object key order", () => {
     expect(() => assertConversionSnapshot({ name: "A", email: "a@b.co" }, { email: "a@b.co", name: "A" })).not.toThrow()
+    expect(() => assertConversionSnapshot({ name: "A", updatedAt: "2026-01-01T00:00:00.000Z", currentStageId: "x" }, { name: "A", updatedAt: new Date(), currentStageId: "y" })).not.toThrow()
+    expect(() => assertConversionSnapshot({ name: "A", email: "a@b.co" }, { name: "A", email: "new@b.co" })).toThrow("Lead's email changed")
   })
   it("requires an SSM number when requesting a new account", () => {
     expect(() => validateConversionInput({ leadId: "lead" })).toThrow("SSM")
