@@ -38,8 +38,9 @@ When you log in to the CRM, you are presented with the main application workspac
 * **Left Sidebar**:
    The sidebar groups all business modules logically:
    * **CRM**: Leads, Accounts, Contacts.
-   * **Sales**: Opportunities, Funnel, Quotations, Products, Payment Milestones, Approvals and Project Codes, subject to permissions. Project Codes works without the optional Projects module.
-   * **Admin**: Team & Roles, Settings.
+   * **Sales**: Opportunities, Funnel, Quotations, Products, Payment Milestones, Project Codes and Approvals, subject to permissions. Projects and Sales Orders appear only when those optional modules are enabled. Project Codes works without the optional Projects module.
+   * **Finance** and **Insights**: Purchasing, Forecast and Audit, when those optional modules are enabled.
+   * **Admin**: Team & roles, Settings.
 
 ---
 
@@ -54,9 +55,9 @@ The system is strictly multi-tenant. Every tenant's data (leads, opportunities, 
 
 ## User Roles and Access Hierarchy
 
-The seven default roles are **Owner, Admin, Developer, Manager, Senior Rep, Rep, and Viewer**. System roles are fixed templates; Advanced Roles lets administrators create custom roles and assign multiple roles to a member. Permissions combine across assigned roles. Role tiers do not grant approval authority.
+The eight default roles are **Owner, Admin, Sales Admin, Developer, Manager, Senior Rep, Rep, and Viewer**. System roles are fixed templates; Advanced Roles lets administrators create custom roles and assign multiple roles to a member. Permissions combine across assigned roles. Role tiers do not grant approval authority.
 
-Use the [role comparison and RBAC setup guide](https://jienweng.gitbook.io/q-app/docs/administration/roles-and-rbac) to compare capabilities and record scope. Viewer is read-only across the organization. Manager sees their own records and their reporting subtree; Senior Rep and Rep see only their own sales records by default. Reseller accounts and contacts are shared master data within the entity; their sales transactions retain ownership scope.
+Use the [role comparison and RBAC setup guide](https://jienweng.gitbook.io/q-app/docs/administration/roles-and-rbac) to compare capabilities and record scope. Viewer is read-only across the organization. Sales Admin can view all records to review account identities, assign Account Codes and confirm lead-conversion accounts. Manager sees their own records and their reporting subtree; Senior Rep and Rep see only their own sales records by default. Reseller accounts and contacts are shared master data within the entity; their sales transactions retain ownership scope.
 
 ---
 

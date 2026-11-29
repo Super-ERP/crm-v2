@@ -3,6 +3,7 @@ import "server-only"
 import { and, asc, eq, isNull, sql } from "drizzle-orm"
 import { runInTenant, type Tx } from "@/db"
 import { PERMISSIONS } from "@/lib/permissions"
+import { requireManagerApprover, resolveApprovalRoute } from "./approval-routing"
 import { leadConversionReviewPoolQuery } from "./lead-conversion-review-pool"
 import { assertConversionSnapshot, validateConversionInput, validateConversionReview, normalizeRegistrationNumber, type LeadConversionInput, type LeadConversionReview } from "@/lib/lead-conversion-approval"
 import {
@@ -81,7 +82,7 @@ export function resolveDefaultSalesFunnel(
  */
 export async function convertLead(ctx: ServerContext, input: LeadConversionInput): Promise<(ConversionResult & { pending?: false }) | { pending: true; requestId: string; accountId: null; personId: null; opportunityId: null }> {
   if (!ctx.can(PERMISSIONS.LEAD_CONVERT)) throw new Error("FORBIDDEN: missing lead.convert")
-  validateConversionInput(input)
+  validateConversionInput(input, false)
   return runInTenant(ctx.tenantId, async tx => {
     const [lead] = await tx.select().from(leads).where(and(eq(leads.id, input.leadId), isNull(leads.deletedAt))).limit(1).for("update")
     if (!lead) throw new Error("Lead not found")
@@ -90,9 +91,13 @@ export async function convertLead(ctx: ServerContext, input: LeadConversionInput
     await validateLeadAndAccount(tx, ctx, lead, input)
     const pending = await tx.execute(sql`SELECT id FROM lead_conversion_approval_requests WHERE tenant_id = ${ctx.tenantId} AND lead_id = ${lead.id} AND status = 'pending'`)
     if (pending.length) throw new Error("A conversion request is already pending for this lead")
-    const pool = await tx.execute<{ memberId: string }>(leadConversionReviewPoolQuery(ctx.tenantId))
-    if (!pool.some(p => p.memberId !== ctx.memberId)) throw new Error("No independent Sales Admin reviewer is available. Ask an administrator to configure the review pool.")
     if (!ctx.memberId) throw new Error("A tenant membership is required")
+    // Top-level conversion approvers skip the manager step; everyone else needs a reporting Sales Manager.
+    const route = await resolveApprovalRoute(tx, { ...ctx, isSuperadmin: false }, PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE)
+      .catch(() => { throw new Error("You have no reporting Sales Manager who can approve conversions. Ask an administrator to set your reporting manager before converting.") })
+    const manager = route.approverMemberId
+    const pool = await tx.execute<{ memberId: string }>(leadConversionReviewPoolQuery(ctx.tenantId))
+    if (!pool.some(p => p.memberId !== ctx.memberId && p.memberId !== manager)) throw new Error("No independent Sales Admin can review this conversion. The reviewer must be someone other than you and your Sales Manager. Ask an administrator to configure the review pool.")
     const [request] = await tx.execute<{ id: string }>(sql`
       INSERT INTO lead_conversion_approval_requests (tenant_id, lead_id, requester_member_id, approver_member_id, input_snapshot, lead_snapshot)
       VALUES (${ctx.tenantId}, ${lead.id}, ${ctx.memberId}, ${null}, ${JSON.stringify(input)}::jsonb, ${JSON.stringify(lead)}::jsonb) RETURNING id
@@ -113,6 +118,7 @@ async function validateLeadAndAccount(tx: Tx, ctx: ServerContext, lead: typeof l
   if (!input.existingAccountId) {
     await validateLocationAddress(tx, ctx.tenantId, input.newAccount?.address)
     const registration = normalizeRegistrationNumber(input.newAccount?.registrationNumber)
+    if (!registration) return
     // A tenant lock serializes registration checks with other account writes.
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${ctx.tenantId + ':account-identities'}, 0))`)
     const duplicate = await tx.execute<{ id: string }>(sql`SELECT id FROM accounts WHERE tenant_id = ${ctx.tenantId} AND deleted_at IS NULL AND regexp_replace(upper(coalesce(registration_number, '')), '[^A-Z0-9]', '', 'g') = ${registration} LIMIT 1`)
@@ -129,16 +135,36 @@ async function validateLeadAndAccount(tx: Tx, ctx: ServerContext, lead: typeof l
   }
 }
 
-export async function decideLeadConversion(ctx: ServerContext, requestId: string, decision: "approved" | "rejected" | "cancelled", reason?: string, review?: LeadConversionReview) {
-  if (!["approved", "rejected", "cancelled"].includes(decision)) throw new Error("Invalid decision")
-  if (decision !== "cancelled" && !ctx.can(PERMISSIONS.LEAD_CONVERT_APPROVE)) throw new Error("FORBIDDEN: missing lead.convert.approve")
+class ReadinessPassed extends Error {}
+
+/** Runs the decision's validation without writing, so the review pane can explain a blocker before anyone clicks. */
+export async function checkLeadConversionReadiness(ctx: ServerContext, requestId: string): Promise<{ ready: true } | { ready: false; problem: string }> {
+  try {
+    await decideLeadConversion(ctx, requestId, "approved", undefined, undefined, { dryRun: true })
+    return { ready: true }
+  } catch (error) {
+    if (error instanceof ReadinessPassed) return { ready: true }
+    return { ready: false, problem: error instanceof Error ? error.message.replace(/^FORBIDDEN: /, "") : "This request cannot be decided right now." }
+  }
+}
+
+export async function decideLeadConversion(ctx: ServerContext, requestId: string, decision: "confirmed" | "approved" | "rejected" | "cancelled", reason?: string, review?: LeadConversionReview, options: { dryRun?: boolean } = {}) {
+  if (!["confirmed", "approved", "rejected", "cancelled"].includes(decision)) throw new Error("Invalid decision")
+
   if (decision === "rejected" && !reason?.trim()) throw new Error("A rejection reason is required")
   return runInTenant(ctx.tenantId, async tx => {
-    const [request] = await tx.execute<{ id: string; lead_id: string; requester_member_id: string; status: string; input_snapshot: LeadConversionInput; lead_snapshot: unknown }>(sql`SELECT * FROM lead_conversion_approval_requests WHERE tenant_id = ${ctx.tenantId} AND id = ${requestId} FOR UPDATE`)
+    const [request] = await tx.execute<{ id: string; lead_id: string; requester_member_id: string; status: string; account_confirmed_by: string | null; reviewed_account_code: string | null; input_snapshot: LeadConversionInput; lead_snapshot: unknown }>(sql`SELECT * FROM lead_conversion_approval_requests WHERE tenant_id = ${ctx.tenantId} AND id = ${requestId} FOR UPDATE`)
     if (!request || request.status !== "pending") throw new Error("Pending request not found")
     if (decision === "cancelled") {
       if (ctx.memberId !== request.requester_member_id) throw new Error("Only the requester can cancel this request")
+    } else if (request.account_confirmed_by) {
+      if (decision === "confirmed") throw new Error("Account review already completed")
+      if (!ctx.memberId || ctx.memberId === request.account_confirmed_by || ctx.memberId === request.requester_member_id ||
+          !ctx.can(PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE) ||
+          ctx.memberId !== await requireManagerApprover(tx, request.requester_member_id, PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE))
+        throw new Error("Only the independent reporting Sales Manager may decide this request")
     } else {
+      if (!ctx.memberId || !ctx.can(PERMISSIONS.LEAD_CONVERT_APPROVE)) throw new Error("Sales Admin review permission required")
       if (ctx.memberId === request.requester_member_id) throw new Error("Cannot decide your own request")
       if (!ctx.can(PERMISSIONS.ACCOUNT_CODE_MANAGE)) throw new Error("FORBIDDEN: missing account.code.manage")
       const pool = await tx.execute<{ memberId: string }>(leadConversionReviewPoolQuery(ctx.tenantId))
@@ -151,13 +177,20 @@ export async function decideLeadConversion(ctx: ServerContext, requestId: string
       const visible = await visibleMemberIds(tx, ctx)
       if (!canManageAllRecords(ctx) && !ownsOrManages(visible, source.ownerMemberId)) throw new Error("FORBIDDEN: not permitted on this lead")
     }
+    // A dry run checks the step the request is actually at; Sales Admin has not entered account details yet.
+    if (options.dryRun && !request.account_confirmed_by) decision = "confirmed"
     let result: ConversionResult | null = null
-    if (decision === "approved") {
+    if (decision === "approved" || decision === "confirmed") {
       const [lead] = await tx.select().from(leads).where(and(eq(leads.id, request.lead_id), isNull(leads.deletedAt))).limit(1).for("update")
       if (!lead) throw new Error("Lead not found")
       assertConversionSnapshot(request.lead_snapshot, lead)
-      const reviewedInput = validateConversionReview(request.input_snapshot, review)
-      validateConversionInput(reviewedInput)
+      if (decision === "approved" && !request.account_confirmed_by) throw new Error("Sales Admin must confirm the account first")
+      const precheckingAccount = options.dryRun && decision === "confirmed"
+      const reviewedInput = precheckingAccount ? request.input_snapshot
+        : validateConversionReview(request.input_snapshot, decision === "confirmed" ? review : { accountCode: request.reviewed_account_code ?? undefined })
+      if (decision === "approved" && !reviewedInput.existingAccountId && !normalizeRegistrationNumber(reviewedInput.newAccount?.registrationNumber))
+        throw new Error("The confirmed Account has no SSM registration number. Reject the request so Sales Admin can review the Account again.")
+      validateConversionInput(reviewedInput, !precheckingAccount)
       // Re-evaluate the requester's current membership, permission and owner scope.
       const permissions = await tx.execute<{ key: string; userId: string }>(sql`
         SELECT DISTINCT perm.key, m.user_id AS "userId" FROM membership_profiles profile
@@ -175,6 +208,24 @@ export async function decideLeadConversion(ctx: ServerContext, requestId: string
       if (!canManageAllRecords(requesterCtx) && !ownsOrManages(requesterVisible, lead.ownerMemberId)) throw new Error("Requester no longer has access to this lead")
       await validateLeadAndAccount(tx, requesterCtx, lead, reviewedInput)
       await validateLeadAndAccount(tx, ctx, lead, reviewedInput)
+      const code = reviewedInput.existingAccountId ? null : reviewedInput.newAccount?.code ?? null
+      if (code) {
+        const [duplicate] = await tx.execute(sql`SELECT id FROM accounts WHERE tenant_id=${ctx.tenantId} AND deleted_at IS NULL AND upper(btrim(code))=${code} LIMIT 1`)
+        if (duplicate) throw new Error(decision === "confirmed" ? "Account Code already used by another account. Choose a different code." : `Account Code ${code} was taken by another account during review. Reject the request so Sales Admin can assign a new code.`)
+      }
+      if (decision === "confirmed") {
+        // A requester who approves conversions and has no superior is their own final approver,
+        // so the independent Sales Admin confirmation completes the conversion.
+        const route = await resolveApprovalRoute(tx, requesterCtx, PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE)
+        const manager = route.approverMemberId
+        if (manager === ctx.memberId) throw new Error("A different Sales Admin must confirm this request because you are its final approver")
+        if (options.dryRun) throw new ReadinessPassed()
+        await tx.execute(sql`UPDATE lead_conversion_approval_requests SET input_snapshot=${JSON.stringify(reviewedInput)}::jsonb, account_confirmed_by=${ctx.memberId}, account_confirmed_at=now(), reviewed_account_code=${code}, approver_member_id=${manager} WHERE tenant_id=${ctx.tenantId} AND id=${requestId}`)
+        await writeAudit(tx, ctx, { action: "lead.conversion_account_confirmed", entityType: "lead", entityId: lead.id, after: { requestId, manager, code, managerStepSkipped: route.direct } })
+        if (!route.direct) return { leadId: lead.id, result: null }
+        decision = "approved"
+      }
+      if (options.dryRun) throw new ReadinessPassed()
       result = await executeConversion(tx, ctx, reviewedInput, request.requester_member_id)
     }
     await tx.execute(sql`UPDATE lead_conversion_approval_requests SET status = ${decision}, decision_note = ${reason?.trim() || null}, decided_at = now(), decided_by_member_id = ${ctx.memberId} WHERE tenant_id = ${ctx.tenantId} AND id = ${requestId}`)

@@ -6,7 +6,9 @@ import { getTableFields } from "@/lib/table-controls/registry"
 
 import { activeProjectCodeFunnel } from "@/server/services/project-code-visibility"
 
-import { and, asc, desc, eq, isNull, or } from "drizzle-orm"
+import { requireManagerApprover, resolveApprovalRoute } from "@/server/services/approval-routing"
+import type { ServerContext } from "@/lib/server-context"
+import { and, asc, desc, eq, isNull, or, sql } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
 import { withTenant, requireContext, assertCan } from "@/lib/actions"
 import { runInTenant } from "@/db"
@@ -397,13 +399,7 @@ async function assertConfiguredFunnelNature(tx: Tx, tenantId: string, natures: s
   if (natures.some(code => !settings?.natures.some(n => n.code === code))) throw new Error("Choose a configured Project Nature")
 }
 
-export async function createOpportunity(
-  input: OpportunityInput
-): Promise<ActionResult<{ id: string }>> {
-  return runAction(async () => {
-  const created = await withTenant(
-    PERMISSIONS.OPPORTUNITY_CREATE,
-    async (tx, ctx) => {
+async function processFunnelCreation(tx:Tx,ctx:ServerContext,input:OpportunityInput,approved:boolean) {
       const [stage] = await tx
         .select()
         .from(pipelineStages)
@@ -527,6 +523,19 @@ export async function createOpportunity(
         input.currency,
         account?.currency
       )
+      // Sales Admin creating for a Sales owner: the owner's manager reviews it.
+      const forOwner = !!ctx.memberId && !ctx.isSuperadmin && ownerMemberId !== ctx.memberId && !canManageAllRecords(ctx)
+      const needsReview = !approved && (forOwner
+        ? !!(await tx.execute<{m:string|null}>(sql`select manager_member_id m from membership_profiles where member_id=${ownerMemberId} and tenant_id=${ctx.tenantId} limit 1`))[0]?.m
+        : !(await resolveApprovalRoute(tx,ctx,PERMISSIONS.STAGE_ADVANCE_APPROVE)).direct)
+      if (needsReview) {
+        if (!ctx.memberId) throw new Error("An active salesperson is required")
+        const routeMember = forOwner ? ownerMemberId : null
+        if (forOwner) await requireManagerApprover(tx, ownerMemberId, PERMISSIONS.STAGE_ADVANCE_APPROVE)
+        const [request] = await tx.execute<{id:string}>(sql`insert into funnel_creation_requests(tenant_id,requester,route_member,input)
+          values (${ctx.tenantId},${ctx.memberId},${routeMember},${JSON.stringify(input)}::jsonb) returning id`)
+        return {id:request.id,pending:true}
+      }
       if (!input.opportunityId) {
         const c = await createOpportunityContainer(tx, ctx, {
           accountId: containerAccountId,
@@ -609,11 +618,43 @@ export async function createOpportunity(
       }
       // Roll the new funnel's estimate up into its container total.
       await recomputeOpportunityTotal(tx, ctx.tenantId, containerId)
-      return row
-    }
-  )
-  revalidatePath("/funnel")
-  return created
+      return {id:row.id,pending:false}
+}
+
+export async function createOpportunity(input:OpportunityInput) {
+  return runAction(async()=>{
+    const result=await withTenant(PERMISSIONS.OPPORTUNITY_CREATE,(tx,ctx)=>processFunnelCreation(tx,ctx,input,false))
+    revalidatePath("/approvals")
+    return result
+  })
+}
+
+export async function decideFunnelCreation(id:string,decision:"approved"|"rejected"|"cancelled",note?:string) {
+  return runAction(async()=>{
+    const reason=note?.trim()||null
+    if (decision==="rejected" && !reason) throw new Error("Enter a rejection reason")
+    await withTenant(decision==="cancelled"?PERMISSIONS.OPPORTUNITY_CREATE:PERMISSIONS.STAGE_ADVANCE_APPROVE,async(tx,ctx)=>{
+      const [request]=await tx.execute<{requester:string;route_member:string|null;input:OpportunityInput}>(sql`select requester,route_member,input from funnel_creation_requests where tenant_id=${ctx.tenantId} and id=${id} and status='pending' for update`)
+      if (!request) throw new Error("This request is no longer pending")
+      if (decision==="cancelled") {
+        if (request.requester!==ctx.memberId) throw new Error("Only the requester can cancel this request")
+      } else if (!ctx.memberId || request.requester===ctx.memberId || ctx.memberId!==await requireManagerApprover(tx,request.route_member??request.requester,PERMISSIONS.STAGE_ADVANCE_APPROVE)) throw new Error("Only the assigned reporting manager can review this request")
+      let funnelId:string|null=null
+      if(decision==="approved"){
+        const roles=await tx.execute<{key:string;user_id:string}>(sql`select distinct perm.key,m.user_id from membership_profiles p join member m on m.id=p.member_id and m.organization_id=p.tenant_id
+          join role_permissions rp on rp.tenant_id=p.tenant_id and rp.role_id in (
+            select role_id from member_roles where member_id=p.member_id union all select p.role_id where not exists(select 1 from member_roles where member_id=p.member_id))
+          join permissions perm on perm.id=rp.permission_id where p.member_id=${request.requester} and p.tenant_id=${ctx.tenantId} and p.status='active'`)
+        const permissions=new Set(roles.map(r=>r.key))
+        if (!permissions.has(PERMISSIONS.OPPORTUNITY_CREATE)) throw new Error("Requester no longer has permission to create a Funnel")
+        const requester={...ctx,memberId:request.requester,userId:roles[0].user_id,isSuperadmin:false,permissions,can:(key:string)=>permissions.has(key)}
+        funnelId=(await processFunnelCreation(tx,requester,request.input,true)).id
+      }
+      await tx.execute(sql`update funnel_creation_requests set status=${decision},decided_at=now(),decided_by=${ctx.memberId},decision_note=${reason},funnel_id=${funnelId} where id=${id} and tenant_id=${ctx.tenantId}`)
+      await writeAudit(tx,ctx,{action:`funnel.creation_${decision}`,entityType:'opportunity',entityId:funnelId??id,after:{requestId:id,note:reason}})
+    })
+    revalidatePath('/approvals')
+    revalidatePath('/funnel')
   })
 }
 
@@ -1032,4 +1073,29 @@ export async function advanceStageAction(input: {
   revalidatePath(`/funnel/${input.funnelId}`)
   return result
   })
+}
+
+export type ManagerStageNotice = { id: string; funnelId: string; name: string; previous: string | null; current: string; changedBy: string | null; changedAt: string }
+
+/** Forward moves that skipped approval but notify the reporting manager. */
+export async function listManagerStageNotices(): Promise<ManagerStageNotice[]> {
+  const ctx = await requireContext()
+  if (!ctx.memberId || !ctx.can(PERMISSIONS.STAGE_ADVANCE_APPROVE)) return []
+  return runInTenant(ctx.tenantId, async tx => Array.from(await tx.execute<ManagerStageNotice>(sql`
+    select h.id, f.id as "funnelId", f.name, a.name as previous, b.name as current, u.name as "changedBy",
+      to_char(h.changed_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "changedAt"
+    from funnel_stage_history h join funnels f on f.id=h.funnel_id and f.deleted_at is null
+    left join pipeline_stages a on a.id=h.from_stage_id join pipeline_stages b on b.id=h.to_stage_id
+    left join member m on m.id=h.changed_by_member_id left join "user" u on u.id=m.user_id
+    where h.tenant_id=${ctx.tenantId} and h.notified_manager_id=${ctx.memberId}
+      and h.changed_at > now() - interval '30 days'
+    order by h.changed_at desc limit 50
+  `)))
+}
+
+/** Whether the current member's gated stage moves apply directly (an approver with no superior). Read-only. */
+export async function canMoveStageDirectly(): Promise<boolean> {
+  const ctx = await requireContext()
+  if (!ctx.can(PERMISSIONS.STAGE_ADVANCE_APPROVE)) return false
+  return runInTenant(ctx.tenantId, async tx => (await resolveApprovalRoute(tx, ctx, PERMISSIONS.STAGE_ADVANCE_APPROVE)).direct).catch(() => false)
 }

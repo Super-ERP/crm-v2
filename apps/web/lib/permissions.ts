@@ -18,6 +18,7 @@ export const PERMISSIONS = {
   LEAD_UPDATE: "lead.update",
   LEAD_DELETE: "lead.delete",
   LEAD_CONVERT: "lead.convert",
+  LEAD_CONVERSION_MANAGER_APPROVE: "lead.convert.manager_approve",
   LEAD_CONVERT_APPROVE: "lead.convert.approve",
   // accounts
   ACCOUNT_VIEW: "account.view",
@@ -136,6 +137,7 @@ const REP_BASE: PermissionKey[] = [
 ]
 
 const MANAGER: PermissionKey[] = [
+  PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE,
   PERMISSIONS.RECORD_VOID_APPROVE,
   ...REP_BASE,
   PERMISSIONS.RECORDS_VIEW_TEAM,
@@ -164,6 +166,7 @@ const MANAGER: PermissionKey[] = [
 // documentation without receiving tenant-administration or subscription powers.
 // User, role, settings, and licensing changes remain Owner/Admin responsibilities.
 const DEVELOPER_DENIED = new Set<PermissionKey>([
+  PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE,
   PERMISSIONS.PROJECT_CODE_RENAME,
   PERMISSIONS.PROJECT_CODE_ENTER,
   PERMISSIONS.ACCOUNT_CODE_MANAGE,
@@ -198,7 +201,8 @@ export const ALL_PERMISSION_GROUPS: PermissionGroup[] = [
       { key: PERMISSIONS.LEAD_UPDATE, label: "Edit leads" },
       { key: PERMISSIONS.LEAD_DELETE, label: "Delete leads" },
       { key: PERMISSIONS.LEAD_CONVERT, label: "Convert leads" },
-      { key: PERMISSIONS.LEAD_CONVERT_APPROVE, label: "Approve lead conversions" },
+      { key: PERMISSIONS.LEAD_CONVERT_APPROVE, label: "Review lead conversion accounts" },
+      { key: PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE, label: "Give final sales manager approval for lead conversions" },
     ],
   },
   {
@@ -404,12 +408,12 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
   { name: "Owner", description: "Full control of the workspace", tier: 100, permissions: "*" },
   { name: "Admin", description: "Administer users, roles, and settings", tier: 90, permissions: "*" },
   {
-    name: "Sales Admin", description: "Review account identities, assign account codes, approve lead conversions and create Funnels for Sales", tier: 65,
+    name: "Sales Admin", description: "Review account identities, assign account codes, confirm lead conversion accounts and create Funnels for Sales", tier: 65,
     permissions: [PERMISSIONS.LEAD_VIEW, PERMISSIONS.LEAD_CREATE, PERMISSIONS.LEAD_UPDATE, PERMISSIONS.LEAD_CONVERT, PERMISSIONS.LEAD_CONVERT_APPROVE,
       PERMISSIONS.ACCOUNT_VIEW, PERMISSIONS.ACCOUNT_CREATE, PERMISSIONS.ACCOUNT_UPDATE, PERMISSIONS.ACCOUNT_CODE_MANAGE,
       PERMISSIONS.PERSON_VIEW, PERMISSIONS.PERSON_CREATE, PERMISSIONS.PERSON_UPDATE, PERMISSIONS.OPPORTUNITY_VIEW, PERMISSIONS.RECORDS_VIEW_ALL,
       PERMISSIONS.PROJECT_CODE_ENTER, PERMISSIONS.OPPORTUNITY_CREATE, PERMISSIONS.FUNNEL_CREATE_FOR_OWNER,
-      PERMISSIONS.QUOTATION_VIEW, PERMISSIONS.QUOTATION_RECORD_ACCEPTANCE],
+      PERMISSIONS.QUOTATION_VIEW, PERMISSIONS.QUOTATION_RECORD_ACCEPTANCE, PERMISSIONS.RECORD_VOID_APPROVE, PERMISSIONS.FUNNEL_VOID_APPROVE],
   },
   {
     name: "Developer",

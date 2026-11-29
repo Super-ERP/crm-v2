@@ -85,14 +85,10 @@ function NumberingForm({ settings }: { settings: TenantSettingsView }) {
   const currentYear = new Date().getFullYear()
   const entityCode = (settings.entityCode || "ENTITY").toUpperCase()
   const values = useWatch({ control: form.control })
-  // Quote numbers mint as Q1{running}-{rev} (see nextQuoteNumber /
-  // lib/quote-number.ts) — a Salesforce-format reference, not entity-coded.
-  // This preview shows a brand-new funnel's first quote (rev 1); the running
-  // number itself is shared by every quote on the same funnel, not entity code.
-  const quotePreview = `Q1${pad(
+  const quotePreview = `Q-${pad(
     Number(values.quoteNextNumber) || 0,
     Number(values.quotePadWidth) || 1
-  )}-1`
+  )}`
   // SO numbers mint as {ENTITY}SO-{running} (see nextSoNumber).
   const soPreview = `${entityCode}SO-${pad(
     Number(values.soNextNumber) || 0,

@@ -10,7 +10,7 @@ import { AlertDialog, AlertDialogTrigger, AlertDialogContent, AlertDialogHeader,
   AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/components/ui/alert-dialog"
 import { approveQuotation, rejectQuotation, recallQuotation } from "@/app/(app)/quotations/actions"
 import { showActionError } from "@/lib/show-action-error"
-import { ApprovalReviewFrame, ApprovalFact, ApprovalRequestMetadata } from "./approval-review-parts"
+import { ApprovalReviewFrame, ApprovalFact, ApprovalSection, ApprovalOutcome, ApprovalRequestMetadata } from "./approval-review-parts"
 import { formatMoney } from "@/lib/format"
 import type { QuotationApprovalRow } from "./quotation-actions"
 
@@ -32,7 +32,7 @@ function QuotationDecision({ row, action }: { row: QuotationApprovalRow; action:
         <Textarea id={`reject-${row.id}`} value={reason} onChange={e => setReason(e.target.value)} rows={3} />
       </div> : null}
       <AlertDialogFooter>
-        <AlertDialogCancel className="min-h-11" disabled={pending}>Cancel</AlertDialogCancel>
+        <AlertDialogCancel className="min-h-11" disabled={pending}>Back</AlertDialogCancel>
         <AlertDialogAction className="min-h-11" variant={action === "reject" ? "destructive" : "default"} disabled={pending || (action === "reject" && !reason.trim())} onClick={e => {
           e.preventDefault()
           startTransition(async () => {
@@ -51,13 +51,13 @@ function QuotationDecision({ row, action }: { row: QuotationApprovalRow; action:
 
 export function QuotationApprovalCard({ row, incoming }: { row: QuotationApprovalRow; incoming: boolean }) {
  return <ApprovalReviewFrame kind="quotation" title={row.quoteNumber} subtitle={row.funnelName} status={row.status} recordHref={`/quotations/${row.id}`} recordLabel="View quotation" actions={incoming && row.status==='pending_approval'?<><QuotationDecision row={row} action="reject"/><QuotationDecision row={row} action="approve"/></>:row.canRecall?<QuotationDecision row={row} action="recall"/>:null}>
-  <section className="space-y-2"><h3 className="text-sm font-semibold">What approval does</h3><p className="text-sm text-muted-foreground">Approves this quotation. Review its line items, prices and terms before deciding.</p></section>
+  {row.status==='pending_approval'?<ApprovalSection title="What approval does"><p className="text-sm text-muted-foreground">Approves this quotation so it can be sent. Review its line items, prices and terms before deciding.</p></ApprovalSection>:null}
   <dl className="grid gap-5 sm:grid-cols-2">
    <ApprovalFact label="Quotation total"><span className="text-2xl font-semibold tabular-nums">{formatMoney(row.total,row.currency)}</span></ApprovalFact>
    <ApprovalFact label="Customer / end user">{row.customerName}</ApprovalFact><ApprovalFact label="Bill to">{row.billToName}</ApprovalFact>
   </dl>
   <ApprovalRequestMetadata row={row} incoming={incoming}/>
-  {row.rejectionReason?<section className="space-y-1"><h3 className="text-sm font-semibold">Rejection reason</h3><p className="whitespace-pre-wrap text-sm text-muted-foreground">{row.rejectionReason}</p></section>:null}
+  <ApprovalOutcome label="Rejection reason" text={row.rejectionReason} tone="danger"/>
   {!incoming?<p className="text-xs text-muted-foreground">The status above is the quotation’s current status. A rejected or recalled quotation returns to Draft.</p>:null}
  </ApprovalReviewFrame>
 }

@@ -362,7 +362,7 @@ export function OpportunitiesBoard({
     // Approval- or reason-gated transition: open dialog before moving.
     if (
       requiresCommitSetup(fromStage, toStage, stages) ||
-      requiresApprovalForTransition(fromStage, toStage) ||
+      requiresApprovalForTransition(fromStage, toStage, stages) ||
       requiresTransitionReason(fromStage, toStage)
     ) {
       setGated({

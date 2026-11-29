@@ -2,7 +2,7 @@
 import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import { withTenant } from '@/lib/actions'
 import { PERMISSIONS } from '@/lib/permissions'
-import { tenantSettings, funnels, opportunities, paymentMilestones, quotations, quotationLineItems } from '@/db/schema'
+import { accounts, tenantSettings, funnels, opportunities, paymentMilestones, quotations, quotationLineItems } from '@/db/schema'
 import { assertFunnelCodeAccess, availableProjectCodes, assignFunnelProjectCode, sharedProjectCodeImpact, renameSharedProjectCode } from '@/server/services/project-code-assignment'
 import type { ProjectCodeChoice } from '@/lib/commit-stage'
 import { canEnterProjectCodes } from '@/lib/project-code-permissions'
@@ -14,6 +14,7 @@ import { quotationItemAllocations, billingRowsFromQuotationItems, type BillingSc
 export async function getCommitSetup(funnelId:string) {
  return withTenant(PERMISSIONS.STAGE_ADVANCE,async(tx,ctx)=> {
   const funnel=await assertFunnelCodeAccess(tx,ctx,funnelId)
+  const [account] = await tx.select({name: accounts.name, code: accounts.code}).from(accounts).where(and(eq(accounts.id, funnel.accountId), eq(accounts.tenantId, ctx.tenantId), isNull(accounts.deletedAt)))
   const [parent]=await tx.select({projectCode:opportunities.projectCode}).from(opportunities).where(and(eq(opportunities.id,funnel.opportunityId),isNull(opportunities.deletedAt)))
   const codes=await availableProjectCodes(tx,ctx,funnel.accountId)
   const rows=await tx.select().from(paymentMilestones).where(and(eq(paymentMilestones.funnelId,funnelId),isNull(paymentMilestones.deletedAt))).orderBy(asc(paymentMilestones.sortOrder))
@@ -21,7 +22,7 @@ export async function getCommitSetup(funnelId:string) {
   const financialHistory=await tx.execute(sql`select 1 from finance_docs d join payment_milestones m on m.id=d.milestone_id and m.tenant_id=d.tenant_id where m.funnel_id=${funnelId} and m.tenant_id=${ctx.tenantId} and m.deleted_at is null limit 1`)
   const lines=quote ? await tx.select({id:quotationLineItems.id,description:quotationLineItems.description,lineSubtotal:quotationLineItems.lineSubtotal}).from(quotationLineItems).where(eq(quotationLineItems.quotationId,quote.id)).orderBy(asc(quotationLineItems.sortOrder)) : []
   const items=quote ? quotationItemAllocations(lines,String(quoteNet(quote))) : []
-  return {funnelName:funnel.name,currency:quote?.currency ?? funnel.currency,code:funnel.projectCode || parent?.projectCode || '',codes,quote:quote?{id:quote.id,number:quote.quoteNumber,net:quoteNet(quote)}:null,lines:items,
+  return {accountId:funnel.accountId,accountName:account?.name,missingAccountCode:!account?.code?.trim(),funnelName:funnel.name,currency:quote?.currency ?? funnel.currency,code:funnel.projectCode || parent?.projectCode || '',codes,quote:quote?{id:quote.id,number:quote.quoteNumber,net:quoteNet(quote)}:null,lines:items,
    rows:[...(ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW) ? rows : []).map(row=>({id:row.id,title:row.title,amount:row.amount,description:row.description,dueDate:row.dueDate,expectedInvoiceMonth:row.expectedInvoiceMonth??'',expectedInvoiceYear:row.expectedInvoiceYear??0,quotationLineItemId:row.quotationLineItemId})),...(!rows.length && ctx.can(PERMISSIONS.PAYMENT_MILESTONE_MANAGE) ? billingRowsFromQuotationItems(items) : [])] as BillingScheduleInput[],
    canManageSchedule:ctx.can(PERMISSIONS.PAYMENT_MILESTONE_MANAGE),hasLockedRows:rows.some(row=>row.status==='invoiced') || financialHistory.length>0}
  })

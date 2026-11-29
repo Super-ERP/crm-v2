@@ -50,7 +50,7 @@ Open **CRM → Leads** and review your assigned prospects. Update their details 
 
 #### Convert qualified prospects
 
-For a qualified prospect, review the account, contact and sales-pursuit details, then use **Submit conversion**. An eligible reporting manager approves the saved request before records are created. A member with **Approve lead conversions** and no superior can convert directly. Follow [Lead conversion](https://jienweng.gitbook.io/q-app/docs/customer-records/02-leads-management#converting-a-lead).
+For a qualified prospect, review the account, contact and sales-pursuit details, then use **Submit conversion**. Sales Admin confirms the account, then your reporting Sales Manager approves before records are created. Follow [Lead conversion](https://jienweng.gitbook.io/q-app/docs/customer-records/02-leads-management#converting-a-lead).
 
 {% endstep %}
 {% step %}
@@ -64,7 +64,7 @@ Open **Sales → Opportunities** to maintain the customer need and PPVVC qualifi
 
 #### Update the funnel stage
 
-Open **Sales → Funnel** to update the deal's stage. Complete the requirements shown by the stage-change dialog. See [Stage movement](https://jienweng.gitbook.io/q-app/docs/sales/04-opportunities-and-funnel#stage-advancement-and-rollback-rules).
+Open **Sales → Funnel** to update the deal's stage. Complete the requirements shown by the stage-change dialog. Moving back, or moving from below 4a into 4a or Won, waits for your reporting manager's approval; other forward moves below 4a apply directly. A new standalone Funnel (**Submit Funnel**) also needs manager approval. See [Stage movement](https://jienweng.gitbook.io/q-app/docs/sales/04-opportunities-and-funnel#stage-advancement-and-rollback-rules).
 
 {% endstep %}
 {% step %}
@@ -92,21 +92,21 @@ Create a quotation, check items, currency, tax, and terms, then submit it for ap
 
 #### Open requests needing your review
 
-Open **Sales → Approvals → Needs my review** for lead-conversion, quotation and funnel-stage requests routed to you. Select a quotation request to open its review panel, which includes **View quotation**, **Approve** and **Reject**; rejection requires a reason.
+Open **Sales → Approvals → Needs my review** for lead-conversion, quotation, New Funnel and funnel-stage requests routed to you. Select a quotation request to open its review panel, which includes **View quotation**, **Approve quotation** and **Reject**; rejection requires a reason. For a New Funnel, choose **Approve Funnel** or **Reject** with a reason.
 
 {% endstep %}
 {% step %}
 
 #### Review a stage request
 
-Check the requested stage, supporting context, and attachments. Approve or reject using the review dialog.
+Check the requested stage, supporting context, and attachments. Choose **Approve stage change** or **Reject**; the decision note is optional. Stage moves that apply directly appear in **Recent Funnel stage changes** below the queue for the last 30 days and need no decision.
 
 {% endstep %}
 {% step %}
 
 #### Review quotation approvals
 
-In **Needs my review**, filter to **Quotations** and select a request, or open the quotation itself. Use **View quotation** to check pricing, Bill To, contact, address and terms before deciding. Filter to **Lead conversions** to review their submitted details. Lead-conversion and quotation rejection require a reason. Requests default to oldest first across all types.
+In **Needs my review**, filter to **Quotations** and select a request, or open the quotation itself. Use **View quotation** to check pricing, Bill To, contact, address and terms before deciding. Filter to **Lead conversions** to review their submitted details. A Sales Admin confirms the account first with **Confirm account**; the requester's Sales Manager then gives final approval. Lead-conversion, quotation and New Funnel rejection require a reason. Requests default to oldest first across all types.
 
 {% endstep %}
 {% step %}

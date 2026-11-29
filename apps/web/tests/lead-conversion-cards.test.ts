@@ -13,8 +13,13 @@ const row: LeadConversionApprovalRow = {
 describe("lead conversion review cards", () => {
   it("shows saved conversion and contact details before approval", () => {
     const html = renderToStaticMarkup(createElement(LeadConversionApprovalCard, { row, incoming: true }))
-    for (const value of ["Lead conversion", "Submitted conversion details", "SSM-NEW", "Billing street", "Malaysia", "contact@example.test", "First deal", "2026-12-31", "Approve", "Reject", "View lead"]) expect(html).toContain(value)
+    for (const value of ["Lead conversion", "Sales Admin confirms account", "Opportunity &amp; Funnel", "SSM-NEW", "Billing street", "Malaysia", "contact@example.test", "First deal", "Dec 2026", "Confirm account", "Reject", "View lead"]) expect(html).toContain(value)
     expect(html).not.toContain("Cancel request")
+    expect(html).toContain("Awaiting Sales Admin")
+  })
+  it("shows the Sales Manager step once the account is confirmed", () => {
+    const html = renderToStaticMarkup(createElement(LeadConversionApprovalCard, { row: { ...row, accountConfirmedBy: "admin", accountReviewerName: "Ada Admin", reviewedAccountCode: "NEWC" }, incoming: true }))
+    for (const value of ["Awaiting Sales Manager", "Ada Admin", "NEWC", "Approve conversion"]) expect(html).toContain(value)
   })
   it("lets requesters cancel pending requests without decision actions", () => {
     const html = renderToStaticMarkup(createElement(LeadConversionApprovalCard, { row, incoming: false }))

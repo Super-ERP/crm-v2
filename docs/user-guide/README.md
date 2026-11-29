@@ -47,17 +47,18 @@ This is an overview of the usual workflow. Approval requirements and available s
 
 ```mermaid
 flowchart TD
-    L["Capture and qualify a lead"] --> C["Request conversion approval, or confirm directly when eligible"]
+    L["Capture and qualify a lead"] --> C["Submit conversion: Sales Admin confirms the account, then the Sales Manager approves"]
     C --> A["Link or create an account and create a contact"]
     A --> F["Track the opportunity and funnel deal"]
     F --> Q["Prepare and approve a quotation"]
+    Q --> E["Advance the Funnel to 4A: Project Code and Payment Milestones"]
     Q --> S["Record sending and customer acceptance"]
-    S --> E["Accepted quotation and Funnel at 4A or Won"]
-    E --> M["Create payment schedule explicitly"]
+    S --> M["Mark milestones invoiced after billing"]
+    E --> M
     F --> W["Record the Funnel outcome separately"]
 ```
 
-**In words:** qualify the prospect, confirm the customer records, work the deal, prepare an approved quote, and record the outcome. Configure the payment schedule explicitly after customer acceptance of the quotation at stage 4a or Closed Won. Milestones start **Pending invoicing**; record billing with **Mark invoiced**. Closing Won does not create or change the schedule.
+**In words:** qualify the prospect, confirm the customer records, work the deal, prepare an approved quote, and record the outcome. Advancing the Funnel into 4a or Closed Won requires a Project Code and Payment Milestones prepared from the primary quotation. Milestones start **Pending invoicing**; after the quotation is customer Accepted and billing has happened, record it with **Mark invoiced**.
 
 ## Need help?
 

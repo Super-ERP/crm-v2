@@ -25,11 +25,15 @@ An inquiry or prospect that you are still qualifying. For example, someone from 
 
 ### Lead conversion
 
-The action that, after reporting-manager approval or an eligible top manager's direct confirmation, links or creates an account and creates a contact. The current conversion form also requests an opportunity and funnel deal. Pending approval creates no linked records. The converted lead retains links to those records and cannot be converted again. See [Lead conversion](https://jienweng.gitbook.io/q-app/docs/customer-records/02-leads-management#converting-a-lead).
+The action that links or creates an account and creates a contact. It is two-step: a Sales Admin confirms the account (including the Account Code and, for a new account, the SSM registration number), then the requester's reporting Sales Manager gives final approval. If the requester holds final approval permission and has no manager above them, the Sales Admin confirmation completes the conversion. The current conversion form also requests an opportunity and funnel deal. Pending approval creates no linked records. The converted lead retains links to those records and cannot be converted again. See [Lead conversion](https://jienweng.gitbook.io/q-app/docs/customer-records/02-leads-management#converting-a-lead).
 
 ### Account
 
 The company or organization you work with, such as Acme. It holds customer context and links to contacts and commercial records. The account currency supplies a default for related commercial work; review the currency on each sales record.
+
+### Account Code and Sales Admin
+
+The **Account Code** is a short code (2–6 letters or digits, such as ACME) that identifies an account in quotation and project numbers. A **Sales Admin** assigns and edits Account Codes and confirms the account step of lead conversions; the default **Sales Admin** role carries those permissions.
 
 ### End user, reseller, and Bill To
 
@@ -63,7 +67,7 @@ In this rollout, the Funnel’s standard Closed Won stage has a free-text **Cont
 
 ### Stage gate
 
-A check before a stage change. It can require saved information or a manager's approval. Completing a field and obtaining approval are separate requirements. See [Stages and statuses](stages-and-statuses.md).
+A check before a stage change. It can require saved information or a manager's approval. Completing a field and obtaining approval are separate requirements. Required fields are set per stage; the approval rule is fixed: moving back, moving from below 4a into 4a or later, and jumping to Closed Won from below 4a need approval. See [Stages and statuses](stages-and-statuses.md).
 
 ### PPVVC
 
@@ -81,7 +85,7 @@ See [PPVVC qualification](https://jienweng.gitbook.io/q-app/docs/sales/04-opport
 
 ### KIV and Keep In View
 
-A parked deal that needs follow-up later. KIV is not Closed Lost. Reopening follows the stage approval policy. A queued approval applies only while its original transition remains current. See [KIV reopening](https://jienweng.gitbook.io/q-app/docs/sales/04-opportunities-and-funnel#kiv-keep-in-view). See [Funnel stages](stages-and-statuses.md#funnel-stages).
+A parked deal that needs follow-up later. KIV is not Closed Lost. Reopening to an open stage counts as moving back, so it needs approval under the stage approval policy. A queued approval applies only while its original transition remains current. See [KIV reopening](https://jienweng.gitbook.io/q-app/docs/sales/04-opportunities-and-funnel#kiv-keep-in-view). See [Funnel stages](stages-and-statuses.md#funnel-stages).
 
 ### Weighted pipeline
 
@@ -95,7 +99,7 @@ The benefit of an investment compared with its cost. In qualification, record th
 
 ### Quotation
 
-The proposal containing the customer-facing scope, items, prices, tax, and terms. Approval authorizes sending the proposal; customer acceptance records the customer's decision. See [Quotations and revisions](https://jienweng.gitbook.io/q-app/docs/sales/05-quotations-and-revisions).
+The proposal containing the customer-facing scope, items, prices, tax, and terms. Approval authorizes sending the proposal; customer acceptance records the customer's decision. Each new quotation claims a new number such as **Q-0123**; when the Attention contact belongs to another account, such as a reseller, that account's code is appended (**Q-0123-ACME**). Revisions add a suffix (**Q-0123-R1**). See [Quotations and revisions](https://jienweng.gitbook.io/q-app/docs/sales/05-quotations-and-revisions).
 
 ### Line item
 

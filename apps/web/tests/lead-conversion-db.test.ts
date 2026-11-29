@@ -42,14 +42,14 @@ describe.skipIf(!databaseUrl)("lead conversion PostgreSQL approval boundary", ()
         CREATE TABLE member (id text PRIMARY KEY, organization_id text, user_id text);
         CREATE TABLE membership_profiles (tenant_id text, member_id text PRIMARY KEY, manager_member_id text, status text, role_id text);
         CREATE TABLE member_roles (tenant_id text, member_id text, role_id text);
-        CREATE TABLE roles (id text PRIMARY KEY, tenant_id text, name text);
+        CREATE TABLE roles (id text PRIMARY KEY, tenant_id text, name text,is_system boolean DEFAULT true);
         CREATE TABLE permissions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), key text UNIQUE, description text);
         CREATE TABLE role_permissions (tenant_id text, role_id text, permission_id uuid, UNIQUE(role_id,permission_id));
         CREATE TABLE pipelines (id uuid, tenant_id text, name text, is_default boolean);
         INSERT INTO organization VALUES ('tenant'), ('other');
-        INSERT INTO member VALUES ('rep','tenant','rep-user'), ('manager','tenant','manager-user');
-        INSERT INTO membership_profiles VALUES ('tenant','rep','manager','active','rep-role'), ('tenant','manager',null,'active','manager-role');
-        INSERT INTO roles VALUES ('rep-role','tenant','Sales Rep'), ('manager-role','tenant','Sales Admin');
+        INSERT INTO member VALUES ('boss','tenant','boss-user'), ('rep','tenant','rep-user'), ('manager','tenant','manager-user');
+        INSERT INTO membership_profiles VALUES ('tenant','boss',null,'active','boss-role'), ('tenant','rep','boss','active','rep-role'), ('tenant','manager',null,'active','manager-role');
+        INSERT INTO roles VALUES ('boss-role','tenant','Manager'), ('rep-role','tenant','Sales Rep'), ('manager-role','tenant','Sales Admin');
         INSERT INTO permissions(key) VALUES ('lead.convert'), ('lead.view'), ('records.view_team');
         INSERT INTO role_permissions SELECT 'tenant','rep-role',id FROM permissions WHERE key IN ('lead.convert','lead.view');
         INSERT INTO role_permissions SELECT 'tenant','manager-role',id FROM permissions;
@@ -59,6 +59,8 @@ describe.skipIf(!databaseUrl)("lead conversion PostgreSQL approval boundary", ()
       for (const statement of migration.split("--> statement-breakpoint")) await client.unsafe(statement)
       const controlsMigration = await readFile(new URL("../db/migrations/0105_account_review_controls.sql", import.meta.url), "utf8")
       for (const statement of controlsMigration.split("--> statement-breakpoint")) await client.unsafe(statement)
+      const managerMigration = await readFile(new URL("../db/migrations/0113_lead_conversion_manager_review.sql", import.meta.url), "utf8")
+      for (const statement of managerMigration.split("--> statement-breakpoint")) await client.unsafe(statement)
       await client.unsafe(`GRANT USAGE ON SCHEMA "${namespace}" TO "${role}"; GRANT ALL ON ALL TABLES IN SCHEMA "${namespace}" TO "${role}"`)
       await client`INSERT INTO leads (id,tenant_id,name,email,status,owner_member_id) VALUES (${leadId},'tenant','Alice','alice@example.com','qualified','rep')`
       const db = drizzle(client, { schema })
@@ -83,7 +85,7 @@ describe.skipIf(!databaseUrl)("lead conversion PostgreSQL approval boundary", ()
       const hidden = await mocks.runInTenant("other", (tx: { execute: (q: unknown) => unknown }) => tx.execute(drizzleSql`SELECT id FROM lead_conversion_approval_requests`))
       expect(hidden).toHaveLength(0)
       await client`UPDATE leads SET name='Edited' WHERE id=${leadId}`
-      await expect(decideLeadConversion(manager, request.requestId, "approved", undefined, review)).rejects.toThrow("changed")
+      await expect(decideLeadConversion(manager, request.requestId, "confirmed", undefined, review)).rejects.toThrow("changed")
       expect(await client`SELECT id FROM accounts`).toHaveLength(0)
       await decideLeadConversion(rep, request.requestId, "cancelled")
       const second = await convertLead(rep, input)
@@ -91,23 +93,28 @@ describe.skipIf(!databaseUrl)("lead conversion PostgreSQL approval boundary", ()
       // A company added after submission must be detected again at approval.
       const collisionId = randomUUID()
       await client`INSERT INTO accounts (id,tenant_id,name,code,registration_number,owner_member_id) VALUES (${collisionId},'tenant','Other company','OTHER','2026123a','rep')`
-      await expect(decideLeadConversion(manager, second.requestId, "approved", undefined, review)).rejects.toThrow("SSM registration number already exists")
+      await expect(decideLeadConversion(manager, second.requestId, "confirmed", undefined, review)).rejects.toThrow("SSM registration number already exists")
       expect((await client`SELECT status FROM lead_conversion_approval_requests WHERE id=${second.requestId}`)[0].status).toBe("pending")
       await client`DELETE FROM accounts WHERE id=${collisionId}`
       // The code must be checked against current accounts at approval, not only the review checkboxes.
       await client`INSERT INTO accounts (id,tenant_id,name,code,registration_number,owner_member_id) VALUES (${collisionId},'tenant','Code already assigned',' acme ','DIFFERENT-SSM','rep')`
-      await expect(decideLeadConversion(manager, second.requestId, "approved", undefined, review)).rejects.toThrow("Company code already used by another account")
+      await expect(decideLeadConversion(manager, second.requestId, "confirmed", undefined, review)).rejects.toThrow("Account Code already used by another account")
       expect((await client`SELECT status FROM lead_conversion_approval_requests WHERE id=${second.requestId}`)[0].status).toBe("pending")
       expect((await client`SELECT status FROM leads WHERE id=${leadId}`)[0].status).toBe("qualified")
       expect(await client`SELECT id FROM persons`).toHaveLength(0)
       await client`DELETE FROM accounts WHERE id=${collisionId}`
+      await expect(decideLeadConversion(manager, second.requestId, "approved")).rejects.toThrow("confirm the account first")
+      await decideLeadConversion(manager, second.requestId, "confirmed", undefined, review)
+      expect(await client`SELECT id FROM accounts`).toHaveLength(0)
+      await expect(decideLeadConversion(manager, second.requestId, "approved")).rejects.toThrow("reporting Sales Manager")
+      const boss = { ...manager, memberId: "boss", userId: "boss-user" }
       // Failure after actual records have been inserted must roll back both records and decision.
       mocks.audit.mockRejectedValueOnce(new Error("audit write failed"))
-      await expect(decideLeadConversion(manager, second.requestId, "approved", undefined, review)).rejects.toThrow("audit write failed")
+      await expect(decideLeadConversion(boss, second.requestId, "approved")).rejects.toThrow("audit write failed")
       expect(await client`SELECT id FROM accounts`).toHaveLength(0)
       expect(await client`SELECT id FROM persons`).toHaveLength(0)
       expect((await client`SELECT status FROM lead_conversion_approval_requests WHERE id=${second.requestId}`)[0].status).toBe("pending")
-      await decideLeadConversion(manager, second.requestId, "approved", undefined, review)
+      await decideLeadConversion(boss, second.requestId, "approved")
       expect(await client`SELECT id FROM accounts`).toHaveLength(1)
       await expect(client`INSERT INTO accounts (id,tenant_id,name,code) VALUES (${randomUUID()},'tenant','Code conflict',' acme ')`).rejects.toMatchObject({ code: "23505" })
       expect(await client`SELECT id FROM persons`).toHaveLength(1)
@@ -119,13 +126,15 @@ describe.skipIf(!databaseUrl)("lead conversion PostgreSQL approval boundary", ()
       const existingRequest = await convertLead(rep, { leadId: anotherLeadId, existingAccountId: accountId })
       if (!existingRequest.pending) throw new Error("Expected queued request")
       await client`UPDATE accounts SET owner_member_id='outsider' WHERE id=${accountId}`
-      await expect(decideLeadConversion(manager, existingRequest.requestId, "approved", undefined, review)).rejects.toThrow("not permitted on this account")
+      await expect(decideLeadConversion(manager, existingRequest.requestId, "confirmed", undefined, review)).rejects.toThrow("not permitted on this account")
       expect(await client`SELECT id FROM persons`).toHaveLength(1)
       await decideLeadConversion(rep, existingRequest.requestId, "cancelled")
       // Registration normalization prevents another account for the same SSM entity.
       await expect(convertLead(rep, { leadId: anotherLeadId, newAccount: { registrationNumber: "2026123a" } })).rejects.toThrow("SSM registration number already exists")
-      // The reporting hierarchy is irrelevant: the active review pool remains available.
+      // Without a reporting manager there is nobody to give final approval, so conversion is refused.
       await client`UPDATE membership_profiles SET manager_member_id=null WHERE member_id='rep'`
+      await expect(convertLead(rep, { leadId: anotherLeadId, newAccount: { registrationNumber: "BOB-123" } })).rejects.toThrow("no reporting Sales Manager")
+      await client`UPDATE membership_profiles SET manager_member_id='boss' WHERE member_id='rep'`
       const third = await convertLead(rep, { leadId: anotherLeadId, newAccount: { registrationNumber: "BOB-123" } })
       expect(third.pending).toBe(true)
       if (!third.pending) throw new Error("Expected pooled review")

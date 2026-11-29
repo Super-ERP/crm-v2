@@ -41,7 +41,7 @@ describe("lead conversion approval inbox", () => {
     expect(query.sql).not.toContain('reporting_line')
   })
   it("fails closed when lead view or conversion approval permission is absent", async () => {
-    mocks.requireContext.mockResolvedValue({ tenantId: "tenant", memberId: "manager", isSuperadmin: false, can: (p: string) => p !== PERMISSIONS.LEAD_CONVERT_APPROVE })
+    mocks.requireContext.mockResolvedValue({ tenantId: "tenant", memberId: "manager", isSuperadmin: false, can: (p: string) => p !== PERMISSIONS.LEAD_CONVERT_APPROVE && p !== PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE })
     expect((await listLeadConversionApprovals("incoming")).rows).toEqual([])
     expect(execute).not.toHaveBeenCalled()
     mocks.requireContext.mockResolvedValue({ tenantId: "tenant", memberId: "manager", isSuperadmin: false, can: () => false })

@@ -407,7 +407,7 @@ export function transitionDirection(
   return to.sortOrder < from.sortOrder ? "rollback" : "forward"
 }
 
-/** A move that intentionally skips all stage-entry gates and approvals. */
+/** Returning to an earlier stage skips its entry fields and requires review. */
 export function isRollbackTransition(
   from: TransitionStage,
   to: TransitionStage
@@ -437,16 +437,26 @@ export function requiresCloseRemarks(kind: string): boolean {
   return kind === "LOST" || kind === "PARKED"
 }
 
-/** Approval policy for a legal transition. KIV and Closed Won reopens require approval
- * even though they are rollback moves; all forward stages use their stage setting. */
+/** Manager approval: entering or passing 4a from below, and rolling back from
+ * 4a or later (Closed Won included) to below 4a, and from KIV. Closed Won back
+ * to 4a or later, and moves below 4a in either direction, apply directly. */
 export function requiresApprovalForTransition(
-  from: TransitionStage,
-  to: TransitionStage
+  from: TransitionStage & { code?: string },
+  to: TransitionStage & { code?: string },
+  stages: readonly (TransitionStage & { code?: string })[] = []
 ): boolean {
   const direction = transitionDirection(from, to)
   if (!direction) return false
-  if (direction === "rollback") return from.kind === "PARKED" || from.kind === "WON"
-  return !!to.requiresApprovalToEnter
+  const commit = stages.find(stage => stage.code?.toLowerCase() === "4a")
+  if (direction === "rollback") {
+    // Reopening a Closed Won Funnel back to 4a or later is direct; below 4a needs approval.
+    if (from.kind === "PARKED") return true
+    if (commit) return from.sortOrder >= commit.sortOrder && to.sortOrder < commit.sortOrder
+    return from.code?.toLowerCase() === "4a" || (from.kind === "WON" && to.code?.toLowerCase() !== "4a")
+  }
+  if (commit) return from.sortOrder < commit.sortOrder &&
+    (to.kind === "WON" || (to.kind === "OPEN" && to.sortOrder >= commit.sortOrder))
+  return to.code?.toLowerCase() === "4a" || (to.kind === "WON" && from.code?.toLowerCase() !== "4a")
 }
 
 /** Lost deals require a reason when reopened; terminal close moves retain

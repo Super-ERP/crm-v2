@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Paperclip, Download, Loader2 } from "lucide-react"
+import { Camera, Paperclip, Download, Loader2 } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { FileDropzone } from "@/components/file-dropzone"
@@ -22,13 +22,38 @@ export function AttachmentUpload({
   attachableType,
   attachableId,
   onUploaded,
+  allowCamera = false,
 }: {
   attachableType: AttachableType
   attachableId: string
+  allowCamera?: boolean
   onUploaded?: () => void
 }) {
   const [file, setFile] = React.useState<File | null>(null)
   const [pending, startTransition] = React.useTransition()
+
+  const [cameraAvailable, setCameraAvailable] = React.useState(false)
+  const cameraRef = React.useRef<HTMLInputElement>(null)
+
+  React.useEffect(() => {
+    const media = navigator.mediaDevices
+    if (!allowCamera || !media?.enumerateDevices || !("capture" in document.createElement("input"))) return
+    let active = true
+    async function checkCamera() {
+      try {
+        const devices = await media.enumerateDevices()
+        if (active) setCameraAvailable(devices.some(device => device.kind === "videoinput"))
+      } catch {
+        if (active) setCameraAvailable(false)
+      }
+    }
+    void checkCamera()
+    media.addEventListener("devicechange", checkCamera)
+    return () => {
+      active = false
+      media.removeEventListener("devicechange", checkCamera)
+    }
+  }, [allowCamera])
 
   function handleUpload() {
     if (!file) {
@@ -60,11 +85,19 @@ export function AttachmentUpload({
         compact
         busy={pending}
       />
+      <div className="flex flex-wrap items-center gap-2">
+      {allowCamera && cameraAvailable ? <>
+        <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="sr-only" tabIndex={-1} aria-hidden="true" disabled={pending}
+          onChange={e => { setFile(e.target.files?.[0] ?? null); e.target.value = "" }} />
+        <Button type="button" size="sm" variant="outline" disabled={pending} onClick={() => cameraRef.current?.click()}>
+          <Camera className="size-4" />
+          Take photo
+        </Button>
+      </> : null}
       <Button
         type="button"
         size="sm"
         variant="outline"
-        className="justify-self-start"
         onClick={handleUpload}
         disabled={pending || !file}
       >
@@ -75,6 +108,7 @@ export function AttachmentUpload({
         )}
         Upload
       </Button>
+      </div>
     </div>
   )
 }

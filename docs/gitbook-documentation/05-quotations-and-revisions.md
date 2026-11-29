@@ -5,6 +5,8 @@ icon: file-lines
 
 # Quotations and revisions
 
+Testing the November 2026 local preview? Follow the updated workflow here. [Local preview guide to approvals and numbering](local-preview-approvals-and-numbering.md)
+
 Prepare an offer, get approval, and manage customer changes.
 
 **New to these terms?** Read the [terminology reference](https://jienweng.gitbook.io/q-app/reference/terminology#quotation).
@@ -32,7 +34,7 @@ A **Quotation** is the formal commercial and legal proposal presented to the cus
 
 #### Start a quotation
 
-Open the target deal in **Sales → Funnel** and click **+ New Quotation** (or navigate to **Sales → Quotations** and click **+ New Quotation**).
+Open the target deal in **Sales → Funnel** and click **New quotation** (or navigate to **Sales → Quotations** and click **New quotation**).
 
 {% endstep %}
 {% step %}
@@ -75,7 +77,7 @@ Review payment terms, delivery notes, the recipient contact, currency, and tax b
 
 #### Add a line item
 
-In the **Line Items** section, click **+ Add Line Item**.
+In the **Quote Line Items** section, click **Add line**.
 
 {% endstep %}
 {% step %}
@@ -147,7 +149,7 @@ The sales rep selects **Edit** in the left quotation header to change Draft line
 ### `Pending Approval`
 A draft must be approved before it can be sent:
 
-* Click **Submit for Approval**, or **Approve quotation** when you have quotation-approval permission and no reporting manager above you. Direct approval moves Draft to Approved without a pending request.
+* Click **Submit for approval**, or **Approve quotation** when you have quotation-approval permission and no reporting manager above you. Direct approval moves Draft to Approved without a pending request.
 * The quote is locked against further edits and reviewed on the quotation by the first active eligible manager in the submitter’s reporting line (the funnel owner is the fallback for legacy requests without submission audit data) with **Approve quotations** permission. Only that eligible manager may approve or reject it. The same quotation requests also appear in **Sales → Approvals**, alongside funnel-stage requests.
 * To make changes before approval, use **Recall to Draft** with **Edit quotations** permission and access to the record. Recall clears the approval assignment and metadata, keeps the same quotation number, and allows editing and resubmitting. If approval has already completed, use **Return to Draft** instead.
 * If the account owner changes while approval is pending, the quotation returns to Draft with an explanation. The new owner must resubmit it.
@@ -173,7 +175,7 @@ Each action also requires record access and its permission. **Edit quotations** 
 
 | Current status | Available lifecycle actions | Editing and revision |
 | --- | --- | --- |
-| Draft | Submit for Approval, or direct approval by an eligible top manager. | Edit this record; no revision action. |
+| Draft | Submit for approval, or direct approval by an eligible top manager. | Edit this record; no revision action. |
 | Pending Approval | Eligible reviewer approves or rejects with a reason; an authorized editor can Recall to Draft. | Read-only until recalled or rejected to Draft. Edit and resubmit with the same number. No revision action for a live record. |
 | Approved | Send, or Return to Draft. | Read-only until returned to Draft. Returning clears approval; resubmit after editing. No revision action for a live record. |
 | Sent | Record customer acceptance or rejection. | Read-only; create a separate Draft revision with Create quotations permission. |
@@ -184,7 +186,7 @@ Each action also requires record access and its permission. **Edit quotations** 
 
 **Acceptance checks:** only a Sent quotation on an open funnel can be accepted, and its validity date must not have passed. Only one live quotation per funnel can be Accepted. Creating a revision of an Accepted quote does not replace that acceptance; the current workflow blocks accepting another quote while the earlier live quote remains Accepted. There is no direct cancel-acceptance action. An Accepted quotation can be voided through a reviewed Void request after linked projects and milestones are resolved; its acceptance and numbers remain in history. It cannot be returned directly to Draft. A revision can be prepared, but another quote cannot be accepted while the original remains live and Accepted. Sending and acceptance are also blocked once the Funnel is Won. Ask support to review the case; do not treat a prepared revision as accepted.
 
-**Other actions:** **Set Primary** is shown for any non-deleted, non-primary quotation with Edit quotations permission, including Draft, Pending Approval and Approved. Selecting it does not approve, send or change the quotation status. Existing rejected/expired/void value-exclusion rules still apply. It selects the quotation used for linked funnel values; it does not approve it. Removal now uses a reviewed **Void** request, including for Accepted quotations after dependencies are resolved. Void is separate from customer rejection and approval rejection.
+**Other actions:** **Set primary** is shown for any non-deleted, non-primary quotation with Edit quotations permission, including Draft, Pending Approval and Approved. Selecting it does not approve, send or change the quotation status. Existing rejected/expired/void value-exclusion rules still apply. It selects the quotation used for linked funnel values; it does not approve it. Removal now uses a reviewed **Void** request, including for Accepted quotations after dependencies are resolved. Void is separate from customer rejection and approval rejection.
 
 **PDF checks:** Preview and exporting do not approve or send the quotation. Sending captures the tax rate and recomputes stored totals using the current tax configuration. The Send action reads the current tax rate and tax-inclusive setting, recalculates header and line totals, and stores that snapshot. It does not compare the recalculated figures with the approved figures or request fresh approval if they differ. For example, if the configured tax rate changes between approval and sending, the Sent quotation can have different tax and total amounts. Review the final PDF's tax and totals before sharing.
 
@@ -195,7 +197,7 @@ See [Documents, actions, and approval](https://jienweng.gitbook.io/q-app/referen
 Use **Duplicate quotation** on a live quotation with **Create quotations** permission and access to the record. Duplication is available in any live status, including Draft and Pending Approval.
 
 * Choose the **same funnel** or **another accessible funnel in the same entity and currency**, then review Bill To and Attention before creating.
-* It starts as a new, non-primary Draft with a fresh parent number and version 1 (for example, Q10594-1 becomes Q10595-1). The source keeps its content, status, and history.
+* It starts as a new, non-primary Draft with a fresh number prefix (for example, a copy of Q-0123-R2 becomes Q-0124). The source keeps its content, status, and history.
 * Pricing, line items, notes, delivery and payment terms are copied. Approval, sending and customer acceptance metadata are cleared.
 * The quotation date resets to today and **Valid until** is cleared. Review dates, contacts, pricing and tax before submitting the copy for its own approval.
 * Duplication creates an independent quotation; **Create revision** additionally links the new Draft to its source as a revision.
@@ -209,22 +211,23 @@ Cross-entity quotation import is not currently available. **Duplicate quotation*
 
 **Issued quotation numbers are never reused after Void, even for a Draft.** Approved Void archives the quotation while retaining its original number and audit history. It does not reset a counter, renumber remaining quotations, or fill gaps.
 
-Each quotation series has its own parent number and revision suffix. A funnel can contain several independent series. Create revision uses the highest version in the source series plus one, including deleted versions. Duplicate always allocates a fresh parent number at version 1. Ordinary New quotation continues the funnel’s default/original series. Existing references are unchanged.
+Quotation numbers use the format `Q-0123`: a tenant-wide running number, padded to four digits by default. When the **Attention** contact belongs to a company other than the Funnel's account (for example, a reseller), that company's Account Code is appended, as in `Q-0123-ACME`; assign an Account Code to that company before creating the quotation. Revisions keep the prefix and add `-R1`, `-R2` and so on.
+
+Each **New quotation** and each **Duplicate quotation** claims a new prefix, so one Funnel can contain several independent series. **Create revision** stays in the source series and uses the highest version in that series plus one, including voided or deleted versions.
 
 | Situation | Result |
 | --- | --- |
-| Void `Q10001-2`, with version 2 the highest issued version. | The next quotation in the same funnel is `Q10001-3`; `Q10001-2` stays reserved. |
-| Void an earlier version while `Q10001-3` exists. | The next quotation is `Q10001-4`; earlier gaps remain. |
-| Void every quotation in a funnel after issuing versions 1–3. | A later quotation in that funnel retains running number `0001` and starts at version 4: `Q10001-4`. |
-| Create the first quotation in a different funnel. | It takes the entity's next running number; the deleted funnel's running number is not recycled. |
+| Create a revision of `Q-0123`. | The revision is `Q-0123-R1`; the next revision is `Q-0123-R2`. |
+| Void `Q-0123-R1`, then revise the series again. | The next revision is `Q-0123-R2`; `Q-0123-R1` stays reserved. |
+| Void every quotation in a funnel, then create a New quotation. | It takes the next tenant-wide number, for example `Q-0124`; voided numbers are not recycled. |
 | Recall Pending Approval or return Approved to Draft. | The same record keeps its existing number and version; editing and resubmitting do not allocate another number. |
-| Duplicate a quotation. | The new Draft takes a fresh parent number at version 1, in the selected funnel; the source keeps its number. |
+| Duplicate a quotation. | The new Draft takes a new prefix in the selected funnel; the source keeps its number. |
 
-These examples use the current quotation format. Existing funnels retain their established reference format.
+Existing quotation series created in the earlier format keep that format when revised.
 
 Skipping numbers avoids ambiguity when an earlier PDF was emailed, downloaded, referenced in an approval, or retained by a customer. A visible gap is preferable to two different documents bearing the same reference.
 
-Void requests require Edit quotations and current record access. Sales Admin approval is required and linked projects/milestones must be resolved first. This includes Accepted quotations. Voiding a primary quotation selects another eligible live quotation or clears the primary reference and updates the linked funnel value. Use Recall or Return to Draft when the intention is to edit an existing quotation rather than archive it.
+Void requests require Edit quotations and current record access. A reviewer with **Review record void requests (Manager / Sales Admin)** must approve, and linked projects/milestones must be resolved first. This includes Accepted quotations. Voiding a primary quotation selects another eligible live quotation or clears the primary reference and updates the linked funnel value. Use Recall or Return to Draft when the intention is to edit an existing quotation rather than archive it.
 
 ## Managing Revisions
 
@@ -302,7 +305,7 @@ Draft quotations have an editable **Quotation date** beside **Valid until**. Sel
 
 ## Reviewed Void
 
-Use **Void** to request correction of any live quotation, including Accepted. The preview identifies linked projects/milestones that must be resolved first. Sales Admin reviews it in **Approvals → Record voids**. Approved voids preserve the quotation number, amounts, lines and attachments, remove it from active value, and reassign the funnel’s primary quote and derived products when needed. There is no direct Delete bypass or self-service Undo. See [Void records](07-void-records.md).
+Use **Void** to request correction of any live quotation, including Accepted. The preview identifies linked projects/milestones that must be resolved first. A reviewer with **Review record void requests (Manager / Sales Admin)** reviews it in **Approvals → Needs my review** (filter **Record voids**). Approved voids preserve the quotation number, amounts, lines and attachments, remove it from active value, and reassign the funnel’s primary quote and derived products when needed. There is no direct Delete bypass or self-service Undo. See [Void records](07-void-records.md).
 
 ## Amounts and primary-quotation help
 

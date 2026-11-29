@@ -219,7 +219,7 @@ export const tenantSettings = pgTable("tenant_settings", {
   /** SO numbering config (per entity): {EntityCode}SO-0001. */
   soNextNumber: integer("so_next_number").notNull().default(1),
   soPadWidth: integer("so_pad_width").notNull().default(4),
-  /** Short code for this entity, used in project codes ({YYYY}-{Entity}-{Account}-{ProjectNature}-{n}). */
+  /** Short code for this entity, used in project codes ({YY}-{Entity}-{Account}-{ProjectNature}-{n}). */
   entityCode: text("entity_code"),
   /** Tenant-level quotation template key; if unset use "default". */
   quotationTemplateCode: text("quotation_template_code"),

@@ -13,7 +13,7 @@ import { listFunnelsWithStages } from "@/lib/lookups"
 import { formatDate } from "@/lib/format"
 import { getLead } from "../actions"
 import { listLeadConversionApprovals } from "../../approvals/lead-conversion-actions"
-import { LeadConversionApprovalCard } from "../../approvals/lead-conversion-cards"
+import { LeadConversionStatus } from "../../approvals/lead-conversion-cards"
 import { LeadDetailActions } from "./lead-detail-actions"
 import { LeadDetailBody, type LeadDetailSection } from "./lead-detail-body"
 
@@ -128,9 +128,18 @@ export default async function LeadDetailPage({
         <LeadDetailBody
           leadId={id}
           workflowActions={<>
-            {conversion ? <LeadConversionApprovalCard row={conversion} incoming={incomingConversions.rows.length > 0} /> : null}
-            {stageName ? <Badge variant="outline" className="font-normal">{stageName}</Badge> : null}
-            {!isConverted ? <LeadDetailActions lead={lead} /> : null}
+            {!isConverted && conversion?.status !== "pending" ? <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-muted-foreground">{conversion?.status === "rejected"
+                ? "The last conversion request was rejected. Update the Lead if needed, then convert again."
+                : "Convert sends this Lead to Sales Admin for account review, then to your Sales Manager."}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                {stageName ? <Badge variant="outline" className="font-normal">{stageName}</Badge> : null}
+                <LeadDetailActions lead={lead} />
+              </div>
+            </div> : stageName ? <Badge variant="outline" className="justify-self-start font-normal">{stageName}</Badge> : null}
+            {conversion ? <div className={!isConverted && conversion.status !== "pending" ? "border-t pt-4" : undefined}>
+              <LeadConversionStatus row={conversion} incoming={incomingConversions.rows.length > 0} />
+            </div> : null}
           </>}
           canVoid={ctx.can(PERMISSIONS.LEAD_UPDATE)}
           status={lead.status}

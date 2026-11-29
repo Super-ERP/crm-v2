@@ -251,7 +251,7 @@ export function LeadDetailBody({
       <div className="grid gap-4 lg:col-span-2">
         {workflowActions ? <Card>
           <CardHeader><CardTitle className="text-base">Workflow actions</CardTitle></CardHeader>
-          <CardContent className="flex flex-wrap items-center gap-2">
+          <CardContent className="grid min-w-0 gap-3">
             {editor.editing ? <p className="text-sm text-muted-foreground">Save or cancel record changes to use workflow actions.</p> : workflowActions}
           </CardContent>
         </Card> : null}

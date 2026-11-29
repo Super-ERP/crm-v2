@@ -126,7 +126,7 @@ const early = {
 const later = {
   id: "stage-2",
   pipelineId: "pipeline-1",
-  code: "2c",
+  code: "4a",
   name: "Later",
   kind: "OPEN",
   sortOrder: 2,
@@ -139,37 +139,55 @@ describe("stage approval lifecycle hardening", () => {
   beforeEach(() => {
     runInTenant.mockReset()
     routing.findManagerApprover.mockReset().mockResolvedValue("approver-1")
-    routing.resolveApprovalRoute.mockReset().mockResolvedValue({ direct: true, approverMemberId: null })
+    routing.resolveApprovalRoute.mockReset().mockResolvedValue({ direct: false, approverMemberId: "manager" })
   })
 
   it("queues a manager's gated transition through their superior", async () => {
-    const funnel = { ...baseFunnel, currentStageId: early.id, estimatedAmount: "100" }
+    const funnel = { ...baseFunnel, currentStageId: later.id, estimatedAmount: "100" }
     const { tx } = makeTx([[funnel], [container], [early, later], [{ customFunnelFields: [] }], []])
     tx.insert.mockImplementation(() => query([{ id: "request-new" }]))
     routing.resolveApprovalRoute.mockResolvedValue({ direct: false, approverMemberId: "superior" })
     runInTenant.mockImplementation(async (_tenant: string, work: (tx: unknown) => Promise<unknown>) => work(tx))
     const manager = { ...ctx, isSuperadmin: false }
-    await expect(requestStageAdvance(manager, { funnelId: funnel.id, targetStageId: later.id })).resolves.toEqual({ moved: false, approvalRequestId: "request-new" })
+    await expect(requestStageAdvance(manager, { funnelId: funnel.id, targetStageId: early.id })).resolves.toEqual({ moved: false, approvalRequestId: "request-new" })
     expect(routing.resolveApprovalRoute).toHaveBeenCalledWith(tx, manager, "stage.advance.approve")
     expect(tx.update).not.toHaveBeenCalled()
     expect(tx.insert.mock.results[0].value.values).toHaveBeenCalledWith(expect.objectContaining({ approverMemberId: "superior" }))
   })
 
-  it("lets a root manager directly enter a gated stage", async () => {
-    const funnel = { ...baseFunnel, currentStageId: early.id, estimatedAmount: "100" }
-    const { tx, updateCalls } = makeTx([[funnel], [container], [early, later], [{ customFunnelFields: [] }], [{ id: "pending-old" }]], [[{ id: "pending-old" }]])
+  it("lets a manager with no superior move back directly", async () => {
+    const funnel = { ...baseFunnel, currentStageId: later.id, estimatedAmount: "100" }
+    const { tx, updateCalls } = makeTx([[funnel], [container], [early, later], [{ customFunnelFields: [] }], []], [[]])
+    routing.resolveApprovalRoute.mockResolvedValue({ direct: true, approverMemberId: null })
     runInTenant.mockImplementation(async (_tenant: string, work: (tx: unknown) => Promise<unknown>) => work(tx))
-    await expect(requestStageAdvance({ ...ctx, isSuperadmin: false }, { funnelId: funnel.id, targetStageId: later.id })).resolves.toEqual({ moved: true })
-    expect(updateCalls.some(({ values }) => (values as Record<string, unknown>).currentStageId === later.id)).toBe(true)
+    await expect(requestStageAdvance({ ...ctx, isSuperadmin: false }, { funnelId: funnel.id, targetStageId: early.id, reason: "Customer reset scope" })).resolves.toEqual({ moved: true })
+    expect(updateCalls.some(({ values }) => (values as Record<string, unknown>).currentStageId === early.id)).toBe(true)
+  })
+
+  it("moves back below 4a directly, without approval", async () => {
+    const proposal = { ...later, code: "2c" }
+    const funnel = { ...baseFunnel, currentStageId: proposal.id, estimatedAmount: "100" }
+    const { tx } = makeTx([[funnel], [container], [early, proposal], [{ customFunnelFields: [] }], []], [[]])
+    runInTenant.mockImplementation(async (_tenant: string, work: (tx: unknown) => Promise<unknown>) => work(tx))
+    await expect(requestStageAdvance({ ...ctx, isSuperadmin: false }, { funnelId: funnel.id, targetStageId: early.id })).resolves.toEqual({ moved: true })
+  })
+
+  it("allows an early forward move directly", async () => {
+    const funnel = { ...baseFunnel, currentStageId: early.id, estimatedAmount: "100" }
+    const proposal = { ...later, code: "2c" }
+    const { tx, updateCalls } = makeTx([[funnel], [container], [early, proposal], [{ customFunnelFields: [] }], [{ id: "pending-old" }]], [[{ id: "pending-old" }]])
+    runInTenant.mockImplementation(async (_tenant: string, work: (tx: unknown) => Promise<unknown>) => work(tx))
+    await expect(requestStageAdvance({ ...ctx, isSuperadmin: false }, { funnelId: funnel.id, targetStageId: proposal.id })).resolves.toEqual({ moved: true })
+    expect(updateCalls.some(({ values }) => (values as Record<string, unknown>).currentStageId === proposal.id)).toBe(true)
     expect(updateCalls[0].values).toMatchObject({ status: "cancelled" })
   })
 
   it("does not bypass approval for an ordinary rep without a manager", async () => {
-    const funnel = { ...baseFunnel, currentStageId: early.id, estimatedAmount: "100" }
+    const funnel = { ...baseFunnel, currentStageId: later.id, estimatedAmount: "100" }
     const { tx } = makeTx([[funnel], [container], [early, later], [{ customFunnelFields: [] }]])
     routing.resolveApprovalRoute.mockRejectedValue(new Error("No eligible reporting manager"))
     runInTenant.mockImplementation(async (_tenant: string, work: (tx: unknown) => Promise<unknown>) => work(tx))
-    await expect(requestStageAdvance({ ...ctx, isSuperadmin: false }, { funnelId: funnel.id, targetStageId: later.id })).rejects.toThrow("No eligible reporting manager")
+    await expect(requestStageAdvance({ ...ctx, isSuperadmin: false }, { funnelId: funnel.id, targetStageId: early.id })).rejects.toThrow("No eligible reporting manager")
     expect(tx.update).not.toHaveBeenCalled()
     expect(tx.insert).not.toHaveBeenCalled()
   })
@@ -223,9 +241,9 @@ describe("stage approval lifecycle hardening", () => {
     expect(tx.select).toHaveBeenCalledTimes(3)
   })
 
-  it("cancels pending approvals in same transaction as rollback", async () => {
+  it("reuses a pending rollback request and keeps the current stage", async () => {
     const funnel = { ...baseFunnel, currentStageId: later.id }
-    const pending = { id: "request-1", targetStageId: "stage-3" }
+    const pending = { id: "request-1", targetStageId: early.id }
     const stages = [later, early, { ...later, id: "stage-3", sortOrder: 3, name: "Next" }]
     const { tx, updateCalls } = makeTx(
       [[funnel], [container], stages, [{ customFunnelFields: [] }], [pending]],
@@ -237,15 +255,8 @@ describe("stage approval lifecycle hardening", () => {
 
     await expect(
       requestStageAdvance(ctx, { funnelId: funnel.id, targetStageId: early.id })
-    ).resolves.toEqual({ moved: true })
-
-    expect(updateCalls[0].values).toMatchObject({
-      status: "cancelled",
-      decisionNote: expect.stringContaining("moved back"),
-    })
-    expect(updateCalls.some(({ values }) =>
-      (values as Record<string, unknown>).currentStageId === early.id
-    )).toBe(true)
+    ).resolves.toEqual({ moved: false, approvalRequestId: pending.id })
+    expect(updateCalls).toHaveLength(0)
   })
 
   it("applies a still-valid queued KIV reopen", async () => {

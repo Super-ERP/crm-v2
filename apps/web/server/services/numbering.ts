@@ -1,7 +1,7 @@
 import "server-only"
 import { and, eq, isNull, sql } from "drizzle-orm"
 import type { Tx } from "@/db"
-import { funnels, projectCounters, quotations, tenantSettings } from "@/db/schema"
+import { accounts, persons, funnels, projectCounters, quotations, tenantSettings } from "@/db/schema"
 import { toDateString } from "@/lib/dates"
 import { formatQuoteRef, QUOTE_PAD_WIDTH, quotationSeriesKey } from "@/lib/quote-number"
 import type { ServerContext } from "@/lib/server-context"
@@ -24,15 +24,15 @@ export function isDuplicateNumberError(e: unknown): boolean {
 
 /** Allocate under the funnel lock. Revisions retain a source prefix; duplicates
  * claim a new tenant-wide prefix. Deleted history always reserves its numbers.
- * Ordinary create continues the funnel's original/default series for compatibility. */
+ * New quotations also claim a new prefix (newSeries); an existing funnel default is kept for legacy series. */
 export async function nextQuoteNumber(
   tx: Tx,
   ctx: ServerContext,
   funnelId: string,
-  options: { newSeries?: boolean; sourceQuoteNumber?: string; sourceSeriesKey?: string } = {}
+  options: { newSeries?: boolean; sourceQuoteNumber?: string; sourceSeriesKey?: string; attentionContactId?: string | null } = {}
 ): Promise<{ quoteNumber: string; version: number; seriesKey: string }> {
   const [f] = await tx
-    .select({ quoteRunningNumber: funnels.quoteRunningNumber })
+    .select({ quoteRunningNumber: funnels.quoteRunningNumber, accountId: funnels.accountId })
     .from(funnels)
     .where(and(eq(funnels.id, funnelId), eq(funnels.tenantId, ctx.tenantId), isNull(funnels.deletedAt)))
     .limit(1)
@@ -66,11 +66,20 @@ export async function nextQuoteNumber(
   }
 
   if (options.newSeries) {
-    const quoteNumber=formatQuoteRef({running, rev:1, earliestQuoteDate:null, pad:ts.pad ?? QUOTE_PAD_WIDTH})
-    return {quoteNumber,version:1,seriesKey:quoteNumber.replace(/-[^-]+$/, '')}
+    let seriesKey = `Q-${String(running).padStart(ts.pad ?? QUOTE_PAD_WIDTH, "0")}`
+    if (options.attentionContactId) {
+      const [attention] = await tx.select({ accountId: accounts.id, code: accounts.code })
+        .from(persons).innerJoin(accounts, eq(accounts.id, persons.accountId))
+        .where(and(eq(persons.id, options.attentionContactId), eq(accounts.tenantId, ctx.tenantId), eq(persons.tenantId, ctx.tenantId)))
+      if (attention && attention.accountId !== f.accountId) {
+        if (!attention.code?.trim()) throw new Error("Assign an Account Code to the attention company before creating the quotation.")
+        seriesKey += `-${attention.code.trim()}`
+      }
+    }
+    return {quoteNumber:seriesKey,version:1,seriesKey}
   }
 
-  const sourcePrefix = options.sourceSeriesKey ?? (options.sourceQuoteNumber ? quotationSeriesKey(options.sourceQuoteNumber) : undefined)
+  const sourcePrefix = options.sourceSeriesKey ?? (options.sourceQuoteNumber ? (/^Q-\d+(?:-|$)/.test(options.sourceQuoteNumber) ? options.sourceQuoteNumber.replace(/-R\d+$/, "") : quotationSeriesKey(options.sourceQuoteNumber)) : undefined)
   const series = sourcePrefix
     ? sql`${quotations.seriesKey} = ${sourcePrefix}`
     : sql`${quotations.seriesKey} = (
@@ -84,7 +93,7 @@ export async function nextQuoteNumber(
   }).from(quotations).where(and(eq(quotations.funnelId, funnelId), series))
   const rev = (agg?.maxVersion ?? 0) + 1
   const prefix = sourcePrefix ?? agg?.seriesKey
-  const quoteNumber = prefix ? `${prefix}-${rev}` : formatQuoteRef({
+  const quoteNumber = prefix ? (/^Q-\d+(?:-|$)/.test(prefix) ? `${prefix}-R${rev - 1}` : `${prefix}-${rev}`) : formatQuoteRef({
     running, rev, earliestQuoteDate: agg?.minCreatedAt ?? null, pad: ts.pad ?? QUOTE_PAD_WIDTH,
   })
   return { quoteNumber, version: rev, seriesKey: prefix ?? quotationSeriesKey(quoteNumber) }

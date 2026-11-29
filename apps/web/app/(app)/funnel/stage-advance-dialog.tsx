@@ -49,7 +49,7 @@ import { MilestoneAllocation } from "@/components/payment-milestone-table"
 import { BillingScheduleEditor, type ScheduleErrors } from "@/components/billing-schedule-editor"
 import { BILLING_MONTHS, validateBillingSchedule, validateQuotationItemAllocation, type BillingScheduleInput } from "@/lib/billing-schedule"
 import { getCommitSetup } from "./commit-setup-actions"
-import { advanceStageAction } from "./actions"
+import { advanceStageAction, canMoveStageDirectly } from "./actions"
 import { selectableTargets } from "./stage-transitions"
 
 // Where each Opportunity-level preset gate field is edited, so a blocked move
@@ -148,7 +148,15 @@ export function StageAdvanceDialog({
   const target = ordered.find((s) => s.id === targetStageId)
   const from = ordered.find((s) => s.id === currentStageId)
   const rollback = !!from && !!target && isRollbackTransition(from, target)
-  const needsApproval = !!from && !!target && requiresApprovalForTransition(from, target)
+  const [movesDirectly, setMovesDirectly] = React.useState(false)
+  React.useEffect(() => {
+    if (!open) return
+    let active = true
+    canMoveStageDirectly().then(direct => { if (active) setMovesDirectly(direct) }).catch(() => {})
+    return () => { active = false }
+  }, [open])
+  // Top-level approvers apply gated moves themselves, so the dialog must not promise a request.
+  const needsApproval = !!from && !!target && requiresApprovalForTransition(from, target, ordered) && !movesDirectly
   const commitRequired = !!from && !!target && !rollback && requiresCommitSetup(from,target,ordered)
   const [setup,setSetup] = React.useState<Awaited<ReturnType<typeof getCommitSetup>> | null>(null)
   const [attempted,setAttempted] = React.useState(false)
@@ -300,7 +308,7 @@ export function StageAdvanceDialog({
           <DialogTitle>{commitRequired ? `Advance to ${target?.code} — Commit` : rollback ? "Move back" : "Advance stage"}</DialogTitle>
           <DialogDescription>
             {commitRequired ? setup?.funnelName ?? "Prepare this Funnel for Commit." : needsApproval
-              ? "This stage change requires approval before it takes effect."
+              ? "Your reporting manager must approve this stage change before it takes effect."
               : rollback
                 ? "Move this Funnel back to an earlier stage."
                 : "Move this Funnel to a new stage."}
@@ -370,6 +378,7 @@ export function StageAdvanceDialog({
             {commitRequired ? <section className="grid gap-5" aria-label="Commit billing requirements">
               <section className="grid gap-3 rounded-lg border p-4" aria-labelledby="commit-code-title">
                 <h3 id="commit-code-title" className="text-sm font-semibold">Project Code <span className="text-destructive">*</span></h3>
+                {setup?.missingAccountCode && <p role="alert" className="text-sm text-destructive"><Link className="underline" href={`/accounts/${setup.accountId}`}>{setup.accountName || "Funnel account"}</Link> needs an Account Code before 4A. Ask Sales Admin to open the account, select Edit, and assign its code.</p>}
                 <ProjectCodePicker funnelId={funnelId} value={projectCodeChoice} onChange={setProjectCodeChoice} currentCode={setup?.code} validationError={attempted && codeMissing ? "Generate a new code or select an existing code." : undefined}/>
               </section>
               <section className="grid min-w-0 gap-3 rounded-lg border p-4" aria-labelledby="commit-plan-title">
@@ -468,7 +477,7 @@ export function StageAdvanceDialog({
               <Button
                 type="button"
                 onClick={onSubmit}
-                disabled={submitting || (commitRequired ? missing.length>0 || !setup || !!setupError || (needsReason && !reason.trim()) : blocked)}
+                disabled={submitting || (commitRequired ? missing.length>0 || !setup || setup.missingAccountCode || !!setupError || (needsReason && !reason.trim()) : blocked)}
               >
                 {needsApproval ? "Request approval" : rollback ? "Move back" : commitRequired ? `Advance to ${target?.code}` : "Advance"}
               </Button>

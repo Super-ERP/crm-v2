@@ -775,7 +775,7 @@ export async function createQuotation(input: {
 
     const billingSnapshot = await loadBillingSnapshot(tx, ctx.tenantId, billToAccountId, attentionContactId, opp?.accountId)
 
-    const { quoteNumber, version, seriesKey } = await nextQuoteNumber(tx, ctx, input.funnelId)
+    const { quoteNumber, version, seriesKey } = await nextQuoteNumber(tx, ctx, input.funnelId, {newSeries:true, attentionContactId})
 
     const [created] = await tx
       .insert(quotations)
@@ -1168,7 +1168,7 @@ async function createQuotationCopy(
         tx,
         ctx,
         destinationFunnelId,
-        mode === "duplicate" ? {newSeries:true} : {sourceQuoteNumber:source.quoteNumber,sourceSeriesKey:source.seriesKey}
+        mode === "duplicate" ? {newSeries:true,attentionContactId} : {sourceQuoteNumber:source.quoteNumber,sourceSeriesKey:source.seriesKey}
       )
       const [created] = await tx
         .insert(quotations)

@@ -5,6 +5,8 @@ icon: filter
 
 # Opportunities and sales funnel
 
+Testing the November 2026 local preview? Follow the updated workflow here. [Local preview guide to approvals and numbering](local-preview-approvals-and-numbering.md)
+
 Qualify a customer need and keep each sales pursuit at the right stage.
 
 **New to these terms?** Read the [terminology reference](https://jienweng.gitbook.io/q-app/reference/terminology#opportunity).
@@ -65,6 +67,15 @@ PPVVC is shared opportunity context. A completion badge is not proof that every 
 
 ---
 
+## Create a new Funnel
+
+Choose **New Funnel** on the Funnel page, or **New funnel** on an Account or Opportunity, fill in the form and choose **Submit Funnel**. A new Funnel always starts at the first open stage, **0e**.
+
+* **Sales with a reporting manager:** the Funnel is not created yet. It appears as a **New Funnel** request in your manager's **Approvals → Needs my review**, and you can follow it in **My requests**. The manager approves it or rejects it with a reason. You can **Cancel request** while it is pending.
+* **Managers with Approve stage advances and no manager above them:** the Funnel is created immediately.
+
+A Funnel created through Lead conversion does not need this separate request; the conversion approval covers it.
+
 ## Funnel Stages and Lifecycle
 
 Deals progress through standard stages:
@@ -78,7 +89,7 @@ flowchart TD
     S4 --> CW["Closed Won (Terminal)"]
     O["Any open stage"] --> CL["Closed Lost (Terminal)"]
     O --> K["KIV: Parked"]
-    K -. "Reopen: approval policy applies" .-> O
+    K -. "Reopen: manager approval" .-> O
 ```
 
 **Read the diagram:** the arrows show a typical progression. Available targets and required fields are shown in the stage-change dialog; the workflow does not require every deal to move one stage at a time.
@@ -124,7 +135,7 @@ The table shows the standard database-seeded configuration. Administrators can c
 **Where to fill the fields:** use the opportunity's qualification/analysis fields for PPVVC, sponsor contact/budget, Opportunity Owner Contact, estimated budget, and estimated close date. Use the funnel detail's stage field sections for procurement, negotiation, invoice month/year, and outcome information. Opportunity **Estimated Close Date** and funnel **Expected close date** are different fields; filling one does not necessarily satisfy a requirement for the other. **Opportunity Owner Contact** is a customer stakeholder, not your internal salesperson or the Owner role.
 
 {% hint style="warning" %}
-**Current differences between workflows:** the Kanban board skips the Vision, Pain, Value, and Power Sponsor preset checks. It still checks other required fields and approval permissions. A queued approval rechecks current saved information and does not preserve that board shortcut, so a board request can later be closed as obsolete for missing qualification. An eligible direct Board move can succeed with that shortcut, while the same move submitted for approval can later fail revalidation. Use the detail-page workflow and complete saved fields for a consistent review.
+**Current differences between workflows:** the Kanban board skips the Vision, Pain, Value, and Power Sponsor preset checks. It still checks other required fields and approval permissions, and like the Won shortcut it always requires **Opportunity Owner Contact**. A queued approval rechecks current saved information and does not preserve that board shortcut, so a board request can later be closed as obsolete for missing qualification. An eligible direct Board move can succeed with that shortcut, while the same move submitted for approval can later fail revalidation. Use the detail-page workflow and complete saved fields for a consistent review.
 {% endhint %}
 
 ### Change a stage with the detail-page workflow
@@ -148,7 +159,17 @@ Complete and save the listed opportunity and funnel fields. Budget gates require
 
 #### Submit or move directly
 
-You need **Advance funnel stage** permission and access to the record. Standard forward moves into 1d, 2c, 3b, 4a, and Won require approval. A member with **Approve stage advances**, an active reporting profile and no superior can move directly. Managers with a superior still request approval. Direct movement does not waive field gates. Standard Lost and KIV entry do not require approval; their written reason remains required. Organization settings can change entry approval flags.
+You need **Advance stages** permission and access to the record. Approval depends on the direction of the move and the **4a (Commit)** boundary:
+
+| Move | Approval |
+|---|---|
+| Forward between open stages below 4a (for example 0e → 2c) | None. The stage changes immediately and your reporting manager sees it under **Approvals → Recent Funnel stage changes**. |
+| From below 4a into 4a, past 4a, or to Won | Reporting-manager approval. Select or generate the Project Code and complete the billing schedule first. |
+| From 4a to Won | None, once the closing fields are complete. |
+| Back to an earlier open stage, including reopening KIV | Reporting-manager approval. |
+| To Lost or KIV | None. A written reason is required. |
+
+A member with **Approve stage advances**, an active reporting profile and no superior moves directly where approval would otherwise apply. Superadmins also move directly. Managers with a superior still request approval. Direct movement does not waive field gates. The per-stage **Requires approval to enter** setting has been removed from **Settings → Taxonomy → Funnel Stages**; this rule is fixed and cannot be changed per stage.
 
 {% endstep %}
 {% step %}
@@ -162,9 +183,9 @@ A pending request leaves the current stage unchanged. Check **Sales → Approval
 
 ## KIV — Keep In View
 
-Use KIV for an open pursuit that needs later follow-up. Choose KIV, enter a meaningful reason, and save or request approval if your organization has enabled it. KIV records an **on-hold** outcome, not a lost or won deal. Plan the follow-up with your team; parking does not guarantee an automatic reminder.
+Use KIV for an open pursuit that needs later follow-up. Choose KIV and enter a meaningful reason; the move does not need approval. KIV records an **on-hold** outcome, not a lost or won deal. Plan the follow-up with your team; parking does not guarantee an automatic reminder.
 
-Reopening KIV to an open stage skips forward field gates but uses the approval policy even if that open stage's entry approval flag is off. A user with **Advance funnel stage**, **Approve stage advances** and no reporting manager above them can reopen directly. Managers with a superior submit an approval request.
+Reopening KIV to an open stage skips forward field gates and needs reporting-manager approval. A user with **Advance stages**, **Approve stage advances** and no reporting manager above them can reopen directly. Managers with a superior submit an approval request.
 
 {% hint style="warning" %}
 A queued KIV-to-open approval now applies the reopen when the original transition remains current. If the funnel changes while approval is pending, the request can become obsolete. Direct moves cancel older pending requests so they do not remain actionable.
@@ -174,8 +195,8 @@ A queued KIV-to-open approval now applies the reopen when the original transitio
 
 ## Stage Advancement and Rollback Rules
 
-* **Advancing Forward**: Advancing to a higher stage runs stage-gate verification (checking the saved fields configured on earlier stages and the target’s approval policy).
-* **Rolling Backward**: Moving between open stages to an earlier stage skips forward-entry gates. Reopening a parked/KIV deal requires approval. You still need permission to change stages.
+* **Advancing Forward**: Advancing to a higher stage checks the saved fields configured on earlier stages. Entering or passing 4a from an earlier stage, or jumping to Won, needs reporting-manager approval.
+* **Rolling Backward**: Moving to an earlier open stage, including reopening a KIV deal, skips forward-entry gates and needs reporting-manager approval. The Funnel stays at its current stage until the manager decides.
 * **Terminal Stages**: Once an opportunity is marked **Closed Won** or **Closed Lost**, it cannot be moved to any other stage.
 
 ---
@@ -211,9 +232,9 @@ When Projects is enabled, creating or relinking a delivery Project to a funnel r
 
 ## Void a funnel or Opportunity
 
-Select **Void** on the record, or open **Sales → Void a record**. Funnels can be requested at any stage, including Closed Won; a duplicate replacement record is no longer required. Enter a reason after reviewing the impact, then submit. Nothing is changed at submission.
+Open the record's **More record actions** menu and choose **Void…**. Funnels can be requested at any stage, including Closed Won; a duplicate replacement record is no longer required. Enter a reason after reviewing the impact, then submit. Nothing is changed at submission.
 
-Track the request in **Approvals → My requests**. Sales Admin reviews under **Needs my review → Record voids** with **Review record void requests (Sales Admin)** and current record access. Nobody may decide their own request. A rejection requires a reason. The request, reviewer, decision and captured impact stay in history.
+Track the request in **Approvals → My requests**. A reviewer with **Review record void requests (Manager / Sales Admin)** and current access to the record reviews it under **Needs my review** (filter **Record voids**). The standard Manager and Sales Admin roles hold this permission. Nobody may decide their own request. A rejection requires a reason. The request, reviewer, decision and captured impact stay in history.
 
 Resolve downstream records first. A funnel with live quotations, projects, milestones, contracts, contract years, costs or intercompany relationships cannot be voided yet. An Opportunity with live funnels is also blocked. Each downstream record has its own reviewed Void request; an upstream approval does not silently cancel delivery or financial records. **Refresh impact** before approving after dependencies change.
 
@@ -234,12 +255,12 @@ Forecast own rows use the manual estimate multiplied by stage probability; inbou
 
 Before moving to **4a** (or skipping forward into Won), choose **Generate new project code** or **Select existing project code**. **Select existing** lists only codes already used by Funnels under the same Account, and record access still applies. Multiple Funnels of that Account can share a code. Use the pencil beside Project code on the Funnel to switch to another code under the same Account or, for Sales Admin, Owner and Admin, to type a code on the **Enter code** tab at any stage. Typed codes are saved in upper case and must not already exist. This changes that Funnel’s link, not sibling Funnels or historical document identifiers.
 
-Project Nature must be configured and Account Code assigned. Every payment schedule row needs an expected invoice month and year. Prepare the plan on the primary quotation’s **Payment milestones** tab or in the stage dialog. The server rechecks these requirements during approval; dragging cards cannot bypass them. Funnel **Payment Milestones** also shows prepared schedules before4a. Quoted amounts explicitly exclude tax.
+Project Nature must be configured and Account Code assigned. Every payment schedule row needs an expected invoice month and year. Prepare the plan on the primary quotation’s **Payment milestones** tab or in the stage dialog. The server rechecks these requirements during approval; dragging cards cannot bypass them. Funnel **Payment Milestones** also shows prepared schedules before 4a. Quoted amounts explicitly exclude tax.
 
 
 ### Sharing or amending a Project Code
 
-Open a Funnel and choose **Link code** (or **Change**) beside Project code. In **Link existing**, search for a Project Code; select the same code on another Funnel to group them. Choose a generated or manually entered different code to change this Funnel's assignment.
+Open a Funnel and choose the pencil (**Edit project code**) beside Project code. In **Select existing**, search for a Project Code; select the same code on another Funnel to group them. Choose **Generate new** (or **Enter code**, where permitted) to change this Funnel's assignment, then **Save project code**.
 
 **Rename shared Project Code** is a separate action on the Project Code detail and within the Funnel code editor. Only Admin/Owner and Superadmin may rename a shared Project Code. Sales Admin may enter a Funnel's code (**Enter Funnel Project Codes manually (Sales Admin)**) but cannot rename shared codes; sales roles can do neither. Shared rename also requires opportunity-update and manage-all-records permissions, previews the affected Funnels and parent Opportunities, and renames their active references together. It cannot merge into another existing code. Existing documents retain their recorded identifiers. Primary assignment and historical parent/cross-deal references remain distinct relationships.
 

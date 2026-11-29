@@ -84,7 +84,11 @@ describe("assertTransitionAllowed — stage state machine", () => {
   it("requires approval for forward moves and KIV reopens", () => {
     const open1WithApproval = { ...open1, requiresApprovalToEnter: true }
     const open2WithApproval = { ...open2, requiresApprovalToEnter: true }
-    expect(requiresApprovalForTransition(open1WithApproval, open2WithApproval)).toBe(true)
+    expect(requiresApprovalForTransition(open1WithApproval, open2WithApproval)).toBe(false)
+    const commit = { ...open2, code: "4a" }
+    expect(requiresApprovalForTransition(open1, commit, [open1, commit])).toBe(true)
+    expect(requiresApprovalForTransition(commit, won, [open1, commit])).toBe(false)
+    expect(requiresApprovalForTransition(commit, open1, [open1, commit])).toBe(true)
     expect(requiresApprovalForTransition(parked, open1WithApproval)).toBe(true)
     expect(requiresApprovalForTransition(lost, open1WithApproval)).toBe(false)
   })
@@ -306,5 +310,14 @@ describe('reopening a Closed Won funnel', () => {
     expect(transitionDirection(won, open1)).toBe('rollback')
     expect(requiresApprovalForTransition(won, open1)).toBe(true)
     expect(requiresTransitionReason(won, open1)).toBe(true)
+  })
+  it('goes back to 4a or later directly, but below 4a needs approval', () => {
+    const commit = { ...stage('c', 'OPEN', 10), code: '4a' }
+    const later = { ...stage('d', 'OPEN', 11), code: '4b' }
+    const stages = [open1, commit, later, won]
+    expect(requiresApprovalForTransition(won, commit, stages)).toBe(false)
+    expect(requiresApprovalForTransition(won, later, stages)).toBe(false)
+    expect(requiresApprovalForTransition(won, open1, stages)).toBe(true)
+    expect(requiresTransitionReason(won, commit)).toBe(true)
   })
 })

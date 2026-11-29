@@ -22,7 +22,7 @@ For step-by-step help with a blocked action, open [Troubleshooting](troubleshoot
 <details>
 <summary>What does converting a lead create?</summary>
 
-After reporting-manager approval, the conversion form links or creates the account, creates a new contact, and creates the opportunity and first funnel. A member with **Approve lead conversions** and no superior can perform the conversion directly. Pending requests create none of these records. The server also supports conversion without a sales pursuit, but the current form requests one. Review the information before confirming. The converted lead links to the resulting records and cannot be converted again.
+After Sales Admin confirms the account and the requester's Sales Manager approves, the conversion links or creates the account, creates a new contact, and creates the opportunity and first funnel. If the requester has final approval permission and no manager above them, Sales Admin's confirmation completes it. Pending requests create none of these records. The server also supports conversion without a sales pursuit, but the current form requests one. Review the information before confirming. The converted lead links to the resulting records and cannot be converted again.
 
 See [Lead conversion](../02-leads-management.md#converting-a-lead).
 
@@ -60,9 +60,23 @@ See [PPVVC qualification](../04-opportunities-and-funnel.md#the-ppvvc-qualificat
 <details>
 <summary>Can I move a deal backward or reopen it?</summary>
 
-An open deal can move to an earlier open stage. A parked/KIV deal uses the reopen approval policy. The assigned eligible reviewer can approve the reopen; a member with stage-approval permission and no superior can reopen directly. Managers with a superior require approval. See [KIV](../04-opportunities-and-funnel.md#kiv-keep-in-view). Closed Won and Closed Lost are terminal and cannot change stage.
+Yes, with approval. Moving an open deal to an earlier open stage, or reopening a parked/KIV deal, always needs manager approval. The assigned eligible reviewer can approve the request; a member with stage-approval permission and no superior can reopen directly. Managers with a superior require approval. See [KIV](../04-opportunities-and-funnel.md#kiv-keep-in-view). Closed Won and Closed Lost are terminal and cannot change stage.
 
 See [Stage movement](../04-opportunities-and-funnel.md#stage-advancement-and-rollback-rules).
+
+</details>
+
+<details>
+<summary>Which stage moves need approval?</summary>
+
+The rule is fixed, not set per stage. Approval is needed to move back, to move from below 4a into 4a or a later open stage, and to jump to Closed Won from below 4a. Other forward moves below 4a apply directly and notify your reporting manager, who sees them under **Recent Funnel stage changes** on the Approvals page. Moves to Closed Lost or KIV apply directly after required fields. Members with **Approve stage advances** and no manager above them move directly.
+
+</details>
+
+<details>
+<summary>Why is my new Funnel not created yet?</summary>
+
+**Submit Funnel** sends a **New Funnel** request to your reporting manager; the Funnel is created only when they choose **Approve Funnel**. A rejection includes a reason. You can **Cancel request** from **Sales → Approvals → My requests**. Members with **Approve stage advances** and no manager above them create Funnels directly.
 
 </details>
 
@@ -70,7 +84,7 @@ See [Stage movement](../04-opportunities-and-funnel.md#stage-advancement-and-rol
 <details>
 <summary>How do I track or correct a lead-conversion request?</summary>
 
-Open **Sales → Approvals → My requests**, filtered to **Lead conversions**. While pending, the lead remains unconverted. You may cancel your own request, correct the lead or conversion details, and submit again. A rejected request includes the required reason and creates no linked records. Changing the lead after submission makes approval fail until the request is cancelled and resubmitted.
+Open **Sales → Approvals → My requests**, filtered to **Lead conversions**. The progress tracker shows whether Sales Admin has confirmed the account and whether the Sales Manager has approved. While pending, the lead remains unconverted. You may cancel your own request, correct the lead or conversion details, and submit again. A rejected request includes the required reason and creates no linked records. Changing the lead's name, email, phone, mobile, company, country or owner after submission blocks approval until the request is cancelled and resubmitted.
 
 </details>
 
@@ -97,7 +111,7 @@ See [Managing revisions](../05-quotations-and-revisions.md#managing-revisions).
 <details>
 <summary>Where do I approve a quotation?</summary>
 
-The eligible reporting manager reviews quotation approval on the quotation itself. This is the first active eligible manager in the submitter’s reporting line with quotation approval permission. **Sales → Approvals** includes quotation, funnel-stage and lead-conversion requests in both **Needs my review** and **My requests**. Managers select a request and approve or reject it in the review panel; eligible requesters can recall pending quotations.
+The eligible reporting manager reviews quotation approval on the quotation itself. This is the first active eligible manager in the submitter’s reporting line with quotation approval permission. **Sales → Approvals** includes quotation, New Funnel, funnel-stage, lead-conversion and record-void requests in both **Needs my review** and **My requests**. Managers select a request and approve or reject it in the review panel; eligible requesters can recall pending quotations.
 
 See [Quotations](../05-quotations-and-revisions.md) and [Approvals inbox](../08-approvals-inbox.md).
 
@@ -228,7 +242,7 @@ Cross-entity quotation import is not currently available. **Duplicate quotation*
 <details>
 <summary>Will deleting a quotation free its number for reuse?</summary>
 
-No. Issued numbers remain reserved, including deleted Drafts. The next quotation in that Funnel uses the next version after the highest version ever issued. Recall and Return to Draft keep the existing number. Accepted quotations cannot be deleted; other deletions still require permission and pass reference checks.
+No. Issued numbers remain reserved, including deleted Drafts. Each new or duplicated quotation claims a new number (for example **Q-0123**); a revision keeps its source number and adds the next suffix after the highest revision ever issued (**Q-0123-R1**, **Q-0123-R2**). Recall and Return to Draft keep the existing number. Accepted quotations cannot be deleted; other deletions still require permission and pass reference checks.
 
 See [Numbering examples](../05-quotations-and-revisions.md#delete-quotations-and-preserve-numbering).
 
@@ -248,7 +262,7 @@ See [Contract information](../04-opportunities-and-funnel.md#contract-informatio
 <details>
 <summary>Can I find Project codes without enabling Projects?</summary>
 
-Yes. **Sales → Project Codes** and global search provide a linked code directory without the Projects module. Assigned codes appear immediately for accessible open or Closed Won Funnels, including before 4a. Enabling Projects alone creates no delivery Project records.
+Yes. **Sales → Project Codes** and global search provide a linked code directory without the Projects module. Codes are assigned when a Funnel reaches Commit (4A) or Closed Won, and then appear for accessible Funnels. Enabling Projects alone creates no delivery Project records.
 
 One main **Project code** is shown, using the original source code when available. A **Cross-deal reference** appears only when it differs. The CRM-generated identifier remains separate and supplies a fallback where the original code is absent. See [Project codes](../04-opportunities-and-funnel.md#project-codes-across-sales-records).
 
