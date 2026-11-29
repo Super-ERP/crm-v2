@@ -59,7 +59,7 @@ describe.skipIf(!databaseUrl)("lead conversion PostgreSQL approval boundary", ()
       for (const statement of migration.split("--> statement-breakpoint")) await client.unsafe(statement)
       const controlsMigration = await readFile(new URL("../db/migrations/0105_account_review_controls.sql", import.meta.url), "utf8")
       for (const statement of controlsMigration.split("--> statement-breakpoint")) await client.unsafe(statement)
-      const managerMigration = await readFile(new URL("../db/migrations/0110_lead_conversion_manager_review.sql", import.meta.url), "utf8")
+      const managerMigration = await readFile(new URL("../db/migrations/0113_lead_conversion_manager_review.sql", import.meta.url), "utf8")
       for (const statement of managerMigration.split("--> statement-breakpoint")) await client.unsafe(statement)
       await client.unsafe(`GRANT USAGE ON SCHEMA "${namespace}" TO "${role}"; GRANT ALL ON ALL TABLES IN SCHEMA "${namespace}" TO "${role}"`)
       await client`INSERT INTO leads (id,tenant_id,name,email,status,owner_member_id) VALUES (${leadId},'tenant','Alice','alice@example.com','qualified','rep')`
@@ -98,7 +98,7 @@ describe.skipIf(!databaseUrl)("lead conversion PostgreSQL approval boundary", ()
       await client`DELETE FROM accounts WHERE id=${collisionId}`
       // The code must be checked against current accounts at approval, not only the review checkboxes.
       await client`INSERT INTO accounts (id,tenant_id,name,code,registration_number,owner_member_id) VALUES (${collisionId},'tenant','Code already assigned',' acme ','DIFFERENT-SSM','rep')`
-      await expect(decideLeadConversion(manager, second.requestId, "confirmed", undefined, review)).rejects.toThrow("Company code already used by another account")
+      await expect(decideLeadConversion(manager, second.requestId, "confirmed", undefined, review)).rejects.toThrow("Account Code already used by another account")
       expect((await client`SELECT status FROM lead_conversion_approval_requests WHERE id=${second.requestId}`)[0].status).toBe("pending")
       expect((await client`SELECT status FROM leads WHERE id=${leadId}`)[0].status).toBe("qualified")
       expect(await client`SELECT id FROM persons`).toHaveLength(0)
@@ -131,8 +131,10 @@ describe.skipIf(!databaseUrl)("lead conversion PostgreSQL approval boundary", ()
       await decideLeadConversion(rep, existingRequest.requestId, "cancelled")
       // Registration normalization prevents another account for the same SSM entity.
       await expect(convertLead(rep, { leadId: anotherLeadId, newAccount: { registrationNumber: "2026123a" } })).rejects.toThrow("SSM registration number already exists")
-      // The reporting hierarchy is irrelevant: the active review pool remains available.
+      // Without a reporting manager there is nobody to give final approval, so conversion is refused.
       await client`UPDATE membership_profiles SET manager_member_id=null WHERE member_id='rep'`
+      await expect(convertLead(rep, { leadId: anotherLeadId, newAccount: { registrationNumber: "BOB-123" } })).rejects.toThrow("no reporting Sales Manager")
+      await client`UPDATE membership_profiles SET manager_member_id='boss' WHERE member_id='rep'`
       const third = await convertLead(rep, { leadId: anotherLeadId, newAccount: { registrationNumber: "BOB-123" } })
       expect(third.pending).toBe(true)
       if (!third.pending) throw new Error("Expected pooled review")

@@ -13,7 +13,7 @@ vi.mock('@/server/services/activity',()=>({logActivity:vi.fn()}))
 vi.mock('@/lib/modules.server',()=>({getEntitledModuleMap:async()=>({finance:false})}))
 import {updateQuotationLines} from '@/server/services/quotation-lines'
 import {computeQuotation} from '@/server/services/quotation-math'
-vi.mock('@/server/services/approval-routing',async(importOriginal)=>({...await importOriginal<typeof import('@/server/services/approval-routing')>(),requireManagerApprover:async()=> 'commit-manager'}))
+vi.mock('@/server/services/approval-routing',async(importOriginal)=>({...await importOriginal<typeof import('@/server/services/approval-routing')>(),requireManagerApprover:async()=> 'commit-manager',findManagerApprover:async()=> 'commit-manager',resolveApprovalRoute:async()=>({direct:false,approverMemberId:'commit-manager'})}))
 import {requestStageAdvance,decideApproval} from '@/server/services/stage'
 import {assignFunnelProjectCode,availableProjectCodes,sharedProjectCodeImpact,renameSharedProjectCode} from '@/server/services/project-code-assignment'
 const url=process.env.TEST_DATABASE_ADMIN_URL
