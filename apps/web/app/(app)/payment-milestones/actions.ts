@@ -11,6 +11,7 @@ import { recordFilterRelated, recordSort } from "@/server/services/table-control
 
 import { milestoneReadScope } from "@/server/services/milestone-access"
 import { milestoneStatusForFunnel, milestoneContextForFunnel } from "@/server/services/milestone-status"
+import { getAccountFamily, isAccountInFamily } from "@/server/services/account-family"
 
 import { and, asc, desc, eq, getTableColumns, ilike, inArray, isNull, ne, or, sql } from "drizzle-orm"
 import { normalizeRecordListQuery } from "@/lib/record-list-query"
@@ -25,6 +26,7 @@ import {
   funnels,
   quotations,
   quotationLineItems,
+  opportunityProducts,
   products,
   opportunities,
 } from "@/db/schema"
@@ -59,6 +61,10 @@ export type PaymentMilestoneDetail = PaymentMilestoneRow & {
   currency: string | null
   funnelName: string | null
   quoteNumber: string | null
+  accountName?: string | null
+  funnelProductDescription?: string | null
+  funnelProducts?: { id: string; description: string; totalPrice: string }[]
+  accountFamily?: { id: string; name: string; label?: string }[]
 }
 
 const milestoneCurrency = sql<string|null>`coalesce(${quotations.currency},${funnels.currency},(select projects.currency from projects where projects.id=${paymentMilestones.projectId} and projects.tenant_id=${paymentMilestones.tenantId}))`
@@ -215,6 +221,8 @@ export type FunnelMilestoneCreateInput = {
   expectedInvoiceMonth?: string | null
   expectedInvoiceYear?: number | null
   quotationLineItemId?: string | null
+  opportunityProductId?: string | null
+  accountId?: string | null
 }
 
 export type FunnelMilestoneUpdateInput = {
@@ -226,6 +234,8 @@ export type FunnelMilestoneUpdateInput = {
   expectedInvoiceMonth?: string | null
   expectedInvoiceYear?: number | null
   quotationLineItemId?: string | null
+  opportunityProductId?: string | null
+  accountId?: string | null
   status?: string
 }
 
@@ -275,6 +285,7 @@ export async function createFunnelMilestone(
         const [funnel] = await tx
           .select({
             ownerMemberId: funnels.ownerMemberId,
+            accountId: funnels.accountId,
             primaryQuotationId: funnels.primaryQuotationId,
             projectCode: opportunities.projectCode,
           })
@@ -292,9 +303,25 @@ export async function createFunnelMilestone(
           throw new Error("FORBIDDEN: not permitted on this Funnel")
         }
 
-        if (funnel.primaryQuotationId) {
-          const [item]=await tx.select({id:quotationLineItems.id}).from(quotationLineItems).where(eq(quotationLineItems.quotationId,funnel.primaryQuotationId)).limit(1)
-          if(item) throw new Error("Create milestones from the quotation payment plan so every row has a quotation item.")
+        if (input.opportunityProductId) {
+          const [prod] = await tx
+            .select({ id: opportunityProducts.id })
+            .from(opportunityProducts)
+            .where(
+              and(
+                eq(opportunityProducts.tenantId, ctx.tenantId),
+                eq(opportunityProducts.funnelId, input.funnelId),
+                eq(opportunityProducts.id, input.opportunityProductId)
+              )
+            )
+            .limit(1)
+          if (!prod) throw new Error("Selected funnel product does not belong to this Funnel.")
+        }
+        if (input.accountId) {
+          const family = await getAccountFamily(tx, ctx.tenantId, funnel.accountId)
+          if (!isAccountInFamily(family, input.accountId)) {
+            throw new Error("Selected milestone subaccount does not belong to this customer's account family.")
+          }
         }
         const title = input.title.trim()
         if (!title) throw new Error("Title is required")
@@ -336,6 +363,9 @@ export async function createFunnelMilestone(
             tenantId: ctx.tenantId,
             funnelId: input.funnelId,
             quotationId: milestoneContext.quotationId,
+            quotationLineItemId: input.quotationLineItemId || null,
+            opportunityProductId: input.opportunityProductId || null,
+            accountId: input.accountId || null,
             status,
             title,
             name: milestoneName(funnel.projectCode, title),
@@ -390,7 +420,7 @@ export async function updateFunnelMilestone(
         // Lock the funnel row so concurrent milestone writes serialize against
         // the reconciliation check below (same guard as createFunnelMilestone).
         const [funnel] = await tx
-          .select({ ownerMemberId: funnels.ownerMemberId })
+          .select({ ownerMemberId: funnels.ownerMemberId, accountId: funnels.accountId })
           .from(funnels)
           .where(and(isNull(funnels.deletedAt), eq(funnels.id, existing.funnelId)))
           .limit(1)
@@ -405,9 +435,25 @@ export async function updateFunnelMilestone(
           throw new Error("FORBIDDEN: not permitted on this Funnel")
         }
 
-        if (input.amount !== undefined && Number(input.amount) !== Number(existing.amount) && existing.quotationId) {
-          const [item]=await tx.select({id:quotationLineItems.id}).from(quotationLineItems).where(eq(quotationLineItems.quotationId,existing.quotationId)).limit(1)
-          if(item) throw new Error("Adjust amounts in the quotation payment plan so each item's instalments reconcile.")
+        if (input.opportunityProductId) {
+          const [prod] = await tx
+            .select({ id: opportunityProducts.id })
+            .from(opportunityProducts)
+            .where(
+              and(
+                eq(opportunityProducts.tenantId, ctx.tenantId),
+                eq(opportunityProducts.funnelId, existing.funnelId),
+                eq(opportunityProducts.id, input.opportunityProductId)
+              )
+            )
+            .limit(1)
+          if (!prod) throw new Error("Selected funnel product does not belong to this Funnel.")
+        }
+        if (input.accountId) {
+          const family = await getAccountFamily(tx, ctx.tenantId, funnel.accountId)
+          if (!isAccountInFamily(family, input.accountId)) {
+            throw new Error("Selected milestone subaccount does not belong to this customer's account family.")
+          }
         }
         // Existing planning rows can be edited before 4a, just like the quotation plan.
         // Moving into invoiced still requires the accepted-quotation/stage gate.
@@ -483,6 +529,12 @@ export async function updateFunnelMilestone(
                 : input.dueDate || null,
             expectedInvoiceMonth: input.expectedInvoiceMonth === undefined ? existing.expectedInvoiceMonth : input.expectedInvoiceMonth,
             expectedInvoiceYear: input.expectedInvoiceYear === undefined ? existing.expectedInvoiceYear : input.expectedInvoiceYear,
+            ...(input.opportunityProductId !== undefined && {
+              opportunityProductId: input.opportunityProductId || null,
+            }),
+            ...(input.accountId !== undefined && {
+              accountId: input.accountId || null,
+            }),
             status: nextStatus,
             updatedAt: new Date(),
           })
@@ -639,10 +691,6 @@ export async function splitFunnelMilestones(
       if (linkedFinance.length) throw new Error("Milestones with finance history cannot be split. Use Void to request reviewed cancellation")
       const sources = await tx.select().from(paymentMilestones).where(and(eq(paymentMilestones.funnelId, funnelId), isNull(paymentMilestones.deletedAt)))
       if (sources.length > 1) throw new Error("Split an individual milestone to preserve its quotation and product source.")
-      if (!sources.length && milestoneContext.quotationId) {
-        const [item]=await tx.select({id:quotationLineItems.id}).from(quotationLineItems).where(eq(quotationLineItems.quotationId,milestoneContext.quotationId)).limit(1)
-        if(item) throw new Error("Create milestones from the quotation payment plan so every row has a quotation item.")
-      }
       const source = sources[0]
       const status = milestoneContext.status
       await tx.update(paymentMilestones).set({ deletedAt: new Date(), updatedAt: new Date() }).where(and(isNull(paymentMilestones.deletedAt), eq(paymentMilestones.funnelId, funnelId)))
@@ -652,6 +700,8 @@ export async function splitFunnelMilestones(
         funnelId,
         quotationId: source?.quotationId ?? milestoneContext.quotationId,
         quotationLineItemId: source?.quotationLineItemId,
+        opportunityProductId: source?.opportunityProductId ?? null,
+        accountId: source?.accountId ?? null,
         status,
         title: p.title.trim(),
         name: milestoneName(funnel.projectCode, p.title.trim()),
@@ -697,11 +747,46 @@ export async function splitPaymentMilestone(id: string, parts: SplitMilestonePar
       validateBillingSchedule(parts.map(part => ({ ...part, expectedInvoiceMonth: part.expectedInvoiceMonth ?? row.expectedInvoiceMonth ?? "", expectedInvoiceYear: part.expectedInvoiceYear ?? row.expectedInvoiceYear ?? 0 })))
       if (parts.length < 2 || parts.some(p => !p.title.trim() || !Number.isFinite(Number(p.amount)) || Number(p.amount) <= 0) || parts.reduce((sum,p) => sum + cents(Number(p.amount)),0) !== cents(Number(row.amount))) throw new Error("At least two positive parts must sum exactly to the original amount.")
       await tx.update(paymentMilestones).set({ deletedAt: new Date(), updatedAt: new Date() }).where(eq(paymentMilestones.id,id))
-      await tx.insert(paymentMilestones).values(parts.map((part,index) => ({ tenantId: ctx.tenantId, funnelId: row.funnelId, projectId: row.projectId, quotationId: row.quotationId, quotationLineItemId: row.quotationLineItemId, title: part.title.trim(), description: part.description ?? row.description, amount: part.amount, dueDate: part.dueDate ?? row.dueDate, expectedInvoiceMonth: part.expectedInvoiceMonth ?? row.expectedInvoiceMonth, expectedInvoiceYear: part.expectedInvoiceYear ?? row.expectedInvoiceYear, sortOrder: row.sortOrder + index })))
+      await tx.insert(paymentMilestones).values(parts.map((part,index) => ({ tenantId: ctx.tenantId, funnelId: row.funnelId, projectId: row.projectId, quotationId: row.quotationId, quotationLineItemId: row.quotationLineItemId, opportunityProductId: row.opportunityProductId, accountId: row.accountId, title: part.title.trim(), description: part.description ?? row.description, amount: part.amount, dueDate: part.dueDate ?? row.dueDate, expectedInvoiceMonth: part.expectedInvoiceMonth ?? row.expectedInvoiceMonth, expectedInvoiceYear: part.expectedInvoiceYear ?? row.expectedInvoiceYear, sortOrder: row.sortOrder + index })))
       await writeAudit(tx, ctx, { action: "milestone.split", entityType: "payment_milestone", entityId:id, after:{parts:parts.length} })
     })
     revalidateMilestoneViews()
     revalidatePath(`/payment-milestones/${id}`)
+  })
+}
+
+export async function saveFunnelBillingScheduleAction(
+  funnelId: string,
+  rows: import("@/lib/billing-schedule").BillingScheduleInput[]
+): Promise<ActionResult<void>> {
+  return runAction(async () => {
+    const quotationId = await withTenant(PERMISSIONS.PAYMENT_MILESTONE_MANAGE, async (tx, ctx) => {
+      await lockRecordVoidGraph(tx, ctx.tenantId)
+      const [funnel] = await tx
+        .select()
+        .from(funnels)
+        .where(and(eq(funnels.id, funnelId), isNull(funnels.deletedAt)))
+        .for("update")
+      const visible = await visibleMemberIds(tx, ctx)
+      if (!funnel || (!canManageAllRecords(ctx) && !ownsOrManages(visible, funnel.ownerMemberId))) {
+        throw new Error("FORBIDDEN: not permitted on this Funnel")
+      }
+      if (!funnel.primaryQuotationId) {
+        throw new Error("Select a primary quotation before saving payment milestones.")
+      }
+      const { saveBillingSchedule } = await import("@/server/services/billing-schedule")
+      await saveBillingSchedule(tx, { funnelId: funnel.id, quotationId: funnel.primaryQuotationId, rows })
+      await writeAudit(tx, ctx, {
+        action: "milestone.schedule",
+        entityType: "opportunity",
+        entityId: funnelId,
+        after: { rows: rows.length },
+      })
+      return funnel.primaryQuotationId
+    })
+    revalidatePath(`/funnel/${funnelId}`)
+    if (quotationId) revalidatePath(`/quotations/${quotationId}`)
+    revalidateMilestoneViews()
   })
 }
 

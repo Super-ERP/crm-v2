@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest"
-import { validateBillingSchedule, quotationItemAllocations, billingRowsFromQuotationItems, validateQuotationItemAllocation } from "@/lib/billing-schedule"
+import {
+  validateBillingSchedule,
+  quotationItemAllocations,
+  billingRowsFromQuotationItems,
+  validateQuotationItemAllocation,
+  amountFromPercent,
+  percentFromAmount,
+  milestonePresetRows,
+  summarizeMilestonesByAccount,
+} from "@/lib/billing-schedule"
 const row = { title: "Delivery", amount: "50.00", expectedInvoiceMonth: "January", expectedInvoiceYear: 2027, quotationLineItemId: "same-product" }
 describe("billing schedule validation", () => {
  it("requires explicit month and year on every row", () => {
@@ -30,4 +39,36 @@ describe('quotation-item billing allocation',()=>{
   expect(()=>validateQuotationItemAllocation([{...rows[0],amount:'0.35'},{...rows[1],amount:'0.32'},rows[2]],items)).toThrow('Quotation item 1')
   expect(()=>validateQuotationItemAllocation([{...rows[0],quotationLineItemId:null},...rows.slice(1)],items)).toThrow('Select a quotation item')
  })
+})
+
+describe("flexible milestone % helpers, presets, and subaccount summary", () => {
+  it("computes amounts and percentages cleanly and preserves cents on presets", () => {
+    expect(amountFromPercent("1000.00", 30)).toBe("300.00")
+    expect(percentFromAmount("1000.00", "300.00")).toBe("30")
+    const rows = milestonePresetRows("100.00", "30-40-30", "March", 2027)
+    expect(rows.map((r) => r.amount)).toEqual(["30.00", "40.00", "30.00"])
+    const oddRows = milestonePresetRows("10.01", "50-50", "April", 2027)
+    expect(oddRows.map((r) => r.amount)).toEqual(["5.00", "5.01"])
+  })
+
+  it("summarizes product vs milestone totals per subaccount", () => {
+    const summary = summarizeMilestonesByAccount(
+      [
+        { accountId: "sub-a", amount: "600.00" },
+        { accountId: "sub-b", amount: "400.00" },
+      ],
+      [
+        { accountId: "sub-a", totalPrice: "550.00" },
+        { accountId: "sub-b", totalPrice: "450.00" },
+      ],
+      [
+        { id: "sub-a", name: "Branch A" },
+        { id: "sub-b", name: "Branch B" },
+      ]
+    )
+    expect(summary).toEqual([
+      { accountId: "sub-a", accountName: "Branch A", productCents: 55000, milestoneCents: 60000, deltaCents: 5000 },
+      { accountId: "sub-b", accountName: "Branch B", productCents: 45000, milestoneCents: 40000, deltaCents: -5000 },
+    ])
+  })
 })

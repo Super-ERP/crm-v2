@@ -50,6 +50,7 @@ import type { ProductOption } from "@/lib/lookups"
 import {
   createQuotation,
   getQuotationFormMeta,
+  getFunnelProductsForQuotationImport,
   type QuotationAccountFamilyOption,
   type QuotationContactOption,
   type QuotationRow,
@@ -289,6 +290,48 @@ export function QuotationCreateForm({
     })
     return () => { active = false }
   }, [form, watchedFunnelId, watchedBillToAccountId])
+
+  const [importingProducts, setImportingProducts] = React.useState(false)
+
+  async function onImportFromFunnelProducts() {
+    if (!watchedFunnelId) {
+      toast.error("Select a funnel first.")
+      return
+    }
+    setImportingProducts(true)
+    const res = await getFunnelProductsForQuotationImport(watchedFunnelId)
+    setImportingProducts(false)
+    if (!res.ok) {
+      showActionError(res)
+      return
+    }
+    if (res.data.length === 0) {
+      toast.info("Funnel product list is empty.")
+      return
+    }
+    const mapped = res.data.map((r) => ({
+      accountId: r.accountId ?? "",
+      productId: r.productId ?? "",
+      projectNatureCode: r.projectNatureCode ?? "",
+      uom: r.uom ?? "",
+      description: r.description,
+      quantity: Number(r.quantity).toString(),
+      unitPrice: Number(r.unitPrice).toString(),
+      discountAmount: Number(r.discountAmount || 0).toString(),
+    }))
+    const current = form.getValues("lines")
+    const onlyEmptyStub =
+      current.length === 1 &&
+      !current[0].description.trim() &&
+      !current[0].productId &&
+      Number(current[0].unitPrice || 0) === 0
+    if (onlyEmptyStub) {
+      form.setValue("lines", mapped, { shouldDirty: true, shouldValidate: true })
+    } else {
+      append(mapped)
+    }
+    toast.success(`Imported ${mapped.length} item${mapped.length === 1 ? "" : "s"} from Funnel product list`)
+  }
 
   // Product picker items + a helper that fills a line from the chosen product.
   const productItems = React.useMemo(
@@ -739,25 +782,36 @@ export function QuotationCreateForm({
           <Card>
             <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
               <CardTitle className="text-base">Line items</CardTitle>
-              <Button
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() =>
-                    append({
-                      accountId: "",
-                      productId: "",
-                      projectNatureCode: "",
-                      uom: "",
-                      description: "",
-                      quantity: "1",
-                      unitPrice: "0",
-                      discountAmount: "0",
-                    })
-                  }
+                  disabled={!watchedFunnelId || importingProducts}
+                  onClick={onImportFromFunnelProducts}
                 >
-                  <Plus /> Add line
-              </Button>
+                  {importingProducts ? "Importing…" : "Import from Funnel Product List"}
+                </Button>
+                <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      append({
+                        accountId: "",
+                        productId: "",
+                        projectNatureCode: "",
+                        uom: "",
+                        description: "",
+                        quantity: "1",
+                        unitPrice: "0",
+                        discountAmount: "0",
+                      })
+                    }
+                  >
+                    <Plus /> Add line
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="grid gap-3">
           {form.formState.errors.lines?.root ? (

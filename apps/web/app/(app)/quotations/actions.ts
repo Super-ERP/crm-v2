@@ -1,6 +1,7 @@
 "use server"
 import { updateQuotationLines } from "@/server/services/quotation-lines"
 import { reassignPrimaryAfterRemoval } from "@/server/services/quotation-primary"
+import { isPrimaryEligibleStatus } from "@/lib/quotation-primary"
 
 import { activeProjectCodeFunnel } from "@/server/services/project-code-visibility"
 
@@ -27,11 +28,13 @@ import {
 import {
   quotations,
   quotationLineItems,
+  paymentMilestones,
   funnels,
   projects,
   taxSettings,
   tenantSettings,
   products,
+  opportunityProducts,
   accounts,
   persons,
   organization,
@@ -931,22 +934,8 @@ export async function createQuotation(input: {
 
     await insertLines(tx, ctx.tenantId, created.id, input.lines, totals, input.taxSettingId)
 
-    // If the opportunity has no primary quotation yet, this new quote becomes
-    // primary so the opportunity's amount derives from its net.
-    if (!opp.primaryQuotationId) {
-      await tx
-        .update(quotations)
-        .set({ isPrimary: true })
-        .where(eq(quotations.id, created.id))
-      await tx
-        .update(funnels)
-        .set({ primaryQuotationId: created.id, updatedAt: new Date() })
-        .where(eq(funnels.id, input.funnelId))
-      await syncOpportunityAmount(tx, ctx, input.funnelId)
-      // Synced quote -> opportunity products (Salesforce Quote Line Item ->
-      // Opportunity Product behaviour).
-      await syncFunnelProductsFromQuote(tx, ctx.tenantId, input.funnelId, created.id)
-    }
+    // JIE-25: Draft quotations do not auto-assign as primary; only approved,
+    // sent, or accepted quotations can be selected as primary.
 
     await logActivity(tx, ctx, {
       entityType: "opportunity",
@@ -1550,16 +1539,39 @@ async function returnQuotationToDraft(
       }
       assertQuotationTransition(quotation.status, "draft")
 
+      if (quotation.isPrimary) {
+        const [linkedMilestone] = await tx
+          .select({ id: paymentMilestones.id })
+          .from(paymentMilestones)
+          .where(
+            and(
+              eq(paymentMilestones.tenantId, ctx.tenantId),
+              eq(paymentMilestones.quotationId, id),
+              isNull(paymentMilestones.deletedAt)
+            )
+          )
+          .limit(1)
+        if (linkedMilestone) {
+          throw new Error(
+            "Remove or reassign payment milestones before returning the primary quotation to Draft."
+          )
+        }
+      }
+
       await tx
         .update(quotations)
         .set({
           status: "draft",
+          ...(quotation.isPrimary ? { isPrimary: false } : {}),
           approverMemberId: null,
           approvedAt: null,
           rejectionReason: null,
           updatedAt: new Date(),
         })
         .where(eq(quotations.id, id))
+      if (quotation.isPrimary) {
+        await reassignPrimaryAfterRemoval(tx, ctx, quotation.funnelId, id)
+      }
       await writeAudit(tx, ctx, {
         action: expectedStatus === "pending_approval" ? "quotation.recalled" : "quotation.returned_to_draft",
         entityType: "quotation",
@@ -1682,9 +1694,10 @@ export async function sendQuotation(id: string): Promise<ActionResult<void>> {
         .where(eq(quotationLineItems.id, storedLines[i].id))
     }
 
-    // Keep the opportunity amount aligned if this is the primary quote.
+    // Keep the opportunity amount and funnel products aligned if this is the primary quote.
     if (q.isPrimary) {
       await syncOpportunityAmount(tx, ctx, q.funnelId)
+      await syncFunnelProductsFromQuote(tx, ctx.tenantId, q.funnelId, id)
     }
 
     await logActivity(tx, ctx, {
@@ -1873,11 +1886,16 @@ export async function setPrimaryQuotation(
       .where(and(eq(quotations.id, id), eq(quotations.tenantId, ctx.tenantId), isNull(quotations.deletedAt)))
       .limit(1)
     if (!q) throw new Error("Quotation not found")
+    if (!isPrimaryEligibleStatus(q.status)) {
+      throw new Error("Only approved, sent, or accepted quotations can be set as primary.")
+    }
     const visible = await visibleMemberIds(tx, ctx)
     const [opp] = await tx
       .select({
         ownerMemberId: funnels.ownerMemberId,
         primaryQuotationId: funnels.primaryQuotationId,
+        currency: funnels.currency,
+        status: funnels.status,
       })
       .from(funnels)
       .where(and(eq(funnels.id, q.funnelId), eq(funnels.tenantId, ctx.tenantId), isNull(funnels.deletedAt)))
@@ -1886,10 +1904,38 @@ export async function setPrimaryQuotation(
     if (!opp) throw new Error("Funnel not found")
     if (!canManageAllRecords(ctx) && !ownsOrManages(visible, opp?.ownerMemberId ?? null))
       throw new Error("FORBIDDEN: not permitted on this quotation")
+    if (opp.status === "won" || opp.status === "lost") {
+      throw new Error("Cannot change the primary quotation on a closed Funnel.")
+    }
+    if (q.currency && opp.currency && q.currency !== opp.currency) {
+      throw new Error(
+        `Quotation currency (${q.currency}) must match the Funnel currency (${opp.currency}) before setting it as primary.`
+      )
+    }
     const [liveQuote] = await tx.select({ id: quotations.id }).from(quotations)
       .where(and(eq(quotations.id, id), eq(quotations.tenantId, ctx.tenantId), eq(quotations.funnelId, q.funnelId), isNull(quotations.deletedAt)))
       .limit(1).for("update")
     if (!liveQuote) throw new Error("Quotation not found")
+    if (q.status !== "accepted") {
+      const [acceptedQuote] = await tx
+        .select({ quoteNumber: quotations.quoteNumber })
+        .from(quotations)
+        .where(
+          and(
+            eq(quotations.tenantId, ctx.tenantId),
+            eq(quotations.funnelId, q.funnelId),
+            ne(quotations.id, id),
+            eq(quotations.status, "accepted"),
+            isNull(quotations.deletedAt)
+          )
+        )
+        .limit(1)
+      if (acceptedQuote) {
+        throw new Error(
+          `Cannot replace an accepted primary quotation (${acceptedQuote.quoteNumber}) with an unaccepted quotation.`
+        )
+      }
+    }
     // Capture the prior primary so the caller can offer an Undo (it changes the
     // funnel's reported value/forecast, so a reversible affordance matters).
     const previousPrimaryId =
@@ -1962,4 +2008,78 @@ async function loadBillingSnapshot(tx: Tx, tenantId: string, accountId: string |
   const [person] = attentionContactId ? await tx.select({ firstName: persons.firstName, lastName: persons.lastName, email: persons.email, phone: persons.phone })
     .from(persons).where(and(eq(persons.id, attentionContactId), eq(persons.tenantId, tenantId), isNull(persons.deletedAt))).limit(1) : []
   return { account: { ...account, address: account.address as QuotationBillingSnapshot["account"]["address"] }, contact: person ? { name: [person.firstName, person.lastName].filter(Boolean).join(" "), email: person.email, phone: person.phone } : null }
+}
+
+export async function getFunnelProductsForQuotationImport(funnelId: string): Promise<
+  ActionResult<
+    {
+      id: string
+      accountId: string | null
+      productId: string | null
+      projectNatureCode: string | null
+      description: string
+      uom: string | null
+      quantity: string
+      unitPrice: string
+      discountAmount: string
+    }[]
+  >
+> {
+  return runAction(async () => {
+    return withTenant(PERMISSIONS.QUOTATION_VIEW, async (tx, ctx) => {
+      if (!ctx.can(PERMISSIONS.QUOTATION_CREATE) && !ctx.can(PERMISSIONS.QUOTATION_UPDATE)) {
+        throw new Error("FORBIDDEN")
+      }
+      const [opp] = await tx
+        .select({ ownerMemberId: funnels.ownerMemberId })
+        .from(funnels)
+        .where(
+          and(
+            eq(funnels.id, funnelId),
+            eq(funnels.tenantId, ctx.tenantId),
+            isNull(funnels.deletedAt)
+          )
+        )
+        .limit(1)
+      if (!opp) throw new Error("Funnel not found")
+      const visible = await visibleMemberIds(tx, ctx)
+      if (!canManageAllRecords(ctx) && !ownsOrManages(visible, opp.ownerMemberId)) {
+        throw new Error("FORBIDDEN")
+      }
+      const rows = await tx
+        .select({
+          id: opportunityProducts.id,
+          accountId: opportunityProducts.accountId,
+          productId: opportunityProducts.productId,
+          projectNatureCode: opportunityProducts.projectNatureCode,
+          description: opportunityProducts.description,
+          productName: products.name,
+          uom: opportunityProducts.uom,
+          quantity: opportunityProducts.quantity,
+          unitPrice: opportunityProducts.unitPrice,
+          discount: opportunityProducts.discount,
+        })
+        .from(opportunityProducts)
+        .leftJoin(products, eq(opportunityProducts.productId, products.id))
+        .where(
+          and(
+            eq(opportunityProducts.tenantId, ctx.tenantId),
+            eq(opportunityProducts.funnelId, funnelId)
+          )
+        )
+        .orderBy(asc(opportunityProducts.sortOrder), asc(opportunityProducts.createdAt))
+
+      return rows.map((r) => ({
+        id: r.id,
+        accountId: r.accountId ?? null,
+        productId: r.productId ?? null,
+        projectNatureCode: r.projectNatureCode ?? null,
+        description: r.description?.trim() || r.productName || "Product item",
+        uom: r.uom ?? null,
+        quantity: r.quantity,
+        unitPrice: r.unitPrice,
+        discountAmount: r.discount ?? "0",
+      }))
+    })
+  })
 }

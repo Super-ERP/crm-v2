@@ -5,6 +5,8 @@ import { updateOpportunityContainerInTransaction, type OpportunityContainerUpdat
 import { getTableFields } from "@/lib/table-controls/registry"
 
 import { activeProjectCodeFunnel } from "@/server/services/project-code-visibility"
+import { listFunnelProducts, saveFunnelProducts, type FunnelProductRow, type FunnelProductInput } from "@/server/services/funnel-products"
+import { getAccountFamily, type AccountFamilyMember } from "@/server/services/account-family"
 
 import { findManagerApprover, requireManagerApprover, resolveApprovalRoute } from "@/server/services/approval-routing"
 import { funnelCreationRoute } from "@/lib/funnel-creation-route"
@@ -28,8 +30,6 @@ import {
   pipelineStages,
   funnelStageHistory,
   quotations,
-  quotationLineItems,
-  products,
   projects,
   intercompanyDealParties,
   tenantSettings,
@@ -986,65 +986,58 @@ export async function listOpportunityProjects(
   })
 }
 
-export type OpportunityProductRow = {
-  productId: string
-  name: string
-  productCode: string | null
-  uom: string | null
-  /** Number of (non-deleted) quotations of this funnel that include the product. */
-  quoteCount: number
-}
+export type OpportunityProductRow = FunnelProductRow
 
 /**
- * Distinct standardised products offered across this funnel's non-deleted
- * quotations (via their line items). Lets the funnel detail show "which product
- * is being offered" without opening each quote.
+ * Reads the funnel's persistent Opportunity Products (`opportunity_products`).
+ * Editable directly before a primary quotation is chosen, and synced ex-tax
+ * from the primary quotation once one is selected.
  */
 export async function listOpportunityProducts(
   funnelId: string
 ): Promise<OpportunityProductRow[]> {
-  return withTenant(PERMISSIONS.OPPORTUNITY_VIEW, async (tx) => {
-    const rows = await tx
-      .select({
-        productId: products.id,
-        name: products.name,
-        productCode: products.productCode,
-        uom: products.uom,
-        quotationId: quotations.id,
-      })
-      .from(quotationLineItems)
-      .innerJoin(
-        quotations,
-        eq(quotationLineItems.quotationId, quotations.id)
-      )
-      .innerJoin(products, eq(quotationLineItems.productId, products.id))
-      .where(
-        and(
-          eq(quotations.funnelId, funnelId),
-          isNull(quotations.deletedAt)
-        )
-      )
-
-    // Collapse to one row per product, counting the distinct quotes it appears on.
-    const byProduct = new Map<string, OpportunityProductRow & { quotes: Set<string> }>()
-    for (const r of rows) {
-      let entry = byProduct.get(r.productId)
-      if (!entry) {
-        entry = {
-          productId: r.productId,
-          name: r.name,
-          productCode: r.productCode,
-          uom: r.uom,
-          quoteCount: 0,
-          quotes: new Set<string>(),
-        }
-        byProduct.set(r.productId, entry)
-      }
-      entry.quotes.add(r.quotationId)
+  return withTenant(PERMISSIONS.OPPORTUNITY_VIEW, async (tx, ctx) => {
+    const [opp] = await tx
+      .select({ ownerMemberId: funnels.ownerMemberId })
+      .from(funnels)
+      .where(and(eq(funnels.id, funnelId), eq(funnels.tenantId, ctx.tenantId), isNull(funnels.deletedAt)))
+      .limit(1)
+    if (!opp) return []
+    const visible = await visibleMemberIds(tx, ctx)
+    if (!canManageAllRecords(ctx) && !ownsOrManages(visible, opp.ownerMemberId)) {
+      return []
     }
-    return [...byProduct.values()]
-      .map(({ quotes, ...p }) => ({ ...p, quoteCount: quotes.size }))
-      .sort((a, b) => a.name.localeCompare(b.name))
+    return listFunnelProducts(tx, ctx, funnelId)
+  })
+}
+
+export async function saveFunnelProductsAction(
+  funnelId: string,
+  rows: FunnelProductInput[]
+): Promise<ActionResult<OpportunityProductRow[]>> {
+  return runAction(async () => {
+    const saved = await withTenant(PERMISSIONS.OPPORTUNITY_UPDATE, (tx, ctx) =>
+      saveFunnelProducts(tx, ctx, funnelId, rows)
+    )
+    revalidatePath("/funnel")
+    revalidatePath(`/funnel/${funnelId}`)
+    revalidatePath("/quotations")
+    return saved
+  })
+}
+
+export async function listFunnelAccountFamily(
+  funnelId: string
+): Promise<AccountFamilyMember[]> {
+  return withTenant(PERMISSIONS.OPPORTUNITY_VIEW, async (tx, ctx) => {
+    const [opp] = await tx
+      .select({ accountId: funnels.accountId })
+      .from(funnels)
+      .where(and(eq(funnels.id, funnelId), eq(funnels.tenantId, ctx.tenantId), isNull(funnels.deletedAt)))
+      .limit(1)
+    if (!opp) return []
+    const family = await getAccountFamily(tx, ctx.tenantId, opp.accountId)
+    return family?.allAccounts ?? []
   })
 }
 

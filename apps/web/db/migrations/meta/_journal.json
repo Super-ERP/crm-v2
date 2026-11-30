@@ -827,6 +827,13 @@
 			"when": 1795046404000,
 			"tag": "0117_subaccounts_and_attribution",
 			"breakpoints": true
+		},
+		{
+			"idx": 118,
+			"version": "7",
+			"when": 1795046405000,
+			"tag": "0118_funnel_products_and_primary_rules",
+			"breakpoints": true
 		}
 	]
 }

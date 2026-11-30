@@ -9,7 +9,9 @@ import { canEnterProjectCodes } from '@/lib/project-code-permissions'
 import { runAction } from '@/lib/action-result'
 import { revalidatePath } from 'next/cache'
 import { quoteNet } from '@/server/services/value'
-import { quotationItemAllocations, billingRowsFromQuotationItems, type BillingScheduleInput } from '@/lib/billing-schedule'
+import { listFunnelProducts } from '@/server/services/funnel-products'
+import { getAccountFamily } from '@/server/services/account-family'
+import { quotationItemAllocations, billingRowsFromQuotationItems, milestonePresetRows, type BillingScheduleInput } from '@/lib/billing-schedule'
 
 export async function getCommitSetup(funnelId:string) {
  return withTenant(PERMISSIONS.STAGE_ADVANCE,async(tx,ctx)=> {
@@ -19,12 +21,53 @@ export async function getCommitSetup(funnelId:string) {
   const codes=await availableProjectCodes(tx,ctx,funnel.accountId)
   const rows=await tx.select().from(paymentMilestones).where(and(eq(paymentMilestones.funnelId,funnelId),isNull(paymentMilestones.deletedAt))).orderBy(asc(paymentMilestones.sortOrder))
   const quote=ctx.can(PERMISSIONS.QUOTATION_VIEW) && funnel.primaryQuotationId ? (await tx.select().from(quotations).where(and(eq(quotations.id,funnel.primaryQuotationId),eq(quotations.funnelId,funnelId),isNull(quotations.deletedAt))))[0] : null
-  const financialHistory=await tx.execute(sql`select 1 from finance_docs d join payment_milestones m on m.id=d.milestone_id and m.tenant_id=d.tenant_id where m.funnel_id=${funnelId} and m.tenant_id=${ctx.tenantId} and m.deleted_at is null limit 1`)
+  const financialHistory=await tx.execute<{ id: string }>(sql`select m.id from payment_milestones m where m.funnel_id=${funnelId} and m.tenant_id=${ctx.tenantId} and m.deleted_at is null and (m.status='invoiced' or exists(select 1 from finance_docs d where d.milestone_id=m.id and d.tenant_id=m.tenant_id))`)
+  const lockedIds = financialHistory.map(row => row.id)
+  const lockedSet = new Set(lockedIds)
+  const [funnelProducts, family] = await Promise.all([
+    listFunnelProducts(tx, ctx, funnelId),
+    getAccountFamily(tx, ctx.tenantId, funnel.accountId),
+  ])
   const lines=quote ? await tx.select({id:quotationLineItems.id,description:quotationLineItems.description,lineSubtotal:quotationLineItems.lineSubtotal}).from(quotationLineItems).where(eq(quotationLineItems.quotationId,quote.id)).orderBy(asc(quotationLineItems.sortOrder)) : []
   const items=quote ? quotationItemAllocations(lines,String(quoteNet(quote))) : []
-  return {accountId:funnel.accountId,accountName:account?.name,missingAccountCode:!account?.code?.trim(),funnelName:funnel.name,currency:quote?.currency ?? funnel.currency,code:funnel.projectCode || parent?.projectCode || '',codes,quote:quote?{id:quote.id,number:quote.quoteNumber,net:quoteNet(quote)}:null,lines:items,
-   rows:[...(ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW) ? rows : []).map(row=>({id:row.id,title:row.title,amount:row.amount,description:row.description,dueDate:row.dueDate,expectedInvoiceMonth:row.expectedInvoiceMonth??'',expectedInvoiceYear:row.expectedInvoiceYear??0,quotationLineItemId:row.quotationLineItemId})),...(!rows.length && ctx.can(PERMISSIONS.PAYMENT_MILESTONE_MANAGE) ? billingRowsFromQuotationItems(items) : [])] as BillingScheduleInput[],
-   canManageSchedule:ctx.can(PERMISSIONS.PAYMENT_MILESTONE_MANAGE),hasLockedRows:rows.some(row=>row.status==='invoiced') || financialHistory.length>0}
+  const starterRows = quote
+    ? items.length
+      ? billingRowsFromQuotationItems(items)
+      : milestonePresetRows(String(quoteNet(quote)), "100")
+    : []
+  return {
+    accountId:funnel.accountId,
+    accountName:account?.name,
+    missingAccountCode:!account?.code?.trim(),
+    funnelName:funnel.name,
+    currency:quote?.currency ?? funnel.currency,
+    code:funnel.projectCode || parent?.projectCode || '',
+    codes,
+    quote:quote?{id:quote.id,number:quote.quoteNumber,net:quoteNet(quote)}:null,
+    lines:items,
+    funnelProducts: funnelProducts.map(p => ({ id: p.id, description: p.description, accountId: p.accountId, totalPrice: p.totalPrice })),
+    familyAccounts: (family?.allAccounts ?? []).map(m => ({ id: m.id, name: m.name, label: m.code ? `${m.name} (${m.code})` : m.name })),
+    lockedIds,
+    rows:[
+      ...(ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW) ? rows : []).map(row=>({
+        id:row.id,
+        title:row.title,
+        amount:row.amount,
+        description:row.description,
+        dueDate:row.dueDate,
+        expectedInvoiceMonth:row.expectedInvoiceMonth??'',
+        expectedInvoiceYear:row.expectedInvoiceYear??0,
+        quotationLineItemId:row.quotationLineItemId,
+        opportunityProductId:row.opportunityProductId,
+        accountId:row.accountId,
+        status:row.status,
+        locked:lockedSet.has(row.id),
+      })),
+      ...(!rows.length && ctx.can(PERMISSIONS.PAYMENT_MILESTONE_MANAGE) ? starterRows : []),
+    ] as BillingScheduleInput[],
+    canManageSchedule:ctx.can(PERMISSIONS.PAYMENT_MILESTONE_MANAGE),
+    hasLockedRows:lockedIds.length>0,
+  }
  })
 }
 export async function searchAssignableProjectCodes(funnelId:string,search:string) {

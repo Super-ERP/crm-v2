@@ -16,13 +16,15 @@ describe.skipIf(!databaseUrl)("billing schedule writes", () => {
    await client.unsafe(`CREATE SCHEMA "${namespace}"`)
    await client.unsafe(`SET search_path TO "${namespace}"`)
    await client.unsafe(`
-    CREATE TABLE funnels(id uuid PRIMARY KEY, tenant_id text, primary_quotation_id uuid, deleted_at timestamptz);
+    CREATE TABLE funnels(id uuid PRIMARY KEY, tenant_id text, account_id uuid, primary_quotation_id uuid, deleted_at timestamptz);
     CREATE TABLE quotations(id uuid PRIMARY KEY, tenant_id text, funnel_id uuid, status text, subtotal numeric, discount_total numeric, deleted_at timestamptz);
     CREATE TABLE quotation_line_items(id uuid PRIMARY KEY, quotation_id uuid, description text, line_subtotal numeric);
+    CREATE TABLE opportunity_products(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id text, funnel_id uuid, account_id uuid, total_price numeric);
+    CREATE TABLE accounts(id uuid PRIMARY KEY, tenant_id text, parent_account_id uuid, deleted_at timestamptz);
     CREATE TABLE finance_docs(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),milestone_id uuid,tenant_id text);
     CREATE TABLE payment_milestones(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id text, project_id uuid, funnel_id uuid, account_id uuid, opportunity_product_id uuid, quotation_id uuid, quotation_line_item_id uuid, title text, description text, name text, amount numeric, due_date date, status text DEFAULT 'pending_invoicing', sort_order integer, split_percentage numeric, invoice_number text, invoice_date date, expected_invoice_month text, expected_invoice_year integer, so_number text, product_category text, product_subcategory text, is_default boolean DEFAULT false, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now(), deleted_at timestamptz);
    `)
-   await client`INSERT INTO funnels VALUES (${funnelId},'tenant',${quoteId},null)`
+   await client`INSERT INTO funnels VALUES (${funnelId},'tenant',null,${quoteId},null)`
    await client`INSERT INTO quotations VALUES (${quoteId},'tenant',${funnelId},'sent',100,0,null)`
    await client`INSERT INTO quotation_line_items VALUES (${lineId},${quoteId},'Delivery',100)`
    await client.unsafe("ALTER TABLE funnels ADD COLUMN amount numeric, ADD COLUMN updated_at timestamptz; ALTER TABLE quotations ADD COLUMN is_primary boolean DEFAULT true")

@@ -1,7 +1,8 @@
 import "server-only"
-import { and,eq,ne,isNull,notInArray,desc } from "drizzle-orm"
+import { and, eq, ne, isNull, inArray, desc } from "drizzle-orm"
 import type { Tx } from "@/db"
-import { funnels,quotations,opportunityProducts } from "@/db/schema"
+import { funnels, quotations, opportunityProducts } from "@/db/schema"
+import { PRIMARY_ELIGIBLE_STATUSES } from "@/lib/quotation-primary"
 import { syncOpportunityAmount } from "./value"
 import { syncFunnelProductsFromQuote } from "./quote-sync"
 
@@ -12,7 +13,10 @@ export async function reassignPrimaryAfterRemoval(
   removedQuotationId: string
 ): Promise<void> {
   const [opp] = await tx
-    .select({ primaryQuotationId: funnels.primaryQuotationId })
+    .select({
+      primaryQuotationId: funnels.primaryQuotationId,
+      currency: funnels.currency,
+    })
     .from(funnels)
     .where(eq(funnels.id, funnelId))
     .limit(1)
@@ -26,10 +30,11 @@ export async function reassignPrimaryAfterRemoval(
         eq(quotations.funnelId, funnelId),
         ne(quotations.id, removedQuotationId),
         isNull(quotations.deletedAt),
-        notInArray(quotations.status, ["rejected", "expired", "void"])
+        inArray(quotations.status, [...PRIMARY_ELIGIBLE_STATUSES]),
+        ...(opp.currency ? [eq(quotations.currency, opp.currency)] : [])
       )
     )
-    .orderBy(desc(quotations.createdAt),desc(quotations.id))
+    .orderBy(desc(quotations.createdAt), desc(quotations.id))
     .limit(1)
 
   if (candidate) {
@@ -54,16 +59,19 @@ export async function reassignPrimaryAfterRemoval(
     // Opportunity Product behaviour).
     await syncFunnelProductsFromQuote(tx, ctx.tenantId, funnelId, candidate.id)
   } else {
-    // No live quote remains: clear the pointer AND reset the amount. Without
-    // this, syncOpportunityAmount short-circuits on the null pointer and the
-    // opportunity keeps reporting the removed quote's net in the forecast.
+    // No eligible primary remains: clear the pointer AND reset the amount,
+    // while retaining the Funnel Product List as standalone records.
     await tx
       .update(funnels)
       .set({ primaryQuotationId: null, amount: null, updatedAt: new Date() })
       .where(eq(funnels.id, funnelId))
-    // No synced quote left to drive opportunity products either.
     await tx
-      .delete(opportunityProducts)
+      .update(opportunityProducts)
+      .set({
+        quotationId: null,
+        quotationLineItemId: null,
+        updatedAt: new Date(),
+      })
       .where(
         and(
           eq(opportunityProducts.tenantId, ctx.tenantId),
@@ -73,4 +81,3 @@ export async function reassignPrimaryAfterRemoval(
   }
   await syncOpportunityAmount(tx, ctx, funnelId)
 }
-

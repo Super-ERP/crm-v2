@@ -25,7 +25,7 @@ export async function milestoneReadScope(tx: Tx, ctx: ServerContext, includeInvo
         and ${paymentMilestones.expectedInvoiceMonth} is not null and ${paymentMilestones.expectedInvoiceYear} is not null
         and exists(select 1 from quotations prepared where prepared.id = mf.primary_quotation_id
           and prepared.id = ${paymentMilestones.quotationId} and prepared.tenant_id = mf.tenant_id
-          and prepared.deleted_at is null and prepared.status not in ('void', 'rejected', 'expired'))
+          and prepared.deleted_at is null and prepared.status in ('approved', 'sent', 'accepted'))
       ) or (
         mf.deleted_at is null and mf.status in ('open', 'won') and mq.status = 'accepted'
         and (ms.kind = 'WON' or (ms.kind = 'OPEN' and ms.code = '4a'))

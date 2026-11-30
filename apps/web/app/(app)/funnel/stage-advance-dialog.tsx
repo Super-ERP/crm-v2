@@ -47,7 +47,7 @@ import { requiresCommitSetup, type ProjectCodeChoice } from "@/lib/commit-stage"
 import { ProjectCodePicker } from "@/components/project-code-picker"
 import { MilestoneAllocation } from "@/components/payment-milestone-table"
 import { BillingScheduleEditor, type ScheduleErrors } from "@/components/billing-schedule-editor"
-import { BILLING_MONTHS, validateBillingSchedule, validateQuotationItemAllocation, type BillingScheduleInput } from "@/lib/billing-schedule"
+import { BILLING_MONTHS, validateBillingSchedule, type BillingScheduleInput } from "@/lib/billing-schedule"
 import { getCommitSetup } from "./commit-setup-actions"
 import { advanceStageAction, canMoveStageDirectly } from "./actions"
 import { selectableTargets } from "./stage-transitions"
@@ -247,7 +247,6 @@ export function StageAdvanceDialog({
       if(setup.canManageSchedule) {
         try {
           validateBillingSchedule(planRows)
-          if(!setup.hasLockedRows)validateQuotationItemAllocation(planRows,setup.lines)
           if(setup.quote && planRows.reduce((sum,row)=>sum+Math.round(Number(row.amount)*100),0)!==Math.round(Number(setup.quote.net)*100)) throw new Error('Payment milestones must equal the quotation net amount excluding tax.')
         } catch(error) { setValidationError(error instanceof Error?error.message:'Check the payment plan.'); focusError(); return }
       }
@@ -385,7 +384,7 @@ export function StageAdvanceDialog({
                 <div className="flex flex-wrap items-center justify-between gap-2"><h3 id="commit-plan-title" className="text-sm font-semibold">Payment Milestones <span className="text-destructive">*</span></h3>{setup?.quote ? <Link className="link text-sm" href={`/quotations/${setup.quote.id}?tab=milestones`} target="_blank">{setup.quote.number} — open payment plan ↗</Link> : null}</div>
                 {setupError ? <p role="alert" className="text-sm text-destructive">{setupError}</p> : !setup ? <p role="status" className="text-sm text-muted-foreground">Loading payment plan…</p> : <>
                   {setup.quote ? <MilestoneAllocation total={setup.quote.net} scheduled={planRows.reduce((sum,row)=>sum+Math.round(Number(row.amount||0)*100),0)/100} currency={setup.currency} totalLabel="Quotation net"/> : <p className="text-sm text-muted-foreground">Select a primary quotation to prepare payment milestones.</p>}
-                  <BillingScheduleEditor currency={setup.currency} disabled={submitting} readOnly={!setup.canManageSchedule} quotationId={setup.quote?.id} dateOnly={setup.hasLockedRows} rows={planRows} onChange={setBillingSchedule} lines={setup.lines} errors={fieldErrors}/>
+                  <BillingScheduleEditor currency={setup.currency} disabled={submitting} readOnly={!setup.canManageSchedule} quotationId={setup.quote?.id} lockedIds={setup.lockedIds} targetNet={setup.quote?.net ?? null} products={setup.funnelProducts} accounts={setup.familyAccounts} rows={planRows} onChange={setBillingSchedule} lines={setup.lines} errors={fieldErrors}/>
                 </>}
               </section>
             </section> : null}

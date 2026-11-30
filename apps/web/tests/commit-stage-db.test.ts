@@ -37,7 +37,7 @@ describe.skipIf(!url)('commit setup transaction',()=>{
   await pg`insert into pipeline_stages(id,tenant_id,pipeline_id,name,code,kind,sort_order) values(${early},${tenant},${pipeline},'Start','0e','OPEN',0),(${commit},${tenant},${pipeline},'Commit','4a','OPEN',4),(${won},${tenant},${pipeline},'Won','won','WON',5)`
   for(const [id,q] of [[funnel,quote],[other,quote2]]){
    await pg`insert into funnels(id,tenant_id,opportunity_id,name,account_id,pipeline_id,current_stage_id,owner_member_id,currency,product_type_code,project_natures) values(${id},${tenant},${parent},'Deal',${account},${pipeline},${early},'commit-owner','MYR','L','["L"]')`
-   await pg`insert into quotations(id,tenant_id,funnel_id,quote_number,subtotal,tax_total,total,currency) values(${q},${tenant},${id},${q},100,8,108,'MYR')`
+   await pg`insert into quotations(id,tenant_id,funnel_id,quote_number,status,subtotal,tax_total,total,currency) values(${q},${tenant},${id},${q},'approved',100,8,108,'MYR')`
    await pg`update funnels set primary_quotation_id=${q} where id=${id}`
   }
   runtime.run.mockImplementation(async(_tenant:string,work:(tx:Tx)=>unknown)=>drizzle(pg).transaction(async tx=>work(tx as unknown as Tx)))

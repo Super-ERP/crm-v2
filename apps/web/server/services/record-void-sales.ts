@@ -35,8 +35,8 @@ export async function getSalesVoidImpact(tx:Tx,ctx:ServerContext,target:VoidTarg
   await references('payment milestones',sql`select id from payment_milestones where tenant_id=${tenant} and quotation_id=${id} and deleted_at is null`)
   const [parent]=await tx.execute<{primary:string|null}>(sql`select primary_quotation_id as primary from funnels where tenant_id=${tenant} and id=${data.funnel_id}`)
   if(parent?.primary===id) {
-   const [next]=await tx.execute<{number:string;net:string;currency:string}>(sql`select quote_number as number,(subtotal-discount_total)::text as net,currency from quotations where tenant_id=${tenant} and funnel_id=${data.funnel_id} and id<>${id} and deleted_at is null and status not in ('rejected','expired','void') order by created_at desc,id desc limit 1`)
-   effects.push(next?`Primary becomes ${next.number}; the quoted funnel value becomes ${next.net} ${next.currency} before tax.`:'No eligible quote remains: the primary link, quoted amount and derived products are cleared. The independent funnel estimate is retained.')
+   const [next]=await tx.execute<{number:string;net:string;currency:string}>(sql`select q.quote_number as number,(q.subtotal-q.discount_total)::text as net,q.currency from quotations q join funnels f on f.id=q.funnel_id and f.tenant_id=q.tenant_id where q.tenant_id=${tenant} and q.funnel_id=${data.funnel_id} and q.id<>${id} and q.deleted_at is null and q.status in ('approved','sent','accepted') and q.currency=f.currency order by q.created_at desc,q.id desc limit 1`)
+   effects.push(next?`Primary becomes ${next.number}; the quoted funnel value becomes ${next.net} ${next.currency} before tax.`:'No eligible quote remains: the primary link and quoted amount are cleared while the Funnel Product List and independent funnel estimate are retained.')
   }else effects.push('This is not the primary quotation; the selected primary and its quoted value stay unchanged.')
   effects.push('Historical quotation amounts remain unchanged.');break
  case 'project':

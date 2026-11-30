@@ -89,6 +89,7 @@ import { canCreateQuotationRevision } from "@/lib/quotation-revision-policy"
 import { resolveQuotationPdfTemplate } from "@/lib/quotation-pdf-template"
 import {
   getQuotationFormMeta,
+  getFunnelProductsForQuotationImport,
   updateQuotation,
   createQuotationRevision,
   duplicateQuotation,
@@ -175,6 +176,10 @@ export function QuotationForm({
   documents = [],
   billingSchedule,
   billingScheduleCount = 0,
+  funnelCurrency,
+  funnelStatus,
+  hasOtherAccepted = false,
+  hasExistingPrimary = false,
   perms = ALL_QUOTATION_PERMS,
 }: {
   detail: QuotationDetail
@@ -194,6 +199,10 @@ export function QuotationForm({
   /** Files attached to this quotation (shown in the Documents tab). */
   billingSchedule?: React.ReactNode
   billingScheduleCount?: number
+  funnelCurrency?: string | null
+  funnelStatus?: string | null
+  hasOtherAccepted?: boolean
+  hasExistingPrimary?: boolean
   documents?: SectionDocument[]
   perms?: QuotationPerms
 }) {
@@ -236,7 +245,11 @@ export function QuotationForm({
   const showRevision =
     perms.canCreateRevision &&
     canCreateQuotationRevision(quotation.status, quotation.deletedAt)
-  const showSetPrimary = canSetQuotationPrimary(quotation, perms.canUpdate)
+  const showSetPrimary = canSetQuotationPrimary(quotation, perms.canUpdate, {
+    funnelCurrency,
+    funnelStatus,
+    hasOtherAccepted,
+  })
   const showVoid = perms.canUpdate && !quotation.deletedAt
   const recordableStatus = ["draft", "approved", "sent", "expired"].includes(quotation.status)
   const showRecordAcceptance = !!perms.canRecordAcceptance && recordableStatus && !quotation.deletedAt
@@ -928,25 +941,60 @@ export function QuotationForm({
               <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
                 <CardTitle>Quote Line Items</CardTitle>
                 {canEditDraft ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() =>
-                      append({
-                        accountId: "",
-                        productId: "",
-                        projectNatureCode: "",
-                        uom: "",
-                        description: "",
-                        quantity: "1",
-                        unitPrice: "0",
-                        discountAmount: "0",
-                      })
-                    }
-                  >
-                    <Plus /> Add line
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={async () => {
+                        const res = await getFunnelProductsForQuotationImport(quotation.funnelId)
+                        if (!res.ok) {
+                          showActionError(res)
+                          return
+                        }
+                        if (res.data.length === 0) {
+                          toast.info("Funnel product list is empty.")
+                          return
+                        }
+                        append(
+                          res.data.map((r) => ({
+                            accountId: r.accountId ?? "",
+                            productId: r.productId ?? "",
+                            projectNatureCode: r.projectNatureCode ?? "",
+                            uom: r.uom ?? "",
+                            description: r.description,
+                            quantity: Number(r.quantity).toString(),
+                            unitPrice: Number(r.unitPrice).toString(),
+                            discountAmount: Number(r.discountAmount || 0).toString(),
+                          }))
+                        )
+                        toast.success(
+                          `Imported ${res.data.length} item${res.data.length === 1 ? "" : "s"} from Funnel product list`
+                        )
+                      }}
+                    >
+                      Import from Funnel Product List
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        append({
+                          accountId: "",
+                          productId: "",
+                          projectNatureCode: "",
+                          uom: "",
+                          description: "",
+                          quantity: "1",
+                          unitPrice: "0",
+                          discountAmount: "0",
+                        })
+                      }
+                    >
+                      <Plus /> Add line
+                    </Button>
+                  </div>
                 ) : null}
               </CardHeader>
               <CardContent className="grid gap-3">
@@ -1467,7 +1515,13 @@ export function QuotationForm({
               </AlertDialog>
             ) : null}
             {showSetPrimary ? (
-              <SetPrimaryQuotationButton disabled={busy} onSetPrimary={onSetPrimary} />
+              <SetPrimaryQuotationButton
+                disabled={busy}
+                onSetPrimary={onSetPrimary}
+                quoteNumber={quotation.quoteNumber}
+                netLabel={formatMoney(Number(quotation.subtotal) - Number(quotation.discountTotal), quotation.currency)}
+                hasExistingPrimary={hasExistingPrimary}
+              />
             ) : null}
 
           </CardContent>

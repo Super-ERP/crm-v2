@@ -20,6 +20,17 @@ import { ChoiceChip } from "@/components/ui/choice-chip"
 import { Switch } from "@/components/ui/switch"
 import { StatusBadge } from "@/components/status-badge"
 import { canCreateQuotationRevision } from "@/lib/quotation-revision-policy"
+import { canSetQuotationPrimary } from "@/lib/quotation-primary"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Separator } from "@/components/ui/separator"
 import { TabsContent, TabsList } from "@/components/ui/tabs"
 import {
@@ -27,7 +38,6 @@ import {
   SortableHeader,
   rightHeader,
   moneyCell,
-  linkCell,
 } from "@/components/data-table"
 import {
   DetailAside,
@@ -43,7 +53,7 @@ import { InlineValue } from "@/components/inline-value"
 import { InlineCombobox } from "@/components/inline-combobox"
 import { formatDate, formatMoney } from "@/lib/format"
 import { partyShare, deriveOriginRecognizedAmount } from "@/lib/interco-share"
-import type { Option } from "@/lib/lookups"
+import type { Option, ProductOption } from "@/lib/lookups"
 import {
   formatCustomFieldValue,
   groupCustomFields,
@@ -60,11 +70,15 @@ import {
   MilestonesPanel,
   type MilestoneItemBase,
 } from "@/components/milestones-panel"
-import { updateOpportunity } from "../actions"
+import { FunnelProductsPanel } from "@/components/funnel-products-panel"
+import { updateOpportunity, saveFunnelProductsAction } from "../actions"
 import {
   type OpportunityContainerUpdateInput,
 } from "@/app/(app)/opportunities/actions"
-import { createQuotationRevision } from "@/app/(app)/quotations/actions"
+import {
+  createQuotationRevision,
+  setPrimaryQuotation,
+} from "@/app/(app)/quotations/actions"
 import { showActionError } from "@/lib/show-action-error"
 import type {
   OpportunityDetail,
@@ -178,12 +192,16 @@ export type FunnelDetailData = {
   quotations: OpportunityDetail["quotations"]
   projects: OpportunityProjectRow[]
   products: OpportunityProductRow[]
+  catalogProducts?: ProductOption[]
+  productAccountFamily?: { id: string; name: string; label?: string }[]
+  primaryQuoteNet?: string | null
   costs: DealCostRow[]
   /** Quoted revenue (base currency) margin is computed against. */
   costRevenue: number
   canManageCosts: boolean
   /** Gates the per-tab "New quotation" / "New project" related-list actions. */
   canCreateQuote: boolean
+  canUpdateQuote?: boolean
   canCreateProject: boolean
   /** Whether the caller can edit this Funnel (OPPORTUNITY_UPDATE) — gates every inline editor. */
   canEdit: boolean
@@ -204,6 +222,7 @@ export type FunnelDetailData = {
   documents: React.ComponentProps<typeof DocumentsSection>["documents"]
   /** Payment milestones attached to this funnel (core, funnel-scoped). */
   milestones: PaymentMilestoneRow[]
+  billingSchedule?: React.ReactNode
   /** Gates the milestones panel's add/edit/reorder affordances. */
   milestoneValueCeiling: string | null
   milestoneEligible: boolean
@@ -366,46 +385,109 @@ export function FunnelDetailBody(props: FunnelDetailData) {
   const marginRevenueLabel =
     isIntercompany && parties.length > 0 ? "Our allocated deal share" : "Deal basis (excl. tax)"
 
+  const [pendingPrimaryQuote, setPendingPrimaryQuote] = React.useState<
+    (typeof quotations)[number] | null
+  >(null)
+  const [settingPrimary, setSettingPrimary] = React.useState(false)
+
+  async function confirmSetPrimaryQuote(quote: (typeof quotations)[number]) {
+    setSettingPrimary(true)
+    const res = await setPrimaryQuotation(quote.id)
+    setSettingPrimary(false)
+    setPendingPrimaryQuote(null)
+    if (!res.ok) {
+      showActionError(res)
+      return
+    }
+    const previousId = res.data.previousPrimaryId
+    toast.success(`Set ${quote.quoteNumber} as primary quotation`, {
+      description: "Funnel quoted value and product list synced.",
+      ...(previousId
+        ? {
+            action: {
+              label: "Undo",
+              onClick: async () => {
+                const undo = await setPrimaryQuotation(previousId)
+                if (!undo.ok) {
+                  showActionError(undo)
+                  return
+                }
+                toast.success("Primary quotation restored")
+                router.refresh()
+              },
+            },
+          }
+        : {}),
+    })
+    router.refresh()
+  }
+
   const quoteColumns = React.useMemo<ColumnDef<(typeof quotations)[number]>[]>(
     () => [
       {
         accessorKey: "quoteNumber",
         header: ({ column }) => <SortableHeader column={column} title="Number" />,
-        cell: ({ row }) => (
-          <div className="flex items-center gap-2">
-            <Link
-              href={`/quotations/${row.original.id}`}
-              className="font-medium link"
-            >
-              {row.original.quoteNumber}
-            </Link>
-            {row.original.isPrimary ? (
-              <Badge variant="outline">Primary</Badge>
-            ) : null}
-            {canCreateQuote &&
-            canCreateQuotationRevision(row.original.status, row.original.deletedAt) ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                title="Create revision"
-                aria-label={`Create revision of ${row.original.quoteNumber}`}
-                onClick={async () => {
-                  const result = await createQuotationRevision(row.original.id)
-                  if (!result.ok) {
-                    showActionError(result)
-                    return
-                  }
-                  if (result.data.attentionNeedsSelection) toast.warning("Draft created. Select Attention for the Bill To account.")
-                  else toast.success("Revision created")
-                  router.push(`/quotations/${result.data.id}`)
-                }}
+        cell: ({ row }) => {
+          const hasOtherAccepted = quotations.some(
+            (q) => !q.deletedAt && q.status === "accepted" && q.id !== row.original.id
+          )
+          const showSetPrimary = canSetQuotationPrimary(
+            row.original,
+            props.canUpdateQuote ?? false,
+            {
+              funnelCurrency: currency,
+              funnelStatus: status,
+              hasOtherAccepted,
+            }
+          )
+          return (
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href={`/quotations/${row.original.id}`}
+                className="font-medium link"
               >
-                <CopyPlus className="size-4" />
-              </Button>
-            ) : null}
-          </div>
-        ),
+                {row.original.quoteNumber}
+              </Link>
+              {row.original.isPrimary ? (
+                <Badge variant="outline">Primary</Badge>
+              ) : null}
+              {showSetPrimary ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  disabled={settingPrimary}
+                  onClick={() => setPendingPrimaryQuote(row.original)}
+                >
+                  Set as primary
+                </Button>
+              ) : null}
+              {canCreateQuote &&
+              canCreateQuotationRevision(row.original.status, row.original.deletedAt) ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  title="Create revision"
+                  aria-label={`Create revision of ${row.original.quoteNumber}`}
+                  onClick={async () => {
+                    const result = await createQuotationRevision(row.original.id)
+                    if (!result.ok) {
+                      showActionError(result)
+                      return
+                    }
+                    if (result.data.attentionNeedsSelection) toast.warning("Draft created. Select Attention for the Bill To account.")
+                    else toast.success("Revision created")
+                    router.push(`/quotations/${result.data.id}`)
+                  }}
+                >
+                  <CopyPlus className="size-4" />
+                </Button>
+              ) : null}
+            </div>
+          )
+        },
       },
       {
         accessorKey: "status",
@@ -421,7 +503,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         ),
       },
     ],
-    [canCreateQuote, router]
+    [canCreateQuote, currency, props.canUpdateQuote, quotations, router, setPendingPrimaryQuote, settingPrimary, status]
   )
 
   const projectColumns = React.useMemo<ColumnDef<OpportunityProjectRow>[]>(
@@ -447,42 +529,6 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         accessorKey: "status",
         header: "Status",
         cell: ({ row }) => <StatusBadge status={row.original.status} />,
-      },
-    ],
-    []
-  )
-
-  const productColumns = React.useMemo<ColumnDef<OpportunityProductRow>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        header: ({ column }) => <SortableHeader column={column} title="Product" />,
-        cell: linkCell<OpportunityProductRow>(
-          (r) => `/products/${r.productId}`,
-          (r) => r.name
-        ),
-      },
-      {
-        accessorKey: "productCode",
-        header: "Line",
-        cell: ({ row }) =>
-          row.original.productCode ? (
-            <span className="font-mono text-xs">{row.original.productCode}</span>
-          ) : (
-            "—"
-          ),
-      },
-      {
-        accessorKey: "uom",
-        header: "UOM",
-        cell: ({ row }) => row.original.uom ?? "—",
-      },
-      {
-        accessorKey: "quoteCount",
-        header: rightHeader("On quotes"),
-        cell: ({ row }) => (
-          <div className="text-right tabular-nums">{row.original.quoteCount}</div>
-        ),
       },
     ],
     []
@@ -870,6 +916,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
   }
 
   return (
+    <>
     <fieldset disabled={editor.saving} className="grid min-w-0 gap-4 border-0 p-0 lg:grid-cols-3 lg:items-start">
       {/* Left column — funnel highlights + related quick links */}
       <DetailAside>
@@ -1434,19 +1481,40 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               </TabsContent>
 
               <TabsContent value="products" className="mt-4">
-                <DataTable
-                  columns={productColumns}
-                  data={products}
-                  tableId="funnel-products"
-                  searchColumn="name"
-                  searchPlaceholder="Search products…"
-                  emptyMessage="No products offered yet — add products to a quotation."
-                  pageSize={5}
+                <FunnelProductsPanel
+                  funnelId={funnelId}
+                  initialRows={products}
+                  currency={currency}
+                  canEdit={props.canEdit && status !== "won" && status !== "lost"}
+                  primaryQuotationId={primaryQuotationId}
+                  primaryQuoteNumber={quoteNumber}
+                  primaryQuoteNet={props.primaryQuoteNet ?? null}
+                  catalogProducts={props.catalogProducts ?? []}
+                  projectNatures={props.projectNatureCatalog}
+                  accountFamily={props.productAccountFamily ?? []}
+                  onSave={saveFunnelProductsAction}
                 />
               </TabsContent>
 
-              {availableTabs.includes("milestones") ? <TabsContent value="milestones" className="mt-4">
-                {primaryQuotationId && quoteNumber ? <p className="mb-3 text-sm text-muted-foreground">Primary quotation: <Link className="link" href={`/quotations/${primaryQuotationId}?tab=milestones`}>{quoteNumber} — view linked items and payment plan</Link></p> : <p className="mb-3 text-sm text-muted-foreground">Select a primary quotation in <button type="button" className="link" onClick={()=>setTab("quotations")}>Quotations</button> to prepare payment milestones.</p>}
+              {availableTabs.includes("milestones") ? <TabsContent value="milestones" className="mt-4 grid gap-4">
+                {props.billingSchedule ? (
+                  props.billingSchedule
+                ) : primaryQuotationId && quoteNumber ? (
+                  <p className="text-sm text-muted-foreground">
+                    Primary quotation:{" "}
+                    <Link className="link" href={`/quotations/${primaryQuotationId}?tab=milestones`}>
+                      {quoteNumber} — view linked items and payment plan
+                    </Link>
+                  </p>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    Approve and set a primary quotation in{" "}
+                    <button type="button" className="link" onClick={() => setTab("quotations")}>
+                      Quotations
+                    </button>{" "}
+                    to prepare the full payment schedule.
+                  </p>
+                )}
                 <MilestonesPanel
                   milestones={milestones as MilestoneItemBase[]}
                   planHref={primaryQuotationId ? `/quotations/${primaryQuotationId}?tab=milestones` : undefined}
@@ -1530,6 +1598,43 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         </TabsCard>
       </div>
     </fieldset>
+    <AlertDialog
+      open={!!pendingPrimaryQuote}
+      onOpenChange={(open) => {
+        if (!open && !settingPrimary) setPendingPrimaryQuote(null)
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {pendingPrimaryQuote
+              ? `Set ${pendingPrimaryQuote.quoteNumber} as primary quotation?`
+              : "Set as primary quotation?"}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {primaryQuotationId
+              ? "This will replace the current primary quotation on this Funnel, update the Funnel’s quoted value"
+              : "This will set this quotation as the primary quotation on the Funnel, update the Funnel’s quoted value"}
+            {pendingPrimaryQuote
+              ? ` (${formatMoney(pendingPrimaryQuote.netValue, pendingPrimaryQuote.currency)} excl. tax)`
+              : ""}
+            , and sync the Funnel Product List to match its line items.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={settingPrimary}>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            disabled={settingPrimary}
+            onClick={() => {
+              if (pendingPrimaryQuote) void confirmSetPrimaryQuote(pendingPrimaryQuote)
+            }}
+          >
+            {settingPrimary ? "Setting…" : "Confirm primary quotation"}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  </>
   )
 }
 

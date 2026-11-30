@@ -260,24 +260,52 @@ it("renders customer Attention independently from Bill To even without a saved s
 })
 
 
-it.each(["draft", "pending_approval", "approved", "sent", "accepted", "rejected", "expired", "void"])("sets a %s quotation primary without altering its status", async status => {
+it.each(["approved", "sent", "accepted"] as const)(
+  "sets an %s quotation primary when currency matches without altering its status",
+  async status => {
+    mocks.canManageAllRecords.mockReturnValue(true)
+    const { tx, updates } = txWithSelects([
+      [{ id: "quote-2", funnelId: "funnel-1", status, currency: "MYR" }],
+      [{ ownerMemberId: "member-1", primaryQuotationId: "quote-1", currency: "MYR", status: "open" }],
+      [{ id: "quote-2" }],
+      ...(status === "accepted" ? [] : [[]]),
+    ])
+    mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1" }))
+    expect(await setPrimaryQuotation("quote-2")).toMatchObject({ ok: true, data: { previousPrimaryId: "quote-1" } })
+    expect(updates).toEqual([
+      { isPrimary: false },
+      expect.objectContaining({ isPrimary: true }),
+      expect.objectContaining({ primaryQuotationId: "quote-2" }),
+    ])
+    expect(updates.every(update => !("status" in (update as object)))).toBe(true)
+  }
+)
+
+it.each(["draft", "pending_approval", "rejected", "expired", "void"] as const)(
+  "rejects setting a %s quotation as primary",
+  async status => {
+    mocks.canManageAllRecords.mockReturnValue(true)
+    const { tx, updates } = txWithSelects([[{ id: "quote-2", funnelId: "funnel-1", status, currency: "MYR" }]])
+    mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1" }))
+    await expect(setPrimaryQuotation("quote-2")).rejects.toThrow("Only approved, sent, or accepted quotations")
+    expect(updates).toEqual([])
+  }
+)
+
+it("rejects setting primary when quotation currency mismatches funnel currency", async () => {
   mocks.canManageAllRecords.mockReturnValue(true)
   const { tx, updates } = txWithSelects([
-    [{ id: "quote-2", funnelId: "funnel-1", status }],
-    [{ ownerMemberId: "member-1", primaryQuotationId: "quote-1" }],
-    [{ id: "quote-2" }],
+    [{ id: "quote-2", funnelId: "funnel-1", status: "approved", currency: "USD" }],
+    [{ ownerMemberId: "member-1", primaryQuotationId: null, currency: "MYR", status: "open" }],
   ])
   mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1" }))
-  expect(await setPrimaryQuotation("quote-2")).toMatchObject({ok:true,data:{previousPrimaryId:"quote-1"}})
-  expect(updates).toEqual([
-    {isPrimary:false}, expect.objectContaining({isPrimary:true}), expect.objectContaining({primaryQuotationId:"quote-2"}),
-  ])
-  expect(updates.every(update => !("status" in (update as object)))).toBe(true)
+  await expect(setPrimaryQuotation("quote-2")).rejects.toThrow("currency")
+  expect(updates).toEqual([])
 })
 
 it("does not assign primary on an archived or unavailable funnel", async () => {
-  const { tx, updates } = txWithSelects([[{id:"quote-2",funnelId:"archived"}], []])
-  mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, {tenantId:"tenant-1"}))
+  const { tx, updates } = txWithSelects([[{ id: "quote-2", funnelId: "archived", status: "approved", currency: "MYR" }], []])
+  mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1" }))
   await expect(setPrimaryQuotation("quote-2")).rejects.toThrow("Funnel not found")
   expect(updates).toEqual([])
 })

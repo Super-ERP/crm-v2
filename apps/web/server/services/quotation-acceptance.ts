@@ -5,9 +5,11 @@ import { attachments, auditLog, funnels, paymentMilestones, quotations } from "@
 import type { ServerContext } from "@/lib/server-context"
 import { toDateString } from "@/lib/dates"
 import { acceptanceDateError, recordAcceptanceBlocker } from "@/lib/quotation-acceptance"
+import { isPrimaryEligibleStatus } from "@/lib/quotation-primary"
 import type { QuotationStatus } from "@/lib/quotation-transitions"
 import { quoteNet, syncOpportunityAmount } from "./value"
 import { syncFunnelProductsFromQuote } from "./quote-sync"
+import { reassignPrimaryAfterRemoval } from "./quotation-primary"
 import { logActivity } from "./activity"
 import { writeAudit } from "@/server/audit"
 
@@ -140,7 +142,19 @@ export async function undoQuotationAcceptance(tx: Tx, ctx: ServerContext, input:
   const [recorded] = await tx.select({ before: auditLog.before }).from(auditLog).where(and(eq(auditLog.tenantId, ctx.tenantId), eq(auditLog.entityType, "quotation"), eq(auditLog.entityId, q.id), eq(auditLog.action, ACCEPTANCE_RECORDED))).orderBy(desc(auditLog.createdAt)).limit(1)
   const previous = (recorded?.before as { status?: QuotationStatus } | null)?.status
   const restored: QuotationStatus = previous && previous !== "accepted" ? previous : "sent"
-  await tx.update(quotations).set({ status: restored, acceptedAt: null, updatedAt: new Date() }).where(eq(quotations.id, q.id))
+  const clearedPrimary = q.isPrimary && !isPrimaryEligibleStatus(restored)
+  await tx
+    .update(quotations)
+    .set({
+      status: restored,
+      acceptedAt: null,
+      ...(clearedPrimary ? { isPrimary: false } : {}),
+      updatedAt: new Date(),
+    })
+    .where(eq(quotations.id, q.id))
+  if (clearedPrimary) {
+    await reassignPrimaryAfterRemoval(tx, ctx, q.funnelId, q.id)
+  }
   await logActivity(tx, ctx, { entityType: "opportunity", entityId: q.funnelId, type: "system", subject: `Quotation ${q.quoteNumber} acceptance undone` })
   await writeAudit(tx, ctx, {
     action: ACCEPTANCE_UNDONE,
