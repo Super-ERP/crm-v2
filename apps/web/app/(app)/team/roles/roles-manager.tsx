@@ -214,7 +214,7 @@ export function RolesManager({
             </span>
           </div>
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => setEditOpen(true)}>
+            <Button variant="outline" size="sm" disabled={selected.isSystem} onClick={() => setEditOpen(true)}>
               <Pencil className="size-3.5" />
               Rename
             </Button>
@@ -228,12 +228,19 @@ export function RolesManager({
               <Trash2 className="size-3.5" />
               Delete
             </Button>
-            <Button onClick={onSave} disabled={!dirty || saving}>
-              {saving ? "Saving…" : dirty ? "Save changes" : "Saved"}
-            </Button>
+            {selected.isSystem ? null : (
+              <Button onClick={onSave} disabled={!dirty || saving}>
+                {saving ? "Saving…" : dirty ? "Save changes" : "Saved"}
+              </Button>
+            )}
           </div>
         </CardHeader>
         <CardContent>
+          {selected.isSystem ? (
+            <p className="mb-3 text-sm text-muted-foreground">
+              System roles are read-only. Create a custom role to change permissions.
+            </p>
+          ) : null}
           <Tabs value={area} onValueChange={setArea}>
             <TabsList>
               {visibleAreas.map((a) => (
@@ -253,8 +260,9 @@ export function RolesManager({
                     <div key={group.group} className="rounded-lg border p-4">
                       <div className="mb-3 flex items-center justify-between">
                         <span className="text-sm font-semibold">{group.group}</span>
-                        <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+                        <label className={cn("flex items-center gap-2 text-xs text-muted-foreground", selected.isSystem ? "cursor-not-allowed" : "cursor-pointer")}>
                           <Checkbox
+                            disabled={selected.isSystem}
                             checked={allOn}
                             indeterminate={!allOn && someOn}
                             onCheckedChange={(v) => toggleGroup(keys, v)}
@@ -266,9 +274,10 @@ export function RolesManager({
                         {group.items.map((item) => (
                           <label
                             key={item.key}
-                            className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-sm hover:bg-muted/50"
+                            className={cn("flex items-center gap-2 rounded-md px-1 py-1 text-sm", selected.isSystem ? "cursor-not-allowed" : "cursor-pointer hover:bg-muted/50")}
                           >
                             <Checkbox
+                              disabled={selected.isSystem}
                               checked={checked.has(item.key)}
                               onCheckedChange={(v) => toggle(item.key, v)}
                             />

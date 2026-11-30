@@ -313,6 +313,8 @@ export function QuotationCreateForm({
 
   const watchedLines = useWatch({ control: form.control, name: "lines" })
   const watchedTaxId = useWatch({ control: form.control, name: "taxSettingId" })
+  // The form currency (picked or inherited from the Funnel); the `currency` prop is only a default.
+  const displayCurrency = useWatch({ control: form.control, name: "currency" }) || currency || ""
   const watchedDiscount = useWatch({
     control: form.control,
     name: "headerDiscount",
@@ -627,7 +629,7 @@ export function QuotationCreateForm({
             name="headerDiscount"
             render={({ field }) => (
               <FormItem>
-                <FormLabel>Header discount ({currency})</FormLabel>
+                <FormLabel>Header discount ({displayCurrency})</FormLabel>
                 <FormControl>
                   <Input type="number" step="0.01" min="0" {...field} />
                 </FormControl>
@@ -738,7 +740,7 @@ export function QuotationCreateForm({
                     Unit price
                   </th>
                   <th className="w-28 py-2 pr-2 text-right font-medium">
-                    Disc ({currency})
+                    Disc ({displayCurrency})
                   </th>
                   <th className="w-28 py-2 pr-2 text-right font-medium">
                     Line total
@@ -805,7 +807,7 @@ export function QuotationCreateForm({
                         />
                       </td>
                       <td className="py-1.5 pr-2 text-right font-medium tabular-nums">
-                        {formatMoney(line?.lineTotal ?? 0, currency)}
+                        {formatMoney(line?.lineTotal ?? 0, displayCurrency)}
                       </td>
                       <td className="py-1.5 pr-2 text-right">
                         <Button
@@ -858,23 +860,23 @@ export function QuotationCreateForm({
             <CardContent className="grid gap-2 text-sm">
               <Row
                 label="Subtotal"
-                value={formatMoney(totals.subtotal, currency)}
+                value={formatMoney(totals.subtotal, displayCurrency)}
               />
               <Row
                 label="Discount"
-                value={formatMoney(totals.discountTotal, currency)}
+                value={formatMoney(totals.discountTotal, displayCurrency)}
               />
               <Row
                 label={`Tax${taxInclusive ? " (incl.)" : ""} (${Number(
                   ratePercent
                 ).toFixed(2)}%)`}
-                value={formatMoney(totals.taxTotal, currency)}
+                value={formatMoney(totals.taxTotal, displayCurrency)}
               />
               <Separator className="my-1" />
               <div className="flex items-center justify-between font-medium">
                 <span>Total</span>
                 <span className="tabular-nums">
-                  {formatMoney(totals.total, currency)}
+                  {formatMoney(totals.total, displayCurrency)}
                 </span>
               </div>
               <p className="text-xs text-muted-foreground" role="status">

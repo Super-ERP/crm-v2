@@ -813,6 +813,13 @@
 			"when": 1795046402000,
 			"tag": "0115_sales_admin_void_review",
 			"breakpoints": true
+		},
+		{
+			"idx": 116,
+			"version": "7",
+			"when": 1795046403000,
+			"tag": "0116_sales_admin_view_milestones_products",
+			"breakpoints": true
 		}
 	]
 }

@@ -151,7 +151,7 @@ function SalesByOwnerStageChart({ data }: { data: SalesByOwnerStage[] }) {
                   />
                 }
               />
-              <ChartLegend content={<ChartLegendContent />} />
+              <ChartLegend content={<ChartLegendContent className="flex-wrap gap-x-4 gap-y-1 [&>div]:whitespace-nowrap" />} />
               {stageKeys.map((key) => (
                 <Bar
                   key={key}

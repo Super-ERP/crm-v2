@@ -352,7 +352,7 @@ export function AccountDetailBody(props: AccountDetailData) {
         ? (key as "name" | "code" | "phone" | "website" | "registrationNumber")
         : null
     return (
-      <FieldRow key={`${editSession}-${d.label}`} label={d.label}>
+      <FieldRow key={`${editSession}-${d.label}`} label={d.label} required={key === "code"}>
         {!key ? (
           d.label === "Phone" ? <PhoneNumberDisplay value={savedRecord.phone} /> : d.value
         ) : key === "accountType" ? typeEditor() : key === "endUserAccountId" ? (

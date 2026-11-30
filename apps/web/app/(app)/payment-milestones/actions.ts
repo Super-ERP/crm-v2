@@ -150,7 +150,10 @@ export async function listPaymentMilestonePage(input: ServerTableQuery): Promise
 export async function listFunnelMilestones(
   funnelId: string
 ): Promise<PaymentMilestoneRow[]> {
-  return withTenant(PERMISSIONS.PAYMENT_MILESTONE_VIEW, async (tx, ctx) => {
+  // The Funnel page loads this for everyone who can open the Funnel; people
+  // without milestone access just see no milestones instead of an error page.
+  return withTenant(PERMISSIONS.OPPORTUNITY_VIEW, async (tx, ctx) => {
+    if (!ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW)) return []
     const [funnel] = await tx.select().from(funnels).where(and(eq(funnels.id, funnelId), isNull(funnels.deletedAt)))
     const visible = await visibleMemberIds(tx, ctx)
     if (!funnel || (!canManageAllRecords(ctx) && !ownsOrManages(visible, funnel.ownerMemberId))) return []

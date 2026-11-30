@@ -141,11 +141,14 @@ export function CountTab({
 export function FieldRow({
   label,
   inline,
+  required,
   className,
   children,
 }: {
   label: string
   inline?: boolean
+  /** Shows the red required marker, matching FormLabel `required`. */
+  required?: boolean
   className?: string
   children: React.ReactNode
 }) {
@@ -158,7 +161,10 @@ export function FieldRow({
         className
       )}
     >
-      <span className="text-sm leading-5 text-muted-foreground">{label}</span>
+      <span className="text-sm leading-5 text-muted-foreground">
+        {label}
+        {required ? <span aria-hidden="true" className="text-destructive"> *</span> : null}
+      </span>
       <span className="min-w-0 text-sm leading-5 [overflow-wrap:anywhere]">{children}</span>
     </div>
   )

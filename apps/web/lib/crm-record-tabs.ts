@@ -10,7 +10,7 @@ export function accountRecordTabs(projectsEnabled: boolean, hasProjectCodes: boo
   return ["contacts", "opportunities", "pipelines", ...(projectsEnabled ? ["projects"] : []),
     "quotations", "children", ...(hasProjectCodes ? ["project-codes"] : []), "activity", "documents"]
 }
-export function contactRecordTabs(hasProjectCodes: boolean): string[] {
-  return ["pipelines", "projects", ...(hasProjectCodes ? ["project-codes"] : []), "activity", "documents"]
+export function contactRecordTabs(projectsEnabled: boolean, hasProjectCodes: boolean): string[] {
+  return ["pipelines", ...(projectsEnabled ? ["projects"] : []), ...(hasProjectCodes ? ["project-codes"] : []), "activity", "documents"]
 }
 export const OPPORTUNITY_RECORD_TABS = ["funnels", "activity", "quotations", "products", "analysis", "remarks", "documents"]

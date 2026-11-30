@@ -352,7 +352,7 @@ export function AccountForm({
                 name="code"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Account code</FormLabel>
+                    <FormLabel required={canManageCode}>Account code</FormLabel>
                     <FormControl>
                       <Input
                         readOnly={!canManageCode}

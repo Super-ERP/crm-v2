@@ -76,6 +76,8 @@ export type PersonDetailData = {
   accounts: { id: string; name: string }[]
   funnels: PersonOpportunity[]
   projects: PersonProject[]
+  /** projects module entitlement, resolved server-side. */
+  projectsEnabled: boolean
   activity: React.ComponentProps<typeof ActivityTimeline>["items"]
   documents: React.ComponentProps<typeof DocumentsSection>["documents"]
 }
@@ -91,10 +93,11 @@ export function PersonDetailBody({
   accounts,
   funnels,
   projects,
+  projectsEnabled,
   activity,
   documents,
 }: PersonDetailData) {
-  const availableTabs = contactRecordTabs(!!projectCodes)
+  const availableTabs = contactRecordTabs(projectsEnabled, !!projectCodes)
   const [tab, setTab] = useRecordTab<string>("pipelines", availableTabs)
   const revalidate = `/persons/${personId}`
 
@@ -234,7 +237,9 @@ export function PersonDetailBody({
         <RelatedCard
           items={[
             { kind: "funnel", label: "Funnels", count: funnels.length, onSelect: () => setTab("pipelines") },
-            { kind: "project", label: "Projects", count: projects.length, onSelect: () => setTab("projects") },
+            ...(projectsEnabled
+              ? [{ kind: "project" as const, label: "Projects", count: projects.length, onSelect: () => setTab("projects") }]
+              : []),
           ]}
         />
       </DetailAside>
@@ -245,9 +250,11 @@ export function PersonDetailBody({
           <CountTab value="pipelines" count={funnels.length}>
             Funnels
           </CountTab>
-          <CountTab value="projects" count={projects.length}>
-            Projects
-          </CountTab>
+          {availableTabs.includes("projects") ? (
+            <CountTab value="projects" count={projects.length}>
+              Projects
+            </CountTab>
+          ) : null}
           {availableTabs.includes("project-codes") ? <CountTab value="project-codes" count={projectCodeCount}>Project codes</CountTab> : null}
           <CountTab value="activity">Activity</CountTab>
           <CountTab value="documents" count={documents.length}>
@@ -270,7 +277,7 @@ export function PersonDetailBody({
           />
         </TabsContent>
 
-        <TabsContent value="projects" className="mt-4">
+        {availableTabs.includes("projects") ? <TabsContent value="projects" className="mt-4">
           <p className="mb-3 text-xs text-muted-foreground">Projects from Funnels where this person is the primary contact.</p>
           <DataTable
             columns={projectColumns}
@@ -283,7 +290,7 @@ export function PersonDetailBody({
             emptyAction={accountLink}
             pageSize={5}
           />
-        </TabsContent>
+        </TabsContent> : null}
 
         {availableTabs.includes("project-codes") ? <TabsContent value="project-codes" className="mt-4">{projectCodes}</TabsContent> : null}
 

@@ -703,7 +703,7 @@ function RoleCard({
                 <ShieldCheck className="size-3.5" />
                 Permissions
               </Button>
-              <Button size="sm" variant="outline" onClick={() => setEditOpen(true)}>
+              <Button size="sm" variant="outline" disabled={role.isSystem} onClick={() => setEditOpen(true)}>
                 Edit
               </Button>
               <Button

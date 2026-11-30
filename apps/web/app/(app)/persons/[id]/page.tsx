@@ -10,6 +10,7 @@ import { formatDate } from "@/lib/format"
 import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
 import { listAccountOptions } from "@/lib/lookups"
+import { getEntitledModuleMap } from "@/lib/modules.server"
 import { listEntityTimeline } from "../../_shared/activity-actions"
 import { listEntityDocuments } from "../../_shared/attachment-actions"
 import { getPerson } from "../actions"
@@ -21,10 +22,11 @@ export default async function PersonDetailPage({
   params: Promise<{ id: string }>
 }) {
   const { id } = await params
-  const [data, accounts, ctx] = await Promise.all([
+  const [data, accounts, ctx, modules] = await Promise.all([
     getPerson(id),
     listAccountOptions(),
     requireContext(),
+    getEntitledModuleMap(),
   ])
 
   if (!data) notFound()
@@ -116,6 +118,7 @@ export default async function PersonDetailPage({
           accounts={accounts}
           funnels={funnels}
           projects={projects}
+          projectsEnabled={modules.projects}
           activity={activity}
           documents={documents}
         />
