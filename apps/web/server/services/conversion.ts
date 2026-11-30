@@ -28,6 +28,8 @@ import {
   recomputeOpportunityTotal,
 } from "./opportunity-container"
 import { writeAudit } from "@/server/audit"
+import { enqueueNotification, enqueueNotificationsForMembers, lookupMemberName } from "./notifications"
+import { scheduleOutboxDrain } from "./mailer"
 import {
   visibleMemberIds,
   ownsOrManages,
@@ -85,7 +87,8 @@ export function resolveDefaultSalesFunnel(
 export async function convertLead(ctx: ServerContext, input: LeadConversionInput): Promise<(ConversionResult & { pending?: false }) | { pending: true; requestId: string; accountId: null; personId: null; opportunityId: null }> {
   if (!ctx.can(PERMISSIONS.LEAD_CONVERT)) throw new Error("FORBIDDEN: missing lead.convert")
   validateConversionInput(input, false)
-  return runInTenant(ctx.tenantId, async tx => {
+  const outboxIds: string[] = []
+  const outcome = await runInTenant(ctx.tenantId, async tx => {
     const [lead] = await tx.select().from(leads).where(and(eq(leads.id, input.leadId), isNull(leads.deletedAt))).limit(1).for("update")
     if (!lead) throw new Error("Lead not found")
     const visible = await visibleMemberIds(tx, ctx)
@@ -99,14 +102,38 @@ export async function convertLead(ctx: ServerContext, input: LeadConversionInput
       .catch(() => { throw new Error("You have no reporting Sales Manager who can approve conversions. Ask an administrator to set your reporting manager before converting.") })
     const manager = route.approverMemberId
     const pool = await tx.execute<{ memberId: string }>(leadConversionReviewPoolQuery(ctx.tenantId))
-    if (!pool.some(p => p.memberId !== ctx.memberId && p.memberId !== manager)) throw new Error("No independent Sales Admin can review this conversion. The reviewer must be someone other than you and your Sales Manager. Ask an administrator to configure the review pool.")
+    const eligibleAdmins = pool.map(p => p.memberId).filter(id => id !== ctx.memberId && id !== manager)
+    if (eligibleAdmins.length === 0) throw new Error("No independent Sales Admin can review this conversion. The reviewer must be someone other than you and your Sales Manager. Ask an administrator to configure the review pool.")
     const [request] = await tx.execute<{ id: string }>(sql`
       INSERT INTO lead_conversion_approval_requests (tenant_id, lead_id, requester_member_id, approver_member_id, input_snapshot, lead_snapshot)
       VALUES (${ctx.tenantId}, ${lead.id}, ${ctx.memberId}, ${null}, ${JSON.stringify(input)}::jsonb, ${JSON.stringify(lead)}::jsonb) RETURNING id
     `)
     await writeAudit(tx, ctx, { action: "lead.conversion_requested", entityType: "lead", entityId: lead.id, after: { requestId: request.id, input, approverMemberId: null } })
+    const requesterName = await lookupMemberName(tx, ctx.tenantId, ctx.memberId)
+    const leadLabel = [lead.name, lead.companyName].filter(Boolean).join(" — ") || lead.name
+    const { outboxIds: queued } = await enqueueNotificationsForMembers(tx, eligibleAdmins, {
+      tenantId: ctx.tenantId,
+      actorMemberId: ctx.memberId,
+      kind: "sales_admin.check_requested",
+      title: `Sales Admin check: convert lead ${lead.name}`,
+      body: `${requesterName} submitted lead "${leadLabel}" for Sales Admin account check.`,
+      href: `/approvals?tab=incoming&kind=lead&id=${request.id}`,
+      entityType: "lead_conversion_approval_request",
+      entityId: request.id,
+      sendEmail: true,
+      emailSubject: `[Sales Admin Check] Lead conversion: ${lead.name}`,
+      emailCtaLabel: "Review lead conversion",
+      emailDetails: [
+        { label: "Lead", value: lead.name },
+        ...(lead.companyName ? [{ label: "Company", value: lead.companyName }] : []),
+        { label: "Requested By", value: requesterName },
+      ],
+    })
+    outboxIds.push(...queued)
     return { accountId: null, personId: null, opportunityId: null, pending: true as const, requestId: request.id }
   })
+  scheduleOutboxDrain(ctx.tenantId, outboxIds)
+  return outcome
 }
 
 async function validateLeadAndAccount(tx: Tx, ctx: ServerContext, lead: typeof leads.$inferSelect, input: LeadConversionInput) {
@@ -220,7 +247,8 @@ export async function decideLeadConversion(ctx: ServerContext, requestId: string
   if (!["confirmed", "approved", "rejected", "cancelled"].includes(decision)) throw new Error("Invalid decision")
 
   if (decision === "rejected" && !reason?.trim()) throw new Error("A rejection reason is required")
-  return runInTenant(ctx.tenantId, async tx => {
+  const outboxIds: string[] = []
+  const outcome = await runInTenant(ctx.tenantId, async tx => {
     const [request] = await tx.execute<{ id: string; lead_id: string; requester_member_id: string; status: string; account_confirmed_by: string | null; reviewed_account_code: string | null; input_snapshot: LeadConversionInput; lead_snapshot: unknown }>(sql`SELECT * FROM lead_conversion_approval_requests WHERE tenant_id = ${ctx.tenantId} AND id = ${requestId} FOR UPDATE`)
     if (!request || request.status !== "pending") throw new Error("Pending request not found")
     if (decision === "cancelled") {
@@ -308,7 +336,34 @@ export async function decideLeadConversion(ctx: ServerContext, requestId: string
         if (options.dryRun) throw new ReadinessPassed()
         await tx.execute(sql`UPDATE lead_conversion_approval_requests SET input_snapshot=${JSON.stringify(reviewedInput)}::jsonb, account_confirmed_by=${ctx.memberId}, account_confirmed_at=now(), reviewed_account_code=${code}, approver_member_id=${manager} WHERE tenant_id=${ctx.tenantId} AND id=${requestId}`)
         await writeAudit(tx, ctx, { action: "lead.conversion_account_confirmed", entityType: "lead", entityId: lead.id, after: { requestId, manager, code, managerStepSkipped: route.direct } })
-        if (!route.direct) return { leadId: lead.id, result: null }
+        if (!route.direct) {
+          if (manager) {
+            const reviewerName = await lookupMemberName(tx, ctx.tenantId, ctx.memberId)
+            const requesterName = await lookupMemberName(tx, ctx.tenantId, request.requester_member_id)
+            const { outboxId } = await enqueueNotification(tx, {
+              tenantId: ctx.tenantId,
+              recipientMemberId: manager,
+              actorMemberId: ctx.memberId,
+              kind: "approval.requested",
+              title: `Lead conversion approval requested: ${lead.name}`,
+              body: `${reviewerName} confirmed account details for ${requesterName}'s lead conversion "${lead.name}". Your manager approval is required.`,
+              href: `/approvals?tab=incoming&kind=lead&id=${requestId}`,
+              entityType: "lead_conversion_approval_request",
+              entityId: requestId,
+              sendEmail: true,
+              emailSubject: `[Approval Needed] Lead conversion: ${lead.name}`,
+              emailCtaLabel: "Review lead conversion",
+              emailDetails: [
+                { label: "Lead", value: lead.name },
+                { label: "Requested By", value: requesterName },
+                { label: "Sales Admin Check", value: reviewerName },
+                ...(code ? [{ label: "Account Code", value: code }] : []),
+              ],
+            })
+            if (outboxId) outboxIds.push(outboxId)
+          }
+          return { leadId: lead.id, result: null }
+        }
         decision = "approved"
       }
       if (options.dryRun) throw new ReadinessPassed()
@@ -316,8 +371,36 @@ export async function decideLeadConversion(ctx: ServerContext, requestId: string
     }
     await tx.execute(sql`UPDATE lead_conversion_approval_requests SET status = ${decision}, decision_note = ${reason?.trim() || null}, decided_at = now(), decided_by_member_id = ${ctx.memberId} WHERE tenant_id = ${ctx.tenantId} AND id = ${requestId}`)
     await writeAudit(tx, ctx, { action: `lead.conversion_${decision}`, entityType: "lead", entityId: request.lead_id, after: { requestId, reason: reason?.trim(), review: decision === "approved" ? review : undefined, result } })
+    if (!options.dryRun && (decision === "approved" || decision === "rejected")) {
+      const leadName = (request.lead_snapshot as { name?: string } | null)?.name ?? "Lead"
+      const deciderName = await lookupMemberName(tx, ctx.tenantId, ctx.memberId)
+      const trimmedNote = reason?.trim() || null
+      const approved = decision === "approved"
+      const { outboxId } = await enqueueNotification(tx, {
+        tenantId: ctx.tenantId,
+        recipientMemberId: request.requester_member_id,
+        actorMemberId: ctx.memberId,
+        kind: "approval.decided",
+        title: `Lead conversion ${decision}: ${leadName}`,
+        body: `${deciderName} ${decision} your conversion request for "${leadName}".`,
+        href: approved ? `/leads/${request.lead_id}` : `/approvals?tab=mine&kind=lead&id=${requestId}`,
+        entityType: "lead_conversion_approval_request",
+        entityId: requestId,
+        sendEmail: true,
+        emailSubject: `[${approved ? "Approved" : "Rejected"}] Lead conversion: ${leadName}`,
+        emailCtaLabel: approved ? "View lead" : "View request",
+        emailDetails: [
+          { label: "Lead", value: leadName },
+          { label: "Decision", value: approved ? "Approved" : "Rejected" },
+          ...(trimmedNote ? [{ label: "Note", value: trimmedNote }] : []),
+        ],
+      })
+      if (outboxId) outboxIds.push(outboxId)
+    }
     return { leadId: request.lead_id, result }
   })
+  if (!options.dryRun) scheduleOutboxDrain(ctx.tenantId, outboxIds)
+  return outcome
 }
 
 /** Private: every caller must pass through submission routing or a locked approval decision. */

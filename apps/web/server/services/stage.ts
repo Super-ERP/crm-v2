@@ -37,6 +37,8 @@ import {
 } from "@/lib/stage-gate"
 import { writeAudit } from "@/server/audit"
 import { logActivity } from "@/server/services/activity"
+import { enqueueNotification, lookupMemberName } from "@/server/services/notifications"
+import { scheduleOutboxDrain } from "@/server/services/mailer"
 import { getEntitledModuleMap } from "@/lib/modules.server"
 import type { ServerContext } from "@/lib/server-context"
 import { normalizeCustomFieldValue } from "@/lib/input-validation"
@@ -101,7 +103,7 @@ async function createApprovalRequest(
   target: StageRow,
   approverMemberId: string,
   reason?: string
-): Promise<{ approvalRequestId: string }> {
+): Promise<{ approvalRequestId: string; created: boolean }> {
   if (!ctx.memberId) throw new Error("No member context")
 
   const [existing] = await tx
@@ -115,7 +117,7 @@ async function createApprovalRequest(
       )
     )
     .limit(1)
-  if (existing) return { approvalRequestId: existing.id }
+  if (existing) return { approvalRequestId: existing.id, created: false }
 
   const [req] = await tx
     .insert(stageApprovalRequests)
@@ -138,7 +140,7 @@ async function createApprovalRequest(
     entityId: req.id,
     after: { funnelId: opp.id, targetStage: target.code },
   })
-  return { approvalRequestId: req.id }
+  return { approvalRequestId: req.id, created: true }
 }
 
 async function cancelPendingApprovalRequests(
@@ -322,21 +324,49 @@ async function applyStageMove(
 
   }
 
+  const ownerOrActorId = opp.ownerMemberId ?? ctx.memberId
+  const candidateManager =
+    source === "manual" &&
+    !reopening &&
+    toStage.kind === "OPEN" &&
+    commitStage[0] &&
+    toStage.sortOrder < commitStage[0].sortOrder &&
+    ownerOrActorId
+      ? await findManagerApprover(tx, ownerOrActorId, PERMISSIONS.STAGE_ADVANCE_APPROVE)
+      : null
+  const notifiedManagerId =
+    candidateManager && candidateManager !== ctx.memberId ? candidateManager : null
+
   await tx.insert(funnelStageHistory).values({
     tenantId: ctx.tenantId,
     funnelId: opp.id,
     fromStageId: opp.currentStageId,
     toStageId: toStage.id,
     changedByMemberId: ctx.memberId,
-    notifiedManagerId: source === "manual" && toStage.kind === "OPEN" && commitStage[0] &&
-      toStage.sortOrder < commitStage[0].sortOrder && ctx.memberId
-      ? await findManagerApprover(tx, ctx.memberId, PERMISSIONS.STAGE_ADVANCE_APPROVE) : null,
+    notifiedManagerId,
     approvalRequestId: approvalRequestId ?? null,
     probabilityAtChange: toStage.probability,
     valueAtChange: opp.amount,
     source,
     reason: reason ?? null,
   })
+
+  if (notifiedManagerId) {
+    const actorName = await lookupMemberName(tx, ctx.tenantId, ctx.memberId)
+    const fromLabel = fromStage?.name ?? "previous stage"
+    await enqueueNotification(tx, {
+      tenantId: ctx.tenantId,
+      recipientMemberId: notifiedManagerId,
+      actorMemberId: ctx.memberId,
+      kind: "funnel.stage_moved",
+      title: `${opp.name} moved to ${toStage.name}`,
+      body: `${actorName} moved funnel "${opp.name}" from ${fromLabel} to ${toStage.name}.`,
+      href: `/funnel/${opp.id}`,
+      entityType: "funnel",
+      entityId: opp.id,
+      sendEmail: false,
+    })
+  }
 
   await writeAudit(tx, ctx, {
     action: "opportunity.stage_changed",
@@ -382,7 +412,8 @@ export async function requestStageAdvance(
   }
 ): Promise<AdvanceOutcome> {
   if (!ctx.can(PERMISSIONS.STAGE_ADVANCE)) throw new Error("FORBIDDEN: missing stage.advance")
-  return runInTenant(ctx.tenantId, async (tx) => {
+  const outboxIds: string[] = []
+  const outcome = await runInTenant(ctx.tenantId, async (tx) => {
     const opp = await assertFunnelCodeAccess(tx, ctx, input.funnelId)
 
     // The SF-parity validation rules read the parent Opportunity CONTAINER's
@@ -513,7 +544,7 @@ export async function requestStageAdvance(
     }
 
     if (!route.approverMemberId) throw new Error("No eligible reporting manager")
-    const { approvalRequestId } = await createApprovalRequest(
+    const { approvalRequestId, created } = await createApprovalRequest(
       tx,
       ctx,
       opp,
@@ -521,8 +552,35 @@ export async function requestStageAdvance(
       route.approverMemberId,
       input.reason
     )
+    if (created) {
+      const requesterName = await lookupMemberName(tx, ctx.tenantId, ctx.memberId)
+      const { outboxId } = await enqueueNotification(tx, {
+        tenantId: ctx.tenantId,
+        recipientMemberId: route.approverMemberId,
+        actorMemberId: ctx.memberId,
+        kind: "approval.requested",
+        title: `Stage approval requested: ${opp.name}`,
+        body: `${requesterName} requested moving funnel "${opp.name}" from ${from.name} to ${target.name}.`,
+        href: `/approvals?tab=incoming&kind=stage&id=${approvalRequestId}`,
+        entityType: "stage_approval_request",
+        entityId: approvalRequestId,
+        sendEmail: true,
+        emailSubject: `[Approval Needed] Stage move to ${target.name}: ${opp.name}`,
+        emailCtaLabel: "Review stage request",
+        emailDetails: [
+          { label: "Funnel", value: opp.name },
+          { label: "From Stage", value: from.name },
+          { label: "Target Stage", value: target.name },
+          { label: "Requested By", value: requesterName },
+          ...(input.reason?.trim() ? [{ label: "Reason", value: input.reason.trim() }] : []),
+        ],
+      })
+      if (outboxId) outboxIds.push(outboxId)
+    }
     return { moved: false, approvalRequestId }
   }, { deadlockRetries: 2 })
+  scheduleOutboxDrain(ctx.tenantId, outboxIds)
+  return outcome
 }
 
 /**
@@ -578,7 +636,8 @@ export async function decideApproval(
     note?: string
   }
 ): Promise<DecisionOutcome> {
-  return runInTenant(ctx.tenantId, async (tx) => {
+  const outboxIds: string[] = []
+  const outcome = await runInTenant(ctx.tenantId, async (tx) => {
     // Rejections only need the request lock. Approvals lock funnel then request
     // below, matching stage advancement lock order.
     const initialQuery = tx
@@ -614,7 +673,7 @@ export async function decideApproval(
         entityType: "stage_approval_request",
         entityId: req.id,
       })
-      return { status: "cancelled", message: "Request cancelled" }
+      return { status: "cancelled", message: "Request cancelled" } as const
     }
 
     const assertAssignedApprover = () => {
@@ -659,7 +718,42 @@ export async function decideApproval(
         entityType: "stage_approval_request",
         entityId: req.id,
       })
-      return { status: "rejected", message: "Request rejected" }
+      const [funnelRow] = await tx
+        .select({ name: funnels.name })
+        .from(funnels)
+        .where(eq(funnels.id, req.funnelId))
+        .limit(1)
+      const [targetStage] = await tx
+        .select({ name: pipelineStages.name })
+        .from(pipelineStages)
+        .where(eq(pipelineStages.id, req.targetStageId))
+        .limit(1)
+      const deciderName = await lookupMemberName(tx, ctx.tenantId, ctx.memberId)
+      const funnelName = funnelRow?.name ?? "Funnel"
+      const targetName = targetStage?.name ?? "target stage"
+      const note = input.note?.trim() || null
+      const { outboxId } = await enqueueNotification(tx, {
+        tenantId: ctx.tenantId,
+        recipientMemberId: req.requesterMemberId,
+        actorMemberId: ctx.memberId,
+        kind: "approval.decided",
+        title: `Stage move rejected: ${funnelName}`,
+        body: `${deciderName} rejected moving "${funnelName}" to ${targetName}.${note ? ` Note: ${note}` : ""}`,
+        href: `/approvals?tab=mine&kind=stage&id=${req.id}`,
+        entityType: "stage_approval_request",
+        entityId: req.id,
+        sendEmail: true,
+        emailSubject: `[Rejected] Stage move to ${targetName}: ${funnelName}`,
+        emailCtaLabel: "View request",
+        emailDetails: [
+          { label: "Funnel", value: funnelName },
+          { label: "Target Stage", value: targetName },
+          { label: "Decision", value: "Rejected" },
+          ...(note ? [{ label: "Reason", value: note }] : []),
+        ],
+      })
+      if (outboxId) outboxIds.push(outboxId)
+      return { status: "rejected", message: "Request rejected" } as const
     }
 
     // Approved: lock the funnel and re-validate the transition against its
@@ -797,9 +891,34 @@ export async function decideApproval(
       entityType: "stage_approval_request",
       entityId: req.id,
     })
+    const deciderName = await lookupMemberName(tx, ctx.tenantId, ctx.memberId)
+    const note = input.note?.trim() || null
+    const { outboxId } = await enqueueNotification(tx, {
+      tenantId: ctx.tenantId,
+      recipientMemberId: req.requesterMemberId,
+      actorMemberId: ctx.memberId,
+      kind: "approval.decided",
+      title: `Stage move approved: ${opp.name}`,
+      body: `${deciderName} approved moving "${opp.name}" to ${target.name}.`,
+      href: `/funnel/${req.funnelId}`,
+      entityType: "funnel",
+      entityId: req.funnelId,
+      sendEmail: true,
+      emailSubject: `[Approved] Stage moved to ${target.name}: ${opp.name}`,
+      emailCtaLabel: "View funnel",
+      emailDetails: [
+        { label: "Funnel", value: opp.name },
+        { label: "New Stage", value: target.name },
+        { label: "Decision", value: "Approved" },
+        ...(note ? [{ label: "Note", value: note }] : []),
+      ],
+    })
+    if (outboxId) outboxIds.push(outboxId)
     return {
       status: "approved",
       message: `Request approved — moved to ${target.name}`,
-    }
+    } as const
   }, { deadlockRetries: 2 })
+  scheduleOutboxDrain(ctx.tenantId, outboxIds)
+  return outcome
 }

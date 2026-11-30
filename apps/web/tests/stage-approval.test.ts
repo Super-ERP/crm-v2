@@ -21,6 +21,13 @@ vi.mock("@/server/audit", () => ({ writeAudit: vi.fn(async () => undefined) }))
 vi.mock("@/server/services/activity", () => ({
   logActivity: vi.fn(async () => undefined),
 }))
+vi.mock("@/server/services/notifications", () => ({
+  enqueueNotification: vi.fn(async () => ({ notificationId: null, outboxId: null })),
+  lookupMemberName: vi.fn(async () => "Member"),
+}))
+vi.mock("@/server/services/mailer", () => ({
+  scheduleOutboxDrain: vi.fn(),
+}))
 
 import {
   decideApproval,

@@ -6,6 +6,7 @@ import { SidebarTrigger } from "@/components/ui/sidebar"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { TextSizeToggle } from "@/components/text-size-toggle"
 import { HeaderActions } from "@/components/command-palette"
+import { NotificationBell } from "@/components/notification-bell"
 import { ReportIssueDialog } from "@/components/report-issue-dialog"
 import {
   Breadcrumb,
@@ -68,6 +69,7 @@ export function SiteHeader({
         )}
         <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:ml-auto sm:w-auto">
           <HeaderActions />
+          <NotificationBell />
           <ReportIssueDialog />
           <TextSizeToggle />
           <ThemeToggle />

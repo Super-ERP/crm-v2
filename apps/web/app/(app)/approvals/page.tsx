@@ -1,3 +1,4 @@
+import { APPROVAL_KINDS, type ApprovalKind } from "@/lib/approval-queue"
 import { SiteHeader } from "@/components/site-header"
 import { PageBody } from "@/components/page-header"
 import { Forbidden } from "@/components/forbidden"
@@ -10,17 +11,27 @@ import { listManagerStageNotices } from "../funnel/actions"
 import { StageChangeNotices } from "./stage-change-notices"
 import { ApprovalsClient } from "./approvals-client"
 
-export default async function ApprovalsPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
-  // All three workflows share the inbox; each read and mutation enforces its own permissions.
+export default async function ApprovalsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string; kind?: string; id?: string }>
+}) {
+  // All workflows share the inbox; each read and mutation enforces its own permissions.
   const ctx = await getServerContext()
   const canParticipate =
     !!ctx &&
-    (VOID_ENTITY_TYPES.some(type=>canRequestRecordVoid(ctx,type)) || ctx.can(PERMISSIONS.RECORD_VOID_APPROVE) || ctx.can(PERMISSIONS.OPPORTUNITY_UPDATE) || ctx.can(PERMISSIONS.FUNNEL_VOID_APPROVE) || ctx.can(PERMISSIONS.STAGE_ADVANCE_APPROVE) ||
+    (VOID_ENTITY_TYPES.some(type=>canRequestRecordVoid(ctx,type)) ||
+      ctx.can(PERMISSIONS.RECORD_VOID_APPROVE) ||
+      ctx.can(PERMISSIONS.OPPORTUNITY_CREATE) ||
+      ctx.can(PERMISSIONS.OPPORTUNITY_UPDATE) ||
+      ctx.can(PERMISSIONS.FUNNEL_VOID_APPROVE) ||
+      ctx.can(PERMISSIONS.STAGE_ADVANCE_APPROVE) ||
       ctx.can(PERMISSIONS.STAGE_ADVANCE) ||
       ctx.can(PERMISSIONS.QUOTATION_APPROVE) ||
       ctx.can(PERMISSIONS.QUOTATION_UPDATE) ||
       ctx.can(PERMISSIONS.LEAD_CONVERT) ||
-      ctx.can(PERMISSIONS.LEAD_CONVERT_APPROVE) || ctx.can(PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE))
+      ctx.can(PERMISSIONS.LEAD_CONVERT_APPROVE) ||
+      ctx.can(PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE))
 
   if (!canParticipate) {
     return (
@@ -34,9 +45,16 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Pr
   }
 
   const params = await searchParams
-  const tab = params.tab === "mine" ? "mine" : "incoming"
+  const tab = params.tab === "mine" || params.tab === "outgoing" ? "mine" : "incoming"
+  const rawKind = params.kind ?? ""
+  const initialType: "all" | ApprovalKind = (APPROVAL_KINDS as readonly string[]).includes(rawKind)
+    ? (rawKind as ApprovalKind)
+    : "all"
+  const rawId = params.id?.trim() ?? ""
+  const initialSelectedKey = initialType !== "all" && rawId ? `${initialType}:${rawId}` : null
+
   const [queue, notices] = await Promise.all([
-    listApprovalQueue({tab,order:"oldest"}),
+    listApprovalQueue({ tab, type: initialType, order: "oldest" }),
     tab === "incoming" ? listManagerStageNotices() : [],
   ])
 
@@ -44,7 +62,13 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Pr
     <>
       <SiteHeader title="Approvals" />
       <PageBody>
-        <ApprovalsClient key={tab} tab={tab} initialPage={queue} />
+        <ApprovalsClient
+          key={`${tab}:${initialType}:${initialSelectedKey ?? ""}`}
+          tab={tab}
+          initialPage={queue}
+          initialType={initialType}
+          initialSelectedKey={initialSelectedKey}
+        />
         <StageChangeNotices rows={notices} />
       </PageBody>
     </>

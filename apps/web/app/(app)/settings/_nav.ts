@@ -36,6 +36,11 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
         href: "/settings/general",
         permission: PERMISSIONS.TENANT_SETTINGS,
       },
+      {
+        label: "Email",
+        href: "/settings/email",
+        permission: PERMISSIONS.TENANT_SETTINGS,
+      },
     ],
   },
   {

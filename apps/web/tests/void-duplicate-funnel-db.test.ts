@@ -14,6 +14,11 @@ vi.mock("@/lib/access-scope", () => ({
 }))
 vi.mock("@/server/audit", () => ({ writeAudit: mocks.audit }))
 vi.mock("@/server/services/activity", () => ({ logActivity: mocks.activity }))
+vi.mock("@/server/services/notifications", () => ({
+  enqueueNotification: vi.fn(async () => ({ notificationId: null, outboxId: null })),
+  enqueueNotificationsForMembers: vi.fn(async () => ({ notificationIds: [], outboxIds: [] })),
+  lookupMemberName: vi.fn(async () => "Member"),
+}))
 import { requestFunnelVoid, decideFunnelVoid } from "@/server/services/funnel-void-approval"
 import { visibleMemberIds } from "@/lib/access-scope"
 import { PERMISSIONS } from "@/lib/permissions"

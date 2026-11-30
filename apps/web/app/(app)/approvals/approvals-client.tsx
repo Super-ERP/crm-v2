@@ -24,14 +24,24 @@ import {ApprovalReviewStatus} from './approval-review-parts'
 function RoutingHelp(){
  return <details className="relative max-w-full text-sm"><summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-md px-2 text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"><HelpCircle className="size-4"/>How approvals work</summary><div className="absolute right-0 z-20 mt-2 w-80 max-w-[calc(100vw-2rem)] space-y-3 rounded-md border bg-popover p-4 text-popover-foreground shadow-md"><p>Record void requests go to the Sales Admin review pool, with financial reversal permission required for posted money; you cannot decide your own request. Lead conversions go to the Sales Admin review pool to confirm the Account, then to the requester’s reporting Sales Manager. That second step is skipped when the requester approves conversions and has no manager above them. New Funnel, quotation and stage requests follow the reporting line to an eligible manager. You cannot approve your own request.</p><p>Managers with no reporting manager can proceed directly where the workflow permits. Managers with a superior need approval. Missing reporting configuration does not grant a bypass.</p><p>Review the submitted details before deciding. Quotation, lead-conversion and new Funnel rejections require a reason; the funnel-stage decision note is optional.</p></div></details>
 }
-export function ApprovalsClient({tab,initialPage}:{tab:'incoming'|'mine';initialPage:ApprovalQueuePage}){
+export function ApprovalsClient({
+  tab,
+  initialPage,
+  initialType = 'all',
+  initialSelectedKey = null,
+}:{
+  tab:'incoming'|'mine'
+  initialPage:ApprovalQueuePage
+  initialType?:'all'|ApprovalKind
+  initialSelectedKey?:string|null
+}){
  const router=useRouter()
  const [navigating,startNavigation]=React.useTransition()
  const [search,setSearch]=React.useState('')
- const [type,setType]=React.useState<'all'|ApprovalKind>('all')
+ const [type,setType]=React.useState<'all'|ApprovalKind>(initialType)
  const [order,setOrder]=React.useState<ApprovalOrder>('oldest')
  const [trail,setTrail]=React.useState<Array<string|null>>([null])
- const [selectedKey,setSelectedKey]=React.useState<string|null>(null)
+ const [selectedKey,setSelectedKey]=React.useState<string|null>(initialSelectedKey)
  const [mobileReview,setMobileReview]=React.useState(false)
  const [retry,setRetry]=React.useState(0)
  const input={tab,search:search.trim(),type,order,cursor:trail[trail.length-1]}

@@ -27,7 +27,7 @@ const nextConfig: NextConfig = {
   ...(process.env.LOCAL_TURBOPACK_ROOT
     ? { turbopack: { root: path.resolve(process.env.LOCAL_TURBOPACK_ROOT) } }
     : {}),
-  serverExternalPackages: ["postgres"],
+  serverExternalPackages: ["postgres", "nodemailer"],
   allowedDevOrigins: [
     'localhost',
     ...(process.env.LOCAL_DEV_ORIGINS ?? '').split(',').map(host => host.trim()).filter(Boolean),

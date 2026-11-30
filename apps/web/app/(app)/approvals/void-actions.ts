@@ -11,6 +11,7 @@ import { canManageAllRecords, ownerScope, visibleMemberIds } from "@/lib/access-
 import { funnels, funnelVoidRequests } from "@/db/schema"
 import { approvalQueueSql } from "@/server/services/approval-queue-query"
 import { decideFunnelVoid } from "@/server/services/funnel-void-approval"
+import { scheduleOutboxDrain } from "@/server/services/mailer"
 import type { ApprovalQueueRead } from "@/lib/approval-queue"
 
 export type FunnelVoidApprovalRow = {
@@ -42,8 +43,13 @@ export async function listFunnelVoidApprovals(tab: "incoming" | "mine", queue: A
 export async function decideVoidRequest(input: {requestId:string;approve:boolean;note:string}) {
  return runAction(async()=>{
   const value=z.object({requestId:z.string().uuid(),approve:z.boolean(),note:z.string().max(1000)}).parse(input)
-  const result=await withTenant(PERMISSIONS.FUNNEL_VOID_APPROVE,(tx,ctx)=>decideFunnelVoid(tx,ctx,value.requestId,value.approve,value.note),{deadlockRetries:2})
-  for(const path of ['/approvals','/funnel','/opportunities','/accounts','/quotations','/payment-milestones','/project-codes','/dashboard','/reports','/audit',`/funnel/${result.funnelId}`,`/funnel/${result.retainedFunnelId}`])revalidatePath(path)
-  return result
+  const outboxIds:string[]=[]
+  const result=await withTenant(PERMISSIONS.FUNNEL_VOID_APPROVE,async(tx,ctx)=>{
+   const resolved=await decideFunnelVoid(tx,ctx,value.requestId,value.approve,value.note,outboxIds)
+   return {resolved,tenantId:ctx.tenantId}
+  },{deadlockRetries:2})
+  scheduleOutboxDrain(result.tenantId,outboxIds)
+  for(const path of ['/approvals','/funnel','/opportunities','/accounts','/quotations','/payment-milestones','/project-codes','/dashboard','/reports','/audit',`/funnel/${result.resolved.funnelId}`,`/funnel/${result.resolved.retainedFunnelId}`])revalidatePath(path)
+  return result.resolved
  })
 }

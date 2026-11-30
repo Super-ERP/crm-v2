@@ -50,6 +50,8 @@ import { syncFunnelProductsFromQuote } from "@/server/services/quote-sync"
 import { nextQuoteNumber } from "@/server/services/numbering"
 import { logActivity } from "@/server/services/activity"
 import { writeAudit } from "@/server/audit"
+import { enqueueNotification, lookupMemberName } from "@/server/services/notifications"
+import { scheduleOutboxDrain } from "@/server/services/mailer"
 import { toDateString } from "@/lib/dates"
 import { parseQuotationDate } from "@/lib/quotation-date"
 import { getEntitledModuleMap } from "@/lib/modules.server"
@@ -1400,7 +1402,8 @@ export async function submitQuotationForApproval(
   id: string
 ): Promise<ActionResult<{ status: "approved" | "pending_approval" }>> {
   return runAction(async () => {
-    const result = await withTenant(PERMISSIONS.QUOTATION_UPDATE, async (tx, ctx) => {
+    const outboxIds: string[] = []
+    const { result, tenantId } = await withTenant(PERMISSIONS.QUOTATION_UPDATE, async (tx, ctx) => {
       // Lock the account before the quotation. Owner reassignment locks the
       // account first, then updates its funnels and pending quotations.
       const [account] = await tx
@@ -1437,8 +1440,39 @@ export async function submitQuotationForApproval(
         before: { status: quotation.status },
         after: { status, approverMemberId: approverId },
       })
-      return { status } as const
+      if (!route.direct && approverId) {
+        const [funnelRow] = await tx
+          .select({ name: funnels.name })
+          .from(funnels)
+          .where(eq(funnels.id, quotation.funnelId))
+          .limit(1)
+        const requesterName = await lookupMemberName(tx, ctx.tenantId, ctx.memberId)
+        const funnelName = funnelRow?.name ?? "Funnel"
+        const { outboxId } = await enqueueNotification(tx, {
+          tenantId: ctx.tenantId,
+          recipientMemberId: approverId,
+          actorMemberId: ctx.memberId,
+          kind: "approval.requested",
+          title: `Quotation approval requested: ${quotation.quoteNumber}`,
+          body: `${requesterName} submitted quotation ${quotation.quoteNumber} on "${funnelName}" for your approval.`,
+          href: `/approvals?tab=incoming&kind=quotation&id=${id}`,
+          entityType: "quotation",
+          entityId: id,
+          sendEmail: true,
+          emailSubject: `[Approval Needed] Quotation ${quotation.quoteNumber} (${funnelName})`,
+          emailCtaLabel: "Review quotation",
+          emailDetails: [
+            { label: "Quotation", value: quotation.quoteNumber },
+            { label: "Funnel", value: funnelName },
+            { label: "Total", value: `${quotation.currency} ${quotation.total}` },
+            { label: "Submitted By", value: requesterName },
+          ],
+        })
+        if (outboxId) outboxIds.push(outboxId)
+      }
+      return { result: { status } as const, tenantId: ctx.tenantId }
     })
+    scheduleOutboxDrain(tenantId, outboxIds)
     revalidatePath("/quotations")
     revalidatePath("/approvals")
     revalidatePath(`/quotations/${id}`)
@@ -1446,9 +1480,30 @@ export async function submitQuotationForApproval(
   })
 }
 
+async function resolveQuotationRequesterMemberId(
+  tx: Tx,
+  tenantId: string,
+  quotationId: string,
+  funnelOwnerMemberId: string | null
+): Promise<string | null> {
+  const rows = await tx.execute<{ actorMemberId: string | null }>(sql`
+    SELECT actor_member_id AS "actorMemberId"
+    FROM audit_log
+    WHERE tenant_id = ${tenantId}
+      AND entity_type = 'quotation'
+      AND entity_id = ${quotationId}
+      AND action = 'quotation.submitted_for_approval'
+      AND outcome = 'success'
+    ORDER BY created_at DESC, id DESC
+    LIMIT 1
+  `)
+  return rows[0]?.actorMemberId ?? funnelOwnerMemberId
+}
+
 export async function approveQuotation(id: string): Promise<ActionResult<void>> {
   return runAction(async () => {
-    await withTenant(PERMISSIONS.QUOTATION_APPROVE, async (tx, ctx) => {
+    const outboxIds: string[] = []
+    const tenantId = await withTenant(PERMISSIONS.QUOTATION_APPROVE, async (tx, ctx) => {
       const quotation = await getLockedQuotation(tx, id)
       await assertQuotationApprover(tx, ctx, quotation)
       assertQuotationTransition(quotation.status, "approved")
@@ -1470,7 +1525,44 @@ export async function approveQuotation(id: string): Promise<ActionResult<void>> 
         before: { status: quotation.status },
         after: { status: "approved", approverMemberId: ctx.memberId },
       })
+      const [funnelRow] = await tx
+        .select({ name: funnels.name, ownerMemberId: funnels.ownerMemberId })
+        .from(funnels)
+        .where(eq(funnels.id, quotation.funnelId))
+        .limit(1)
+      const recipientId = await resolveQuotationRequesterMemberId(
+        tx,
+        ctx.tenantId,
+        id,
+        funnelRow?.ownerMemberId ?? null
+      )
+      if (recipientId) {
+        const approverName = await lookupMemberName(tx, ctx.tenantId, ctx.memberId)
+        const funnelName = funnelRow?.name ?? "Funnel"
+        const { outboxId } = await enqueueNotification(tx, {
+          tenantId: ctx.tenantId,
+          recipientMemberId: recipientId,
+          actorMemberId: ctx.memberId,
+          kind: "approval.decided",
+          title: `Quotation approved: ${quotation.quoteNumber}`,
+          body: `${approverName} approved quotation ${quotation.quoteNumber} on "${funnelName}".`,
+          href: `/quotations/${id}`,
+          entityType: "quotation",
+          entityId: id,
+          sendEmail: true,
+          emailSubject: `[Approved] Quotation ${quotation.quoteNumber} (${funnelName})`,
+          emailCtaLabel: "View quotation",
+          emailDetails: [
+            { label: "Quotation", value: quotation.quoteNumber },
+            { label: "Funnel", value: funnelName },
+            { label: "Decision", value: "Approved" },
+          ],
+        })
+        if (outboxId) outboxIds.push(outboxId)
+      }
+      return ctx.tenantId
     })
+    scheduleOutboxDrain(tenantId, outboxIds)
     revalidatePath("/quotations")
     revalidatePath("/approvals")
     revalidatePath(`/quotations/${id}`)
@@ -1483,7 +1575,8 @@ export async function rejectQuotation(
   reason: string
 ): Promise<ActionResult<void>> {
   return runAction(async () => {
-    await withTenant(PERMISSIONS.QUOTATION_APPROVE, async (tx, ctx) => {
+    const outboxIds: string[] = []
+    const tenantId = await withTenant(PERMISSIONS.QUOTATION_APPROVE, async (tx, ctx) => {
       const quotation = await getLockedQuotation(tx, id)
       await assertQuotationApprover(tx, ctx, quotation)
       if (quotation.status !== "pending_approval") {
@@ -1509,7 +1602,45 @@ export async function rejectQuotation(
         before: { status: quotation.status },
         after: { status: "draft", rejectionReason },
       })
+      const [funnelRow] = await tx
+        .select({ name: funnels.name, ownerMemberId: funnels.ownerMemberId })
+        .from(funnels)
+        .where(eq(funnels.id, quotation.funnelId))
+        .limit(1)
+      const recipientId = await resolveQuotationRequesterMemberId(
+        tx,
+        ctx.tenantId,
+        id,
+        funnelRow?.ownerMemberId ?? null
+      )
+      if (recipientId) {
+        const approverName = await lookupMemberName(tx, ctx.tenantId, ctx.memberId)
+        const funnelName = funnelRow?.name ?? "Funnel"
+        const { outboxId } = await enqueueNotification(tx, {
+          tenantId: ctx.tenantId,
+          recipientMemberId: recipientId,
+          actorMemberId: ctx.memberId,
+          kind: "approval.decided",
+          title: `Quotation rejected: ${quotation.quoteNumber}`,
+          body: `${approverName} rejected quotation ${quotation.quoteNumber} on "${funnelName}". Reason: ${rejectionReason}`,
+          href: `/quotations/${id}`,
+          entityType: "quotation",
+          entityId: id,
+          sendEmail: true,
+          emailSubject: `[Rejected] Quotation ${quotation.quoteNumber} (${funnelName})`,
+          emailCtaLabel: "Review quotation",
+          emailDetails: [
+            { label: "Quotation", value: quotation.quoteNumber },
+            { label: "Funnel", value: funnelName },
+            { label: "Decision", value: "Rejected" },
+            { label: "Reason", value: rejectionReason },
+          ],
+        })
+        if (outboxId) outboxIds.push(outboxId)
+      }
+      return ctx.tenantId
     })
+    scheduleOutboxDrain(tenantId, outboxIds)
     revalidatePath("/quotations")
     revalidatePath("/approvals")
     revalidatePath(`/quotations/${id}`)

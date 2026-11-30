@@ -40,7 +40,8 @@ DECLARE
     'lead_companies', 'opportunity_products', 'contracts',
     'contract_years', 'pending_invites', 'finance_docs',
     'platform_subscription_invoices', 'platform_subscription_collection_milestones',
-    'funnel_creation_requests', 'funnel_void_requests', 'record_void_requests'
+    'funnel_creation_requests', 'funnel_void_requests', 'record_void_requests',
+    'notifications', 'email_outbox'
   ];
 BEGIN
   FOREACH t IN ARRAY tenant_tables LOOP

@@ -45,6 +45,13 @@ vi.mock("@/app/(app)/payment-milestones/actions", () => ({
 }))
 vi.mock("@/lib/modules.server", () => ({ getEntitledModuleMap: vi.fn(async () => ({ projects: false })) }))
 vi.mock("@/server/services/numbering", () => ({ nextQuoteNumber: vi.fn() }))
+vi.mock("@/server/services/notifications", () => ({
+  enqueueNotification: vi.fn(async () => ({ notificationId: null, outboxId: null })),
+  lookupMemberName: vi.fn(async () => "Member"),
+}))
+vi.mock("@/server/services/mailer", () => ({
+  scheduleOutboxDrain: vi.fn(),
+}))
 
 import {
   acceptQuotation,

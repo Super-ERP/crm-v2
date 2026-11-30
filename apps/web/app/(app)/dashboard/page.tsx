@@ -133,8 +133,8 @@ export default async function DashboardPage() {
   const followUpsCount = data.followUpsDueCount
   const hasOverdue = data.followUpsDue.some((f) => new Date(f.dueAt).getTime() < nowMs)
   const approvalsTitle = data.canApproveAll
-    ? "Pending stage approvals"
-    : "Stage approvals assigned to me"
+    ? "Pending approvals"
+    : "Approvals assigned to me"
 
   const checklist: ChecklistItem[] = [
     {
@@ -223,36 +223,39 @@ export default async function DashboardPage() {
     </Card>
   )
 
-  // Pending approvals card — the "Salesperson's Funnels" workload analogue.
   const approvalsCard = (
     <Card>
-      <CardHeader>
+      <CardHeader className="flex flex-row items-center justify-between gap-2">
         <CardTitle className="flex items-center gap-2">
           <ClipboardCheck className="size-4" />
           {approvalsTitle}
         </CardTitle>
+        <Button
+          variant="ghost"
+          size="sm"
+          nativeButton={false}
+          render={<Link href="/approvals" />}
+        >
+          View all
+        </Button>
       </CardHeader>
       <CardContent>
         {approvalsCount === 0 ? (
           <EmptyState
             icon={Inbox}
             title="No approvals waiting on you"
-            description="Stage requests that need your decision will appear here."
+            description="Approval requests that need your decision will appear here."
           />
         ) : (
           <div className="flex flex-col divide-y">
             {data.pendingApprovals.map((a) => (
-              <RowLink key={a.id} href={`/funnel/${a.funnelId}`}>
+              <RowLink key={`${a.kind}:${a.id}`} href={a.href}>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">
-                    {a.opportunityName}
-                  </p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {a.reason}
-                  </p>
+                  <p className="truncate text-sm font-medium">{a.title}</p>
+                  <p className="truncate text-xs text-muted-foreground">{a.subtitle}</p>
                 </div>
                 <span className="shrink-0 text-xs text-muted-foreground">
-                  {formatDate(a.requestedAt)}
+                  {a.requestedAt ? formatDate(a.requestedAt) : "—"}
                 </span>
               </RowLink>
             ))}

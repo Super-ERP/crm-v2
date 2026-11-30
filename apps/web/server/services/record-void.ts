@@ -11,6 +11,7 @@ import { getSalesVoidImpact,executeSalesVoid } from './record-void-sales'
 import { getFinanceVoidImpact,executeFinanceVoid } from './record-void-finance'
 import { lockRecordVoidGraph } from './record-void-lock'
 import { writeAudit } from '@/server/audit'
+import { enqueueNotification, enqueueNotificationsForMembers, lookupMemberName } from '@/server/services/notifications'
 
 export async function activeVoidMembers(tx:Tx,ctx:ServerContext) {
  const rows=await tx.execute<{id:string;keys:string[]}>(sql`select m.id,array_agg(distinct p.key) as keys from member m
@@ -46,24 +47,45 @@ export async function canReviewRecordVoid(tx:Tx,ctx:ServerContext,target:VoidTar
   return true
  } catch { return false }
 }
-export async function requestRecordVoid(tx:Tx,ctx:ServerContext,input:unknown) {
+export async function requestRecordVoid(tx:Tx,ctx:ServerContext,input:unknown,outboxIds?:string[]) {
  const value=recordVoidRequestSchema.parse(input)
  if(!ctx.memberId)throw new Error('FORBIDDEN')
  await lockRecordVoidGraph(tx,ctx.tenantId)
  const impact=await getRecordVoidImpact(tx,ctx,value.target)
  if(impact.fingerprint!==value.fingerprint)throw new Error('Record or linked records changed. Refresh the impact before submitting.')
- let eligible=false
+ const eligibleReviewerIds:string[]=[]
  for(const reviewer of await activeVoidMembers(tx,ctx)) {
-  if(reviewer.memberId!==ctx.memberId&&await canReviewRecordVoid(tx,reviewer,value.target)){eligible=true;break}
+  if(reviewer.memberId&&reviewer.memberId!==ctx.memberId&&await canReviewRecordVoid(tx,reviewer,value.target)){eligibleReviewerIds.push(reviewer.memberId)}
  }
- if(!eligible)throw new Error('No other active authorised reviewer has access to this record. Ask an administrator to configure Sales Admin or financial reversal permissions.')
+ if(!eligibleReviewerIds.length)throw new Error('No other active authorised reviewer has access to this record. Ask an administrator to configure Sales Admin or financial reversal permissions.')
  const [pending]=await tx.select({id:recordVoidRequests.id}).from(recordVoidRequests).where(and(eq(recordVoidRequests.tenantId,ctx.tenantId),eq(recordVoidRequests.entityType,value.target.type),eq(recordVoidRequests.entityId,value.target.id),eq(recordVoidRequests.status,'pending')))
  if(pending)throw new Error('A void request is already awaiting review')
  const [request]=await tx.insert(recordVoidRequests).values({tenantId:ctx.tenantId,entityType:value.target.type,entityId:value.target.id,requesterMemberId:ctx.memberId,reason:value.reason,impact}).returning({id:recordVoidRequests.id})
  await writeAudit(tx,ctx,{action:'record.void_requested',entityType:'record_void_request',entityId:request.id,after:{target:value.target,label:impact.target.label,reason:value.reason,impact}})
+ const requesterName=await lookupMemberName(tx,ctx.tenantId,ctx.memberId)
+ const {outboxIds:queued}=await enqueueNotificationsForMembers(tx,eligibleReviewerIds,{
+  tenantId:ctx.tenantId,
+  actorMemberId:ctx.memberId,
+  kind:'sales_admin.check_requested',
+  title:`Sales Admin check: void ${impact.target.label}`,
+  body:`${requesterName} requested to void "${impact.target.label}".`,
+  href:`/approvals?tab=incoming&kind=record_void&id=${request.id}`,
+  entityType:'record_void_request',
+  entityId:request.id,
+  sendEmail:true,
+  emailSubject:`[Sales Admin Check] Void request: ${impact.target.label}`,
+  emailCtaLabel:'Review void request',
+  emailDetails:[
+   {label:'Record',value:impact.target.label},
+   {label:'Type',value:value.target.type.replaceAll('_',' ')},
+   {label:'Requested By',value:requesterName},
+   {label:'Reason',value:value.reason},
+  ],
+ })
+ if(outboxIds)outboxIds.push(...queued)
  return request.id
 }
-export async function decideRecordVoid(tx:Tx,ctx:ServerContext,input:{requestId:string;approve:boolean;note:string;fingerprint?:string}) {
+export async function decideRecordVoid(tx:Tx,ctx:ServerContext,input:{requestId:string;approve:boolean;note:string;fingerprint?:string},outboxIds?:string[]) {
  if(!ctx.memberId||!ctx.can('record.void.approve'))throw new Error('FORBIDDEN')
  await lockRecordVoidGraph(tx,ctx.tenantId)
  const [request]=await tx.select().from(recordVoidRequests).where(and(eq(recordVoidRequests.tenantId,ctx.tenantId),eq(recordVoidRequests.id,input.requestId))).for('update')
@@ -88,5 +110,27 @@ export async function decideRecordVoid(tx:Tx,ctx:ServerContext,input:{requestId:
  }
  await tx.update(recordVoidRequests).set({status:input.approve?'approved':'rejected',decisionNote:note,decidedByMemberId:ctx.memberId,decidedAt:new Date()}).where(eq(recordVoidRequests.id,request.id))
  await writeAudit(tx,ctx,{action:input.approve?'record.void_approved':'record.void_rejected',entityType:'record_void_request',entityId:request.id,after:{target,requesterMemberId:request.requesterMemberId,note}})
+ const label=request.impact?.target?.label??request.entityId
+ const deciderName=await lookupMemberName(tx,ctx.tenantId,ctx.memberId)
+ const {outboxId}=await enqueueNotification(tx,{
+  tenantId:ctx.tenantId,
+  recipientMemberId:request.requesterMemberId,
+  actorMemberId:ctx.memberId,
+  kind:'approval.decided',
+  title:`Void request ${input.approve?'approved':'rejected'}: ${label}`,
+  body:`${deciderName} ${input.approve?'approved':'rejected'} your void request for "${label}".`,
+  href:`/approvals?tab=mine&kind=record_void&id=${request.id}`,
+  entityType:'record_void_request',
+  entityId:request.id,
+  sendEmail:true,
+  emailSubject:`[${input.approve?'Approved':'Rejected'}] Void request: ${label}`,
+  emailCtaLabel:'View request',
+  emailDetails:[
+   {label:'Record',value:label},
+   {label:'Decision',value:input.approve?'Approved':'Rejected'},
+   ...(note?[{label:'Note',value:note}]:[]),
+  ],
+ })
+ if(outboxId&&outboxIds)outboxIds.push(outboxId)
  return target
 }

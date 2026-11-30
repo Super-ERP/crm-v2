@@ -28,6 +28,7 @@ export const funnelCreationRequests = pgTable("funnel_creation_requests", {
   input: jsonb("input").notNull(),
   status: approvalStatus("status").notNull().default("pending"),
   decidedBy: text("decided_by").references(() => member.id),
+  approverMemberId: text("approver_member_id").references(() => member.id, { onDelete: "set null" }),
   decisionNote: text("decision_note"),
   funnelId: uuid("funnel_id").references(() => funnels.id),
   requestedAt: timestamp("requested_at", {withTimezone: true}).notNull().defaultNow(),

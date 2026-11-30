@@ -38,6 +38,8 @@ import {
 import type { Tx } from "@/db"
 import { writeAudit } from "@/server/audit"
 import { logActivity } from "@/server/services/activity"
+import { enqueueNotification, lookupMemberName } from "@/server/services/notifications"
+import { scheduleOutboxDrain } from "@/server/services/mailer"
 import { recordChanges } from "@/server/services/changes/record"
 import {
   assertCurrencyLock,
@@ -404,7 +406,7 @@ async function assertConfiguredFunnelNature(tx: Tx, tenantId: string, natures: s
   if (natures.some(code => !settings?.natures.some(n => n.code === code))) throw new Error("Choose a configured Project Nature")
 }
 
-async function processFunnelCreation(tx:Tx,ctx:ServerContext,input:OpportunityInput,approved:boolean) {
+async function processFunnelCreation(tx:Tx,ctx:ServerContext,input:OpportunityInput,approved:boolean,outboxIds?:string[]) {
       const [stage] = await tx
         .select()
         .from(pipelineStages)
@@ -544,9 +546,30 @@ async function processFunnelCreation(tx:Tx,ctx:ServerContext,input:OpportunityIn
       if (needsReview) {
         if (!ctx.memberId) throw new Error("An active salesperson is required")
         const routeMember = forOwner ? ownerMemberId : null
-        if (forOwner) await requireManagerApprover(tx, ownerMemberId, PERMISSIONS.STAGE_ADVANCE_APPROVE)
-        const [request] = await tx.execute<{id:string}>(sql`insert into funnel_creation_requests(tenant_id,requester,route_member,input)
-          values (${ctx.tenantId},${ctx.memberId},${routeMember},${JSON.stringify(input)}::jsonb) returning id`)
+        const approverMemberId = await requireManagerApprover(tx, routeMember ?? ctx.memberId, PERMISSIONS.STAGE_ADVANCE_APPROVE)
+        const [request] = await tx.execute<{id:string}>(sql`insert into funnel_creation_requests(tenant_id,requester,route_member,approver_member_id,input)
+          values (${ctx.tenantId},${ctx.memberId},${routeMember},${approverMemberId},${JSON.stringify(input)}::jsonb) returning id`)
+        const requesterName = await lookupMemberName(tx, ctx.tenantId, ctx.memberId)
+        const { outboxId } = await enqueueNotification(tx, {
+          tenantId: ctx.tenantId,
+          recipientMemberId: approverMemberId,
+          actorMemberId: ctx.memberId,
+          kind: "approval.requested",
+          title: `New funnel approval requested: ${input.name}`,
+          body: `${requesterName} requested manager approval to create funnel "${input.name}".`,
+          href: `/approvals?tab=incoming&kind=funnel_create&id=${request.id}`,
+          entityType: "funnel_creation_request",
+          entityId: request.id,
+          sendEmail: true,
+          emailSubject: `[Approval Needed] New funnel: ${input.name}`,
+          emailCtaLabel: "Review funnel request",
+          emailDetails: [
+            { label: "Funnel", value: input.name },
+            ...(input.projectNatureCode ? [{ label: "Project Nature", value: input.projectNatureCode }] : []),
+            { label: "Requested By", value: requesterName },
+          ],
+        })
+        if (outboxId && outboxIds) outboxIds.push(outboxId)
         return {id:request.id,pending:true}
       }
       if (!input.opportunityId) {
@@ -640,7 +663,12 @@ async function processFunnelCreation(tx:Tx,ctx:ServerContext,input:OpportunityIn
 
 export async function createOpportunity(input:OpportunityInput) {
   return runAction(async()=>{
-    const result=await withTenant(PERMISSIONS.OPPORTUNITY_CREATE,(tx,ctx)=>processFunnelCreation(tx,ctx,input,false))
+    const outboxIds:string[]=[]
+    const {result,tenantId}=await withTenant(PERMISSIONS.OPPORTUNITY_CREATE,async(tx,ctx)=>({
+      result:await processFunnelCreation(tx,ctx,input,false,outboxIds),
+      tenantId:ctx.tenantId,
+    }))
+    scheduleOutboxDrain(tenantId,outboxIds)
     revalidatePath("/approvals")
     return result
   })
@@ -783,7 +811,10 @@ export async function cloneFunnel(
 ): Promise<ActionResult<{ id: string; pending: boolean }>> {
   return runAction(async () => {
     let sourceOpportunityId = ""
+    let tenantId = ""
+    const outboxIds: string[] = []
     const result = await withTenant(PERMISSIONS.OPPORTUNITY_CREATE, async (tx, ctx) => {
+      tenantId = ctx.tenantId
       const [source] = await tx
         .select()
         .from(funnels)
@@ -870,10 +901,12 @@ export async function cloneFunnel(
           expectedCloseDate: null,
           clonedFromFunnelId: source.id,
         },
-        false
+        false,
+        outboxIds
       )
     })
 
+    if (tenantId) scheduleOutboxDrain(tenantId, outboxIds)
     revalidatePath("/funnel")
     revalidatePath(`/funnel/${sourceFunnelId}`)
     if (sourceOpportunityId) revalidatePath(`/opportunities/${sourceOpportunityId}`)
@@ -887,7 +920,8 @@ export async function decideFunnelCreation(id:string,decision:"approved"|"reject
   return runAction(async()=>{
     const reason=note?.trim()||null
     if (decision==="rejected" && !reason) throw new Error("Enter a rejection reason")
-    await withTenant(decision==="cancelled"?PERMISSIONS.OPPORTUNITY_CREATE:PERMISSIONS.STAGE_ADVANCE_APPROVE,async(tx,ctx)=>{
+    const outboxIds:string[]=[]
+    const tenantId=await withTenant(decision==="cancelled"?PERMISSIONS.OPPORTUNITY_CREATE:PERMISSIONS.STAGE_ADVANCE_APPROVE,async(tx,ctx)=>{
       const [request]=await tx.execute<{requester:string;route_member:string|null;input:OpportunityInput}>(sql`select requester,route_member,input from funnel_creation_requests where tenant_id=${ctx.tenantId} and id=${id} and status='pending' for update`)
       if (!request) throw new Error("This request is no longer pending")
       if (decision==="cancelled") {
@@ -906,7 +940,34 @@ export async function decideFunnelCreation(id:string,decision:"approved"|"reject
       }
       await tx.execute(sql`update funnel_creation_requests set status=${decision},decided_at=now(),decided_by=${ctx.memberId},decision_note=${reason},funnel_id=${funnelId} where id=${id} and tenant_id=${ctx.tenantId}`)
       await writeAudit(tx,ctx,{action:`funnel.creation_${decision}`,entityType:'opportunity',entityId:funnelId??id,after:{requestId:id,note:reason}})
+      if (decision==="approved" || decision==="rejected") {
+        const deciderName=await lookupMemberName(tx,ctx.tenantId,ctx.memberId)
+        const approved=decision==="approved"
+        const funnelName=request.input.name
+        const {outboxId}=await enqueueNotification(tx,{
+          tenantId:ctx.tenantId,
+          recipientMemberId:request.requester,
+          actorMemberId:ctx.memberId,
+          kind:"approval.decided",
+          title:`New funnel ${decision}: ${funnelName}`,
+          body:`${deciderName} ${decision} your new funnel request "${funnelName}".`,
+          href:approved&&funnelId?`/funnel/${funnelId}`:`/approvals?tab=mine&kind=funnel_create&id=${id}`,
+          entityType:"funnel_creation_request",
+          entityId:id,
+          sendEmail:true,
+          emailSubject:`[${approved?"Approved":"Rejected"}] New funnel: ${funnelName}`,
+          emailCtaLabel:approved&&funnelId?"View funnel":"View request",
+          emailDetails:[
+            {label:"Funnel",value:funnelName},
+            {label:"Decision",value:approved?"Approved":"Rejected"},
+            ...(reason?[{label:"Reason",value:reason}]:[]),
+          ],
+        })
+        if (outboxId) outboxIds.push(outboxId)
+      }
+      return ctx.tenantId
     })
+    scheduleOutboxDrain(tenantId,outboxIds)
     revalidatePath('/approvals')
     revalidatePath('/funnel')
   })

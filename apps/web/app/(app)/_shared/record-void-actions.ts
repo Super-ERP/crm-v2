@@ -11,6 +11,7 @@ import { runAction } from '@/lib/action-result'
 import { VOID_ENTITY_TYPES,voidTargetSchema,type VoidTarget,type VoidImpact,type VoidEntityType } from '@/lib/record-void'
 import { voidEntityCatalog } from '@/server/services/record-void-registry'
 import { getRecordVoidImpact,requestRecordVoid,decideRecordVoid } from '@/server/services/record-void'
+import { scheduleOutboxDrain } from '@/server/services/mailer'
 import { lockRecordVoidGraph } from '@/server/services/record-void-lock'
 import { canManageAllRecords,visibleMemberIds } from '@/lib/access-scope'
 import { getEntitledModuleMap } from '@/lib/modules.server'
@@ -34,7 +35,9 @@ export async function previewRecordVoid(target:VoidTarget):Promise<ActionResult<
 export async function submitRecordVoid(input:unknown) {
  return runAction(async()=>{
   const ctx=await requireContext()
-  const requestId=await runInTenant(ctx.tenantId,tx=>requestRecordVoid(tx,ctx,input),{deadlockRetries:2})
+  const outboxIds:string[]=[]
+  const requestId=await runInTenant(ctx.tenantId,tx=>requestRecordVoid(tx,ctx,input,outboxIds),{deadlockRetries:2})
+  scheduleOutboxDrain(ctx.tenantId,outboxIds)
   revalidatePath('/approvals')
   return {requestId}
  })
@@ -43,7 +46,9 @@ export async function decideUniversalVoid(input:{requestId:string;approve:boolea
  return runAction(async()=>{
   const value=z.object({requestId:z.string().uuid(),approve:z.boolean(),note:z.string().max(1000),fingerprint:z.string().regex(/^[a-f0-9]{64}$/).optional()}).strict().parse(input)
   const ctx=await requireContext()
-  const target=await runInTenant(ctx.tenantId,tx=>decideRecordVoid(tx,ctx,value),{deadlockRetries:2})
+  const outboxIds:string[]=[]
+  const target=await runInTenant(ctx.tenantId,tx=>decideRecordVoid(tx,ctx,value,outboxIds),{deadlockRetries:2})
+  scheduleOutboxDrain(ctx.tenantId,outboxIds)
   revalidatePath('/','layout')
   return target
  })

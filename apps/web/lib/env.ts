@@ -41,6 +41,17 @@ export const env = {
   // Server-only GitHub Issues token. Never expose this through NEXT_PUBLIC_*.
   GITHUB_ISSUES_TOKEN: read("GITHUB_ISSUES_TOKEN"),
 
+  // Server-only transactional email configuration (Resend API or SMTP fallback; optional).
+  EMAIL_ENABLED: read("EMAIL_ENABLED", "false"),
+  EMAIL_PROVIDER: read("EMAIL_PROVIDER", "auto"),
+  RESEND_API_KEY: read("RESEND_API_KEY"),
+  SMTP_HOST: read("SMTP_HOST"),
+  SMTP_PORT: read("SMTP_PORT", "587"),
+  SMTP_SECURE: read("SMTP_SECURE", "false"),
+  SMTP_USER: read("SMTP_USER"),
+  SMTP_PASS: read("SMTP_PASS"),
+  EMAIL_FROM: read("EMAIL_FROM"),
+
   // File storage
   STORAGE_DRIVER: (process.env.STORAGE_DRIVER ?? "local") as "local" | "s3",
   STORAGE_LOCAL_DIR: process.env.STORAGE_LOCAL_DIR ?? "./var/uploads",

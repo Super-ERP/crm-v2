@@ -834,6 +834,13 @@
 			"when": 1795046405000,
 			"tag": "0118_funnel_products_and_primary_rules",
 			"breakpoints": true
+		},
+		{
+			"idx": 119,
+			"version": "7",
+			"when": 1795046406000,
+			"tag": "0119_notifications_and_email_outbox",
+			"breakpoints": true
 		}
 	]
 }
