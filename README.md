@@ -17,7 +17,6 @@ architecture directory.
 | [Add a module](https://github.com/Q-App/docs/tree/main/pages/extensibility/adding-a-module.mdx) | Placement and integration checklist |
 | [Contributing](https://github.com/Q-App/docs/blob/main/pages/contributing.md) | Local setup and review rules |
 | [Operations](https://github.com/Q-App/docs/blob/main/pages/operations.mdx) | Deploy flow, runbooks, and operator workspace |
-| [Release log](./docs/operations/release-log.md) | Signed immutable release record |
 
 ## Module map
 
@@ -138,12 +137,6 @@ time. All four client image values must come from that manifest and retain the
 coordinates. The source-free bundle under `deploy/client/` verifies the exact
 workflow identity before pulling any image.
 
-For audits, the authoritative release-history file is maintained in:
-
-```text
-docs/operations/release-log.md
-```
-
 ## Production
 
 Production uses the pull-only, Cosign-verified bundle in `deploy/client/`.
@@ -160,8 +153,7 @@ immutable signed version after a contract, configuration, or approved-release
 change. See [operator onboarding, signing, and recovery](https://github.com/Q-App/docs/blob/main/archive/operations/OPERATIONS.md#operator-workspace-client-onboarding-and-signing).
 
 This is an operator workflow, not a customer or integration-partner interface.
-No documentation update records a live deployment or signed release; only
-completed `release-images` runs append to the [release log](./docs/operations/release-log.md).
+Signed release records live in GitHub Releases alongside the verified workflow artifacts.
 
 ## Upgrade notes
 

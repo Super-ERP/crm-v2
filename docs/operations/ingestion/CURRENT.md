@@ -38,4 +38,4 @@ The confirmed local database is `crm_confirmed_final`, tenant `remap-audit`. The
 
 Production evidence retained outside Git: `outputs/qm-production-ingestion-20260930/{dry-run,committed}/migration-report.json`. Historical local evidence remains at `import-audit-20260925/confirmed-{dryrun,commit,repeat}/migration-report.json`, `confirmed-database-verification.json`, and `outputs/crm-confirmed-migration-20260925/CRM-confirmed-migration-results.xlsx`. Reports contain full field-level omissions, transformations, and verification outcomes.
 
-Quotation template implementation and sample-data differences are recorded separately in [the Quandatics template review](../quotation-template-follow-up.md). Template changes must not rewrite imported amounts, references, parents, or product mappings merely to resemble a sample PDF.
+Template changes must not rewrite imported amounts, references, parents, or product mappings merely to resemble a sample PDF.

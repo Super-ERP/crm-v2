@@ -33,8 +33,6 @@ yarn-error.log*
 # env files (can opt-in for committing if needed)
 .env*
 !.env.example
-!.env.staging.example
-!.env.demo.example
 
 # local file storage (uploads)
 var/
@@ -50,7 +48,12 @@ var/
 next-env.d.ts
 .gstack/
 .superpowers/
+.impeccable/
 .worktrees/
+output/
+
+# control-plane generated types
+apps/control-plane/worker-configuration.d.ts
 
 # scratch / throwaway DB + debug scripts
 _*.cjs
