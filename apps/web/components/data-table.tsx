@@ -28,8 +28,6 @@ import {
   type VisibilityState,
   flexRender,
   getCoreRowModel,
-  getFacetedRowModel,
-  getFacetedUniqueValues,
   getFilteredRowModel,
   getPaginationRowModel,
   getSortedRowModel,
@@ -95,11 +93,6 @@ import {
   TableRow,
 } from "@/components/ui/table"
 
-export interface DataTableFacet {
-  columnId: string
-  title: string
-}
-
 export interface DataTableProps<TData, TValue> {
   columns: ColumnDef<TData, TValue>[]
   data: TData[]
@@ -120,31 +113,18 @@ export interface DataTableProps<TData, TValue> {
   pageSize?: number
   /** Typed, datatype-aware column filters. */
   filters?: DataTableFilterDefinition[]
-  /** Columns to expose as multi-select faceted filters. */
-  facets?: DataTableFacet[]
   /** Namespaces the URL state params so multiple tables can coexist on a page. */
   tableId?: string
   /** Explicitly disable saved views only for a table that cannot persist them. */
   savedViews?: boolean
-  /**
-   * Server-side row cap. When `data.length >= cap`, a notice is shown so users
-   * know the list is truncated and should refine their search.
-   */
   fieldCurrencies?: Record<string,string>
   advancedFilters?: boolean
-  cap?: number
   /** Fetch a bounded page after search, filters, sorting, or page controls change. */
   server?: {
     total: number
     loadPage: (query: ServerTableQuery) => Promise<{ rows: TData[]; total: number }>
   }
 }
-
-const facetFilterFn = (
-  row: { getValue: (id: string) => unknown },
-  id: string,
-  value: string[]
-) => !value?.length || value.includes(String(row.getValue(id)))
 
 const typedFilterFn = (
   row: { getValue: (id: string) => unknown },
@@ -214,10 +194,8 @@ export function DataTable<TData, TValue>({
   renderRowDetails,
   pageSize = 25,
   filters,
-  facets,
   tableId,
   savedViews = true,
-  cap,
   advancedFilters,
   fieldCurrencies,
   server,
@@ -226,10 +204,6 @@ export function DataTable<TData, TValue>({
   const filterIds = React.useMemo(
     () => new Set((filters ?? []).map((filter) => filter.columnId)),
     [filters]
-  )
-  const facetIds = React.useMemo(
-    () => new Set((facets ?? []).map((f) => f.columnId)),
-    [facets]
   )
 
   const definitionSignature=tableFieldSignature(suppliedColumns,fieldCurrencies)
@@ -240,7 +214,7 @@ export function DataTable<TData, TValue>({
   const preferenceIdentity=useTablePreferenceIdentity()
   const currentFields=React.useRef(fieldDefinitions)
   React.useEffect(()=>{currentFields.current=fieldDefinitions},[fieldDefinitions])
-  const advancedEnabled = advancedFilters !== false && !!tableId && tableSupportsAdvancedFilters(tableId) && (!!server || cap == null)
+  const advancedEnabled = advancedFilters !== false && !!tableId && tableSupportsAdvancedFilters(tableId)
   const businessTimezone = useBusinessTimezone()
   const columns = React.useMemo<ColumnDef<TData,TValue>[]>(()=>[
     ...suppliedColumns,
@@ -262,12 +236,12 @@ export function DataTable<TData, TValue>({
     const configured=quick&&'options' in quick?quick.options:field.options
     const dynamic=dynamicOptions.identity===preferenceIdentity?dynamicOptions.fields[field.id]:undefined
     // Only complete client lists may derive choices from row values; never a server page.
-    const observed=!server&&cap==null&&['enum','relation'].includes(field.type)?completeTableFieldOptions(data,record=>{
+    const observed=!server&&['enum','relation'].includes(field.type)?completeTableFieldOptions(data,record=>{
       const column=columns.find(column=>((column as {id?:string;accessorKey?:string}).id??(column as {accessorKey?:string}).accessorKey)===field.id)
       return resolveTableValue(record,field.id,column&&'accessorFn' in column&&column.accessorFn?()=>column.accessorFn!(record as TData,0):undefined,tableId)
     }):undefined
     return {...field,options:configured?.length?configured:dynamic?.length?dynamic:observed}
-  }),[fieldDefinitions,filters,dynamicOptions,preferenceIdentity,server,cap,data,columns,tableId])
+  }),[fieldDefinitions,filters,dynamicOptions,preferenceIdentity,server,data,columns,tableId])
 
   const tableColumns = React.useMemo(
     () =>
@@ -277,10 +251,9 @@ export function DataTable<TData, TValue>({
           (c as { accessorKey?: string }).accessorKey
         const field = fieldDefinitions.find(field=>field.id===id)
         const configured = { ...c, size: c.size ?? field?.defaultWidth, minSize: c.minSize ?? field?.minWidth, enableSorting: field?.sortable === false ? false : c.enableSorting, enableHiding: field?.required ? false : c.enableHiding }
-        if (id && filterIds.has(id)) return { ...configured, filterFn: typedFilterFn }
-        return id && facetIds.has(id) ? { ...configured, filterFn: facetFilterFn } : configured
+        return id && filterIds.has(id) ? { ...configured, filterFn: typedFilterFn } : configured
       }),
-    [columns, facetIds, filterIds, fieldDefinitions]
+    [columns, filterIds, fieldDefinitions]
   )
 
   // --- URL-persisted table state (bookmarkable / shareable / survives nav) ---
@@ -316,11 +289,6 @@ export function DataTable<TData, TValue>({
       ) {
         columnFilters.push({ id: filter.columnId, value: typedValue })
       }
-    }
-    for (const f of facets ?? []) {
-      if (filterIds.has(f.columnId)) continue
-      const v = searchParams.get(key(`f_${f.columnId}`))
-      if (v) columnFilters.push({ id: f.columnId, value: v.split(",") })
     }
 
     const globalFilter = searchParams.get(key("q")) ?? ""
@@ -377,7 +345,6 @@ export function DataTable<TData, TValue>({
   const [pagination, setPagination] = React.useState<PaginationState>(
     initial.pagination
   )
-  const [rowSelection, setRowSelection] = React.useState({})
   const [serverRows, setServerRows] = React.useState(data)
   const [serverTotal, setServerTotal] = React.useState(server?.total ?? data.length)
   const [serverLoading, setServerLoading] = React.useState(false)
@@ -413,7 +380,6 @@ export function DataTable<TData, TValue>({
   const clientRelationsReady=!relationRequested||!!serverLoadPage||(clientRelations?.identity===preferenceIdentity&&clientRelations.signature===relationSignature&&clientRelations.source===data)
   const clientRelationError=relationRequested&&!serverLoadPage&&clientRelationsReady?clientRelations?.error:''
   const relatedClientData=React.useMemo(()=>relationRequested&&!serverLoadPage?(clientRelationsReady?clientRelations?.rows??[]:[]):data,[relationRequested,serverLoadPage,clientRelationsReady,clientRelations,data])
-  const skipFirstServerFetch = React.useRef(false)
   const initialDataSynced = React.useRef(false)
   React.useEffect(() => {
     if (serverInitialTotal == null) return
@@ -428,10 +394,6 @@ export function DataTable<TData, TValue>({
 
   React.useEffect(() => {
     if (!serverLoadPage || filterError || effectiveFilters.error) return
-    if (skipFirstServerFetch.current) {
-      skipFirstServerFetch.current = false
-      return
-    }
     let cancelled = false
     const timer = window.setTimeout(() => {
       setServerLoading(true)
@@ -491,15 +453,6 @@ export function DataTable<TData, TValue>({
     if (globalFilter) params.set(key("q"), globalFilter)
     else params.delete(key("q"))
 
-    for (const f of facets ?? []) {
-      if (filterIds.has(f.columnId)) continue
-      const fv = columnFilters.find((c) => c.id === f.columnId)?.value as
-        | string[]
-        | undefined
-      if (fv && fv.length) params.set(key(`f_${f.columnId}`), fv.join(","))
-      else params.delete(key(`f_${f.columnId}`))
-    }
-
     for (const filter of filters ?? []) {
       const fv = columnFilters.find((c) => c.id === filter.columnId)?.value as
         | DataTableFilterValue
@@ -547,9 +500,7 @@ export function DataTable<TData, TValue>({
     columnVisibility,
     columnOrder,columnSizing,columnPinning,
     pagination,
-    facets,
     filters,
-    filterIds,
     pageSize,
     key,
     pathname,fieldDefinitions,
@@ -571,7 +522,6 @@ export function DataTable<TData, TValue>({
       columnVisibility,
       columnOrder, columnSizing, columnPinning,
       pagination,
-      rowSelection,
     },
     onSortingChange: (updater) => {
       setSorting(updater)
@@ -594,13 +544,10 @@ export function DataTable<TData, TValue>({
     defaultColumn: { minSize:48, maxSize:800, size:160 },
     maxMultiSortColCount: 5,
     onPaginationChange: setPagination,
-    onRowSelectionChange: setRowSelection,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
-    getFacetedRowModel: getFacetedRowModel(),
-    getFacetedUniqueValues: getFacetedUniqueValues(),
     manualPagination: !!server,
     manualFiltering: !!server,
     manualSorting: !!server,
@@ -638,7 +585,6 @@ export function DataTable<TData, TValue>({
     try {
       if(!clientRelationsReady||clientRelationError)throw new Error(clientRelationError||'Related fields are still loading. Please try again.')
       if(filterError||effectiveFilters.error)throw new Error('Fix or clear invalid filters before exporting.')
-      if(!server&&cap!=null&&data.length>=cap)throw new Error('This panel is truncated. Refine the source or use its full list before exporting.')
       const query:ServerTableQuery={pageIndex:0,pageSize:100,search:globalFilter,sorting:[...sorting],
         filterTree:advancedEnabled?effectiveFilters.tree:undefined,
         filters:(advancedEnabled?columnFilters.filter(filter=>!fieldDefinitions.some(field=>field.id===filter.id)):columnFilters) as ServerTableQuery['filters']}
@@ -698,7 +644,7 @@ export function DataTable<TData, TValue>({
             (column as { accessorKey?: string }).accessorKey
         ).filter((id): id is string => !!id),
         filters ?? [],
-        (facets ?? []).map((facet) => facet.columnId)
+        []
       )
       if(result.invalidFilters){toast.error("This view uses filters that are no longer available. Update the view before applying it.");return}
       if(state?.filterTree.children.length&&!advancedEnabled){toast.error("Advanced filters are not available for this list yet.");return}
@@ -711,7 +657,7 @@ export function DataTable<TData, TValue>({
       setPagination({ pageIndex: 0, pageSize: server ? normalizeTablePageSize(result.pageSize) : result.pageSize })
       if (result.stale) toast.warning("Some saved view columns are no longer available.")
     },
-    [columns, facets, filters, server, fieldDefinitions, applyLayout,advancedEnabled]
+    [columns, filters, server, fieldDefinitions, applyLayout,advancedEnabled]
   )
 
   const resetToBaseView = React.useCallback(() => {
@@ -768,13 +714,6 @@ export function DataTable<TData, TValue>({
             )
           })}
 
-          {(facets ?? []).filter(facet=>!advancedEnabled||!!renderFilteredView||!fieldDefinitions.some(field=>field.id===facet.columnId)).map((f) => {
-            if (filterIds.has(f.columnId)) return null
-            const col = table.getColumn(f.columnId)
-            if (!col) return null
-            return <FacetFilter key={f.columnId} column={col} title={f.title} />
-          })}
-
           {hasActiveFilters ? (
             <Button
               variant="ghost"
@@ -822,12 +761,6 @@ export function DataTable<TData, TValue>({
         <StatusCallout role="alert" tone="danger" className="flex items-center gap-2">
           Could not load this page.
           <Button variant="outline" size="sm" onClick={() => setRefreshKey((key) => key + 1)}>Retry</Button>
-        </StatusCallout>
-      ) : null}
-
-      {!server && cap != null && data.length >= cap ? (
-        <StatusCallout tone="warning" className="text-xs">
-          Showing the most recent {cap} — refine your search to see more.
         </StatusCallout>
       ) : null}
 
@@ -1353,77 +1286,6 @@ function FilterOptionLabel({ label }: { label: string }) {
         {label.slice(splitAt + separator.length)}
       </span>
     </span>
-  )
-}
-
-function FacetFilter<TData, TValue>({
-  column,
-  title,
-}: {
-  column: Column<TData, TValue>
-  title: string
-}) {
-  const selected = new Set((column.getFilterValue() as string[]) ?? [])
-  const options = Array.from(column.getFacetedUniqueValues().keys())
-    .filter((v) => v != null && v !== "")
-    .map((v) => String(v))
-    .sort()
-
-  function toggle(value: string) {
-    const next = new Set(selected)
-    if (next.has(value)) next.delete(value)
-    else next.add(value)
-    const arr = Array.from(next)
-    column.setFilterValue(arr.length ? arr : undefined)
-  }
-
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button variant="outline" size="sm" className="border-dashed">
-            <ListFilter className="size-4" />
-            {title}
-            {selected.size > 0 ? (
-              <Badge variant="secondary" className="ml-1 rounded px-1 text-xs">
-                {selected.size}
-              </Badge>
-            ) : null}
-          </Button>
-        }
-      />
-      <DropdownMenuContent align="start" className="max-h-72 w-52 overflow-auto">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel className="text-xs text-muted-foreground capitalize">
-            {title}
-          </DropdownMenuLabel>
-          {options.length === 0 ? (
-            <div className="px-2 py-1.5 text-xs text-muted-foreground">
-              No values
-            </div>
-          ) : (
-            options.map((value) => (
-              <DropdownMenuCheckboxItem
-                key={value}
-                checked={selected.has(value)}
-                onCheckedChange={() => toggle(value)}
-                className="capitalize"
-              >
-                {value.replace(/_/g, " ")}
-              </DropdownMenuCheckboxItem>
-            ))
-          )}
-        </DropdownMenuGroup>
-        {selected.size > 0 ? (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => column.setFilterValue(undefined)}>
-              Clear
-            </DropdownMenuItem>
-          </>
-        ) : null}
-      </DropdownMenuContent>
-    </DropdownMenu>
   )
 }
 

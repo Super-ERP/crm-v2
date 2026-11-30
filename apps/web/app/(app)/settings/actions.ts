@@ -159,25 +159,16 @@ export type UpdateSettingsInput = {
   /** Auto-complete the project when all milestones are paid. */
   autoCompleteProjectOnPaid: boolean
   /** Auto-mirror intercompany invoices (partner share pair). */
-  intercoAutoMirror: boolean
+  intercoAutoMirror?: boolean
   /** In-app documentation switch (/documentation). */
-  documentationModule: boolean
+  documentationModule?: boolean
   subscriptionPlan?: string
-  subscriptionStatus?: SubscriptionStatusInput
+  subscriptionStatus?: "active" | "trial" | "paused" | "expired" | "cancelled"
   /** 0 = no hard cap, >0 is max active seats. */
   subscriptionSeatLimit?: number | null
   subscriptionStartsAt?: string | null
   subscriptionEndsAt?: string | null
 }
-
-const SUBSCRIPTION_STATUSES = [
-  "active",
-  "trial",
-  "paused",
-  "expired",
-  "cancelled",
-] as const
-type SubscriptionStatusInput = (typeof SUBSCRIPTION_STATUSES)[number]
 
 export type UpdateNumberingInput = {
   quoteNextNumber: number
@@ -204,19 +195,6 @@ const DEFAULTS = {
   // Default sign-in on so a self-service tenant can't be locked out; SSO-only
   // is an explicit opt-out via the General settings toggle.
   allowPasswordLogin: true,
-}
-
-function parseDateInput(
-  value: string | null | undefined,
-  field: string
-): Date | null {
-  const trimmed = (value ?? "").trim()
-  if (!trimmed) return null
-  const parsed = new Date(trimmed)
-  if (Number.isNaN(parsed.getTime())) {
-    throw new Error(`${field} must be a valid date in YYYY-MM-DD format.`)
-  }
-  return parsed
 }
 
 /** Tenant settings for the active org. Creates a default row if missing. */
@@ -742,10 +720,14 @@ export async function updateSettings(
     ...(financeEnabled
       ? {
           autoCompleteProjectOnPaid: input.autoCompleteProjectOnPaid,
-          intercoAutoMirror: input.intercoAutoMirror,
+          ...(input.intercoAutoMirror !== undefined
+            ? { intercoAutoMirror: input.intercoAutoMirror }
+            : {}),
         }
       : {}),
-    documentationModule: input.documentationModule,
+    ...(input.documentationModule !== undefined
+      ? { documentationModule: input.documentationModule }
+      : {}),
     // Password sign-in is always enabled. Keep the legacy column for
     // compatibility with older tenants and migrations.
     allowPasswordLogin: true,
@@ -764,78 +746,23 @@ export async function updateSettings(
       .set({ name: entityName })
       .where(eq(organization.id, ctx.tenantId))
 
-    const [existing] = await tx
-      .select({
-        subscriptionPlan: tenantSettings.subscriptionPlan,
-        subscriptionStatus: tenantSettings.subscriptionStatus,
-        subscriptionSeatLimit: tenantSettings.subscriptionSeatLimit,
-        subscriptionStartsAt: tenantSettings.subscriptionStartsAt,
-        subscriptionEndsAt: tenantSettings.subscriptionEndsAt,
-      })
-      .from(tenantSettings)
-      .where(eq(tenantSettings.organizationId, ctx.tenantId))
-      .limit(1)
-
-    const subscriptionPlan = (input.subscriptionPlan ?? existing?.subscriptionPlan ?? "Starter").trim()
-    const subscriptionStatus = (input.subscriptionStatus ??
-      (existing?.subscriptionStatus ?? DEFAULTS.subscriptionStatus))
-    if (!SUBSCRIPTION_STATUSES.includes(subscriptionStatus as SubscriptionStatusInput)) {
-      throw new Error("subscriptionStatus is invalid.")
-    }
-
-    const rawSeatLimitInput = input.subscriptionSeatLimit
-    const subscriptionSeatLimit =
-      rawSeatLimitInput === undefined
-        ? existing?.subscriptionSeatLimit
-        : rawSeatLimitInput == null || rawSeatLimitInput <= 0
-          ? null
-          : rawSeatLimitInput
-
-    if (
-      subscriptionSeatLimit != null &&
-      (!Number.isInteger(subscriptionSeatLimit) || subscriptionSeatLimit < 1)
-    ) {
-      throw new Error(
-        "subscriptionSeatLimit must be a positive integer or zero/null for unlimited."
-      )
-    }
-
-    const startsAt = input.subscriptionStartsAt === undefined
-      ? existing?.subscriptionStartsAt ?? null
-      : parseDateInput(input.subscriptionStartsAt, "subscriptionStartsAt")
-    const endsAt = input.subscriptionEndsAt === undefined
-      ? existing?.subscriptionEndsAt ?? null
-      : parseDateInput(input.subscriptionEndsAt, "subscriptionEndsAt")
-    if (startsAt && endsAt && startsAt > endsAt) {
-      throw new Error("subscriptionStartsAt must be on or before subscriptionEndsAt.")
-    }
-
-    const subscriptionValues = {
-      subscriptionPlan,
-      subscriptionStatus: subscriptionStatus as SubscriptionStatusInput,
-      subscriptionSeatLimit,
-      subscriptionStartsAt: startsAt,
-      subscriptionEndsAt: endsAt,
-    }
-
     const [updated] = await tx
       .insert(tenantSettings)
       .values({
         organizationId: ctx.tenantId,
         status: "active",
         ...values,
-        ...subscriptionValues,
       })
       .onConflictDoUpdate({
         target: tenantSettings.organizationId,
-        set: { ...values, ...subscriptionValues },
+        set: values,
       })
       .returning()
     await writeAudit(tx, ctx, {
       action: "settings.updated",
       entityType: "tenant_settings",
       entityId: ctx.tenantId,
-      after: { ...values, ...subscriptionValues, entityName },
+      after: { ...values, entityName },
     })
     return await toViewWithLicense(tx, updated, entityName, ctx.tenantId)
   })
@@ -989,15 +916,6 @@ export async function updateIndustries(
   revalidatePath("/settings")
   return saved
   })
-}
-
-/**
- * Replace the tenant's country → states picklist (account addresses). Country
- * names are de-duplicated (case-insensitive); each country's states are trimmed
- * and de-duplicated within that country.
- */
-export async function updateCountries(_countries: { name: string; states: string[] }[]): Promise<ActionResult<{ name: string; states: string[] }[]>> {
-  return runAction<{ name: string; states: string[] }[]>(async () => { const ctx=await requireContext(); assertCan(ctx,PERMISSIONS.TENANT_SETTINGS); throw new Error("Countries and States use the shared location catalogue. Add verified missing cities in Settings.") })
 }
 
 export async function updateProjectNatures(

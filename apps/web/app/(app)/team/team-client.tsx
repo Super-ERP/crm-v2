@@ -544,10 +544,6 @@ function MembersTab({
       searchColumn="name"
       searchPlaceholder="Search members…"
       emptyMessage="No members yet."
-      facets={[
-        { columnId: "roles", title: "Role" },
-        { columnId: "manager", title: "Manager" },
-      ]}
       toolbar={canManageUsers ? <AddMemberDialog roles={roles} /> : undefined}
     />
   )

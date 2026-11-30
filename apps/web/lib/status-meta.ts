@@ -33,11 +33,3 @@ export const MILESTONE_STATUS_OPTIONS: StatusOption[] = [
   { value: "pending_invoicing", label: "Pending invoicing" },
   { value: "invoiced", label: "Invoiced" },
 ]
-
-/** How a funnel stage change happened (funnel_stage_history.source). */
-export const STAGE_SOURCE_LABELS: Record<string, string> = {
-  manual: "Manual",
-  approval: "Via approval",
-  quote_accept: "Quote accepted",
-  reopen: "Reopened",
-}

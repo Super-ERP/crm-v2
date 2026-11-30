@@ -29,9 +29,7 @@ export function SettingsNav({
   const groups = SETTINGS_NAV.map((group) => ({
     ...group,
     items: group.items.filter(
-      (i) =>
-        (!i.superadminOnly || isSuperadmin) &&
-        (!i.permission || isSuperadmin || perms.has(i.permission))
+      (i) => !i.permission || isSuperadmin || perms.has(i.permission)
     ),
   })).filter((group) => group.items.length > 0)
 

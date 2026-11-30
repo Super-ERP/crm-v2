@@ -112,7 +112,3 @@ export function getPpvvcCompletion(
     complete: present(values?.[field.key]),
   }))
 }
-
-export function isPpvvcComplete(values: PpvvcPatch | null | undefined): boolean {
-  return getPpvvcCompletion(values).every((field) => field.complete)
-}

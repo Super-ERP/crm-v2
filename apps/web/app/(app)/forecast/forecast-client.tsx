@@ -264,7 +264,7 @@ export function ForecastView({
   )
 }
 
-export function ForecastClient({
+function ForecastClient({
   rows,
   fiscalYearStartMonth = 1,
 }: {
@@ -439,7 +439,6 @@ export function ForecastClient({
         tableId="forecast"
         searchColumn="opportunityName"
         searchPlaceholder="Search pipelines…"
-        facets={[{ columnId: "source", title: "Source" }]}
         emptyMessage="No forecast-eligible pipelines."
         pageSize={15}
       />

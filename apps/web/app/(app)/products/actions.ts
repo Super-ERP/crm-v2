@@ -318,32 +318,6 @@ export async function deleteProduct(id: string): Promise<ActionResult<void>> {
   })
 }
 
-/** Reverse a soft-delete (undo). */
-export async function restoreProduct(id: string): Promise<ActionResult<void>> {
-  return runAction(async () => {
-    await withTenant(PERMISSIONS.PRODUCT_DELETE, async (tx, ctx) => {
-      const [before] = await tx
-        .select()
-        .from(products)
-        .where(eq(products.id, id))
-        .limit(1)
-      if (!before) throw new Error("Product not found")
-      if (!before.deletedAt) return
-      await tx
-        .update(products)
-        .set({ deletedAt: null, updatedAt: new Date() })
-        .where(eq(products.id, id))
-      await writeAudit(tx, ctx, {
-        action: "product.restored",
-        entityType: "product",
-        entityId: id,
-        after: before,
-      })
-    })
-    revalidatePath("/products")
-  })
-}
-
 /** Full authorized quotation relationship, filtered and paged in PostgreSQL. */
 export async function listProductUsagePage(productId:string,input:ServerTableQuery):Promise<{rows:ProductUsageRow[];total:number}> {
  return withTenant(PERMISSIONS.QUOTATION_VIEW,async(tx,ctx)=>{

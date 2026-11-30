@@ -1,4 +1,4 @@
-import { EMPTY_FILTER_TREE, EMPTY_LAYOUT, type FilterGroup, type TableStateV2 } from './types'
+import { EMPTY_FILTER_TREE, type FilterGroup, type TableStateV2 } from './types'
 import type { DataTableFilterValue } from '@/lib/data-table-filters'
 export function legacyFiltersToTree(filters: Record<string,DataTableFilterValue|readonly string[]>):FilterGroup {
   return {...EMPTY_FILTER_TREE,children:Object.entries(filters).flatMap(([fieldId,raw])=>{
@@ -11,11 +11,6 @@ export function legacyFiltersToTree(filters: Record<string,DataTableFilterValue|
     return [{kind:'condition' as const,id:`legacy-${fieldId}`,fieldId,operator:operator as import('./types').FilterOperator,value:operand}]
   })}
 }
-/** Compatibility preserves old filters; field-aware validation happens before application. */
-export function readLegacyTableState(input: { tableState?: TableStateV2; filters?: {columns?:Record<string,DataTableFilterValue|readonly string[]>}; visibility?:Record<string,boolean> }):TableStateV2 {
-  return input.tableState??{version:2,filterTree:legacyFiltersToTree(input.filters?.columns??{}),layout:{...EMPTY_LAYOUT,visibility:input.visibility??{}}}
-}
-
 import { z } from 'zod'
 import { validateFilterTree } from './filter-tree'
 import type { TableFieldDefinition, TableLayout } from './types'

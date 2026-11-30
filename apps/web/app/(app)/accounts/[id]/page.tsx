@@ -20,8 +20,6 @@ import {
   listAccountOptions,
   listMembers,
   listFunnelsWithStages,
-  listCustomFunnelFields,
-  listEntities,
   listCurrencies,
 } from "@/lib/lookups"
 import { listPersonsWithAccount } from "@/app/(app)/funnel/actions"
@@ -88,26 +86,20 @@ export default async function AccountDetailPage({
   const canCreateFunnel = ctx.can(PERMISSIONS.OPPORTUNITY_CREATE)
   let newFunnelButton: React.ReactNode
   if (canCreateFunnel) {
-    const [accounts, persons, members, funnelDefs, customFunnelFields, entities] =
+    const [accounts, persons, members, funnelDefs] =
       await Promise.all([
         listAccountOptions(),
         listPersonsWithAccount(),
         listMembers(),
         listFunnelsWithStages(),
-        listCustomFunnelFields(),
-        listEntities(),
       ])
     newFunnelButton = (
       <OpportunityForm
-        mode="create"
         presetAccountId={account.id}
         accounts={accounts}
         persons={persons}
         members={members}
         pipelines={funnelDefs}
-        customFieldDefs={customFunnelFields}
-        entityOptions={entities}
-        financeEnabled={modules.finance}
         currencies={currencies}
         trigger={
           <Button size="sm">

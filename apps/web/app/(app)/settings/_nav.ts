@@ -10,7 +10,6 @@ export type SettingsNavItem = {
   label: string
   href: string
   permission?: string
-  superadminOnly?: boolean
 }
 
 /** A labelled group of {@link SettingsNavItem}s, rendered as a header + items. */
