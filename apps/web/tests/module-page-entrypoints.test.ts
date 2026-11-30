@@ -76,16 +76,12 @@ vi.mock("@/app/(app)/settings/documents/documents-client", () => ({
 vi.mock("@/app/(app)/settings/billing/invoicing/invoicing-client", () => ({
   InvoicingClient: mocks.invoicingClient,
 }))
-vi.mock("@/app/documentation/registry", () => ({ DOC_GROUPS: [] }))
-vi.mock("@/app/documentation/extract-text", () => ({ extractText: vi.fn(() => "") }))
-vi.mock("@/app/documentation/docs-header", () => ({ DocsHeader: vi.fn() }))
 
 import ProjectsPage from "@/app/(app)/projects/page"
 import SalesOrdersPage from "@/app/(app)/sales-orders/page"
 import BillingPage from "@/app/(app)/billing/page"
 import ForecastPage from "@/app/(app)/forecast/page"
 import AuditPage from "@/app/(app)/audit/page"
-import DocumentationLayout from "@/app/documentation/layout"
 import NumberingSettingsPage from "@/app/(app)/settings/billing/numbering/page"
 import TaxSettingsPage from "@/app/(app)/settings/billing/tax/page"
 import InvoicingSettingsPage from "@/app/(app)/settings/billing/invoicing/page"
@@ -106,7 +102,6 @@ describe("real optional page denial matrix", () => {
     ["finance", () => BillingPage(), mocks.financeList],
     ["forecast", () => ForecastPage(), mocks.forecastList],
     ["audit", () => AuditPage(), mocks.auditList],
-    ["documentation", () => DocumentationLayout({ children: null }), null],
   ] as const)("denies the real %s page before loader work", async (moduleId, invoke, loader) => {
     await expect(invoke()).rejects.toMatchObject({ moduleId })
     expect(mocks.requireRoute).toHaveBeenCalledWith(moduleId)

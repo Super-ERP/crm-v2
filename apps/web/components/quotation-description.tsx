@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { useTheme } from "next-themes"
+import { useResolvedTheme } from "@/lib/use-resolved-theme"
 import MDEditor, { commands, type ICommand } from "@uiw/react-md-editor/nohighlight"
 import "@uiw/react-md-editor/markdown-editor.css"
 import { Button } from "@/components/ui/button"
@@ -40,7 +40,7 @@ export function QuotationDescriptionEditor({
 }) {
   const [preview, setPreview] = React.useState(false)
   const [expanded, setExpanded] = React.useState(!value.trim())
-  const { resolvedTheme } = useTheme()
+  const resolvedTheme = useResolvedTheme()
 
   return (
     <div className="quotation-markdown min-w-0" data-color-mode={resolvedTheme === "dark" ? "dark" : "light"}>

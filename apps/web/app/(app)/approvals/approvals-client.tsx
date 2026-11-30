@@ -3,14 +3,13 @@
 import * as React from 'react'
 import {useRouter} from 'next/navigation'
 import {ArrowLeft,CheckCheck,HelpCircle,Inbox,Loader2,Search} from 'lucide-react'
-import {formatDistanceStrict} from 'date-fns'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
 import {Tabs,TabsList,TabsTrigger} from '@/components/ui/tabs'
 import {PageHeader} from '@/components/page-header'
 import {ObjectTile} from '@/components/object-tile'
 import {EmptyState} from '@/components/empty-state'
-import {formatDate,formatMoney} from '@/lib/format'
+import {formatDate,formatMoney,formatRelativeDistance} from '@/lib/format'
 import {cn} from '@/lib/utils'
 import {APPROVAL_TYPE_LABELS,approvalItemTitle,approvalObjectKind,type ApprovalKind,type ApprovalOrder,type ApprovalQueuePage} from '@/lib/approval-queue'
 import {listApprovalQueue} from './queue-actions'
@@ -82,7 +81,7 @@ export function ApprovalsClient({tab,initialPage}:{tab:'incoming'|'mine';initial
       const key=`${item.kind}:${item.id}`,active=selected?.kind===item.kind&&selected.id===item.id
       const context=item.kind==='record_void'?item.row.entityType.replaceAll('_',' '):item.kind==='quotation'?item.row.customerName:item.kind==='lead'?item.row.companyName:item.kind==='funnel_create'?[item.row.accountName,item.row.stageName].filter(Boolean).join(' · '):item.kind==='void'?`Keep: ${item.row.retainedName}`:`${item.row.fromStageName??'—'} → ${item.row.targetStageName}`
       return <li key={key}><button aria-pressed={active} disabled={busy||error} onClick={()=>{setSelectedKey(key);setMobileReview(true)}} className={cn('flex w-full min-w-0 flex-col gap-1.5 border-b p-3 text-left transition-colors hover:bg-muted/50 focus-visible:relative focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-wait',active&&'bg-primary/5 ring-1 ring-inset ring-primary/30')}>
-       <span className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground"><span className="flex items-center gap-2"><ObjectTile kind={approvalObjectKind(item.kind)} className="size-5" iconClassName="size-3"/>{APPROVAL_TYPE_LABELS[item.kind]}</span><span title={item.row.requestedAt??undefined}>{item.row.requestedAt?(page.asOf?formatDistanceStrict(new Date(item.row.requestedAt),new Date(page.asOf),{addSuffix:true}):formatDate(item.row.requestedAt)):'Date unavailable'}</span></span>
+       <span className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground"><span className="flex items-center gap-2"><ObjectTile kind={approvalObjectKind(item.kind)} className="size-5" iconClassName="size-3"/>{APPROVAL_TYPE_LABELS[item.kind]}</span><span title={item.row.requestedAt??undefined}>{item.row.requestedAt?(page.asOf?formatRelativeDistance(new Date(item.row.requestedAt),new Date(page.asOf)):formatDate(item.row.requestedAt)):'Date unavailable'}</span></span>
        <span className="flex w-full min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1"><span className="break-words text-sm font-semibold [overflow-wrap:anywhere]">{approvalItemTitle(item)}</span>{item.kind==='quotation'?<span className="text-xs tabular-nums">{formatMoney(item.row.total,item.row.currency)}</span>:item.kind==='funnel_create'&&item.row.estimatedAmount?<span className="text-xs tabular-nums">{formatMoney(item.row.estimatedAmount,item.row.currency??undefined)}</span>:null}</span>
        <span className="break-words text-sm text-muted-foreground [overflow-wrap:anywhere]">{context}</span>
        <span className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{item.row.requesterName??'Unknown requester'}</span>{tab==='mine'?<ApprovalReviewStatus status={item.row.status} label={item.kind==='lead'?leadConversionStatusLabel(item.row):item.kind==='funnel_create'&&item.row.status==='pending'?'Awaiting manager':undefined}/>:null}</span>
