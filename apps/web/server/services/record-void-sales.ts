@@ -65,6 +65,9 @@ export async function getSalesVoidImpact(tx:Tx,ctx:ServerContext,target:VoidTarg
   await references('child accounts',sql`select id from accounts where tenant_id=${tenant} and (parent_account_id=${id} or end_user_account_id=${id}) and deleted_at is null`)
   for(const table of ['persons','opportunities','funnels','projects','contracts'])await references(table,sql`select id from ${sql.identifier(table)} where tenant_id=${tenant} and account_id=${id} and deleted_at is null`)
   await references('Bill To quotations',sql`select id from quotations where tenant_id=${tenant} and bill_to_account_id=${id} and deleted_at is null and status<>'void'`)
+  await references('quotation line items',sql`select l.id from quotation_line_items l join quotations q on q.id=l.quotation_id and q.tenant_id=l.tenant_id where l.tenant_id=${tenant} and l.account_id=${id} and q.deleted_at is null and q.status<>'void'`)
+  await references('funnel products',sql`select p.id from opportunity_products p join funnels f on f.id=p.funnel_id and f.tenant_id=p.tenant_id where p.tenant_id=${tenant} and p.account_id=${id} and f.deleted_at is null`)
+  await references('payment milestones',sql`select id from payment_milestones where tenant_id=${tenant} and account_id=${id} and deleted_at is null`)
   effects.push('Shared customer/reseller records are archived only after active references are resolved.');break
  case 'person':
   await references('Attention quotations',sql`select id from quotations where tenant_id=${tenant} and attention_contact_id=${id} and deleted_at is null and status<>'void'`)

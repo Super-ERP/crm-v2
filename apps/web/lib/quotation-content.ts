@@ -82,9 +82,15 @@ export function quotationContentAuditSnapshot(input: {
 export function assertAttentionContactBelongsToAccount(
   contactAccountId: string | null,
   recipientAccountId: string | null,
-  customerAccountId?: string | null
+  customerAccountId?: string | null,
+  extraAllowedAccountIds?: readonly string[]
 ): void {
-  if (!contactAccountId || (contactAccountId !== recipientAccountId && contactAccountId !== customerAccountId)) {
+  const allowed = new Set(
+    [recipientAccountId, customerAccountId, ...(extraAllowedAccountIds ?? [])].filter(
+      (id): id is string => Boolean(id)
+    )
+  )
+  if (!contactAccountId || !allowed.has(contactAccountId)) {
     throw new Error("Attention contact must belong to the Bill To account or funnel customer")
   }
 }

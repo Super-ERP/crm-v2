@@ -14,6 +14,7 @@ import {
   unique,
   uniqueIndex,
   index,
+  foreignKey,
 } from "drizzle-orm/pg-core"
 import { sql } from "drizzle-orm"
 import { organization, member } from "./auth"
@@ -113,7 +114,7 @@ export const quotations = pgTable(
     validUntil: date("valid_until"),
     notes: text("notes"),
     /** Quote-specific billing party; null retains legacy funnel-account behavior. */
-    billToAccountId: uuid("bill_to_account_id").references(() => accounts.id, { onDelete: "restrict" }),
+    billToAccountId: uuid("bill_to_account_id"),
     billingSnapshot: jsonb("billing_snapshot").$type<QuotationBillingSnapshot>(),
     /** Attention contact belongs to the quote bill-to account. */
     attentionContactId: uuid("attention_contact_id").references(() => persons.id, {
@@ -129,6 +130,11 @@ export const quotations = pgTable(
   },
   (t) => [
     unique("quotations_number_uq").on(t.tenantId, t.quoteNumber),
+    foreignKey({
+      columns: [t.tenantId, t.billToAccountId],
+      foreignColumns: [accounts.tenantId, accounts.id],
+      name: "quotations_tenant_bill_to_account_fk",
+    }).onDelete("restrict"),
     index("quotations_bill_to_account_idx").on(t.tenantId, t.billToAccountId),
     index("quotations_revision_of_idx").on(t.revisionOfId),
     uniqueIndex("quotations_series_version_uq").on(t.tenantId, t.seriesKey, t.version),
@@ -155,6 +161,8 @@ export const quotationLineItems = pgTable(
   quotationId: uuid("quotation_id")
     .notNull()
     .references(() => quotations.id, { onDelete: "cascade" }),
+  /** Optional subaccount/client account this specific line item belongs to. */
+  accountId: uuid("account_id"),
   /** Optional link to the standardised product this line was created from. */
   productId: uuid("product_id").references(() => products.id, {
     onDelete: "set null",
@@ -190,5 +198,15 @@ export const quotationLineItems = pgTable(
   sortOrder: integer("sort_order").notNull().default(0),
   ...timestamps,
   },
-  (t) => [index("quotation_line_items_quotation_idx").on(t.quotationId)]
+  (t) => [
+    index("quotation_line_items_quotation_idx").on(t.quotationId),
+    foreignKey({
+      columns: [t.tenantId, t.accountId],
+      foreignColumns: [accounts.tenantId, accounts.id],
+      name: "quotation_line_items_tenant_account_fk",
+    }).onDelete("restrict"),
+    index("quotation_line_items_account_idx")
+      .on(t.tenantId, t.accountId)
+      .where(sql`${t.accountId} IS NOT NULL`),
+  ]
 )

@@ -7,7 +7,9 @@ import { activeProjectCodeFunnel } from "@/server/services/project-code-visibili
 import { findManagerApprover, resolveApprovalRoute } from "@/server/services/approval-routing"
 
 import { canSelectBillToAccount, resolveQuotationBillingAccount, type QuotationBillingSnapshot } from "@/lib/quotation-billing"
+import { getAccountFamily } from "@/server/services/account-family"
 import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm"
+import { alias } from "drizzle-orm/pg-core"
 import { revalidatePath } from "next/cache"
 import { withTenant, type Tx } from "@/lib/actions"
 import { PERMISSIONS } from "@/lib/permissions"
@@ -75,6 +77,8 @@ export type QuotationListItem = QuotationRow & {
   accountId: string | null
   accountName: string | null
   accountCode: string | null
+  funnelAccountId?: string | null
+  funnelAccountName?: string | null
   accountOwnerMemberId: string | null
   accountOwnerName: string | null
   funnelName: string | null
@@ -84,8 +88,17 @@ export type QuotationListItem = QuotationRow & {
   lineItemCount: number
 }
 
+export type QuotationAccountFamilyOption = {
+  id: string
+  name: string
+  code: string | null
+  isRoot: boolean
+}
+
 export type LineInput = {
   lineId?: string
+  /** Optional subaccount/account attribution for this specific line item. */
+  accountId?: string | null
   productId?: string | null
   /** Project-nature code this line bills under (per-nature revenue split). */
   projectNatureCode?: string | null
@@ -122,6 +135,8 @@ export type QuotationDetail = {
   container: { id: string; name: string } | null
   accountId: string | null
   accountName: string | null
+  funnelAccountId?: string | null
+  funnelAccountName?: string | null
 }
 
 /** One bounded page, filtered and sorted across all visible quotations. */
@@ -143,7 +158,7 @@ export type QuotationDocument = {
   quotation: QuotationRow
   /** Selected tax setting for draft labels; sent quotes retain their rate snapshot. */
   taxSetting: { name: string; ratePercent: string } | null
-  lines: Array<QuotationLineRow & { sku: null }>
+  lines: Array<QuotationLineRow & { sku: null; accountName?: string | null; accountCode?: string | null }>
   entityName: string
   entityCode: string | null
   entitySlug: string
@@ -229,14 +244,25 @@ export async function getQuotationDocument(
           .limit(1)
       : []
 
+    const lineAccount = alias(accounts, "line_account")
     const lines = await tx
       .select({
         line: quotationLineItems,
+        accountName: lineAccount.name,
+        accountCode: lineAccount.code,
       })
       .from(quotationLineItems)
+      .leftJoin(lineAccount, eq(quotationLineItems.accountId, lineAccount.id))
       .where(eq(quotationLineItems.quotationId, id))
       .orderBy(asc(quotationLineItems.sortOrder))
-      .then((rows) => rows.map(({ line }) => ({ ...line, sku: null as null })))
+      .then((rows) =>
+        rows.map(({ line, accountName, accountCode }) => ({
+          ...line,
+          accountName: accountName ?? null,
+          accountCode: accountCode ?? null,
+          sku: null as null,
+        }))
+      )
 
     let account: QuotationDocument["account"] = null
     let contact: QuotationDocument["contact"] = null
@@ -304,7 +330,19 @@ export async function getQuotationDocument(
             row.accountId
           )
         } catch {
-          belongsToRecipient = false
+          const family = row.accountId
+            ? await getAccountFamily(tx, ctx.tenantId, row.accountId)
+            : null
+          try {
+            assertAttentionContactBelongsToAccount(
+              savedContact.accountId,
+              attentionAccountId,
+              row.accountId,
+              family?.allAccountIds
+            )
+          } catch {
+            belongsToRecipient = false
+          }
         }
         if (belongsToRecipient) {
           contact = {
@@ -478,6 +516,64 @@ export type QuotationContactOption = {
  * quotation create form. Fetched on demand by the embeddable create dialog so
  * it can stand alone wherever it is triggered.
  */
+function deriveAccountFamilyFromRows(
+  rows: Array<{ id: string; name: string; code: string | null; parentAccountId: string | null }>,
+  funnelAccountId: string
+): QuotationAccountFamilyOption[] {
+  const byId = new Map(rows.map((r) => [r.id, r]))
+  const childrenByParent = new Map<string, typeof rows>()
+  for (const r of rows) {
+    if (r.parentAccountId) {
+      const list = childrenByParent.get(r.parentAccountId)
+      if (list) list.push(r)
+      else childrenByParent.set(r.parentAccountId, [r])
+    }
+  }
+  let cursor = byId.get(funnelAccountId)
+  if (!cursor) return []
+  const seenUp = new Set([cursor.id])
+  while (cursor.parentAccountId) {
+    const parent = byId.get(cursor.parentAccountId)
+    if (!parent || seenUp.has(parent.id)) break
+    seenUp.add(parent.id)
+    cursor = parent
+  }
+  const result: QuotationAccountFamilyOption[] = [
+    { id: cursor.id, name: cursor.name, code: cursor.code, isRoot: true },
+  ]
+  const seenDown = new Set([cursor.id])
+  const queue = [...(childrenByParent.get(cursor.id) ?? [])]
+  while (queue.length > 0) {
+    const next = queue.shift()!
+    if (seenDown.has(next.id)) continue
+    seenDown.add(next.id)
+    result.push({ id: next.id, name: next.name, code: next.code, isRoot: false })
+    for (const child of childrenByParent.get(next.id) ?? []) {
+      if (!seenDown.has(child.id)) queue.push(child)
+    }
+  }
+  return result
+}
+
+async function assertLineAccountsBelongToFamily(
+  tx: Tx,
+  tenantId: string,
+  funnelAccountId: string,
+  lines: LineInput[]
+): Promise<void> {
+  const lineAccountIds = [
+    ...new Set(lines.map((l) => l.accountId?.trim()).filter((id): id is string => Boolean(id))),
+  ]
+  if (lineAccountIds.length === 0) return
+  const family = await getAccountFamily(tx, tenantId, funnelAccountId)
+  const allowed = new Set(family?.allAccountIds ?? [funnelAccountId])
+  for (const id of lineAccountIds) {
+    if (!allowed.has(id)) {
+      throw new Error("Line item subaccount must belong to this customer's account family")
+    }
+  }
+}
+
 export async function getQuotationFormMeta(funnelId?: string | null, billToAccountId?: string | null, quotationId?: string | null): Promise<{
   taxOptions: TaxOption[]
   taxInclusive: boolean
@@ -487,6 +583,7 @@ export async function getQuotationFormMeta(funnelId?: string | null, billToAccou
   defaultValidUntil: string | null
   currencies: string[]
   billToAccounts: { id: string; name: string }[]
+  accountFamily: QuotationAccountFamilyOption[]
   billingAccount: QuotationBillingSnapshot["account"] | null
   contacts: QuotationContactOption[]
   defaultAttentionContactId: string | null
@@ -541,6 +638,7 @@ export async function getQuotationFormMeta(funnelId?: string | null, billToAccou
     let contacts: QuotationContactOption[] = []
     let attentionDefaultAccountId: string | null = null
     let billToAccounts: { id: string; name: string }[] = []
+    let accountFamily: QuotationAccountFamilyOption[] = []
     let billingAccount: QuotationBillingSnapshot["account"] | null = null
     if (funnelId) {
       const visible = await visibleMemberIds(tx, ctx)
@@ -566,12 +664,26 @@ export async function getQuotationFormMeta(funnelId?: string | null, billToAccou
         if (!quote) throw new Error("Quotation not found")
         existingBillToAccountId = quote.billToAccountId
       }
-      const available = await tx.select({ id: accounts.id, name: accounts.name,
+      const available = await tx.select({ id: accounts.id, name: accounts.name, parentAccountId: accounts.parentAccountId,
         accountType: accounts.accountType, ownerMemberId: accounts.ownerMemberId, code: accounts.code, phone: accounts.phone, address: accounts.billingAddress })
         .from(accounts).where(and(eq(accounts.tenantId, ctx.tenantId), isNull(accounts.deletedAt)))
         .orderBy(asc(accounts.name))
-      billToAccounts = available.filter(account => account.id === funnel.accountId ||
-        canSelectBillToAccount(account, visible, existingBillToAccountId)).map(({ id, name }) => ({ id, name }))
+      accountFamily = deriveAccountFamilyFromRows(available, funnel.accountId)
+      const familyIds = new Set(accountFamily.map((m) => m.id))
+      const billToMap = new Map<string, { id: string; name: string }>()
+      for (const memberAcc of accountFamily) {
+        billToMap.set(memberAcc.id, {
+          id: memberAcc.id,
+          name: memberAcc.code ? `${memberAcc.name} (${memberAcc.code})` : memberAcc.name,
+        })
+      }
+      for (const account of available) {
+        if (billToMap.has(account.id)) continue
+        if (account.id === funnel.accountId || canSelectBillToAccount(account, visible, existingBillToAccountId)) {
+          billToMap.set(account.id, { id: account.id, name: account.name })
+        }
+      }
+      billToAccounts = [...billToMap.values()]
       const recipientAccountId = resolveQuotationBillingAccount(funnel.accountId, billToAccountId)
       attentionDefaultAccountId = recipientAccountId
       const selectedAccount = available.find(account => account.id === recipientAccountId)
@@ -594,7 +706,7 @@ export async function getQuotationFormMeta(funnelId?: string | null, billToAccou
           .where(
             and(
               eq(persons.tenantId, ctx.tenantId),
-              inArray(persons.accountId, [...new Set([recipientAccountId, funnel.accountId].filter((id): id is string => !!id))]),
+              inArray(persons.accountId, [...new Set([recipientAccountId, funnel.accountId, ...familyIds].filter((id): id is string => !!id))]),
               isNull(persons.deletedAt)
             )
           )
@@ -620,6 +732,7 @@ export async function getQuotationFormMeta(funnelId?: string | null, billToAccou
       defaultValidUntil,
       currencies: settings?.currencies?.length ? settings.currencies : DEFAULT_CURRENCIES,
       billToAccounts,
+      accountFamily,
       billingAccount,
       contacts,
       defaultAttentionContactId: contacts.find((contact) => contact.isPrimary && contact.accountId === attentionDefaultAccountId)?.id ?? null,
@@ -755,8 +868,14 @@ export async function createQuotation(input: {
         )
         .limit(1)
       if (!contact) throw new Error("Attention contact not found")
-      assertAttentionContactBelongsToAccount(contact.accountId, recipientAccountId, opp.accountId)
+      try {
+        assertAttentionContactBelongsToAccount(contact.accountId, recipientAccountId, opp.accountId)
+      } catch {
+        const family = await getAccountFamily(tx, ctx.tenantId, opp.accountId)
+        assertAttentionContactBelongsToAccount(contact.accountId, recipientAccountId, opp.accountId, family?.allAccountIds)
+      }
     }
+    await assertLineAccountsBelongToFamily(tx, ctx.tenantId, opp.accountId, input.lines)
 
     const [settings] = await tx
       .select({
@@ -775,7 +894,11 @@ export async function createQuotation(input: {
 
     const billingSnapshot = await loadBillingSnapshot(tx, ctx.tenantId, billToAccountId, attentionContactId, opp?.accountId)
 
-    const { quoteNumber, version, seriesKey } = await nextQuoteNumber(tx, ctx, input.funnelId, {newSeries:true, attentionContactId})
+    const { quoteNumber, version, seriesKey } = await nextQuoteNumber(tx, ctx, input.funnelId, {
+      newSeries: true,
+      attentionContactId,
+      ...(billToAccountId && billToAccountId !== opp.accountId ? { billToAccountId } : {}),
+    })
 
     const [created] = await tx
       .insert(quotations)
@@ -914,8 +1037,16 @@ export async function updateQuotation(
       const [contact] = await tx.select({ accountId: persons.accountId }).from(persons)
         .where(and(eq(persons.id, attentionContactId), eq(persons.tenantId, ctx.tenantId), isNull(persons.deletedAt))).limit(1)
       if (!contact) throw new Error("Attention contact not found")
-      assertAttentionContactBelongsToAccount(contact.accountId,
-        resolveQuotationBillingAccount(opp?.accountId ?? null, billToAccountId), opp?.accountId)
+      const recipientId = resolveQuotationBillingAccount(opp?.accountId ?? null, billToAccountId)
+      try {
+        assertAttentionContactBelongsToAccount(contact.accountId, recipientId, opp?.accountId)
+      } catch {
+        const family = opp?.accountId ? await getAccountFamily(tx, ctx.tenantId, opp.accountId) : null
+        assertAttentionContactBelongsToAccount(contact.accountId, recipientId, opp?.accountId, family?.allAccountIds)
+      }
+    }
+    if (opp?.accountId) {
+      await assertLineAccountsBelongToFamily(tx, ctx.tenantId, opp.accountId, input.lines)
     }
     const billingSnapshot = billToAccountId
       ? await loadBillingSnapshot(tx, ctx.tenantId, billToAccountId, attentionContactId, opp?.accountId)
@@ -1155,7 +1286,12 @@ async function createQuotationCopy(
           .limit(1)
         // Recover old inconsistent links into an editable draft; never infer Bill To
         // from a contact or carry a mismatched recipient snapshot into the copy.
-        if (!contact || !contact.accountId || (contact.accountId !== recipientAccountId && contact.accountId !== funnel.accountId)) attentionContactId = null
+        if (!contact || !contact.accountId) {
+          attentionContactId = null
+        } else if (contact.accountId !== recipientAccountId && contact.accountId !== funnel.accountId) {
+          const family = await getAccountFamily(tx, ctx.tenantId, funnel.accountId)
+          if (!family?.allAccountIds.includes(contact.accountId)) attentionContactId = null
+        }
       }
 
       const attentionNeedsSelection = !!source.attentionContactId && !attentionContactId
@@ -1166,7 +1302,15 @@ async function createQuotationCopy(
         tx,
         ctx,
         destinationFunnelId,
-        mode === "duplicate" ? {newSeries:true,attentionContactId} : {sourceQuoteNumber:source.quoteNumber,sourceSeriesKey:source.seriesKey}
+        mode === "duplicate"
+          ? {
+              newSeries: true,
+              attentionContactId,
+              ...(recipientAccountId && recipientAccountId !== funnel.accountId
+                ? { billToAccountId: recipientAccountId }
+                : {}),
+            }
+          : { sourceQuoteNumber: source.quoteNumber, sourceSeriesKey: source.seriesKey }
       )
       const [created] = await tx
         .insert(quotations)
@@ -1208,10 +1352,15 @@ async function createQuotationCopy(
       if (!created) throw new Error("Quotation revision could not be created")
 
       if (sourceLines.length > 0) {
+        const destFamily = sourceLines.some((line) => Boolean(line.accountId))
+          ? await getAccountFamily(tx, ctx.tenantId, funnel.accountId)
+          : null
+        const allowedLineAccounts = new Set(destFamily?.allAccountIds ?? [funnel.accountId])
         await tx.insert(quotationLineItems).values(
           sourceLines.map((line) => ({
             tenantId: ctx.tenantId,
             quotationId: created.id,
+            accountId: line.accountId && allowedLineAccounts.has(line.accountId) ? line.accountId : null,
             productId: line.productId,
             projectNatureCode: line.projectNatureCode,
             description: line.description,
@@ -1438,6 +1587,7 @@ async function insertLines(
     lines.map((l, i) => ({
       tenantId,
       quotationId,
+      accountId: l.accountId?.trim() || null,
       productId: l.productId?.trim() || null,
       projectNatureCode: l.projectNatureCode?.trim() || null,
       uom: l.uom?.trim() || null,
@@ -1795,16 +1945,21 @@ async function assertBillToAccount(tx: Tx, tenantId: string, accountId: string |
   if (!accountId) throw new Error("Bill To account is required")
   const [account] = await tx.select({ id: accounts.id, accountType: accounts.accountType, ownerMemberId: accounts.ownerMemberId })
     .from(accounts).where(and(eq(accounts.id, accountId), eq(accounts.tenantId, tenantId), isNull(accounts.deletedAt))).limit(1)
-  if (!account || !canSelectBillToAccount(account, visible, existingAccountId)) throw new Error("Bill To account not available")
+  if (account && canSelectBillToAccount(account, visible, existingAccountId)) return
+  if (account && existingAccountId) {
+    const family = await getAccountFamily(tx, tenantId, existingAccountId)
+    if (family?.allAccountIds.includes(account.id)) return
+  }
+  throw new Error("Bill To account not available")
 }
 
 async function loadBillingSnapshot(tx: Tx, tenantId: string, accountId: string | null,
-  attentionContactId: string | null, customerAccountId?: string | null): Promise<QuotationBillingSnapshot | null> {
+  attentionContactId: string | null, _customerAccountId?: string | null): Promise<QuotationBillingSnapshot | null> {
   if (!accountId) return null
   const [account] = await tx.select({ name: accounts.name, code: accounts.code, phone: accounts.phone, address: accounts.billingAddress })
     .from(accounts).where(and(eq(accounts.id, accountId), eq(accounts.tenantId, tenantId), isNull(accounts.deletedAt))).limit(1)
   if (!account) throw new Error("Bill To account not found")
   const [person] = attentionContactId ? await tx.select({ firstName: persons.firstName, lastName: persons.lastName, email: persons.email, phone: persons.phone })
-    .from(persons).where(and(eq(persons.id, attentionContactId), inArray(persons.accountId, [...new Set([accountId, customerAccountId].filter((id): id is string => !!id))]), eq(persons.tenantId, tenantId), isNull(persons.deletedAt))).limit(1) : []
+    .from(persons).where(and(eq(persons.id, attentionContactId), eq(persons.tenantId, tenantId), isNull(persons.deletedAt))).limit(1) : []
   return { account: { ...account, address: account.address as QuotationBillingSnapshot["account"]["address"] }, contact: person ? { name: [person.firstName, person.lastName].filter(Boolean).join(" "), email: person.email, phone: person.phone } : null }
 }

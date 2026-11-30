@@ -1,5 +1,6 @@
 import type { QuotationDocument } from "../../actions"
 import { QuotationDescription } from "@/components/quotation-description-view"
+import { lineSubaccountLabel } from "@/lib/quotation-subaccount-label"
 
 function date(value: Date | string | null): string {
   if (!value) return ""
@@ -191,6 +192,10 @@ export function QmQuotationDocument({ doc, template = "qm" }: { doc: QuotationDo
                   <tr>
                     <td className="qm-item-no">{index + 1}</td>
                     <td className="qm-description">
+                      {(() => {
+                        const subLabel = lineSubaccountLabel(doc.lines, doc.account?.name, line)
+                        return subLabel ? <div className="text-[9px] font-medium text-slate-600">{subLabel}</div> : null
+                      })()}
                       {subject ? <div className="qm-subject-label">Subject: {subject}</div> : null}
                       <QuotationDescription value={qmDescription} className="qm-line-description" />
                     </td>

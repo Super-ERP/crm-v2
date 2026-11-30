@@ -2,13 +2,14 @@
 
 import { approvalQueueSql } from "@/server/services/approval-queue-query"
 import type { ApprovalQueueRead, ApprovalQueueMeta } from "@/lib/approval-queue"
-import { sql } from "drizzle-orm"
+import { and, asc, isNull, sql } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
 import { runInTenant } from "@/db"
+import { accounts } from "@/db/schema"
 import { requireContext } from "@/lib/server-context"
 import { withTenant } from "@/lib/actions"
 import { PERMISSIONS } from "@/lib/permissions"
-import { visibleMemberIds } from "@/lib/access-scope"
+import { accountReadScope, visibleMemberIds } from "@/lib/access-scope"
 import { managerApproverQuery } from "@/server/services/approval-routing"
 import { leadConversionReviewPoolQuery } from "@/server/services/lead-conversion-review-pool"
 import { checkLeadConversionReadiness, decideLeadConversion } from "@/server/services/conversion"
@@ -19,6 +20,7 @@ import type { LeadConversionInput, LeadConversionReview } from "@/lib/lead-conve
 
 export type LeadConversionApprovalRow = ApprovalQueueMeta & {
   accountConfirmedBy?: string | null; reviewedAccountCode?: string | null; accountReviewerName?: string | null; accountConfirmedAt?: string | null; managerStepSkipped?: boolean
+  parentAccountName?: string | null; existingOpportunityName?: string | null
   inputSnapshot: LeadConversionInput; email: string | null; phone: string | null
   id: string; leadId: string; leadName: string; companyName: string | null
   registrationNumber: string | null; status: string; requesterName: string | null; approverName: string | null
@@ -51,9 +53,13 @@ export async function listLeadConversionApprovals(tab: "incoming" | "mine", page
         r.requested_at AS "requestedAt", r.decided_at AS "decidedAt", r.decision_note AS "rejectionReason",
         (r.requester_member_id = ${ctx.memberId} AND r.status = 'pending') AS "canCancel",
         coalesce(a.name, r.lead_snapshot->>'companyName', r.lead_snapshot->>'name') AS "accountName",
-        r.input_snapshot->>'opportunityName' AS "opportunityName"
+        pa.name AS "parentAccountName",
+        eo.name AS "existingOpportunityName",
+        coalesce(eo.name, r.input_snapshot->>'opportunityName') AS "opportunityName"
       FROM lead_conversion_approval_requests r JOIN leads l ON l.id = r.lead_id AND l.tenant_id = r.tenant_id
       LEFT JOIN accounts a ON a.id::text = r.input_snapshot->>'existingAccountId' AND a.tenant_id = r.tenant_id
+      LEFT JOIN accounts pa ON pa.id::text = r.input_snapshot->>'parentAccountId' AND pa.tenant_id = r.tenant_id
+      LEFT JOIN opportunities eo ON eo.id::text = r.input_snapshot->>'existingOpportunityId' AND eo.tenant_id = r.tenant_id
       LEFT JOIN member requester_member ON requester_member.id = r.requester_member_id AND requester_member.organization_id = r.tenant_id
       LEFT JOIN "user" requester ON requester.id = requester_member.user_id
       LEFT JOIN member approver_member ON approver_member.id = coalesce(r.decided_by_member_id, r.approver_member_id) AND approver_member.organization_id = r.tenant_id
@@ -91,4 +97,17 @@ export async function leadConversionReadinessAction(id: string) {
   const ctx = await requireContext()
   if (!ctx.can(PERMISSIONS.LEAD_VIEW)) return { ready: false as const, problem: "You no longer have access to this Lead." }
   return checkLeadConversionReadiness(ctx, id)
+}
+
+/** Parent account options for Sales Admin account review (confirm/override subaccount linkage). */
+export async function listConversionParentOptionsAction(): Promise<{ id: string; name: string }[]> {
+  return withTenant(PERMISSIONS.ACCOUNT_VIEW, async (tx, ctx) => {
+    const visible = await visibleMemberIds(tx, ctx)
+    return tx
+      .select({ id: accounts.id, name: accounts.name })
+      .from(accounts)
+      .where(and(isNull(accounts.deletedAt), accountReadScope(visible)))
+      .orderBy(asc(accounts.name))
+      .limit(500)
+  })
 }

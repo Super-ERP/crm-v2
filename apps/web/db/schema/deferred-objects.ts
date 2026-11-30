@@ -11,7 +11,9 @@ import {
   date,
   integer,
   index,
+  foreignKey,
 } from "drizzle-orm/pg-core"
+import { sql } from "drizzle-orm"
 import { organization, member } from "./auth"
 import { accounts, leads } from "./crm"
 import { funnels } from "./pipeline"
@@ -53,6 +55,7 @@ export const opportunityProducts = pgTable(
     funnelId: uuid("funnel_id")
       .notNull()
       .references(() => funnels.id, { onDelete: "cascade" }),
+    accountId: uuid("account_id"),
     productId: uuid("product_id").references(() => products.id, {
       onDelete: "set null",
     }),
@@ -67,7 +70,17 @@ export const opportunityProducts = pgTable(
     sortOrder: integer("sort_order").notNull().default(0),
     ...timestamps,
   },
-  (t) => [index("opportunity_products_funnel_idx").on(t.tenantId, t.funnelId)]
+  (t) => [
+    index("opportunity_products_funnel_idx").on(t.tenantId, t.funnelId),
+    foreignKey({
+      columns: [t.tenantId, t.accountId],
+      foreignColumns: [accounts.tenantId, accounts.id],
+      name: "opportunity_products_tenant_account_fk",
+    }).onDelete("restrict"),
+    index("opportunity_products_account_idx")
+      .on(t.tenantId, t.accountId)
+      .where(sql`${t.accountId} IS NOT NULL`),
+  ]
 )
 
 /** Contract (Salesforce Contract) — full contract lifecycle record. */

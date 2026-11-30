@@ -412,7 +412,7 @@ it.each(['reseller','destination-customer'])('duplicates into an authorized dest
   mocks.withTenant.mockImplementation(async(_permission,work)=>work(fixture.tx,ctx))
   mocks.nextQuoteNumber.mockResolvedValue({quoteNumber:'Q10600-1',version:1})
   expect(await duplicateQuotation(source.id,{funnelId:'destination',billToAccountId:'reseller',attentionContactId:'billing-contact'})).toEqual({ok:true,data:{id:'duplicate',quoteNumber:'Q10600-1'}})
-  expect(mocks.nextQuoteNumber).toHaveBeenCalledWith(fixture.tx,ctx,'destination',{newSeries:true,attentionContactId:'billing-contact'})
+  expect(mocks.nextQuoteNumber).toHaveBeenCalledWith(fixture.tx,ctx,'destination',{newSeries:true,attentionContactId:'billing-contact',billToAccountId:'reseller'})
   expect(fixture.inserts[0]).toMatchObject({funnelId:'destination',revisionOfId:null,version:1,billToAccountId:'reseller',attentionContactId:'billing-contact',billingSnapshot:{account:{name:'Reseller'},contact:{name:'Billing Contact'}}})
 })
 it.each([

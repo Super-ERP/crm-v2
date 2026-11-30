@@ -101,6 +101,7 @@ import {
   acceptQuotation,
   rejectCustomerQuotation,
   setPrimaryQuotation,
+  type QuotationAccountFamilyOption,
   type QuotationContactOption,
   type QuotationDetail,
   type QuotationDocument,
@@ -128,6 +129,7 @@ const NO_TAX = "__none__"
 /** Sentinel for "no project nature" in the editable picker. */
 const NO_PROJECT_NATURE = "__none__"
 const NO_CONTACT = "__none__"
+const NO_SUBACCOUNT = "__header__"
 
 type TaxOption = { id: string; name: string; ratePercent: string; isDefault: boolean }
 type ProjectNatureOption = { code: string; name: string }
@@ -167,6 +169,8 @@ export function QuotationForm({
   projectNatures = [],
   products = [],
   contacts = [],
+  initialBillToAccounts = [],
+  initialAccountFamily = [],
   project = null,
   documents = [],
   billingSchedule,
@@ -183,6 +187,8 @@ export function QuotationForm({
   products?: ProductOption[]
   /** Customer and Bill To contacts available for the Attention snapshot. */
   contacts?: QuotationContactOption[]
+  initialBillToAccounts?: { id: string; name: string }[]
+  initialAccountFamily?: QuotationAccountFamilyOption[]
   /** The delivery project created from this quotation, if any. */
   project?: { id: string; projectCode: string } | null
   /** Files attached to this quotation (shown in the Documents tab). */
@@ -256,6 +262,7 @@ export function QuotationForm({
         lines.length > 0
           ? lines.map((l) => ({
               lineId: l.id,
+              accountId: l.accountId ?? "",
               productId: l.productId ?? "",
               projectNatureCode: l.projectNatureCode ?? "",
               uom: l.uom ?? "",
@@ -266,6 +273,7 @@ export function QuotationForm({
             }))
           : [
               {
+                accountId: "",
                 productId: "",
                 projectNatureCode: "",
                 uom: "",
@@ -319,11 +327,13 @@ export function QuotationForm({
   )
 
   const watchedBillToAccountId = useWatch({ control: form.control, name: "billToAccountId" })
-  const [billToAccounts, setBillToAccounts] = React.useState<{ id: string; name: string }[]>([])
+  const [billToAccounts, setBillToAccounts] = React.useState<{ id: string; name: string }[]>(initialBillToAccounts)
+  const [accountFamily, setAccountFamily] = React.useState<QuotationAccountFamilyOption[]>(initialAccountFamily)
   const [billingContacts, setBillingContacts] = React.useState(contacts)
   const [billingAccount, setBillingAccount] = React.useState(preview?.account ?? null)
   const watchedAttentionContactId = useWatch({ control: form.control, name: "attentionContactId" })
   const [billingLoading, setBillingLoading] = React.useState(false)
+  const hasSubaccounts = accountFamily.length > 1
   React.useEffect(() => {
     let active = true
     setBillingLoading(true)
@@ -332,6 +342,7 @@ export function QuotationForm({
       if (!active) return
       setBillingAccount(meta.billingAccount)
       setBillToAccounts(meta.billToAccounts)
+      setAccountFamily(meta.accountFamily)
       setBillingContacts(meta.contacts)
     }).catch(() => { if (active) toast.error("Could not load billing contacts") })
       .finally(() => { if (active) setBillingLoading(false) })
@@ -495,6 +506,7 @@ export function QuotationForm({
       headerDiscount: values.headerDiscount || "0",
       lines: values.lines.map((l) => ({
         lineId: l.lineId,
+        accountId: l.accountId || null,
         productId: l.productId || null,
         projectNatureCode: l.projectNatureCode || null,
         uom: l.uom || null,
@@ -650,6 +662,28 @@ export function QuotationForm({
                 <CardTitle>Quote Information</CardTitle>
               </CardHeader>
               <CardContent className="grid gap-4 sm:grid-cols-2">
+                {hasSubaccounts ? (
+                  <FormField
+                    control={form.control}
+                    name="billToAccountId"
+                    render={({ field }) => (
+                      <FormItem className="sm:col-span-2">
+                        <FormLabel>Client / Bill To account</FormLabel>
+                        <FormControl>
+                          <Combobox
+                            value={field.value}
+                            onChange={(value) => { field.onChange(value); form.setValue("attentionContactId", NO_CONTACT) }}
+                            options={[{ value: "__funnel__", label: "Parent account (same as funnel)" }, ...billToAccounts.map(account => ({ value: account.id, label: account.name }))]}
+                            disabled={!canEditDraft || billingLoading}
+                            placeholder="Select client / billing account…"
+                          />
+                        </FormControl>
+                        <p className="text-xs text-muted-foreground">Pick the parent or specific subaccount this quotation bills to.</p>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                ) : null}
                 <FormField
                   control={form.control}
                   name="taxSettingId"
@@ -774,6 +808,7 @@ export function QuotationForm({
                     </FormItem>
                   )}
                 />
+                {!hasSubaccounts ? (
                 <FormField
                   control={form.control}
                   name="billToAccountId"
@@ -794,6 +829,7 @@ export function QuotationForm({
                     </FormItem>
                   )}
                 />
+                ) : null}
                 <FormField
                   control={form.control}
                   name="attentionContactId"
@@ -898,6 +934,7 @@ export function QuotationForm({
                     size="sm"
                     onClick={() =>
                       append({
+                        accountId: "",
                         productId: "",
                         projectNatureCode: "",
                         uom: "",
@@ -927,6 +964,7 @@ export function QuotationForm({
                         <tr className="border-b text-left text-xs text-muted-foreground">
                           <th className="w-8 py-2 pr-2 font-medium">#</th>
                           <th className="py-2 pr-2 font-medium">Product</th>
+                          {hasSubaccounts ? <th className="py-2 pr-2 font-medium">Subaccount</th> : null}
                           <th className="w-14 py-2 pr-2 font-medium">UOM</th>
                           <th className="w-20 py-2 pr-2 text-right font-medium">
                             Quantity
@@ -966,6 +1004,44 @@ export function QuotationForm({
                                   <span className="text-muted-foreground">—</span>
                                 )}
                               </td>
+                              {hasSubaccounts ? (
+                                <td className="py-1.5 pr-2">
+                                  {canEditDraft ? (
+                                    <Select
+                                      value={line?.accountId || NO_SUBACCOUNT}
+                                      onValueChange={(v) =>
+                                        form.setValue(`lines.${i}.accountId`, !v || v === NO_SUBACCOUNT ? "" : v)
+                                      }
+                                      items={[
+                                        { value: NO_SUBACCOUNT, label: "Same as quotation" },
+                                        ...accountFamily.map((acc) => ({
+                                          value: acc.id,
+                                          label: acc.code ? `${acc.code} — ${acc.name}` : acc.name,
+                                        })),
+                                      ]}
+                                    >
+                                      <SelectTrigger className="min-w-36">
+                                        <SelectValue placeholder="Same as quotation" />
+                                      </SelectTrigger>
+                                      <SelectContent>
+                                        <SelectItem value={NO_SUBACCOUNT}>Same as quotation</SelectItem>
+                                        {accountFamily.map((acc) => (
+                                          <SelectItem key={acc.id} value={acc.id}>
+                                            {acc.code ? `${acc.code} — ${acc.name}` : acc.name}
+                                          </SelectItem>
+                                        ))}
+                                      </SelectContent>
+                                    </Select>
+                                  ) : (
+                                    <span className="text-xs text-muted-foreground">
+                                      {(() => {
+                                        const sub = accountFamily.find((acc) => acc.id === line?.accountId)
+                                        return sub ? (sub.code ? `${sub.code} — ${sub.name}` : sub.name) : "Same as quotation"
+                                      })()}
+                                    </span>
+                                  )}
+                                </td>
+                              ) : null}
                               <td className="py-1.5 pr-2">
                                 {canEditDraft ? (
                                   <Input
@@ -1033,7 +1109,7 @@ export function QuotationForm({
                               ) : null}
                             </tr>
                             <tr className="border-b last:border-0">
-                              <td colSpan={canEditDraft ? 8 : 7} className="px-3 pb-4 pt-1">
+                              <td colSpan={(canEditDraft ? 8 : 7) + (hasSubaccounts ? 1 : 0)} className="px-3 pb-4 pt-1">
                                 {canEditDraft ? (
                                   <FormField
                                     control={form.control}

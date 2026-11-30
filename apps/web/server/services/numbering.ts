@@ -29,7 +29,7 @@ export async function nextQuoteNumber(
   tx: Tx,
   ctx: ServerContext,
   funnelId: string,
-  options: { newSeries?: boolean; sourceQuoteNumber?: string; sourceSeriesKey?: string; attentionContactId?: string | null } = {}
+  options: { newSeries?: boolean; sourceQuoteNumber?: string; sourceSeriesKey?: string; attentionContactId?: string | null; billToAccountId?: string | null } = {}
 ): Promise<{ quoteNumber: string; version: number; seriesKey: string }> {
   const [f] = await tx
     .select({ quoteRunningNumber: funnels.quoteRunningNumber, accountId: funnels.accountId })
@@ -67,14 +67,28 @@ export async function nextQuoteNumber(
 
   if (options.newSeries) {
     let seriesKey = `Q-${String(running).padStart(ts.pad ?? QUOTE_PAD_WIDTH, "0")}`
+    let suffixAccount: { accountId: string; code: string | null } | null = null
     if (options.attentionContactId) {
       const [attention] = await tx.select({ accountId: accounts.id, code: accounts.code })
         .from(persons).innerJoin(accounts, eq(accounts.id, persons.accountId))
         .where(and(eq(persons.id, options.attentionContactId), eq(accounts.tenantId, ctx.tenantId), eq(persons.tenantId, ctx.tenantId)))
       if (attention && attention.accountId !== f.accountId) {
-        if (!attention.code?.trim()) throw new Error("Assign an Account Code to the attention company before creating the quotation.")
-        seriesKey += `-${attention.code.trim()}`
+        suffixAccount = attention
       }
+    }
+    if (!suffixAccount && options.billToAccountId && options.billToAccountId !== f.accountId) {
+      const [billTo] = await tx.select({ accountId: accounts.id, code: accounts.code })
+        .from(accounts)
+        .where(and(eq(accounts.id, options.billToAccountId), eq(accounts.tenantId, ctx.tenantId), isNull(accounts.deletedAt)))
+      if (billTo && billTo.accountId !== f.accountId) {
+        suffixAccount = billTo
+      }
+    }
+    if (suffixAccount) {
+      if (!suffixAccount.code?.trim()) {
+        throw new Error("Assign an Account Code to the billing/attention company before creating the quotation.")
+      }
+      seriesKey += `-${suffixAccount.code.trim()}`
     }
     return {quoteNumber:seriesKey,version:1,seriesKey}
   }

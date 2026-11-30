@@ -19,7 +19,14 @@ import { AlertDialog, AlertDialogTrigger, AlertDialogContent, AlertDialogHeader,
 import { showActionError } from "@/lib/show-action-error"
 import { ApprovalReviewFrame, ApprovalFact, ApprovalFacts, ApprovalSection, ApprovalOutcome, ApprovalProgress, ApprovalReviewStatus, ApprovalRequestMetadata, type ApprovalStep } from "./approval-review-parts"
 import { formatDate } from "@/lib/format"
-import { decideLeadConversionAction, leadConversionReadinessAction, type LeadConversionApprovalRow } from "./lead-conversion-actions"
+import {
+  decideLeadConversionAction,
+  leadConversionReadinessAction,
+  listConversionParentOptionsAction,
+  type LeadConversionApprovalRow,
+} from "./lead-conversion-actions"
+
+const STANDALONE_PARENT = "__standalone__"
 
 function ConversionDecision({ row, decision, unavailable = false }: { row: LeadConversionApprovalRow; decision: "approved" | "rejected" | "cancelled"; unavailable?: boolean }) {
   const router = useRouter()
@@ -29,6 +36,25 @@ function ConversionDecision({ row, decision, unavailable = false }: { row: LeadC
   const [pending, startTransition] = React.useTransition()
   const accountReview = !row.accountConfirmedBy
   const needsNewAccount = accountReview && !row.inputSnapshot.existingAccountId
+  const [selectedParentId, setSelectedParentId] = React.useState<string>(row.inputSnapshot.parentAccountId ?? "")
+  const [parentOptions, setParentOptions] = React.useState<{ id: string; name: string }[]>(() =>
+    row.inputSnapshot.parentAccountId && row.parentAccountName
+      ? [{ id: row.inputSnapshot.parentAccountId, name: row.parentAccountName }]
+      : []
+  )
+  const parentAccountId = selectedParentId || null
+  React.useEffect(() => {
+    if (!open || !needsNewAccount || typeof listConversionParentOptionsAction !== "function") return
+    let active = true
+    listConversionParentOptionsAction()
+      .then((rows) => {
+        if (active) setParentOptions(rows)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [open, needsNewAccount])
   const [newType, setNewType] = React.useState<"client" | "reseller">(row.inputSnapshot.newAccount?.accountType ?? "client")
   const [registrationNumber, setRegistrationNumber] = React.useState(row.inputSnapshot.newAccount?.registrationNumber ?? "")
   const [newPhone, setNewPhone] = React.useState(row.inputSnapshot.newAccount?.phone ?? "")
@@ -41,13 +67,25 @@ function ConversionDecision({ row, decision, unavailable = false }: { row: LeadC
     country: row.inputSnapshot.newAccount?.address?.country ?? "",
   })
   const validCode = /^[A-Z0-9]{2,6}$/.test(accountCode.trim())
-  const duplicate = useConversionDuplicateCheck(row.leadId, registrationNumber, validCode ? accountCode : undefined, open && decision === "approved" && needsNewAccount)
+  const duplicate = useConversionDuplicateCheck(
+    row.leadId,
+    registrationNumber,
+    validCode ? accountCode : undefined,
+    open && decision === "approved" && needsNewAccount,
+    parentAccountId
+  )
   const codeMessage = !accountCode ? "" : !validCode ? "Use 2–6 letters or digits." : duplicate.checking ? "Checking…" : duplicate.error ? duplicate.error : duplicate.codeDuplicate ? "Account code already exists." : "Account code is available."
   const label = decision === "approved" ? (accountReview ? "Confirm account" : "Approve conversion") : decision === "rejected" ? "Reject" : "Cancel request"
-  const blocked = pending || (decision === "rejected" && !reason.trim()) || (decision === "approved" && (duplicate.blocked || (needsNewAccount && (!registrationNumber.trim() || !addr.country || !/^[A-Z0-9]{2,6}$/.test(accountCode.trim())))))
+  const ssmSatisfied = !!parentAccountId || !!registrationNumber.trim()
+  const blocked = pending || (decision === "rejected" && !reason.trim()) || (decision === "approved" && (duplicate.blocked || (needsNewAccount && (!ssmSatisfied || !addr.country || !/^[A-Z0-9]{2,6}$/.test(accountCode.trim())))))
   function submit() {
       startTransition(async () => {
-        const result = await decideLeadConversionAction(row.id, decision === "approved" && accountReview ? "confirmed" : decision, reason, { accountCode, newAccount: { accountType:newType, registrationNumber, phone:newPhone, address:addr } })
+        const result = await decideLeadConversionAction(
+          row.id,
+          decision === "approved" && accountReview ? "confirmed" : decision,
+          reason,
+          { accountCode, parentAccountId, newAccount: { accountType: newType, registrationNumber, phone: newPhone, address: addr } }
+        )
         if (!result.ok) { showActionError(result); return }
         toast.success(decision === "approved" ? (accountReview ? "Account confirmed. Sent to Sales Manager." : "Lead converted") : decision === "rejected" ? "Conversion rejected" : "Conversion request cancelled")
         setOpen(false)
@@ -63,8 +101,30 @@ function ConversionDecision({ row, decision, unavailable = false }: { row: LeadC
         </DialogHeader>
         <LeadConversionSection kind="account" description={`Contact: ${row.leadName}`}>
           <div className="grid gap-1"><span className="text-sm font-medium">Account</span>
-            <p className="text-sm">{needsNewAccount ? "New account" : "Existing account"} — {row.accountName || row.companyName || row.leadName}</p>
+            <p className="text-sm">
+              {needsNewAccount
+                ? parentAccountId
+                  ? `New subaccount under ${parentOptions.find((p) => p.id === parentAccountId)?.name || row.parentAccountName || "parent"}`
+                  : "New account"
+                : "Existing account"} — {row.accountName || row.companyName || row.leadName}
+            </p>
           </div>
+          {needsNewAccount && parentOptions.length > 0 ? (
+            <div className="grid gap-2">
+              <Label htmlFor={`review-parent-${row.id}`}>Parent account (subaccount classification)</Label>
+              <Combobox
+                id={`review-parent-${row.id}`}
+                value={selectedParentId || STANDALONE_PARENT}
+                onChange={(v) => setSelectedParentId(v && v !== STANDALONE_PARENT ? v : "")}
+                options={[
+                  { value: STANDALONE_PARENT, label: "None — standalone individual account" },
+                  ...parentOptions.map((p) => ({ value: p.id, label: p.name })),
+                ]}
+                placeholder="Standalone individual account"
+                searchPlaceholder="Search parent accounts…"
+              />
+            </div>
+          ) : null}
           <Link className="link inline-flex items-center gap-1.5 justify-self-start text-sm" href={`/leads/${row.leadId}?tab=documents`} target="_blank" rel="noreferrer"><Paperclip className="size-4" aria-hidden/>Open the Lead&apos;s documents</Link>
           {needsNewAccount ? (
             <div className="grid gap-4 border-t pt-4">
@@ -85,8 +145,17 @@ function ConversionDecision({ row, decision, unavailable = false }: { row: LeadC
                   />
                 </div>
                 <div className="grid gap-2">
-                  <Label required htmlFor="new-acct-ssm">SSM registration number</Label>
-                  <Input required id="new-acct-ssm" aria-invalid={!!duplicate.registrationDuplicate} aria-describedby={registrationNumber.trim() ? "new-acct-ssm-status" : undefined} value={registrationNumber} onChange={e => setRegistrationNumber(e.target.value)} maxLength={120} />
+                  <Label required={!parentAccountId} htmlFor="new-acct-ssm">SSM registration number</Label>
+                  <Input
+                    required={!parentAccountId}
+                    id="new-acct-ssm"
+                    placeholder={parentAccountId ? "Leave blank to inherit parent SSM" : undefined}
+                    aria-invalid={!!duplicate.registrationDuplicate}
+                    aria-describedby={registrationNumber.trim() ? "new-acct-ssm-status" : undefined}
+                    value={registrationNumber}
+                    onChange={e => setRegistrationNumber(e.target.value)}
+                    maxLength={120}
+                  />
                 </div>
                 <div className="grid gap-2">
                   <Label htmlFor="new-acct-phone">Office phone</Label>
@@ -227,11 +296,16 @@ function ConversionDetails({ row }: { row: LeadConversionApprovalRow }) {
   return <>
     <ApprovalSection title="Account">
       <ApprovalFacts>
-        <ApprovalFact label={input.existingAccountId ? "Existing account" : "New account"}>{row.accountName ?? row.companyName ?? "—"}</ApprovalFact>
+        <ApprovalFact label={input.existingAccountId ? "Existing account" : input.parentAccountId ? "New subaccount" : "New account"}>
+          {row.accountName ?? row.companyName ?? "—"}
+          {input.parentAccountId ? (
+            <span className="block text-muted-foreground">Parent: {row.parentAccountName || input.parentAccountId}</span>
+          ) : null}
+        </ApprovalFact>
         <ApprovalFact label="Contact">{row.leadName}<span className="block text-muted-foreground">{[row.email ?? "No email", row.phone].filter(Boolean).join(" · ")}</span></ApprovalFact>
         {!input.existingAccountId ? <>
           <ApprovalFact label="Account Code">{row.reviewedAccountCode ?? "Assigned by Sales Admin"}</ApprovalFact>
-          <ApprovalFact label="SSM registration number">{input.newAccount?.registrationNumber || "Entered by Sales Admin"}</ApprovalFact>
+          <ApprovalFact label="SSM registration number">{input.newAccount?.registrationNumber || (input.parentAccountId ? "Inherited / entered by Sales Admin" : "Entered by Sales Admin")}</ApprovalFact>
           <ApprovalFact label="Account type">{ACCOUNT_TYPE_LABELS[input.newAccount?.accountType ?? "client"]}</ApprovalFact>
           <ApprovalFact label="Office phone">{input.newAccount?.phone || "—"}</ApprovalFact>
           <div className="sm:col-span-2"><ApprovalFact label="Billing address">{address || "—"}</ApprovalFact></div>
@@ -240,7 +314,9 @@ function ConversionDetails({ row }: { row: LeadConversionApprovalRow }) {
     </ApprovalSection>
     {input.createOpportunity ? <ApprovalSection title="Opportunity & Funnel">
       <ApprovalFacts>
-        <ApprovalFact label="Opportunity">{input.opportunityName || fallbackName}</ApprovalFact>
+        <ApprovalFact label={input.existingOpportunityId ? "Existing Opportunity" : "Opportunity"}>
+          {row.existingOpportunityName || input.opportunityName || fallbackName}
+        </ApprovalFact>
         <ApprovalFact label="Funnel">{input.funnelName || input.opportunityName || fallbackName}</ApprovalFact>
         <ApprovalFact label="Project Nature">{input.projectNatureCode || "Missing — cancel and resubmit"}</ApprovalFact>
         <ApprovalFact label="Expected close date">{input.expectedCloseDate ? formatDate(input.expectedCloseDate) : "—"}</ApprovalFact>

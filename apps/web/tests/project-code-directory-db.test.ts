@@ -32,7 +32,7 @@ const url = process.env.TEST_DATABASE_ADMIN_URL
       create table pipeline_stages (id uuid primary key, tenant_id text, pipeline_id uuid, code text, kind text, name text);
       create table opportunities (id uuid primary key, tenant_id text, name text, owner_member_id text, project_code text, primary_person_id uuid, owner_contact_id uuid, power_sponsor_contact_id uuid, deleted_at timestamptz);
       create table funnels (id uuid primary key, tenant_id text, name text, opportunity_id uuid, owner_member_id text, account_id uuid, current_stage_id uuid, pipeline_id uuid, status text, project_code text, cross_deal_project_code text, primary_person_id uuid, deleted_at timestamptz);
-      create table accounts (id uuid primary key, tenant_id text, name text, owner_member_id text, account_type text, deleted_at timestamptz);
+      create table accounts (id uuid primary key, tenant_id text, parent_account_id uuid, name text, owner_member_id text, account_type text, deleted_at timestamptz);
       create table persons (id uuid primary key, tenant_id text, first_name text, last_name text, account_id uuid, deleted_at timestamptz);
       create table quotations (id uuid primary key, tenant_id text, quote_number text, funnel_id uuid, bill_to_account_id uuid, attention_contact_id uuid, deleted_at timestamptz);
       create table projects (id uuid primary key, tenant_id text, name text, project_code text, funnel_id uuid, account_id uuid, owner_member_id text, deleted_at timestamptz);

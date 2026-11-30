@@ -3,12 +3,14 @@ import { requiresCommitSetup, type ProjectCodeChoice } from "@/lib/commit-stage"
 import { assertFunnelCodeAccess, assignFunnelProjectCode, assertCommitNature } from "./project-code-assignment"
 import { assertBillingScheduleForFunnel, saveBillingSchedule, type BillingScheduleInput } from "./billing-schedule"
 import { findManagerApprover, resolveApprovalRoute } from "./approval-routing"
-import { and, eq, isNull, sql } from "drizzle-orm"
+import { and, eq, inArray, isNull, sql } from "drizzle-orm"
 import { runInTenant, type Tx } from "@/db"
 import {
   funnels,
   opportunities,
   accounts,
+  quotations,
+  quotationLineItems,
   pipelineStages,
   funnelStageHistory,
   stageApprovalRequests,
@@ -294,11 +296,27 @@ async function applyStageMove(
     if (Object.keys(wonSet).length > 0) {
       await tx.update(funnels).set(wonSet).where(eq(funnels.id, opp.id))
     }
-    // Account type Prospect → Customer.
+    // Account type Prospect → Customer (parent account + any subaccounts billed on the primary quotation).
+    const customerAccountIds = new Set<string>([opp.accountId])
+    if (opp.primaryQuotationId) {
+      const [primaryQuote] = await tx
+        .select({ billToAccountId: quotations.billToAccountId })
+        .from(quotations)
+        .where(and(eq(quotations.id, opp.primaryQuotationId), isNull(quotations.deletedAt)))
+        .limit(1)
+      if (primaryQuote?.billToAccountId) customerAccountIds.add(primaryQuote.billToAccountId)
+      const lineAccounts = await tx
+        .select({ accountId: quotationLineItems.accountId })
+        .from(quotationLineItems)
+        .where(eq(quotationLineItems.quotationId, opp.primaryQuotationId))
+      for (const line of lineAccounts) {
+        if (line.accountId) customerAccountIds.add(line.accountId)
+      }
+    }
     await tx
       .update(accounts)
       .set({ isCustomer: true })
-      .where(and(eq(accounts.id, opp.accountId), eq(accounts.isCustomer, false)))
+      .where(and(inArray(accounts.id, [...customerAccountIds]), eq(accounts.isCustomer, false)))
     // Estimated amount may have changed → refresh the container rollup.
     await recomputeOpportunityTotal(tx, ctx.tenantId, opp.opportunityId)
 

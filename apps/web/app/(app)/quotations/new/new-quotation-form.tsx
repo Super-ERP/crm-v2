@@ -7,7 +7,7 @@ import {
   type OpportunityOption,
   type ProjectNatureOption,
 } from "../quotation-create-form"
-import type { QuotationContactOption, TaxOption } from "../actions"
+import type { QuotationAccountFamilyOption, QuotationContactOption, TaxOption } from "../actions"
 import type { ProductOption } from "@/lib/lookups"
 
 /**
@@ -17,6 +17,9 @@ import type { ProductOption } from "@/lib/lookups"
 export function NewQuotationForm({
   funnels,
   defaultOpportunityId,
+  defaultBillToAccountId,
+  initialBillToAccounts = [],
+  initialAccountFamily = [],
   draftNamespace,
   taxOptions,
   taxInclusive,
@@ -30,6 +33,9 @@ export function NewQuotationForm({
 }: {
   funnels: OpportunityOption[]
   defaultOpportunityId?: string
+  defaultBillToAccountId?: string
+  initialBillToAccounts?: { id: string; name: string }[]
+  initialAccountFamily?: QuotationAccountFamilyOption[]
   draftNamespace: string
   taxOptions: TaxOption[]
   taxInclusive: boolean
@@ -47,6 +53,9 @@ export function NewQuotationForm({
     <QuotationCreateForm
       funnels={funnels}
       defaultOpportunityId={defaultOpportunityId}
+      defaultBillToAccountId={defaultBillToAccountId}
+      initialBillToAccounts={initialBillToAccounts}
+      initialAccountFamily={initialAccountFamily}
       draftNamespace={draftNamespace}
       taxOptions={taxOptions}
       taxInclusive={taxInclusive}

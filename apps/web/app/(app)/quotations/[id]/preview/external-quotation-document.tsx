@@ -1,6 +1,7 @@
 import type { QuotationDocument } from "../../actions"
 import type { QuotationTemplateSpec } from "@/lib/quotation-template-registry"
 import { ensureCustomerAddress, ensureNotes, renderQuotationTemplate } from "@/lib/quotation-template-renderer"
+import { lineSubaccountLabel } from "@/lib/quotation-subaccount-label"
 import { formatMalaysianPhone } from "@/lib/format"
 
 function formatQuotationDate(value: Date | string | null | undefined): string {
@@ -80,15 +81,18 @@ function templateContext(doc: QuotationDocument) {
     notes: doc.quotation.notes ?? "",
     preparedBy: doc.preparedBy?.name ?? "",
     preparedByEmail: doc.preparedBy?.email ?? "",
-    lines: doc.lines.map((line) => ({
-      sku: line.sku ?? "",
-      description: line.description,
-      quantity: line.quantity,
-      uom: line.uom ?? "",
-      unitPrice: formatQuotationMoney(line.unitPrice),
-      lineSubtotal: formatQuotationMoney(line.lineSubtotal),
-      lineTotal: formatQuotationMoney(line.lineTotal),
-    })),
+    lines: doc.lines.map((line) => {
+      const subLabel = lineSubaccountLabel(doc.lines, doc.account?.name, line)
+      return {
+        sku: line.sku ?? "",
+        description: subLabel ? `[${subLabel}]\n${line.description}` : line.description,
+        quantity: line.quantity,
+        uom: line.uom ?? "",
+        unitPrice: formatQuotationMoney(line.unitPrice),
+        lineSubtotal: formatQuotationMoney(line.lineSubtotal),
+        lineTotal: formatQuotationMoney(line.lineTotal),
+      }
+    }),
   }
 }
 

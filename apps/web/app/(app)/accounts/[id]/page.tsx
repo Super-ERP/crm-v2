@@ -95,7 +95,7 @@ export default async function AccountDetailPage({
       ])
     newFunnelButton = (
       <OpportunityForm
-        presetAccountId={account.id}
+        presetAccountId={parent?.id ?? account.id}
         accounts={accounts}
         persons={persons}
         members={members}

@@ -17,7 +17,7 @@ export async function updateQuotationLines(tx:Tx,tenantId:string,quotationId:str
  if(removed.length)await tx.delete(quotationLineItems).where(and(eq(quotationLineItems.quotationId,quotationId),inArray(quotationLineItems.id,removed)))
  const result:string[]=[]
  for(const [i,line] of lines.entries()) {
-  const values={productId:line.productId?.trim()||null,projectNatureCode:line.projectNatureCode?.trim()||null,uom:line.uom?.trim()||null,description:line.description,quantity:line.quantity||'0',unitPrice:line.unitPrice||'0',discountAmount:line.discountAmount||'0',taxSettingId,lineSubtotal:totals.lines[i].lineSubtotal.toFixed(2),lineTax:totals.lines[i].lineTax.toFixed(2),lineTotal:totals.lines[i].lineTotal.toFixed(2),sortOrder:i}
+  const values={accountId:line.accountId?.trim()||null,productId:line.productId?.trim()||null,projectNatureCode:line.projectNatureCode?.trim()||null,uom:line.uom?.trim()||null,description:line.description,quantity:line.quantity||'0',unitPrice:line.unitPrice||'0',discountAmount:line.discountAmount||'0',taxSettingId,lineSubtotal:totals.lines[i].lineSubtotal.toFixed(2),lineTax:totals.lines[i].lineTax.toFixed(2),lineTotal:totals.lines[i].lineTotal.toFixed(2),sortOrder:i}
   if(line.lineId){await tx.update(quotationLineItems).set(values).where(and(eq(quotationLineItems.id,line.lineId),eq(quotationLineItems.quotationId,quotationId),eq(quotationLineItems.tenantId,tenantId)));result.push(line.lineId)}
   else {const [created]=await tx.insert(quotationLineItems).values({...values,tenantId,quotationId}).returning({id:quotationLineItems.id});result.push(created.id)}
  }

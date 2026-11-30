@@ -77,8 +77,11 @@ export const accounts = pgTable(
     ...timestamps,
     ...softDelete,
   },
-  (t) => [unique("accounts_tenant_id_uq").on(t.tenantId, t.id),
-    uniqueIndex("accounts_active_code_unique").on(t.tenantId, sql`upper(btrim(${t.code}))`).where(sql`${t.deletedAt} IS NULL AND nullif(btrim(${t.code}), '') IS NOT NULL`)]
+  (t) => [
+    unique("accounts_tenant_id_uq").on(t.tenantId, t.id),
+    uniqueIndex("accounts_active_code_unique").on(t.tenantId, sql`upper(btrim(${t.code}))`).where(sql`${t.deletedAt} IS NULL AND nullif(btrim(${t.code}), '') IS NOT NULL`),
+    index("accounts_tenant_parent_idx").on(t.tenantId, t.parentAccountId).where(sql`${t.deletedAt} IS NULL`),
+  ]
 )
 
 /** Contacts — a person always lives under an account. */

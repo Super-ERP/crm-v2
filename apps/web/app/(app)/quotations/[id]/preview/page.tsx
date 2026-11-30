@@ -12,6 +12,7 @@ import { EntityQuotationDocument } from "./entity-quotation-document"
 import { QmQuotationDocument } from "./qm-quotation-document"
 import { ExternalQuotationDocument } from "./external-quotation-document"
 import { resolveQuotationPdfTemplate } from "@/lib/quotation-pdf-template"
+import { lineSubaccountLabel } from "@/lib/quotation-subaccount-label"
 
 type DocAddress = {
   line1?: string | null
@@ -315,10 +316,15 @@ export default async function QuotationPreviewPage({
             </tr>
           </thead>
           <tbody>
-            {lines.map((l, i) => (
+            {lines.map((l, i) => {
+              const subLabel = lineSubaccountLabel(lines, account?.name, l)
+              return (
               <tr key={l.id} className="border-b align-top">
                 <td className="py-2 pr-2 pl-2 text-zinc-500">{i + 1}</td>
-                <td className="py-2 pr-2"><QuotationDescription value={l.description} /></td>
+                <td className="py-2 pr-2">
+                  {subLabel ? <div className="mb-1 text-xs font-medium text-zinc-600">{subLabel}</div> : null}
+                  <QuotationDescription value={l.description} />
+                </td>
                 <td className="py-2 pr-2">{l.uom ?? "—"}</td>
                 <td className="py-2 pr-2 text-right tabular-nums">
                   {Number(l.quantity)}
@@ -335,7 +341,8 @@ export default async function QuotationPreviewPage({
                   {formatMoney(l.lineTotal, currency)}
                 </td>
               </tr>
-            ))}
+              )
+            })}
             {lines.length === 0 ? (
               <tr>
                 <td colSpan={7} className="py-6 text-center text-zinc-500">

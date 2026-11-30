@@ -3,6 +3,7 @@ import type { QuotationPdfTemplateKey } from "@/lib/quotation-pdf-template"
 import { formatMalaysianPhone } from "@/lib/format"
 import { QuotationDescription } from "@/components/quotation-description-view"
 import { splitQuotationDescriptionTitle } from "@/lib/quotation-description"
+import { lineSubaccountLabel } from "@/lib/quotation-subaccount-label"
 
 type EntityTemplateKey = Exclude<QuotationPdfTemplateKey, "default" | "qm" | "qa">
 
@@ -127,11 +128,21 @@ function QarLines({ doc }: { doc: QuotationDocument }) {
         <th className="border-r border-black text-right font-normal">QTY</th><th className="border-r border-black text-right font-normal">Unit Price</th><th className="text-right font-normal">Total Price</th>
       </tr></thead>
       <tbody>
-        {doc.lines.map((line, index) => <tr key={line.id} className="h-10 border-b border-black align-top">
-          <td className="border-r border-black px-2 py-1 text-center">{index + 1}</td><td className="border-r border-black px-2 py-1"><QuotationDescription value={line.description} className="text-[10px]" /></td>
-          <td className="border-r border-black px-2 py-1 text-right">{Number(line.quantity)}</td><td className="border-r border-black px-2 py-1 text-right">{plainMoney(line.unitPrice, doc.quotation.currency)}</td>
-          <td className="px-2 py-1 text-right">{plainMoney(line.lineTotal, doc.quotation.currency)}</td>
-        </tr>)}
+        {doc.lines.map((line, index) => {
+          const subLabel = lineSubaccountLabel(doc.lines, doc.account?.name, line)
+          return (
+            <tr key={line.id} className="h-10 border-b border-black align-top">
+              <td className="border-r border-black px-2 py-1 text-center">{index + 1}</td>
+              <td className="border-r border-black px-2 py-1">
+                {subLabel ? <div className="mb-0.5 text-[8px] font-medium text-slate-600">{subLabel}</div> : null}
+                <QuotationDescription value={line.description} className="text-[10px]" />
+              </td>
+              <td className="border-r border-black px-2 py-1 text-right">{Number(line.quantity)}</td>
+              <td className="border-r border-black px-2 py-1 text-right">{plainMoney(line.unitPrice, doc.quotation.currency)}</td>
+              <td className="px-2 py-1 text-right">{plainMoney(line.lineTotal, doc.quotation.currency)}</td>
+            </tr>
+          )
+        })}
         {Array.from({ length: Math.max(0, 9 - doc.lines.length) }).map((_, index) => <tr key={`blank-${index}`} className="h-9 border-b border-black"><td className="border-r border-black"/><td className="border-r border-black"/><td className="border-r border-black"/><td className="border-r border-black"/><td/></tr>)}
       </tbody>
     </table>
@@ -147,13 +158,14 @@ function CcLines({ doc }: { doc: QuotationDocument }) {
       </tr></thead>
       {doc.lines.map((line, index) => {
         const { title, body } = splitQuotationDescriptionTitle(line.description)
+        const subLabel = lineSubaccountLabel(doc.lines, doc.account?.name, line)
         return <tbody key={line.id} data-quotation-line-group>{title ? (
           <tr data-quotation-section-row>
             <td colSpan={2} data-quotation-section-title className="cc-quotation-section-title" />
             <td colSpan={6} data-quotation-section-title className="cc-quotation-section-title px-1 py-1 font-bold">{title}</td>
           </tr>
         ) : null}<tr className="align-top">
-          <td className="px-2 py-1">{index + 1}</td><td className="px-1 py-1">{line.sku ?? ""}</td><td data-quotation-description className="px-1 py-1"><QuotationDescription value={body} className="text-[9px] leading-relaxed" /></td>
+          <td className="px-2 py-1">{index + 1}</td><td className="px-1 py-1">{line.sku ?? ""}</td><td data-quotation-description className="px-1 py-1">{subLabel ? <div className="mb-0.5 text-[8px] font-medium text-slate-600">{subLabel}</div> : null}<QuotationDescription value={body} className="text-[9px] leading-relaxed" /></td>
           <td className="px-1 py-1 text-right">{Number(line.quantity)}</td><td className="px-1 py-1 text-right">{line.uom ?? ""}</td><td className="px-1 py-1 text-right">{plainMoney(line.unitPrice, doc.quotation.currency)}</td>
           <td className="px-1 py-1 text-right">{plainMoney(line.lineSubtotal, doc.quotation.currency)}</td><td className="px-1 py-1 text-right">{plainMoney(line.lineTotal, doc.quotation.currency)}</td>
         </tr></tbody>

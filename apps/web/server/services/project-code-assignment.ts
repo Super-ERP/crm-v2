@@ -1,11 +1,12 @@
 import 'server-only'
 import { canEnterProjectCodes, canRenameProjectCodes } from '@/lib/project-code-permissions'
-import { and, eq, isNull, or, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { Tx } from '@/db'
 import { accounts, funnels, opportunities, tenantSettings } from '@/db/schema'
 import type { ServerContext } from '@/lib/server-context'
 import { visibleMemberIds, ownerScope, canManageAllRecords, ownsOrManages } from '@/lib/access-scope'
 import { normalizeProjectCode, type ProjectCodeChoice } from '@/lib/commit-stage'
+import { getAccountFamily } from './account-family'
 import { nextProjectCode } from './numbering'
 import { writeAudit } from '@/server/audit'
 
@@ -17,13 +18,15 @@ export async function assertFunnelCodeAccess(tx: Tx, ctx: ServerContext, funnelI
   return funnel
 }
 /** A picker returns codes only from already accessible, nondeleted Funnels/parents. */
-/** Codes are offered only from the same Account as the Funnel being coded. */
+/** Codes are offered only from the same Account family (parent + subaccounts) as the Funnel being coded. */
 export async function availableProjectCodes(tx: Tx,ctx: ServerContext,accountId: string,search='') {
   const visible = await visibleMemberIds(tx,ctx)
+  const family = await getAccountFamily(tx, ctx.tenantId, accountId)
+  const accountIds = family?.allAccountIds ?? [accountId]
   const q=search.trim().slice(0,300)
   const rows=await tx.select({code:funnels.projectCode,parentCode:sql<string|null>`CASE WHEN ${ownerScope(opportunities.ownerMemberId,visible) ?? sql`true`} THEN ${opportunities.projectCode} ELSE NULL END`}).from(funnels)
     .innerJoin(opportunities,and(eq(opportunities.id,funnels.opportunityId),eq(opportunities.tenantId,ctx.tenantId),isNull(opportunities.deletedAt)))
-    .where(and(eq(funnels.tenantId,ctx.tenantId),eq(funnels.accountId,accountId),isNull(funnels.deletedAt),ownerScope(funnels.ownerMemberId,visible),
+    .where(and(eq(funnels.tenantId,ctx.tenantId),inArray(funnels.accountId,accountIds),isNull(funnels.deletedAt),ownerScope(funnels.ownerMemberId,visible),
       or(sql`${funnels.projectCode} ilike ${'%'+q.replace(/[\\%_]/g,'\\$&')+'%'}`,and(ownerScope(opportunities.ownerMemberId,visible),sql`${opportunities.projectCode} ilike ${'%'+q.replace(/[\\%_]/g,'\\$&')+'%'}`))))
   return [...new Set(rows.flatMap(row=>[row.code,row.parentCode]).filter((code):code is string=>!!code))].sort().slice(0,100)
 }

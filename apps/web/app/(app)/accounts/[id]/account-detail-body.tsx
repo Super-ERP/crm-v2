@@ -578,7 +578,12 @@ export function AccountDetailBody(props: AccountDetailData) {
             }
             emptyAction={
               canCreateQuotation && pipelines.length ? (
-                <FunnelCreateAction funnels={pipelines} accountId={accountId} kind="quotation" />
+                <FunnelCreateAction
+                  funnels={pipelines}
+                  accountId={accountId}
+                  kind="quotation"
+                  billToAccountId={record.parentAccountId ? accountId : undefined}
+                />
               ) : undefined
             }
             pageSize={5}

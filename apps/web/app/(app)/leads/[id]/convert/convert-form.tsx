@@ -29,26 +29,24 @@ import {
 } from "@/components/ui/alert-dialog"
 
 import type { Option, CountryOption } from "@/lib/lookups"
-import { convertLeadAction, updateLead, type Lead, type LeadInput } from "../../actions"
+import { convertLeadAction, listOpportunitiesForAccount, updateLead, type Lead, type LeadInput } from "../../actions"
 
-const NEW_ACCOUNT = "__new__"
-
-function matchingAccountId(companyName: string | null, accounts: Option[]): string {
+function matchingAccountId(companyName: string | null, accounts: Option[]): string | null {
   const normalizedCompany = companyName?.trim().toLocaleLowerCase()
-  if (!normalizedCompany) return NEW_ACCOUNT
+  if (!normalizedCompany) return null
 
   return (
     accounts.find(
       (account) => account.name.trim().toLocaleLowerCase() === normalizedCompany
-    )?.id ?? NEW_ACCOUNT
+    )?.id ?? null
   )
 }
 
 /**
- * Full-page lead conversion (replaces the old cramped dialog). Converting is
- * always the full cascade — Account + Contact + Opportunity + Funnel — seeded
- * into the (only) sales pipeline at its first stage, so there is nothing to
- * pick about pipelines here.
+ * Full-page lead conversion (replaces the old cramped dialog). Supports 3
+ * account modes: New individual account, New subaccount under an existing
+ * parent, or Existing account — plus creating a new Opportunity on the Parent
+ * Account or attaching the Funnel to an existing Parent Opportunity.
  */
 export function ConvertForm({
   lead,
@@ -62,15 +60,27 @@ export function ConvertForm({
   projectNatures: { code: string; name: string }[]
 }) {
   const router = useRouter()
+  const matchedExisting = React.useMemo(
+    () => matchingAccountId(lead.companyName, accountOptions),
+    [lead.companyName, accountOptions]
+  )
   const defaultDealName = `${lead.companyName || lead.name} opportunity`
+  const [accountMode, setAccountMode] = React.useState<"individual" | "subaccount" | "existing">(
+    () => (matchedExisting ? "existing" : "individual")
+  )
+  const [existingAccountId, setExistingAccountId] = React.useState<string>(() => matchedExisting ?? "")
+  const [parentAccountId, setParentAccountId] = React.useState<string>("")
+  const [opportunityMode, setOpportunityMode] = React.useState<"new" | "existing">("new")
+  const [existingOpportunityId, setExistingOpportunityId] = React.useState<string>("")
+  const [loadedOpps, setLoadedOpps] = React.useState<{
+    accountId: string
+    rows: { id: string; code: string | null; name: string }[]
+  } | null>(null)
   const [opportunityName, setOpportunityName] = React.useState(defaultDealName)
   // Mirrors the Opportunity name until the user deliberately diverges it.
   const [funnelName, setFunnelName] = React.useState(defaultDealName)
   const [funnelNameTouched, setFunnelNameTouched] = React.useState(false)
   const [expectedCloseDate, setExpectedCloseDate] = React.useState("")
-  const [accountId, setAccountId] = React.useState<string>(() =>
-    matchingAccountId(lead.companyName, accountOptions)
-  )
   const [projectNatureCode, setProjectNatureCode] = React.useState("")
   const [submitting, setSubmitting] = React.useState(false)
   const [emailValue, setEmailValue] = React.useState(lead.email ?? "")
@@ -78,12 +88,52 @@ export function ConvertForm({
   const [emailError, setEmailError] = React.useState("")
   const [confirmOpen, setConfirmOpen] = React.useState(false)
 
-  const creatingNew = accountId === NEW_ACCOUNT
+  const targetFamilyAccountId =
+    accountMode === "subaccount"
+      ? parentAccountId
+      : accountMode === "existing"
+        ? existingAccountId
+        : ""
+
+  const parentOpportunities = React.useMemo(
+    () => (targetFamilyAccountId && loadedOpps?.accountId === targetFamilyAccountId ? loadedOpps.rows : []),
+    [loadedOpps, targetFamilyAccountId]
+  )
+
+  React.useEffect(() => {
+    let active = true
+    if (!targetFamilyAccountId || typeof listOpportunitiesForAccount !== "function") {
+      return () => {
+        active = false
+      }
+    }
+    listOpportunitiesForAccount(targetFamilyAccountId)
+      .then((rows) => {
+        if (!active) return
+        setLoadedOpps({ accountId: targetFamilyAccountId, rows })
+      })
+      .catch(() => {
+        if (active) setLoadedOpps({ accountId: targetFamilyAccountId, rows: [] })
+      })
+    return () => {
+      active = false
+    }
+  }, [targetFamilyAccountId])
+
+  const creatingNew = accountMode === "individual" || accountMode === "subaccount"
+  const creatingSubaccount = accountMode === "subaccount"
   const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailValue.trim())
   const missingEmail = !validEmail
-  const selectedAccountName = creatingNew
-    ? lead.companyName || lead.name
-    : accountOptions.find((account) => account.id === accountId)?.name ?? "Selected account"
+  const parentAccountName =
+    accountOptions.find((account) => account.id === parentAccountId)?.name ?? ""
+  const existingOpportunity =
+    parentOpportunities.find((opp) => opp.id === existingOpportunityId) ?? null
+  const selectedAccountName =
+    accountMode === "individual"
+      ? lead.companyName || lead.name
+      : accountMode === "subaccount"
+        ? `${lead.companyName || lead.name} (subaccount under ${parentAccountName || "select parent"})`
+        : accountOptions.find((account) => account.id === existingAccountId)?.name ?? "Selected account"
 
   function onOpportunityNameChange(next: string) {
     setOpportunityName(next)
@@ -92,11 +142,20 @@ export function ConvertForm({
 
   // Names every unmet requirement so the disabled Convert button is never a
   // silent dead end — the list renders next to it.
+  const usingExistingOpportunity =
+    !creatingNew || creatingSubaccount
+      ? opportunityMode === "existing"
+      : false
   const missing = [
     missingEmail ? "a lead email" : null,
-    !accountId ? "Account" : null,
+    accountMode === "subaccount" && !parentAccountId ? "Parent Account" : null,
+    accountMode === "existing" && !existingAccountId ? "Existing Account" : null,
     !projectNatureCode ? "Project Nature" : null,
-    !opportunityName.trim() ? "Opportunity name" : null,
+    usingExistingOpportunity && !existingOpportunityId
+      ? "Existing Opportunity"
+      : !usingExistingOpportunity && !opportunityName.trim()
+        ? "Opportunity name"
+        : null,
     !funnelName.trim() ? "Funnel name" : null,
   ].filter((m): m is string => m !== null)
 
@@ -138,11 +197,19 @@ export function ConvertForm({
       const res = await convertLeadAction({
         leadId: lead.id,
         createOpportunity: true,
-        opportunityName,
+        opportunityName: usingExistingOpportunity
+          ? existingOpportunity?.name ?? opportunityName
+          : opportunityName,
         funnelName,
         expectedCloseDate: expectedCloseDate || null,
         projectNatureCode,
-        existingAccountId: creatingNew ? null : accountId,
+        accountMode,
+        existingAccountId: accountMode === "existing" ? existingAccountId : null,
+        parentAccountId: accountMode === "subaccount" ? parentAccountId : null,
+        existingOpportunityId:
+          usingExistingOpportunity && existingOpportunityId
+            ? existingOpportunityId
+            : null,
         newAccount: null,
       })
       if (!res.ok) {
@@ -210,21 +277,95 @@ export function ConvertForm({
       ) : null}
 
       <LeadConversionSection kind="account" description={`Contact: ${lead.name}`}>
-          <div className="grid gap-2">
-            <Label required htmlFor="convert-account">Account</Label>
-            <Combobox
-              aria-required="true" id="convert-account"
-              value={accountId}
-              onChange={(v) => setAccountId(v || "")}
-              options={[
-                { value: NEW_ACCOUNT, label: `New account — ${lead.companyName || lead.name}` },
-                ...accountOptions.map((a) => ({ value: a.id, label: a.name })),
-              ]}
-              placeholder="Choose an account"
-              searchPlaceholder="Search accounts…"
-              emptyMessage="No accounts found."
-            />
-            {creatingNew ? <p className="text-xs text-muted-foreground">Sales Admin enters the SSM number, Account Code and billing address during account review.</p> : null}
+          <div className="grid gap-3">
+            <Label required>Account creation mode</Label>
+            <div className="grid gap-2 sm:grid-cols-3">
+              {[
+                {
+                  value: "individual" as const,
+                  title: `New account — ${lead.companyName || lead.name}`,
+                  detail: "Standalone company record",
+                },
+                {
+                  value: "subaccount" as const,
+                  title: "New subaccount",
+                  detail: "Branch/subsidiary under parent",
+                },
+                {
+                  value: "existing" as const,
+                  title: "Existing account",
+                  detail: "Add contact to an account",
+                },
+              ].map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => {
+                    setAccountMode(opt.value)
+                    if (opt.value === "individual") {
+                      setOpportunityMode("new")
+                      setExistingOpportunityId("")
+                    }
+                  }}
+                  aria-pressed={accountMode === opt.value}
+                  className={`rounded-md border px-3 py-2 text-left text-sm transition-colors ${
+                    accountMode === opt.value
+                      ? "border-primary bg-primary/5 font-medium"
+                      : "hover:bg-muted/50"
+                  }`}
+                >
+                  <div className="truncate">{opt.title}</div>
+                  <div className="text-xs font-normal text-muted-foreground">{opt.detail}</div>
+                </button>
+              ))}
+            </div>
+
+            {accountMode === "subaccount" ? (
+              <div className="grid gap-2">
+                <Label required htmlFor="convert-parent-account">Parent account</Label>
+                <Combobox
+                  aria-required="true"
+                  id="convert-parent-account"
+                  value={parentAccountId}
+                  onChange={(v) => {
+                    setParentAccountId(v || "")
+                    setExistingOpportunityId("")
+                    setOpportunityMode("new")
+                  }}
+                  options={accountOptions.map((a) => ({ value: a.id, label: a.name }))}
+                  placeholder="Choose parent company"
+                  searchPlaceholder="Search accounts…"
+                  emptyMessage="No accounts found."
+                />
+                <p className="text-xs text-muted-foreground">
+                  Contact lives on this new subaccount; Opportunity &amp; Funnel anchor on the Parent Account. Sales Admin assigns the unique subaccount code and SSM (optional — inherits from parent if left blank).
+                </p>
+              </div>
+            ) : null}
+
+            {accountMode === "existing" ? (
+              <div className="grid gap-2">
+                <Label required htmlFor="convert-account">Existing account</Label>
+                <Combobox
+                  aria-required="true"
+                  id="convert-account"
+                  value={existingAccountId}
+                  onChange={(v) => {
+                    setExistingAccountId(v || "")
+                    setExistingOpportunityId("")
+                    setOpportunityMode("new")
+                  }}
+                  options={accountOptions.map((a) => ({ value: a.id, label: a.name }))}
+                  placeholder="Choose an account"
+                  searchPlaceholder="Search accounts…"
+                  emptyMessage="No accounts found."
+                />
+              </div>
+            ) : null}
+
+            {accountMode === "individual" ? (
+              <p className="text-xs text-muted-foreground">Sales Admin enters the SSM number, Account Code and billing address during account review.</p>
+            ) : null}
           </div>
 
           <div className="grid gap-2 border-t pt-4">
@@ -249,15 +390,56 @@ export function ConvertForm({
                 onChange={(e) => setExpectedCloseDate(e.target.value)}
               />
             </div>
-            <div className="grid gap-2 sm:col-span-2">
-              <Label required htmlFor="opp-name">Opportunity name</Label>
-              <Input
-                required id="opp-name"
-                value={opportunityName}
-                onChange={(e) => onOpportunityNameChange(e.target.value)}
-                placeholder={defaultDealName}
-              />
-            </div>
+            {(accountMode === "subaccount" || accountMode === "existing") && parentOpportunities.length > 0 ? (
+              <div className="grid gap-2 sm:col-span-2">
+                <Label htmlFor="convert-existing-opp">Parent Opportunity</Label>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={opportunityMode === "new" ? "default" : "outline"}
+                    onClick={() => {
+                      setOpportunityMode("new")
+                      setExistingOpportunityId("")
+                    }}
+                  >
+                    Create new Opportunity
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={opportunityMode === "existing" ? "default" : "outline"}
+                    onClick={() => setOpportunityMode("existing")}
+                  >
+                    Attach to existing Opportunity ({parentOpportunities.length})
+                  </Button>
+                </div>
+                {opportunityMode === "existing" ? (
+                  <Combobox
+                    id="convert-existing-opp"
+                    value={existingOpportunityId}
+                    onChange={(v) => setExistingOpportunityId(v || "")}
+                    options={parentOpportunities.map((o) => ({
+                      value: o.id,
+                      label: o.code ? `${o.code} — ${o.name}` : o.name,
+                    }))}
+                    placeholder="Choose existing parent Opportunity"
+                    searchPlaceholder="Search opportunities…"
+                  />
+                ) : null}
+              </div>
+            ) : null}
+            {!usingExistingOpportunity ? (
+              <div className="grid gap-2 sm:col-span-2">
+                <Label required htmlFor="opp-name">Opportunity name</Label>
+                <Input
+                  required id="opp-name"
+                  value={opportunityName}
+                  onChange={(e) => onOpportunityNameChange(e.target.value)}
+                  placeholder={defaultDealName}
+                />
+              </div>
+            ) : null}
             <div className="grid gap-2 sm:col-span-2">
               <Label required htmlFor="funnel-name">Funnel name</Label>
               <Input
@@ -317,7 +499,11 @@ export function ConvertForm({
             <div className="grid gap-0.5"><dt className="text-muted-foreground">Project Nature</dt><dd className="font-medium">{projectNatures.find(nature=>nature.code===projectNatureCode)?.name}</dd></div>
             <div className="grid gap-0.5">
               <dt className="text-muted-foreground">Opportunity</dt>
-              <dd className="font-medium break-words">{opportunityName}</dd>
+              <dd className="font-medium break-words">
+                {usingExistingOpportunity
+                  ? `${existingOpportunity?.name ?? "Existing Opportunity"} (existing on parent)`
+                  : opportunityName}
+              </dd>
             </div>
             <div className="grid gap-0.5">
               <dt className="text-muted-foreground">First funnel</dt>

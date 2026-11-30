@@ -9,7 +9,7 @@ import { NewQuotationForm } from "./new-quotation-form"
 export default async function NewQuotationPage({
   searchParams,
 }: {
-  searchParams: Promise<{ funnelId?: string }>
+  searchParams: Promise<{ funnelId?: string; billToAccountId?: string }>
 }) {
   const ctx = await requireContext()
   // No create permission -> there's no affordance to land here; bounce back.
@@ -21,7 +21,8 @@ export default async function NewQuotationPage({
   const defaultOpportunityId = funnels.some((o) => o.id === sp.funnelId)
     ? sp.funnelId
     : undefined
-  const meta = await getQuotationFormMeta(defaultOpportunityId)
+  const defaultBillToAccountId = sp.billToAccountId?.trim() || undefined
+  const meta = await getQuotationFormMeta(defaultOpportunityId, defaultBillToAccountId)
 
   return (
     <>
@@ -33,6 +34,13 @@ export default async function NewQuotationPage({
         <NewQuotationForm
           funnels={funnels}
           defaultOpportunityId={defaultOpportunityId}
+          defaultBillToAccountId={
+            defaultBillToAccountId && meta.billToAccounts.some((a) => a.id === defaultBillToAccountId)
+              ? defaultBillToAccountId
+              : undefined
+          }
+          initialBillToAccounts={meta.billToAccounts}
+          initialAccountFamily={meta.accountFamily}
           draftNamespace={`${ctx.tenantId}:${ctx.userId}`}
           taxOptions={meta.taxOptions}
           taxInclusive={meta.taxInclusive}

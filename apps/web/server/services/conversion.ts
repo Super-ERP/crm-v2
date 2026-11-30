@@ -4,6 +4,7 @@ import { and, asc, eq, isNull, sql } from "drizzle-orm"
 import { runInTenant, type Tx } from "@/db"
 import { PERMISSIONS } from "@/lib/permissions"
 import { requireManagerApprover, resolveApprovalRoute } from "./approval-routing"
+import { getAccountFamily } from "./account-family"
 import { leadConversionReviewPoolQuery } from "./lead-conversion-review-pool"
 import { assertConversionSnapshot, validateConversionInput, validateConversionReview, normalizeRegistrationNumber, type LeadConversionInput, type LeadConversionReview } from "@/lib/lead-conversion-approval"
 import {
@@ -11,6 +12,7 @@ import {
   leads,
   accounts,
   persons,
+  opportunities,
   funnels,
   pipelines,
   pipelineStages,
@@ -115,23 +117,89 @@ async function validateLeadAndAccount(tx: Tx, ctx: ServerContext, lead: typeof l
     const [settings] = await tx.select({ natures: tenantSettings.projectNatures }).from(tenantSettings).where(eq(tenantSettings.organizationId, ctx.tenantId)).limit(1)
     if (!settings?.natures.some(n => n.code === input.projectNatureCode)) throw new Error("Choose a configured Project Nature")
   }
-  if (!input.existingAccountId) {
+  let rootAccountId: string | null = null
+  let familyAccountIds: string[] = []
+  if (!input.existingAccountId && input.parentAccountId) {
+    const [parent] = await tx
+      .select()
+      .from(accounts)
+      .where(and(eq(accounts.id, input.parentAccountId), isNull(accounts.deletedAt)))
+      .limit(1)
+      .for("share")
+    if (!parent) throw new Error("Parent account not found")
+    const visible = await visibleMemberIds(tx, ctx)
+    const family = await getAccountFamily(tx, ctx.tenantId, parent.id)
+    const rootAccount = family?.rootAccount ?? parent
+    if (
+      parent.accountType !== "reseller" &&
+      !canManageAllRecords(ctx) &&
+      !ownsOrManages(visible, parent.ownerMemberId) &&
+      !ownsOrManages(visible, rootAccount.ownerMemberId)
+    ) {
+      throw new Error("FORBIDDEN: not permitted on this parent account")
+    }
+    if (!rootAccount.ownerMemberId) {
+      throw new Error("Assign an owner to the parent account before creating a subaccount.")
+    }
+    rootAccountId = rootAccount.id
+    familyAccountIds = family?.allAccountIds ?? [parent.id]
+    await validateLocationAddress(tx, ctx.tenantId, input.newAccount?.address)
+    const registration =
+      normalizeRegistrationNumber(input.newAccount?.registrationNumber) ||
+      normalizeRegistrationNumber(parent.registrationNumber)
+    if (registration) {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${ctx.tenantId + ':account-identities'}, 0))`)
+      const excludeClause = familyAccountIds.length
+        ? sql`id NOT IN (${sql.join(familyAccountIds.map((id) => sql`${id}`), sql`, `)})`
+        : sql`true`
+      const duplicate = await tx.execute<{ id: string }>(sql`SELECT id FROM accounts WHERE tenant_id = ${ctx.tenantId} AND deleted_at IS NULL AND regexp_replace(upper(coalesce(registration_number, '')), '[^A-Z0-9]', '', 'g') = ${registration} AND ${excludeClause} LIMIT 1`)
+      if (duplicate.length) throw new Error("An account with this SSM registration number already exists outside this account family.")
+    }
+  } else if (!input.existingAccountId) {
     await validateLocationAddress(tx, ctx.tenantId, input.newAccount?.address)
     const registration = normalizeRegistrationNumber(input.newAccount?.registrationNumber)
-    if (!registration) return
-    // A tenant lock serializes registration checks with other account writes.
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${ctx.tenantId + ':account-identities'}, 0))`)
-    const duplicate = await tx.execute<{ id: string }>(sql`SELECT id FROM accounts WHERE tenant_id = ${ctx.tenantId} AND deleted_at IS NULL AND regexp_replace(upper(coalesce(registration_number, '')), '[^A-Z0-9]', '', 'g') = ${registration} LIMIT 1`)
-    if (duplicate.length) throw new Error("An account with this SSM registration number already exists. Select the existing account.")
+    if (registration) {
+      // A tenant lock serializes registration checks with other account writes.
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${ctx.tenantId + ':account-identities'}, 0))`)
+      const duplicate = await tx.execute<{ id: string }>(sql`SELECT id FROM accounts WHERE tenant_id = ${ctx.tenantId} AND deleted_at IS NULL AND regexp_replace(upper(coalesce(registration_number, '')), '[^A-Z0-9]', '', 'g') = ${registration} LIMIT 1`)
+      if (duplicate.length) throw new Error("An account with this SSM registration number already exists. Select the existing account.")
+    }
   }
   if (input.existingAccountId) {
     const [account] = await tx.select().from(accounts).where(and(eq(accounts.id, input.existingAccountId), isNull(accounts.deletedAt))).limit(1).for("share")
     if (!account) throw new Error("Account not found")
     const visible = await visibleMemberIds(tx, ctx)
-    if (!canManageAllRecords(ctx) && !ownsOrManages(visible, account.ownerMemberId)) throw new Error("FORBIDDEN: not permitted on this account")
+    const family = await getAccountFamily(tx, ctx.tenantId, account.id)
+    const rootAccount = family?.rootAccount ?? account
+    if (
+      !canManageAllRecords(ctx) &&
+      !ownsOrManages(visible, account.ownerMemberId) &&
+      !ownsOrManages(visible, rootAccount.ownerMemberId)
+    ) throw new Error("FORBIDDEN: not permitted on this account")
     if (!normalizeRegistrationNumber(account.registrationNumber)) throw new Error("Add the existing account SSM registration number before conversion")
     if (!account.code?.trim()) throw new Error("Assign the existing account code before conversion")
     if (!account.ownerMemberId) throw new Error("Assign an account owner before converting this lead.")
+    rootAccountId = rootAccount.id
+    familyAccountIds = family?.allAccountIds ?? [account.id]
+  }
+  if (input.createOpportunity && input.existingOpportunityId) {
+    const [existingOpp] = await tx
+      .select({
+        id: opportunities.id,
+        accountId: opportunities.accountId,
+        ownerMemberId: opportunities.ownerMemberId,
+      })
+      .from(opportunities)
+      .where(and(eq(opportunities.id, input.existingOpportunityId), isNull(opportunities.deletedAt)))
+      .limit(1)
+    if (!existingOpp) throw new Error("Selected opportunity not found")
+    if (rootAccountId && existingOpp.accountId !== rootAccountId && !familyAccountIds.includes(existingOpp.accountId)) {
+      throw new Error("Selected opportunity does not belong to the parent account")
+    }
+    const visible = await visibleMemberIds(tx, ctx)
+    if (!canManageAllRecords(ctx) && !ownsOrManages(visible, existingOpp.ownerMemberId)) {
+      throw new Error("FORBIDDEN: not permitted on this opportunity")
+    }
   }
 }
 
@@ -186,8 +254,26 @@ export async function decideLeadConversion(ctx: ServerContext, requestId: string
       assertConversionSnapshot(request.lead_snapshot, lead)
       if (decision === "approved" && !request.account_confirmed_by) throw new Error("Sales Admin must confirm the account first")
       const precheckingAccount = options.dryRun && decision === "confirmed"
-      const reviewedInput = precheckingAccount ? request.input_snapshot
+      let reviewedInput = precheckingAccount ? request.input_snapshot
         : validateConversionReview(request.input_snapshot, decision === "confirmed" ? review : { accountCode: request.reviewed_account_code ?? undefined })
+      if (!precheckingAccount && !reviewedInput.existingAccountId && reviewedInput.parentAccountId && !normalizeRegistrationNumber(reviewedInput.newAccount?.registrationNumber)) {
+        const [parentAccount] = await tx
+          .select({ registrationNumber: accounts.registrationNumber })
+          .from(accounts)
+          .where(and(eq(accounts.id, reviewedInput.parentAccountId), isNull(accounts.deletedAt)))
+          .limit(1)
+        if (parentAccount?.registrationNumber?.trim()) {
+          reviewedInput = {
+            ...reviewedInput,
+            newAccount: {
+              ...reviewedInput.newAccount,
+              registrationNumber: parentAccount.registrationNumber.trim(),
+            },
+          }
+        } else {
+          throw new Error("Enter an SSM registration number for this subaccount (the parent account has none on file).")
+        }
+      }
       if (decision === "approved" && !reviewedInput.existingAccountId && !normalizeRegistrationNumber(reviewedInput.newAccount?.registrationNumber))
         throw new Error("The confirmed Account has no SSM registration number. Reject the request so Sales Admin can review the Account again.")
       validateConversionInput(reviewedInput, !precheckingAccount)
@@ -257,6 +343,7 @@ async function executeConversion(tx: Tx, ctx: ServerContext, input: LeadConversi
     // and the caller owns/manages it (mirrors createPerson) — closes the
     // cross-tenant FK / record-scope bypass.
     let accountId = input.existingAccountId ?? null
+    let rootAccountId = input.existingAccountId ?? null
     let accountOwnerMemberId: string | null = null
     if (accountId) {
       const visible = await visibleMemberIds(tx, ctx)
@@ -267,15 +354,41 @@ async function executeConversion(tx: Tx, ctx: ServerContext, input: LeadConversi
         .limit(1)
         .for("share")
       if (!dest) throw new Error("Account not found")
+      const family = await getAccountFamily(tx, ctx.tenantId, accountId)
+      const rootAccount = family?.rootAccount
+      rootAccountId = rootAccount?.id ?? accountId
       accountOwnerMemberId = dest.ownerMemberId
       if (
         !canManageAllRecords(ctx) &&
-        !ownsOrManages(visible, dest.ownerMemberId)
+        !ownsOrManages(visible, dest.ownerMemberId) &&
+        !(rootAccount && ownsOrManages(visible, rootAccount.ownerMemberId))
       ) {
         throw new Error("FORBIDDEN: not permitted on this account")
       }
     }
     if (!accountId) {
+      const parentAccountId = input.parentAccountId || null
+      let parentRow: { id: string; ownerMemberId: string | null; registrationNumber: string | null; currency: string } | null = null
+      let rootOwnerMemberId: string | null = null
+      if (parentAccountId) {
+        const [parent] = await tx
+          .select({
+            id: accounts.id,
+            ownerMemberId: accounts.ownerMemberId,
+            registrationNumber: accounts.registrationNumber,
+            currency: accounts.currency,
+          })
+          .from(accounts)
+          .where(and(eq(accounts.id, parentAccountId), isNull(accounts.deletedAt)))
+          .limit(1)
+          .for("share")
+        if (!parent) throw new Error("Parent account not found")
+        parentRow = parent
+        const parentFamily = await getAccountFamily(tx, ctx.tenantId, parentAccountId)
+        rootAccountId = parentFamily?.rootAccount.id ?? parent.id
+        rootOwnerMemberId = parentFamily?.rootAccount.ownerMemberId ?? parent.ownerMemberId
+      }
+
       // Company code is compulsory on the new-account path (used in project
       // codes). Validate its format and tenant-uniqueness here too — the dialog
       // pre-checks, but the server is authoritative.
@@ -307,22 +420,33 @@ async function executeConversion(tx: Tx, ctx: ServerContext, input: LeadConversi
         ? Object.fromEntries(addressEntries)
         : null
 
+      const inheritedRegistration =
+        input.newAccount?.registrationNumber?.trim() ||
+        parentRow?.registrationNumber?.trim() ||
+        null
+      const newOwnerMemberId =
+        parentRow
+          ? (parentRow.ownerMemberId ?? rootOwnerMemberId ?? lead.ownerMemberId ?? initiatingMemberId)
+          : (lead.ownerMemberId ?? initiatingMemberId)
+
       const [acc] = await tx
         .insert(accounts)
         .values({
           tenantId: ctx.tenantId,
           name: lead.companyName || lead.name,
           code,
-          ownerMemberId: lead.ownerMemberId ?? initiatingMemberId,
-          currency: await tenantConfiguredCurrency(tx, ctx.tenantId, undefined),
+          parentAccountId,
+          ownerMemberId: newOwnerMemberId,
+          currency: await tenantConfiguredCurrency(tx, ctx.tenantId, parentRow?.currency),
           accountType:
             input.newAccount?.accountType === "reseller" ? "reseller" : "client",
           phone: input.newAccount?.phone?.trim() || null,
           billingAddress,
-          registrationNumber: input.newAccount?.registrationNumber?.trim() || null,
+          registrationNumber: inheritedRegistration,
         })
         .returning()
       accountId = acc.id
+      if (!rootAccountId) rootAccountId = acc.id
       accountOwnerMemberId = acc.ownerMemberId
     }
     if (!accountOwnerMemberId) throw new Error("Assign an account owner before converting this lead.")
@@ -345,9 +469,10 @@ async function executeConversion(tx: Tx, ctx: ServerContext, input: LeadConversi
       })
       .returning()
 
-    // Optional Opportunity container (+ first funnel) at the first stage.
+    // Optional Opportunity container (+ first funnel) anchored on Root Parent Account at the first stage.
     let containerId: string | null = null
     if (input.createOpportunity) {
+      const targetOppAccountId = rootAccountId ?? accountId
       const [defaultFunnel] = await tx
         .select({
           id: pipelines.id,
@@ -380,58 +505,102 @@ async function executeConversion(tx: Tx, ctx: ServerContext, input: LeadConversi
       const dealName =
         input.opportunityName || `${lead.companyName || lead.name} opportunity`
       const funnelName = input.funnelName || dealName
-      const [account] = await tx
-        .select({ currency: accounts.currency })
+      const [rootAcc] = await tx
+        .select({ currency: accounts.currency, ownerMemberId: accounts.ownerMemberId })
         .from(accounts)
-        .where(eq(accounts.id, accountId))
+        .where(eq(accounts.id, targetOppAccountId))
         .limit(1)
       const currency = await tenantCurrencyForRecord(
         tx,
         ctx.tenantId,
         undefined,
-        account?.currency
+        rootAcc?.currency
       )
-      const ownerMemberId = accountOwnerMemberId
-      // Lead → Opportunity CONTAINER, with a first funnel under it.
-      const container = await createOpportunityContainer(tx, ctx, {
-        accountId,
-        ownerMemberId,
-        name: dealName,
-        year: input.expectedCloseDate
-          ? Number(input.expectedCloseDate.slice(0, 4))
-          : null,
-        currency,
-        primaryPersonId: person.id,
-        projectNatureCode: input.projectNatureCode!,
-        projectNatures: [input.projectNatureCode!],
-      })
-      containerId = container.id
-      const [opp] = await tx
-        .insert(funnels)
-        .values({
+      const ownerMemberId = rootAcc?.ownerMemberId ?? accountOwnerMemberId
+      if (input.existingOpportunityId) {
+        const [existingOpp] = await tx
+          .select({
+            id: opportunities.id,
+            accountId: opportunities.accountId,
+            ownerMemberId: opportunities.ownerMemberId,
+            currency: opportunities.currency,
+          })
+          .from(opportunities)
+          .where(and(eq(opportunities.id, input.existingOpportunityId), isNull(opportunities.deletedAt)))
+          .limit(1)
+        if (!existingOpp) throw new Error("Selected opportunity not found")
+        if (existingOpp.accountId !== targetOppAccountId) {
+          throw new Error("Selected opportunity does not belong to the parent account")
+        }
+        containerId = existingOpp.id
+        const [opp] = await tx
+          .insert(funnels)
+          .values({
+            tenantId: ctx.tenantId,
+            opportunityId: existingOpp.id,
+            name: funnelName,
+            accountId: targetOppAccountId,
+            primaryPersonId: person.id,
+            pipelineId: resolved.pipelineId,
+            currentStageId: stage.id,
+            ownerMemberId: existingOpp.ownerMemberId ?? ownerMemberId,
+            currency: existingOpp.currency || currency,
+            expectedCloseDate: input.expectedCloseDate ?? null,
+            projectNatureCode: input.projectNatureCode!,
+            projectNatures: [input.projectNatureCode!],
+          })
+          .returning()
+        await tx.insert(funnelStageHistory).values({
           tenantId: ctx.tenantId,
-          opportunityId: container.id,
-          name: funnelName,
-          accountId,
-          primaryPersonId: person.id,
-          pipelineId: resolved.pipelineId,
-          currentStageId: stage.id,
+          funnelId: opp.id,
+          toStageId: stage.id,
+          changedByMemberId: ctx.memberId,
+          probabilityAtChange: stage.probability,
+          source: "manual",
+        })
+        await recomputeOpportunityTotal(tx, ctx.tenantId, existingOpp.id)
+      } else {
+        // Lead → Opportunity CONTAINER on Parent/Root Account, with a first funnel under it.
+        const container = await createOpportunityContainer(tx, ctx, {
+          accountId: targetOppAccountId,
           ownerMemberId,
+          name: dealName,
+          year: input.expectedCloseDate
+            ? Number(input.expectedCloseDate.slice(0, 4))
+            : null,
           currency,
-          expectedCloseDate: input.expectedCloseDate ?? null,
+          primaryPersonId: person.id,
           projectNatureCode: input.projectNatureCode!,
           projectNatures: [input.projectNatureCode!],
         })
-        .returning()
-      await tx.insert(funnelStageHistory).values({
-        tenantId: ctx.tenantId,
-        funnelId: opp.id,
-        toStageId: stage.id,
-        changedByMemberId: ctx.memberId,
-        probabilityAtChange: stage.probability,
-        source: "manual",
-      })
-      await recomputeOpportunityTotal(tx, ctx.tenantId, container.id)
+        containerId = container.id
+        const [opp] = await tx
+          .insert(funnels)
+          .values({
+            tenantId: ctx.tenantId,
+            opportunityId: container.id,
+            name: funnelName,
+            accountId: targetOppAccountId,
+            primaryPersonId: person.id,
+            pipelineId: resolved.pipelineId,
+            currentStageId: stage.id,
+            ownerMemberId,
+            currency,
+            expectedCloseDate: input.expectedCloseDate ?? null,
+            projectNatureCode: input.projectNatureCode!,
+            projectNatures: [input.projectNatureCode!],
+          })
+          .returning()
+        await tx.insert(funnelStageHistory).values({
+          tenantId: ctx.tenantId,
+          funnelId: opp.id,
+          toStageId: stage.id,
+          changedByMemberId: ctx.memberId,
+          probabilityAtChange: stage.probability,
+          source: "manual",
+        })
+        await recomputeOpportunityTotal(tx, ctx.tenantId, container.id)
+      }
     }
 
     await tx

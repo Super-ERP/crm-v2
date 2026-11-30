@@ -100,6 +100,8 @@ export default async function QuotationDetailPage({
           projectNatures={projectNatures}
           products={products}
           contacts={formMeta.contacts}
+          initialBillToAccounts={formMeta.billToAccounts}
+          initialAccountFamily={formMeta.accountFamily}
           project={
             project ? { id: project.id, projectCode: project.projectCode } : null
           }

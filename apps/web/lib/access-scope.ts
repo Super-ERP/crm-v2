@@ -94,9 +94,16 @@ export function ownerScope(
   return inArray(ownerColumn, visible)
 }
 
-/** Reseller master data is shared; sales transactions retain their owner scope. */
+/** Reseller master data is shared, and visible parent accounts expose their subaccounts. */
 export function accountReadScope(visible: string[] | null): SQL | undefined {
-  return visible === null ? undefined : or(eq(accounts.accountType, "reseller"), ownerScope(accounts.ownerMemberId, visible))
+  if (visible === null) return undefined
+  if (visible.length === 0) return eq(accounts.accountType, "reseller")
+  const parentOwners = sql.join(visible.map((id) => sql`${id}`), sql`, `)
+  return or(
+    eq(accounts.accountType, "reseller"),
+    ownerScope(accounts.ownerMemberId, visible),
+    sql`exists (select 1 from accounts parent_acc where parent_acc.id = ${accounts.parentAccountId} and parent_acc.tenant_id = ${accounts.tenantId} and parent_acc.deleted_at is null and parent_acc.owner_member_id in (${parentOwners}))`
+  )
 }
 
 /**
