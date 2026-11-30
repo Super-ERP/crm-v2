@@ -22,7 +22,9 @@
     "db:reset-master": "tsx --conditions=react-server db/reset-master.ts",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
-    "test": "vitest run"
+    "test": "pnpm run test:unit && pnpm run test:db",
+    "test:unit": "vitest run --project unit --fileParallelism=true",
+    "test:db": "vitest run --project db --fileParallelism=false"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",

@@ -11,9 +11,33 @@ export default defineConfig({
     },
   },
   test: {
-    include: ["tests/**/*.test.ts", "lib/**/*.test.ts"],
     environment: "node",
-    // PostgreSQL enforcement suites share one CI database.
+    // Default serial for direct `vitest run` invocations; unit tests override via --project unit.
     fileParallelism: false,
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "unit",
+          include: ["tests/**/*.test.ts", "lib/**/*.test.ts"],
+          exclude: [
+            "tests/**/*-db.test.ts",
+            "tests/account-owner-cascade.test.ts",
+            "tests/product-taxonomy-concurrency.test.ts",
+          ],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "db",
+          include: [
+            "tests/**/*-db.test.ts",
+            "tests/account-owner-cascade.test.ts",
+            "tests/product-taxonomy-concurrency.test.ts",
+          ],
+        },
+      },
+    ],
   },
 })

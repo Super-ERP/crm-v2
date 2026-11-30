@@ -4,10 +4,11 @@ import {TABLE_CATALOG,getTableFields,getAvailableTableFields} from '@/lib/table-
 describe('concrete table panel columns',()=>{
  it('recognises every statically declared column in each panel, including union-catalogue panels',()=>{
   const missing:string[]=[]
-  for(const entry of TABLE_CATALOG){
-   const file=entry.file.replace('apps/web/','')
-   const program=ts.createProgram([file],{noResolve:true,jsx:ts.JsxEmit.Preserve,noLib:true})
-   const source=program.getSourceFile(file)!,checker=program.getTypeChecker()
+  const files=[...new Set(TABLE_CATALOG.map(entry=>entry.file.replace('apps/web/','')))]
+  const program=ts.createProgram(files,{noResolve:true,jsx:ts.JsxEmit.Preserve,noLib:true})
+  const checker=program.getTypeChecker()
+  for(const file of files){
+   const source=program.getSourceFile(file)!
    function visit(node:ts.Node){
     if(ts.isJsxSelfClosingElement(node)&&node.tagName.getText(source)==='DataTable'){
      const attrs=node.attributes.properties.filter(ts.isJsxAttribute)
@@ -36,5 +37,5 @@ describe('concrete table panel columns',()=>{
    visit(source)
   }
   expect(missing).toEqual([])
- })
+ },15_000)
 })
