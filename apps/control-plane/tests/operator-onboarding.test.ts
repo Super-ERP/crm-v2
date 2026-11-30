@@ -1,13 +1,18 @@
-import { applyD1Migrations, env, type D1Migration } from "cloudflare:test"
-import { beforeAll, describe, expect, inject, it, vi } from "vitest"
+import { env } from "cloudflare:test"
+import { beforeAll, describe, expect, it, vi } from "vitest"
 
-import { AccessTokenInvalidError, type AccessVerifier } from "../src/auth/access"
 import { OPERATOR_ROLES, type OperatorRole } from "../src/auth/rbac"
 import { hashAuditRequestId } from "../src/audit"
 import { createApp } from "../src/index"
 import { getClientDetail, parseClientChildPagination } from "../src/repos/clients"
 import { issueInstallToken } from "../src/repos/deployments"
 import { getDeploymentWorkspace } from "../src/repos/onboarding"
+import {
+  applyTestMigrations,
+  createStaticAccessVerifier,
+  createTestBindings,
+  generateEd25519Keypair,
+} from "./_helpers"
 
 const NOW = new Date("2026-08-10T12:00:00.000Z")
 const HOUR_MS = 60 * 60 * 1_000
@@ -20,11 +25,14 @@ for (const role of OPERATOR_ROLES) {
   roleSubjects.set(subject, { email: `${role}@example.com`, role })
 }
 
-const accessVerifier: AccessVerifier = async (token) => {
-  const identity = roleSubjects.get(token)
-  if (!identity) throw new AccessTokenInvalidError()
-  return { subject: token, email: identity.email }
-}
+const accessVerifier = createStaticAccessVerifier(
+  Object.fromEntries(
+    Array.from(roleSubjects.entries(), ([token, identity]) => [
+      token,
+      { subject: token, email: identity.email },
+    ]),
+  ),
+)
 
 const app = createApp({ accessVerifier })
 
@@ -35,16 +43,13 @@ interface Fixture {
 }
 
 function bindings(overrides: Partial<CloudflareBindings> = {}): CloudflareBindings {
-  return {
-    ...env,
-    CONTROL_DB: env.CONTROL_DB,
-    ENVIRONMENT: "test",
+  return createTestBindings({
     BOOTSTRAP_OWNER_EMAIL: "owner@example.com",
     OPERATOR_ORIGIN: "https://control.invalid",
     ENTITLEMENT_SIGNING_KEY_ID: "vendor-key-route-test",
     ENTITLEMENT_SIGNING_PRIVATE_JWK: JSON.stringify(signingPrivateJwk),
     ...overrides,
-  } as unknown as CloudflareBindings
+  })
 }
 
 function workspaceRequest(deploymentId: string, token = "token-vendor_owner") {
@@ -281,9 +286,8 @@ async function issueCurrentEntitlement(input: Fixture, leaseMode: "active" | "gr
 }
 
 beforeAll(async () => {
-  await applyD1Migrations(env.CONTROL_DB, inject("migrations") as D1Migration[])
-  const signingKeyPair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"])
-  signingPrivateJwk = await crypto.subtle.exportKey("jwk", signingKeyPair.privateKey)
+  await applyTestMigrations()
+  ;({ privateJwk: signingPrivateJwk } = await generateEd25519Keypair())
   const now = new Date().toISOString()
   await env.CONTROL_DB.batch([...new Map(roleSubjects.entries())]
     .filter(([token]) => token.startsWith("token-"))

@@ -1,10 +1,7 @@
-import { randomBytes, randomUUID } from "node:crypto"
-import { resolve } from "node:path"
-import postgres, { type Sql } from "postgres"
-import { drizzle } from "drizzle-orm/postgres-js"
-import { migrate } from "drizzle-orm/postgres-js/migrator"
+import { randomUUID } from "node:crypto"
 import { sql } from "drizzle-orm"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { createIsolatedMigratedDb, type IsolatedMigratedDb } from "./_helpers/pg-test"
 import type { Tx } from "@/db"
 import type { ServerContext } from "@/lib/server-context"
 import { PERMISSIONS as P } from "@/lib/permissions"
@@ -15,7 +12,7 @@ vi.mock("@/lib/modules.server", () => ({ requireEntitledModule: vi.fn(() => { th
 const url = process.env.TEST_DATABASE_ADMIN_URL
 const integration = url ? describe.sequential : describe.skip
 integration("related historical Void records with actual migrations", () => {
-  let server: Sql, pg: Sql, db: ReturnType<typeof drizzle>, database: string
+  let dbHandle: IsolatedMigratedDb, pg: IsolatedMigratedDb["pg"], db: IsolatedMigratedDb["db"]
   const tenant = "related-void-tests"
   const account = randomUUID(), foreignParent = randomUUID(), pagedAccount = randomUUID(), reseller = randomUUID(), resellerContract = randomUUID()
   const opportunity = randomUUID(), pipeline = randomUUID(), stage = randomUUID(), funnel = randomUUID()
@@ -34,14 +31,7 @@ integration("related historical Void records with actual migrations", () => {
     return fn(tx as unknown as Tx)
   })
   beforeAll(async () => {
-    if (!url) throw new Error("TEST_DATABASE_ADMIN_URL required")
-    const uri = new URL(url); uri.pathname = "/postgres"
-    server = postgres(uri.toString(), { max: 1 })
-    database = `crm_related_void_${randomBytes(5).toString("hex")}`
-    await server.unsafe(`create database "${database}"`)
-    uri.pathname = `/${database}`
-    pg = postgres(uri.toString(), { max: 3 }); db = drizzle(pg)
-    await migrate(db, { migrationsFolder: resolve(process.cwd(), "db/migrations") })
+    ({ pg, db } = dbHandle = await createIsolatedMigratedDb("related_void", { max: 3 }))
     await pg`insert into organization(id,name,slug) values (${tenant},'Related Void tests',${tenant})`
     for (const id of ["sales", "other"]) {
       await pg`insert into "user"(id,name,email) values (${id},${id},${`${id}@test.invalid`})`
@@ -72,11 +62,7 @@ integration("related historical Void records with actual migrations", () => {
     for (const id of pageIds) await pg`insert into contracts(id,tenant_id,account_id,name,owner_member_id) values (${id},${tenant},${pagedAccount},${`Accessible ${id}`},'sales')`
     for (const id of hiddenIds) await pg`insert into contracts(id,tenant_id,account_id,name,owner_member_id) values (${id},${tenant},${pagedAccount},'Inaccessible','other')`
   }, 60000)
-  afterAll(async () => {
-    await pg?.end()
-    if (database) await server.unsafe(`drop database "${database}" with (force)`)
-    await server?.end()
-  })
+  afterAll(() => dbHandle?.cleanup())
   it("finds an account-only contract without requiring a funnel or detail page", async () => {
     const result = await work(tx => listRelatedVoidRecords(tx, rep, { type: "account", id: account }))
     expect(result.rows.map(row => row.id).sort()).toEqual([accountOnly, linkedContract, fallbackContract].sort())

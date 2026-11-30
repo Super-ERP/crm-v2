@@ -81,6 +81,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @crm/control-protocol run build
+      - run: pnpm --filter @crm/control-protocol test
+      - run: pnpm --filter @crm/deployment-agent test
+        if: steps.scope.outputs.erp == 'true'
       - run: pnpm run lint
         if: steps.scope.outputs.erp == 'true'
       - run: pnpm run typecheck
@@ -114,6 +117,7 @@ jobs:
           pnpm --filter control-plane exec wrangler types --env-interface CloudflareBindings
           pnpm --filter control-plane exec wrangler d1 migrations apply CONTROL_DB --local --persist-to=/tmp/control-plane-migration-check
           pnpm --filter control-plane typecheck
+          pnpm --filter control-plane exec node --test tests-node/*.test.mjs
           pnpm --filter control-plane exec vitest run
           pnpm --filter control-plane exec wrangler deploy --dry-run --env=""
       - run: pnpm run test:workflows

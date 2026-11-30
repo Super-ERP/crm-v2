@@ -34,16 +34,6 @@ export function resolveConfiguredCurrency(
   return value
 }
 
-export function resolveAccountCurrencyBackfill(
-  tenantDefault: string | null | undefined,
-  currencies: readonly string[] | null | undefined
-): string {
-  if (!Array.isArray(currencies) || !currencies.length) return "MYR"
-  const allowed = configuredCurrencies(currencies)
-  const candidate = (tenantDefault ?? "").trim().toUpperCase()
-  return allowed.includes(candidate) ? candidate : allowed[0] ?? "MYR"
-}
-
 export function resolveCurrencyOverride(
   requested: string | null | undefined,
   inheritedCurrency: string | null | undefined,
