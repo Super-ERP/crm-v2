@@ -24,7 +24,9 @@
     "db:studio": "drizzle-kit studio",
     "test": "pnpm run test:unit && pnpm run test:db",
     "test:unit": "vitest run --project unit --fileParallelism=true",
-    "test:db": "vitest run --project db --fileParallelism=false"
+    "test:db": "pnpm run test:db:isolated && pnpm run test:db:shared",
+    "test:db:isolated": "vitest run --project db-isolated --fileParallelism=true --maxWorkers=4",
+    "test:db:shared": "vitest run --project db-shared --fileParallelism=false"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",
