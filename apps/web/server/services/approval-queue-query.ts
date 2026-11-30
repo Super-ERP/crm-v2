@@ -1,3 +1,4 @@
+import "server-only"
 import { sql,type SQL } from 'drizzle-orm'
 import { APPROVAL_PAGE_SIZE } from '@/lib/approval-pagination'
 import { validateApprovalQueueRead,type ApprovalKind,type ApprovalQueueRead } from '@/lib/approval-queue'

@@ -95,7 +95,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @crm/control-protocol run build
+      - run: pnpm --filter @crm/control-protocol typecheck
       - run: pnpm --filter @crm/control-protocol test
+      - run: pnpm --filter @crm/control-protocol run test:runtime
+      - run: pnpm --filter @crm/deployment-agent typecheck
       - run: pnpm --filter @crm/deployment-agent test
       - name: Migrate PostgreSQL enforcement test database
         run: pnpm --filter web run db:migrate
@@ -161,7 +164,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @crm/control-protocol run build
+      - run: pnpm --filter @crm/control-protocol typecheck
       - run: pnpm --filter @crm/control-protocol test
+      - run: pnpm --filter @crm/control-protocol run test:runtime
       - name: Verify vendor service
         run: |
           pnpm --filter control-plane exec wrangler types --env-interface CloudflareBindings

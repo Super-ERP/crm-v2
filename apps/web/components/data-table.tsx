@@ -1295,12 +1295,14 @@ export function SortableHeader({
   title,
   className,
 }: {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  column: any
+  column: {
+    getIsSorted: () => false | "asc" | "desc"
+    toggleSorting: (desc?: boolean, isMulti?: boolean) => void
+  }
   title: string
   className?: string
 }) {
-  const sorted = column.getIsSorted() as "asc" | "desc" | false
+  const sorted = column.getIsSorted()
   return (
     <Button
       variant="ghost"

@@ -1,3 +1,4 @@
+import "server-only"
 import { sql, type SQL } from "drizzle-orm"
 
 /** Symmetric overlap: adding a location does not hide an existing company name. */

@@ -11,7 +11,7 @@
     "build": "next build",
     "build:migrator": "node ../../scripts/build-migrator.mjs",
     "start": "next start",
-    "lint": "eslint",
+    "lint": "eslint --max-warnings=0",
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx db/migrate.ts",
