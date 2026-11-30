@@ -91,8 +91,8 @@ delegate to `--filter web`, so you don't need to `cd apps/web`.
 
 ## Local development
 ```bash
-cp .env.example .env            # sensible localhost defaults; Microsoft optional for email login
-docker compose -f docker-compose.dev.yaml up -d   # local Postgres 17 on :5432 (matches .env.example)
+cp apps/web/.env.example apps/web/.env.local      # sensible localhost defaults; Microsoft optional for email login
+docker compose -f docker-compose.dev.yaml up -d   # local Postgres 17 on :5432 (matches apps/web/.env.example)
 pnpm install
 pnpm run db:generate             # (already generated; re-run after schema changes)
 pnpm run db:setup                # apply migrations + RLS + views, then seed
