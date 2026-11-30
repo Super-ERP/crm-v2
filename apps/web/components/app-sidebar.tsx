@@ -130,7 +130,7 @@ const NAV_SECTIONS: NavSection[] = [
   {
     label: "Resources",
     items: [
-      { title: "Documentation", url: "https://jienweng.gitbook.io/q-app", icon: BookOpenIcon, tile: "bg-blue-600", module: "documentation", external: true },
+      { title: "Documentation", url: "https://q-app-docs.vercel.app", icon: BookOpenIcon, tile: "bg-blue-600", module: "documentation", external: true },
     ],
   },
 ]

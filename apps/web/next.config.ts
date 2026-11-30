@@ -6,7 +6,7 @@ const nextConfig: NextConfig = {
     return [
       {
         source: "/documentation/:path*",
-        destination: "https://jienweng.gitbook.io/q-app",
+        destination: "https://q-app-docs.vercel.app",
         permanent: false,
       },
     ];
