@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription,DialogFooter } from '@/components/ui/dialog'
 import { DropdownMenu,DropdownMenuTrigger,DropdownMenuContent,DropdownMenuItem,DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
-import { previewRecordVoid,submitRecordVoid,listRelatedVoidRecords } from '@/app/(app)/record-void-actions'
+import { previewRecordVoid,submitRecordVoid,listRelatedVoidRecords } from '@/app/(app)/_shared/record-void-actions'
 import { VOID_ENTITY_LABELS, type VoidTarget,type VoidImpact,type VoidRecord } from '@/lib/record-void'
 import type { RelatedVoidCursor } from '@/server/services/related-void-records'
 

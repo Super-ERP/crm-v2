@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { useResolvedTheme } from "@/lib/use-resolved-theme"
+import { useResolvedTheme } from "@/hooks/use-resolved-theme"
 import MDEditor, { commands, type ICommand } from "@uiw/react-md-editor/nohighlight"
 import "@uiw/react-md-editor/markdown-editor.css"
 import { Button } from "@/components/ui/button"

@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { useRouter } from "next/navigation"
-import { useUnsavedChanges } from "@/components/use-unsaved-changes"
+import { useUnsavedChanges } from "@/hooks/use-unsaved-changes"
 import { showActionError } from "@/lib/show-action-error"
 
 /** One draft and one explicit mutation for a record. Permissions stay server-side. */

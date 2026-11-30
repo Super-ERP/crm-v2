@@ -3,7 +3,7 @@ import { RecordHeaderActions } from "@/components/record-header-actions"
 
 import * as React from "react"
 import { RecordReference } from "@/components/record-reference"
-import { useRecordTab } from "@/components/use-record-tab"
+import { useRecordTab } from "@/hooks/use-record-tab"
 import Link from "next/link"
 import type { ColumnDef } from "@tanstack/react-table"
 import { CheckIcon, XIcon } from "lucide-react"

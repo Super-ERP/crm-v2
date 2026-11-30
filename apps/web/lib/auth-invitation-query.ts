@@ -1,3 +1,4 @@
+import "server-only"
 import { and, eq, gt } from "drizzle-orm"
 import type { Tx } from "@/db"
 import { pendingInvites } from "@/db/schema"

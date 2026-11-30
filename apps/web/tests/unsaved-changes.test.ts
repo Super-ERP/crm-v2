@@ -8,7 +8,7 @@ vi.mock("react", () => ({
     if (dispose) cleanup.push(dispose)
   },
 }))
-import { useUnsavedChanges } from "@/components/use-unsaved-changes"
+import { useUnsavedChanges } from "@/hooks/use-unsaved-changes"
 
 afterEach(() => {
   cleanup.splice(0).forEach(dispose => dispose())

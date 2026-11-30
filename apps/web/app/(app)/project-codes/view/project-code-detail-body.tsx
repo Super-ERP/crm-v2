@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { useRecordTab } from "@/components/use-record-tab"
+import { useRecordTab } from "@/hooks/use-record-tab"
 import Link from "next/link"
 import { BriefcaseIcon, FilterIcon, FileTextIcon, Building2Icon, UsersIcon, FolderKanbanIcon } from "lucide-react"
 import type { ColumnDef } from "@tanstack/react-table"

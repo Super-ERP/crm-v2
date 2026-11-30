@@ -1,6 +1,6 @@
 "use client"
 
-import { useResolvedTheme } from "@/lib/use-resolved-theme"
+import { useResolvedTheme } from "@/hooks/use-resolved-theme"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
 import { CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon, Loader2Icon } from "lucide-react"
 

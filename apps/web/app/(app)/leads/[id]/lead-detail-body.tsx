@@ -1,8 +1,8 @@
 "use client"
 
 import * as React from "react"
-import { useRecordTab } from "@/components/use-record-tab"
-import { useRecordEditor } from "@/components/use-record-editor"
+import { useRecordTab } from "@/hooks/use-record-tab"
+import { useRecordEditor } from "@/hooks/use-record-editor"
 import { RecordHeaderActions } from "@/components/record-header-actions"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"

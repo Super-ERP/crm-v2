@@ -14,7 +14,7 @@ import {
 } from "@/components/object-tile"
 import type { ActionResult } from "@/lib/action-result"
 import { cn } from "@/lib/utils"
-import { useInlineSave } from "@/components/use-inline-save"
+import { useInlineSave } from "@/hooks/use-inline-save"
 
 /**
  * Shared building blocks for the Salesforce-style record detail template

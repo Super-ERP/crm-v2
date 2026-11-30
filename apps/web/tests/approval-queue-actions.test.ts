@@ -4,7 +4,7 @@ vi.mock('@/app/(app)/approvals/actions',()=>({listIncomingApprovals:mocks.stage,
 vi.mock('@/app/(app)/approvals/quotation-actions',()=>({listQuotationApprovals:mocks.quotation}))
 vi.mock('@/app/(app)/approvals/lead-conversion-actions',()=>({listLeadConversionApprovals:mocks.lead}))
 vi.mock('@/app/(app)/approvals/void-actions',()=>({listFunnelVoidApprovals:mocks.voids}))
-vi.mock('@/app/(app)/record-void-actions',()=>({listUniversalVoidRequests:mocks.records}))
+vi.mock('@/app/(app)/_shared/record-void-actions',()=>({listUniversalVoidRequests:mocks.records}))
 vi.mock('@/app/(app)/approvals/funnel-creation-actions',()=>({listFunnelCreationApprovals:mocks.funnels}))
 import {listApprovalQueue} from '@/app/(app)/approvals/queue-actions'
 import {decodeApprovalCursor} from '@/lib/approval-queue'

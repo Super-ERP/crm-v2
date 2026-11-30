@@ -7,7 +7,7 @@ import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
 import { toast } from "sonner"
 import { showActionError } from "@/lib/show-action-error"
-import { useDialogOpen } from "@/components/use-dialog-open"
+import { useDialogOpen } from "@/hooks/use-dialog-open"
 
 import {
   Dialog,

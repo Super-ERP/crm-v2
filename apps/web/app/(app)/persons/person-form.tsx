@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { showActionError } from "@/lib/show-action-error"
-import { useDialogOpen } from "@/components/use-dialog-open"
+import { useDialogOpen } from "@/hooks/use-dialog-open"
 import {
   Dialog,
   DialogClose,

@@ -5,7 +5,7 @@ import { PaymentMilestoneDetailBody } from "@/app/(app)/payment-milestones/payme
 import type { PaymentMilestoneDetail } from "@/app/(app)/payment-milestones/actions"
 
 const state = vi.hoisted(() => ({ editing: false, saving: false }))
-vi.mock("@/components/use-record-editor", () => ({ useRecordEditor: ({ initial }: { initial: object }) => ({ record: initial, editing: state.editing, saving: state.saving, session: 0, stage: vi.fn(), start: vi.fn(), save: vi.fn(), cancel: vi.fn() }) }))
+vi.mock("@/hooks/use-record-editor", () => ({ useRecordEditor: ({ initial }: { initial: object }) => ({ record: initial, editing: state.editing, saving: state.saving, session: 0, stage: vi.fn(), start: vi.fn(), save: vi.fn(), cancel: vi.fn() }) }))
 vi.mock("@/components/record-header-actions", () => ({ RecordHeaderActions: ({ canEdit, voidTarget }: { canEdit: boolean; voidTarget?: { type: string } }) => createElement("div", { "data-record-actions": true }, canEdit ? "Edit record" : "", voidTarget ? "Void record" : "") }))
 vi.mock("@/app/(app)/payment-milestones/actions", () => ({ updateFunnelMilestone: vi.fn() }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
