@@ -12,8 +12,6 @@
 /apps/web/modules.config.ts @Quandatics-Malaysia/core
 
 # Ops, deployment, CI.
-/ops/                      @Quandatics-Malaysia/ops @Quandatics-Malaysia/core
 /deploy/                   @Quandatics-Malaysia/ops @Quandatics-Malaysia/core
 /Dockerfile                @Quandatics-Malaysia/ops @Quandatics-Malaysia/core
-/docker-compose.yaml       @Quandatics-Malaysia/ops @Quandatics-Malaysia/core
 /.github/                  @Quandatics-Malaysia/core

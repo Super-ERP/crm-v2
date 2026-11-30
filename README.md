@@ -80,7 +80,6 @@ crm-v2/
 │                            control-plane and deployment-agent
 ├── docs/
 │   └── operations/          Release log (machine-appended; runbooks live in Q-App/docs)
-├── ops/                     Operational scripts and operator notes
 ├── deploy/client/           Pull-only, Cosign-verified production bundle
 ├── .github/                 CI, production, and staging workflows
 └── AGENTS.md                Rules for AI coding agents
