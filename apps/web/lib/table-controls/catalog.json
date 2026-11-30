@@ -322,7 +322,8 @@
       "description",
       "productCategory",
       "quantity",
-      "unitPrice"
+      "unitPrice",
+      "actions"
     ],
     "adapters": {
       "opp-funnels": {

@@ -41,6 +41,7 @@ import { isTerminalKind, selectableTargets } from "../stage-transitions"
 import { listDealCosts } from "../cost-actions"
 import { listContractYears } from "../contract-actions"
 import { FunnelDetailBody } from "./funnel-detail-body"
+import { CloneFunnelDialog } from "../clone-funnel-dialog"
 
 export default async function OpportunityDetailPage({
   params,
@@ -249,6 +250,9 @@ export default async function OpportunityDetailPage({
   const workflowActions = (
         <div className="flex flex-wrap items-center justify-end gap-2" aria-label="Workflow actions">
             <span className="mr-auto text-sm font-semibold">Workflow actions</span>
+            {ctx.can(PERMISSIONS.OPPORTUNITY_CREATE) ? (
+              <CloneFunnelDialog sourceFunnelId={opp.id} sourceFunnelName={opp.name} />
+            ) : null}
             {canCreateQuote ? (
               <Button
                 variant="outline"

@@ -76,6 +76,7 @@ export default async function OpportunityDetailPage({
           documents={documents}
           projectNatures={projectNatures}
           newFunnelButton={newFunnelButton}
+          canCreateFunnel={canCreateFunnel}
           persons={persons}
           canEdit={canUpdate}
         />

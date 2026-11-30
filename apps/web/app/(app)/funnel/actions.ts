@@ -7,6 +7,7 @@ import { getTableFields } from "@/lib/table-controls/registry"
 import { activeProjectCodeFunnel } from "@/server/services/project-code-visibility"
 import { listFunnelProducts, saveFunnelProducts, type FunnelProductRow, type FunnelProductInput } from "@/server/services/funnel-products"
 import { getAccountFamily, type AccountFamilyMember } from "@/server/services/account-family"
+import { buildCloneFunnelPrefill, type FunnelClonePrefill } from "@/lib/funnel-clone"
 
 import { findManagerApprover, requireManagerApprover, resolveApprovalRoute } from "@/server/services/approval-routing"
 import { funnelCreationRoute } from "@/lib/funnel-creation-route"
@@ -307,6 +308,9 @@ export type OpportunityInput = {
   projectNatures?: string[] | null
   /** Tenant custom field values, keyed by the field key (cf_…). */
   customFields?: Record<string, string> | null
+  /** Project year / renewal flag / clone provenance. */
+  isRenewal?: boolean
+  clonedFromFunnelId?: string | null
   /** Commit (4A) gate fields — see the SF Sales_Stage_to_4A validation rule. */
   procurementStage?: string | null
   negotiationDone?: boolean
@@ -580,6 +584,7 @@ async function processFunnelCreation(tx:Tx,ctx:ServerContext,input:OpportunityIn
           recognizedPercent: recognizedPercentValue,
           description: input.description || null,
           projectYear,
+          ...(input.isRenewal !== undefined ? { isRenewal: input.isRenewal } : {}),
           isIntercompany: wantsInterco,
           currency,
           // Cascaded from the container (source of truth) — same pattern as PPVVC.
@@ -609,13 +614,16 @@ async function processFunnelCreation(tx:Tx,ctx:ServerContext,input:OpportunityIn
         action: "opportunity.created",
         entityType: "opportunity",
         entityId: row.id,
-        after: { name: input.name },
+        after: {
+          name: input.name,
+          ...(input.clonedFromFunnelId ? { clonedFromFunnelId: input.clonedFromFunnelId } : {}),
+        },
       })
       await logActivity(tx, ctx, {
         entityType: "opportunity",
         entityId: row.id,
         type: "system",
-        subject: "Funnel created",
+        subject: input.clonedFromFunnelId ? "Funnel cloned at 0e" : "Funnel created",
       })
       // Publish the partner-facing mirror rows (no-op unless intercompany).
       // Loaded lazily so core funnel carries no static dependency on finance.
@@ -633,6 +641,243 @@ async function processFunnelCreation(tx:Tx,ctx:ServerContext,input:OpportunityIn
 export async function createOpportunity(input:OpportunityInput) {
   return runAction(async()=>{
     const result=await withTenant(PERMISSIONS.OPPORTUNITY_CREATE,(tx,ctx)=>processFunnelCreation(tx,ctx,input,false))
+    revalidatePath("/approvals")
+    return result
+  })
+}
+
+export type CloneFunnelOverrides = {
+  name: string
+  projectNatures?: string[]
+  projectNatureCode?: string | null
+  currency: string
+  primaryPersonId?: string | null
+  projectYear?: number | null
+  isRenewal?: boolean
+  recognizedPercent?: string | null
+  description?: string | null
+  customFields?: Record<string, string>
+}
+
+export async function getCloneFunnelPrefill(sourceFunnelId: string): Promise<
+  ActionResult<{
+    prefill: FunnelClonePrefill
+    contacts: { id: string; name: string }[]
+    projectNatures: { code: string; name: string }[]
+    currencies: string[]
+    customFieldDefs: CustomFunnelField[]
+  }>
+> {
+  return runAction(async () => {
+    return withTenant(PERMISSIONS.OPPORTUNITY_CREATE, async (tx, ctx) => {
+      const [source] = await tx
+        .select()
+        .from(funnels)
+        .where(
+          and(
+            eq(funnels.tenantId, ctx.tenantId),
+            eq(funnels.id, sourceFunnelId),
+            isNull(funnels.deletedAt)
+          )
+        )
+        .limit(1)
+      if (!source) throw new Error("Funnel not found")
+
+      const visible = await visibleMemberIds(tx, ctx)
+      if (
+        !canManageAllRecords(ctx) &&
+        !ctx.can(PERMISSIONS.FUNNEL_CREATE_FOR_OWNER) &&
+        !ownsOrManages(visible, source.ownerMemberId)
+      ) {
+        throw new Error("FORBIDDEN: not permitted to clone this Funnel")
+      }
+
+      const [parent] = await tx
+        .select({ id: opportunities.id, name: opportunities.name })
+        .from(opportunities)
+        .where(
+          and(
+            eq(opportunities.tenantId, ctx.tenantId),
+            eq(opportunities.id, source.opportunityId),
+            isNull(opportunities.deletedAt)
+          )
+        )
+        .limit(1)
+      if (!parent) throw new Error("Parent Opportunity not found")
+
+      const [account] = await tx
+        .select({ name: accounts.name })
+        .from(accounts)
+        .where(and(eq(accounts.tenantId, ctx.tenantId), eq(accounts.id, source.accountId)))
+        .limit(1)
+
+      const contactsRows = await tx
+        .select({
+          id: persons.id,
+          firstName: persons.firstName,
+          lastName: persons.lastName,
+        })
+        .from(persons)
+        .where(
+          and(
+            eq(persons.tenantId, ctx.tenantId),
+            eq(persons.accountId, source.accountId),
+            isNull(persons.deletedAt)
+          )
+        )
+        .orderBy(asc(persons.firstName), asc(persons.lastName))
+
+      const contacts = contactsRows.map((c) => ({
+        id: c.id,
+        name: [c.firstName, c.lastName].filter(Boolean).join(" "),
+      }))
+
+      const activePrimaryPersonId =
+        source.primaryPersonId && contacts.some((c) => c.id === source.primaryPersonId)
+          ? source.primaryPersonId
+          : null
+
+      const [settings] = await tx
+        .select({
+          projectNatures: tenantSettings.projectNatures,
+          currencies: tenantSettings.currencies,
+          defaultCurrency: tenantSettings.defaultCurrency,
+        })
+        .from(tenantSettings)
+        .where(eq(tenantSettings.organizationId, ctx.tenantId))
+        .limit(1)
+
+      const customFieldDefs = await loadCustomFunnelFieldDefs(tx, ctx.tenantId)
+      const prefill = buildCloneFunnelPrefill({
+        id: source.id,
+        opportunityId: source.opportunityId,
+        opportunityName: parent.name,
+        accountId: source.accountId,
+        accountName: account?.name ?? null,
+        name: source.name,
+        projectNatureCode: source.projectNatureCode,
+        projectNatures: source.projectNatures,
+        currency: source.currency,
+        activePrimaryPersonId,
+        projectYear: source.projectYear,
+        isRenewal: source.isRenewal,
+        recognizedPercent: source.recognizedPercent,
+        description: source.description,
+        customFields: (source.customFields ?? {}) as Record<string, unknown>,
+      })
+
+      return {
+        prefill,
+        contacts,
+        projectNatures: settings?.projectNatures ?? [],
+        currencies: settings?.currencies?.length ? settings.currencies : [settings?.defaultCurrency || source.currency],
+        customFieldDefs,
+      }
+    })
+  })
+}
+
+export async function cloneFunnel(
+  sourceFunnelId: string,
+  overrides: CloneFunnelOverrides
+): Promise<ActionResult<{ id: string; pending: boolean }>> {
+  return runAction(async () => {
+    let sourceOpportunityId = ""
+    const result = await withTenant(PERMISSIONS.OPPORTUNITY_CREATE, async (tx, ctx) => {
+      const [source] = await tx
+        .select()
+        .from(funnels)
+        .where(
+          and(
+            eq(funnels.tenantId, ctx.tenantId),
+            eq(funnels.id, sourceFunnelId),
+            isNull(funnels.deletedAt)
+          )
+        )
+        .limit(1)
+      if (!source) throw new Error("Funnel not found")
+
+      const visible = await visibleMemberIds(tx, ctx)
+      if (
+        !canManageAllRecords(ctx) &&
+        !ctx.can(PERMISSIONS.FUNNEL_CREATE_FOR_OWNER) &&
+        !ownsOrManages(visible, source.ownerMemberId)
+      ) {
+        throw new Error("FORBIDDEN: not permitted to clone this Funnel")
+      }
+      sourceOpportunityId = source.opportunityId
+
+      const [firstOpenStage] = await tx
+        .select({ id: pipelineStages.id })
+        .from(pipelineStages)
+        .where(
+          and(
+            eq(pipelineStages.tenantId, ctx.tenantId),
+            eq(pipelineStages.pipelineId, source.pipelineId),
+            eq(pipelineStages.kind, "OPEN")
+          )
+        )
+        .orderBy(asc(pipelineStages.sortOrder))
+        .limit(1)
+      if (!firstOpenStage) throw new Error("Opening 0e stage not found on pipeline")
+
+      const trimmedName = overrides.name.trim()
+      if (!trimmedName) throw new Error("Funnel name is required")
+
+      if (overrides.primaryPersonId) {
+        const [contact] = await tx
+          .select({ id: persons.id })
+          .from(persons)
+          .where(
+            and(
+              eq(persons.tenantId, ctx.tenantId),
+              eq(persons.id, overrides.primaryPersonId),
+              eq(persons.accountId, source.accountId),
+              isNull(persons.deletedAt)
+            )
+          )
+          .limit(1)
+        if (!contact) throw new Error("Selected contact is no longer active on this account.")
+      }
+
+      const natures =
+        overrides.projectNatures && overrides.projectNatures.length > 0
+          ? overrides.projectNatures
+          : overrides.projectNatureCode
+            ? [overrides.projectNatureCode]
+            : []
+
+      return processFunnelCreation(
+        tx,
+        ctx,
+        {
+          name: trimmedName,
+          accountId: source.accountId,
+          opportunityId: source.opportunityId,
+          pipelineId: source.pipelineId,
+          currentStageId: firstOpenStage.id,
+          currency: overrides.currency || source.currency,
+          primaryPersonId: overrides.primaryPersonId || null,
+          projectYear: overrides.projectYear ?? null,
+          isRenewal: overrides.isRenewal ?? false,
+          recognizedPercent: overrides.recognizedPercent || null,
+          description: overrides.description ?? null,
+          projectNatureCode: natures[0] ?? null,
+          projectNatures: natures,
+          customFields: overrides.customFields ?? {},
+          // Explicit blank defaults — never copy estimate, close date, or downstream child data.
+          estimatedAmount: null,
+          expectedCloseDate: null,
+          clonedFromFunnelId: source.id,
+        },
+        false
+      )
+    })
+
+    revalidatePath("/funnel")
+    revalidatePath(`/funnel/${sourceFunnelId}`)
+    if (sourceOpportunityId) revalidatePath(`/opportunities/${sourceOpportunityId}`)
+    if (!result.pending) revalidatePath(`/funnel/${result.id}`)
     revalidatePath("/approvals")
     return result
   })

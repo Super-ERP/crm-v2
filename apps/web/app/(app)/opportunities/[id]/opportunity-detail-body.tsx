@@ -38,6 +38,7 @@ import type { InlineValue } from "@/components/inline-value"
 import { InlineCombobox } from "@/components/inline-combobox"
 import { OpportunityAnalysis } from "@/components/opportunity-analysis"
 import { ActivityTimeline } from "@/components/activity/activity-timeline"
+import { CloneFunnelDialog } from "@/app/(app)/funnel/clone-funnel-dialog"
 import type { ActivityRow } from "@/app/(app)/_shared/activity-actions"
 import { formatMoney } from "@/lib/format"
 import { formatOpportunityEstimatedTotals } from "@/lib/opportunity-currency"
@@ -64,6 +65,7 @@ export function OpportunityDetailBody({
   documents,
   projectNatures,
   newFunnelButton,
+  canCreateFunnel = false,
   persons,
   canEdit,
 }: {
@@ -72,6 +74,7 @@ export function OpportunityDetailBody({
   documents: React.ComponentProps<typeof DocumentsSection>["documents"]
   projectNatures: { code: string; name: string }[]
   newFunnelButton?: React.ReactNode
+  canCreateFunnel?: boolean
   /** For the Owner/Power Sponsor contact pickers — scoped to this opportunity's account. */
   persons: { id: string; name: string; accountId: string }[]
   /** Whether the caller can edit this Opportunity (OPPORTUNITY_UPDATE) — gates every inline editor. */
@@ -146,8 +149,26 @@ export function OpportunityDetailBody({
           </span>
         ),
       },
+      ...(canCreateFunnel
+        ? [
+            {
+              id: "actions",
+              header: "",
+              enableSorting: false,
+              cell: ({ row }: { row: { original: FunnelRow } }) => (
+                <div className="flex justify-end">
+                  <CloneFunnelDialog
+                    sourceFunnelId={row.original.id}
+                    sourceFunnelName={row.original.name}
+                    compact
+                  />
+                </div>
+              ),
+            } satisfies ColumnDef<FunnelRow>,
+          ]
+        : []),
     ],
-    []
+    [canCreateFunnel]
   )
 
   const quoteColumns = React.useMemo<ColumnDef<QuoteRow>[]>(
