@@ -229,10 +229,10 @@ describe("stagesRequiredBefore", () => {
     ).toEqual(["0e", "1d"])
   })
 
-  it("collects every earlier ladder stage on a jump", () => {
+  it("collects every earlier ladder stage on a jump, plus Closed Won's own fields", () => {
     expect(
       stagesRequiredBefore(stages, "0e", "won").map((s) => s.id)
-    ).toEqual(["0e", "1d", "2c"])
+    ).toEqual(["0e", "1d", "2c", "won"])
   })
 })
 

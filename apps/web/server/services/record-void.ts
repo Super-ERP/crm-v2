@@ -4,7 +4,7 @@ import { and,eq,sql } from 'drizzle-orm'
 import type { Tx } from '@/db'
 import type { ServerContext } from '@/lib/server-context'
 import { recordVoidRequests } from '@/db/schema'
-import { recordVoidRequestSchema, type VoidTarget,type VoidImpact } from '@/lib/record-void'
+import { recordVoidRequestSchema, type VoidTarget,type VoidImpact,voidMonetaryAmount } from '@/lib/record-void'
 import { validateVoidDecision } from '@/lib/funnel-void'
 import { loadVoidRecord,canRequestRecordVoid } from './record-void-registry'
 import { getSalesVoidImpact,executeSalesVoid } from './record-void-sales'
@@ -33,7 +33,8 @@ export async function getRecordVoidImpact(tx:Tx,ctx:ServerContext,target:VoidTar
  (target.type==='contract_year'&&loaded.data.status==='invoiced') || (target.type==='deal_cost'&&!!loaded.data.po_number)
  if(requiresFinance)impact.effects.push('Requires an authorised financial reversal reviewer. No external payment or refund is executed by this action.')
  const fingerprint=createHash('sha256').update(JSON.stringify({type:target.type,data:loaded.data,blockers:impact.blockers,effects:impact.effects})).digest('hex')
- return {target:loaded.record,...impact,requiredPermissions:requiresFinance?['finance.reverse']:[],fingerprint}
+ const monetary=voidMonetaryAmount(target.type,loaded.data,loaded.record.currency??null)
+ return {target:monetary?{...loaded.record,...monetary}:loaded.record,...impact,requiredPermissions:requiresFinance?['finance.reverse']:[],fingerprint}
 }
 export async function canReviewRecordVoid(tx:Tx,ctx:ServerContext,target:VoidTarget,allowInactive=false) {
  if(!ctx.memberId||!ctx.can('record.void.approve'))return false

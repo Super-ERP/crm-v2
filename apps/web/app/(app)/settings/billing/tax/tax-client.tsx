@@ -14,6 +14,16 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { showActionError } from "@/lib/show-action-error"
 import {
   Dialog,
@@ -211,9 +221,14 @@ function TaxDialog({
 function RowActions({ row }: { row: TaxSettingRow }) {
   const router = useRouter()
   const [editOpen, setEditOpen] = React.useState(false)
+  const [confirmOpen, setConfirmOpen] = React.useState(false)
+  const [busy, setBusy] = React.useState(false)
 
   async function onDelete() {
+    setBusy(true)
     const res = await deleteTax(row.id)
+    setBusy(false)
+    setConfirmOpen(false)
     if (!res.ok) {
       showActionError(res)
       return
@@ -249,12 +264,32 @@ function RowActions({ row }: { row: TaxSettingRow }) {
             <DropdownMenuItem onClick={onSetDefault}>Make default</DropdownMenuItem>
           ) : null}
           <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" onClick={onDelete}>
+          <DropdownMenuItem variant="destructive" onClick={() => setConfirmOpen(true)}>
             Delete
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       <TaxDialog open={editOpen} onOpenChange={setEditOpen} initial={row} />
+      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete tax setting?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently deletes the “{row.name}” tax setting.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={onDelete}
+              disabled={busy}
+              className="bg-destructive text-white hover:bg-destructive/90"
+            >
+              {busy ? "Deleting…" : "Delete"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   )
 }

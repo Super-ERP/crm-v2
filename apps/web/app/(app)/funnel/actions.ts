@@ -6,7 +6,8 @@ import { getTableFields } from "@/lib/table-controls/registry"
 
 import { activeProjectCodeFunnel } from "@/server/services/project-code-visibility"
 
-import { requireManagerApprover, resolveApprovalRoute } from "@/server/services/approval-routing"
+import { findManagerApprover, requireManagerApprover, resolveApprovalRoute } from "@/server/services/approval-routing"
+import { funnelCreationRoute } from "@/lib/funnel-creation-route"
 import type { ServerContext } from "@/lib/server-context"
 import { and, asc, desc, eq, isNull, or, sql } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
@@ -524,9 +525,17 @@ async function processFunnelCreation(tx:Tx,ctx:ServerContext,input:OpportunityIn
         account?.currency
       )
       // Sales Admin creating for a Sales owner: the owner's manager reviews it.
-      const forOwner = !!ctx.memberId && !ctx.isSuperadmin && ownerMemberId !== ctx.memberId && !canManageAllRecords(ctx)
+      const [ownerProfile] = await tx.execute<{m:string|null}>(sql`select manager_member_id m from membership_profiles where member_id=${ownerMemberId} and tenant_id=${ctx.tenantId} limit 1`)
+      const ownerHasManager = !!ownerProfile?.m
+      const forOwner = funnelCreationRoute({
+        creatorMemberId: ctx.memberId,
+        ownerMemberId,
+        isSuperadmin: ctx.isSuperadmin,
+        managesAllRecords: canManageAllRecords(ctx),
+        ownerApproverMemberId: ownerHasManager ? await findManagerApprover(tx, ownerMemberId, PERMISSIONS.STAGE_ADVANCE_APPROVE) : null,
+      }) === "owner"
       const needsReview = !approved && (forOwner
-        ? !!(await tx.execute<{m:string|null}>(sql`select manager_member_id m from membership_profiles where member_id=${ownerMemberId} and tenant_id=${ctx.tenantId} limit 1`))[0]?.m
+        ? ownerHasManager
         : !(await resolveApprovalRoute(tx,ctx,PERMISSIONS.STAGE_ADVANCE_APPROVE)).direct)
       if (needsReview) {
         if (!ctx.memberId) throw new Error("An active salesperson is required")

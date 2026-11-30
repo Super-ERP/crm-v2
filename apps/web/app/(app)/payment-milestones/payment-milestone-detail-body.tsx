@@ -65,8 +65,9 @@ export function PaymentMilestoneDetailBody({
   const steps: PathStep[] = STATUS_ORDER.map((status, index) => ({
     id: status,
     label: STATUS_LABELS[status],
+    // Invoiced is terminal: once reached it shows as completed, not in progress.
     state:
-      index < currentIndex
+      index < currentIndex || (index === currentIndex && index === STATUS_ORDER.length - 1)
         ? "done"
         : index === currentIndex
           ? "current"

@@ -834,7 +834,7 @@ export function DataTable<TData, TValue>({
       {filterError || effectiveFilters.error ? null : renderFilteredView ? renderFilteredView(table.getFilteredRowModel().rows.map((row) => row.original), {
         pageIndex: pagination.pageIndex, pageSize: pagination.pageSize, search: globalFilter,
         sorting, ...(advancedEnabled?{filterTree:effectiveFilters.tree}:{}), filters: (advancedEnabled?columnFilters.filter(filter=>!fieldDefinitions.some(field=>field.id===filter.id)):columnFilters) as ServerTableQuery["filters"],
-      }) : <div className="overflow-hidden rounded-lg border">
+      }) : <div className="overflow-x-auto rounded-lg border">
         <Table style={{tableLayout:"fixed",width:table.getTotalSize(),minWidth:"100%"}}>
           <TableHeader>
             {table.getHeaderGroups().map((headerGroup) => (

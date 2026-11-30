@@ -832,6 +832,7 @@ function FunnelStagesCard({
     {
       id: "order",
       header: "#",
+      size: 48,
       cell: ({ row }) => (
         <span className="tabular-nums text-muted-foreground">
           {row.index + 1}
@@ -840,6 +841,7 @@ function FunnelStagesCard({
     },
     {
       accessorKey: "name",
+      size: 220,
       header: ({ column }) => <SortableHeader column={column} title="Stage" />,
       cell: ({ row }) => (
         <div className="flex items-center gap-2">
@@ -857,8 +859,9 @@ function FunnelStagesCard({
     {
       accessorKey: "kind",
       header: "Kind",
+      size: 160,
       cell: ({ row }) => (
-        <Badge variant="secondary">
+        <Badge variant="secondary" className="h-auto whitespace-normal text-left">
           {STAGE_KIND_LABELS[row.original.kind as StageKind] ??
             row.original.kind}
         </Badge>
@@ -866,6 +869,7 @@ function FunnelStagesCard({
     },
     {
       accessorKey: "probability",
+      size: 110,
       header: ({ column }) => (
         <SortableHeader column={column} title="Probability" />
       ),
@@ -874,6 +878,7 @@ function FunnelStagesCard({
     {
       id: "forecast",
       header: "Forecast",
+      size: 110,
       cell: ({ row }) =>
         row.original.includeInForecast ? (
           <Badge>Included</Badge>
@@ -884,6 +889,7 @@ function FunnelStagesCard({
     {
       id: "actions",
       header: "",
+      size: 190,
       cell: ({ row }) => (
         <StageRowActions
           stage={row.original}

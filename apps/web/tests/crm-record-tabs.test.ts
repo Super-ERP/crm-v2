@@ -16,8 +16,12 @@ describe("CRM record tab eligibility", () => {
     expect(recordTabValue("?tab=projects","contacts",accountRecordTabs(false,false))).toBe("contacts")
     expect(recordTabValue("?tab=projects","contacts",accountRecordTabs(true,false))).toBe("projects")
     expect(recordTabValue("?tab=project-codes","contacts",accountRecordTabs(true,false))).toBe("contacts")
-    expect(recordTabValue("?tab=project-codes","pipelines",contactRecordTabs(false))).toBe("pipelines")
-    expect(recordTabValue("?tab=project-codes","pipelines",contactRecordTabs(true))).toBe("project-codes")
+    expect(recordTabValue("?tab=project-codes","pipelines",contactRecordTabs(true,false))).toBe("pipelines")
+    expect(recordTabValue("?tab=project-codes","pipelines",contactRecordTabs(true,true))).toBe("project-codes")
+  })
+  it("hides the contact Projects tab when the projects module is off", () => {
+    expect(contactRecordTabs(false,false)).not.toContain("projects")
+    expect(recordTabValue("?tab=projects","pipelines",contactRecordTabs(false,false))).toBe("pipelines")
   })
   it("rejects the nonexistent Opportunity history panel", () => {
     expect(recordTabValue("?tab=history","funnels",OPPORTUNITY_RECORD_TABS)).toBe("funnels")

@@ -11,7 +11,7 @@ import type { VoidTarget, VoidEntityType, VoidRecord } from "@/lib/record-void"
 const catalog: Record<VoidEntityType,{table:string;label:string;path:string;view:PermissionKey;request:PermissionKey[];owner:string;module?:ModuleId}> = {
  lead:{table:'leads',label:'Lead',path:'leads',view:P.LEAD_VIEW,request:[P.LEAD_UPDATE],owner:'t.owner_member_id'},
  account:{table:'accounts',label:'Account',path:'accounts',view:P.ACCOUNT_VIEW,request:[P.ACCOUNT_UPDATE],owner:'t.owner_member_id'},
- person:{table:'persons',label:'Contact',path:'persons',view:P.PERSON_VIEW,request:[P.PERSON_UPDATE],owner:'t.owner_member_id'},
+ person:{table:'persons',label:'Contact',path:'persons',view:P.PERSON_VIEW,request:[P.PERSON_UPDATE],owner:'coalesce(t.owner_member_id,(select a.owner_member_id from accounts a where a.id=t.account_id and a.tenant_id=t.tenant_id))'},
  product:{table:'products',label:'Product',path:'products',view:P.PRODUCT_VIEW,request:[P.PRODUCT_UPDATE],owner:'null::text'},
  opportunity:{table:'opportunities',label:'Opportunity',path:'opportunities',view:P.OPPORTUNITY_VIEW,request:[P.OPPORTUNITY_UPDATE],owner:'t.owner_member_id'},
  funnel:{table:'funnels',label:'Funnel',path:'funnel',view:P.OPPORTUNITY_VIEW,request:[P.OPPORTUNITY_UPDATE],owner:'t.owner_member_id'},

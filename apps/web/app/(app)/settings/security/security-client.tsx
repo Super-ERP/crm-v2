@@ -9,7 +9,8 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { disableOwnBreakGlassAccess, enableOwnBreakGlassAccess } from "./actions"
 
-export function SecurityClient() {
+/** Emergency (break-glass) access is platform-operator only; the actions refuse everyone else. */
+export function SecurityClient({ canManageEmergencyAccess }: { canManageEmergencyAccess: boolean }) {
   const [password, setPassword] = React.useState("")
   const [code, setCode] = React.useState("")
   const [totpURI, setTotpURI] = React.useState<string | null>(null)
@@ -100,7 +101,7 @@ export function SecurityClient() {
             <Button onClick={enable} disabled={busy || !password}>Start enrollment</Button>
           </>
         )}
-        <div className="border-t pt-4">
+        {canManageEmergencyAccess ? <div className="border-t pt-4">
           <div className="flex gap-2">
             <Button variant="outline" onClick={enableEmergencyAccess} disabled={busy}>
               Enable emergency password access
@@ -109,7 +110,7 @@ export function SecurityClient() {
               Disable emergency password access
             </Button>
           </div>
-        </div>
+        </div> : null}
       </CardContent>
     </Card>
   )

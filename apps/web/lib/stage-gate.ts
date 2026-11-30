@@ -321,7 +321,12 @@ export function stagesEnteredBy<
     )
 }
 
-/** Fields that must already be complete before entering a forward stage. */
+/**
+ * Fields that must already be complete before entering a forward stage: those
+ * of every earlier stage. Closed Won is final, so its own required fields
+ * (e.g. Award Date, PO number) are also checked when entering it; otherwise
+ * they would never be checked at all.
+ */
 export function stagesRequiredBefore<
   T extends { id: string; kind: string; sortOrder: number }
 >(stages: T[], currentStageId: string, targetStageId: string): T[] {
@@ -334,7 +339,7 @@ export function stagesRequiredBefore<
     .filter(
       (s) =>
         (s.kind === "OPEN" || s.kind === "WON") &&
-        s.sortOrder < to.sortOrder
+        (s.sortOrder < to.sortOrder || (to.kind === "WON" && s.id === to.id))
     )
 }
 

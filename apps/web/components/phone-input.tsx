@@ -105,7 +105,7 @@ export function PhoneInput({
   value,
   onChange,
   label,
-  placeholder = "+1 234 567 8900",
+  placeholder = "Phone number",
   defaultCountry = "MY",
   required = false,
   error,

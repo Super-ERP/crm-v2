@@ -9,7 +9,7 @@ export default async function SecuritySettingsPage() {
   const settings = ctx.can(PERMISSIONS.TENANT_SETTINGS) ? await getSettings() : null
   return (
     <div className="grid gap-4">
-      <SecurityClient />
+      <SecurityClient canManageEmergencyAccess={ctx.isSuperadmin} />
       {settings ? <AutoJoinCard domains={settings.autoJoinDomains} role={settings.autoJoinRole} /> : null}
     </div>
   )
