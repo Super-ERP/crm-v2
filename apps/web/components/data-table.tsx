@@ -733,7 +733,7 @@ export function DataTable<TData, TValue>({
 
         <div className={cn("flex w-full min-w-0 flex-wrap items-center gap-2 sm:ml-auto sm:w-auto sm:justify-end", renderFilteredView && "order-2")}>
           {advancedEnabled&&renderFilteredView?<AdvancedFilterEditor fields={filterFields} value={effectiveFilters.tree} timezone={businessTimezone} onApply={tree=>{setColumnFilters(current=>current.filter(filter=>!fieldDefinitions.some(field=>field.id===filter.id)));setFilterTree(tree);setFilterError('');setPagination(current=>({...current,pageIndex:0}))}}/>:null}
-          {toolbar}
+          {toolbar ? <React.Fragment>{toolbar}</React.Fragment> : null}
           {tableId && savedViews && preferencesReady ? (
             <SavedViewMenu
               key={`${preferenceIdentity}:${tableId}`}
