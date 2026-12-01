@@ -6,6 +6,7 @@ const { parse } = await import("yaml")
 
 const setupActionUrl = new URL("../../actions/setup-workspace/action.yml", import.meta.url)
 const dockerignoreUrl = new URL("../../../.dockerignore", import.meta.url)
+const dockerfileUrl = new URL("../../../Dockerfile", import.meta.url)
 
 const WORKFLOW_FILES = [
   "quality.yml",
@@ -87,6 +88,17 @@ test("quality.yml scopes pnpm installs, splits unit/DB suites, and caches web bu
   assert.ok(
     webRuns.some((r) => r.includes("--cache") && r.includes(".next/cache/.eslintcache")),
     "web-checks must cache ESLint results inside .next/cache",
+  )
+  assert.ok(
+    webRuns.some((r) => r.includes("--incremental") && r.includes(".next/cache/.tsbuildinfo")),
+    "web-checks must cache incremental TypeScript build info inside .next/cache",
+  )
+
+  const dockerfile = readFileSync(dockerfileUrl, "utf8")
+  assert.match(
+    dockerfile,
+    /--mount=type=cache,[^\\\n]*target=\/app\/apps\/web\/\.next\/cache/,
+    "Dockerfile web build stage must mount /app/apps/web/.next/cache with BuildKit cache",
   )
 })
 

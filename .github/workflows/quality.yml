@@ -125,14 +125,15 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: apps/web/.next/cache
-          key: ${{ runner.os }}-web-cache-${{ hashFiles('pnpm-lock.yaml', 'apps/web/next.config.ts', 'apps/web/eslint.config.mjs') }}-${{ hashFiles('apps/web/app/**', 'apps/web/components/**', 'apps/web/hooks/**', 'apps/web/lib/**', 'apps/web/server/**', 'packages/control-protocol/src/**') }}
+          key: ${{ runner.os }}-web-cache-${{ hashFiles('pnpm-lock.yaml', 'apps/web/next.config.ts', 'apps/web/eslint.config.mjs', 'apps/web/tsconfig.json') }}-${{ hashFiles('apps/web/app/**', 'apps/web/components/**', 'apps/web/hooks/**', 'apps/web/lib/**', 'apps/web/server/**', 'packages/control-protocol/src/**') }}
           restore-keys: |
-            ${{ runner.os }}-web-cache-${{ hashFiles('pnpm-lock.yaml', 'apps/web/next.config.ts', 'apps/web/eslint.config.mjs') }}-
+            ${{ runner.os }}-web-cache-${{ hashFiles('pnpm-lock.yaml', 'apps/web/next.config.ts', 'apps/web/eslint.config.mjs', 'apps/web/tsconfig.json') }}-
             ${{ runner.os }}-web-cache-
       - run: pnpm --filter @crm/control-protocol run build
       - name: Lint web (cached)
         run: pnpm --filter web exec eslint --max-warnings=0 --cache --cache-location .next/cache/.eslintcache
-      - run: pnpm run typecheck
+      - name: Typecheck web (incremental)
+        run: pnpm --filter web exec tsc --noEmit --incremental --tsBuildInfoFile .next/cache/.tsbuildinfo
       - run: pnpm run test:unit
       - run: pnpm run build
         if: ${{ github.event_name == 'pull_request' || github.ref_name == 'staging' || inputs.run_build == true }}
