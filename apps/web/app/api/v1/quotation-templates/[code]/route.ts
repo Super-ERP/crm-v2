@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm"
 import { NextResponse } from "next/server"
 import { corsHeaders, preflight } from "@/lib/api-cors"
+import { enforceApiRateLimit } from "@/lib/api-rate-limit"
 import { getApiContext, withApiTenant } from "@/lib/api-auth"
 import { PERMISSIONS } from "@/lib/permissions"
 import {
@@ -30,6 +31,8 @@ export async function GET(
 ) {
   const ctx = await getApiContext(req)
   if (!ctx) return err("unauthorized", "Missing or invalid API key", 401, req)
+  const limited = enforceApiRateLimit(req, ctx)
+  if (limited) return limited
 
   const { code } = await params
   const normalized = toNormalizedTemplateCode(code)
@@ -58,6 +61,8 @@ export async function PATCH(
 ) {
   const ctx = await getApiContext(req)
   if (!ctx) return err("unauthorized", "Missing or invalid API key", 401, req)
+  const limited = enforceApiRateLimit(req, ctx)
+  if (limited) return limited
 
   const { code } = await params
   const normalized = toNormalizedTemplateCode(code)
@@ -150,6 +155,8 @@ export async function DELETE(
 ) {
   const ctx = await getApiContext(req)
   if (!ctx) return err("unauthorized", "Missing or invalid API key", 401, req)
+  const limited = enforceApiRateLimit(req, ctx)
+  if (limited) return limited
 
   const { code } = await params
   const normalized = toNormalizedTemplateCode(code)

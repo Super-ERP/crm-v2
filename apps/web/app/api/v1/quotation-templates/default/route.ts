@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
 import { corsHeaders, preflight } from "@/lib/api-cors"
+import { enforceApiRateLimit } from "@/lib/api-rate-limit"
 import { getApiContext, withApiTenant } from "@/lib/api-auth"
 import { PERMISSIONS } from "@/lib/permissions"
 import {
@@ -26,6 +27,8 @@ function withPayload(data: unknown, req: Request) {
 export async function GET(req: Request) {
   const ctx = await getApiContext(req)
   if (!ctx) return err("unauthorized", "Missing or invalid API key", 401, req)
+  const limited = enforceApiRateLimit(req, ctx)
+  if (limited) return limited
 
   try {
     const quotationTemplateCode = await withApiTenant(ctx, PERMISSIONS.TENANT_SETTINGS, (tx) =>
@@ -44,6 +47,8 @@ export async function GET(req: Request) {
 export async function PATCH(req: Request) {
   const ctx = await getApiContext(req)
   if (!ctx) return err("unauthorized", "Missing or invalid API key", 401, req)
+  const limited = enforceApiRateLimit(req, ctx)
+  if (limited) return limited
 
   const body = await req.json().catch(() => null)
   const parsed = quotationTemplateDefaultInputSchema.safeParse(body)
