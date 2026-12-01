@@ -407,21 +407,91 @@ export function createPostgresDeploymentControlPersistence(
 
 const postgresPersistence = createPostgresDeploymentControlPersistence(db)
 
+/**
+ * Caches verified deployment entitlement state for a short TTL with
+ * single-flight coalescing and generation-guarded invalidation so an
+ * older in-flight read can never repopulate cache after a newer write.
+ */
+export function createCachedDeploymentStateLoader(
+  loadState: (observedAt: Date) => Promise<DeploymentEntitlementState | null>,
+  options?: { ttlMs?: number; nowMs?: () => number },
+) {
+  const ttlMs = options?.ttlMs ?? 5_000
+  const nowMs = options?.nowMs ?? (() => Date.now())
+  let cached: { state: DeploymentEntitlementState; fetchedAtMs: number } | null = null
+  let inFlight: {
+    generation: number
+    promise: Promise<DeploymentEntitlementState | null>
+  } | null = null
+  let generation = 0
+
+  return {
+    async get(observedAt: Date): Promise<DeploymentEntitlementState | null> {
+      if (cached !== null && nowMs() - cached.fetchedAtMs < ttlMs) {
+        return cached.state
+      }
+      if (inFlight !== null && inFlight.generation === generation) {
+        return inFlight.promise
+      }
+
+      const myGen = generation
+      const entry = {
+        generation: myGen,
+        promise: Promise.resolve<DeploymentEntitlementState | null>(null),
+      }
+      entry.promise = (async () => {
+        try {
+          const state = await loadState(observedAt)
+          if (state !== null && generation === myGen) {
+            cached = { state, fetchedAtMs: nowMs() }
+          }
+          return state
+        } finally {
+          if (inFlight === entry) {
+            inFlight = null
+          }
+        }
+      })()
+      inFlight = entry
+      return entry.promise
+    },
+
+    invalidate(): void {
+      generation += 1
+      cached = null
+      inFlight = null
+    },
+  }
+}
+
+const postgresStateCache = createCachedDeploymentStateLoader(
+  (observedAt) => postgresPersistence.getState(observedAt),
+  { ttlMs: 5_000 },
+)
+
+export function clearDeploymentAccessCache(): void {
+  postgresStateCache.invalidate()
+}
+
 export async function applySignedEntitlement(
   envelope: unknown,
   expectedDeploymentId: string,
 ): Promise<EntitlementApplicationResult> {
-  let parsedTrustSet: VendorEntitlementTrustSet
   try {
-    parsedTrustSet = parseTrustSet(JSON.parse(env.VENDOR_ENTITLEMENT_TRUST_SET))
-  } catch {
-    return reject(postgresPersistence, "trust_set_invalid", await sha256Hex(envelope), null)
+    let parsedTrustSet: VendorEntitlementTrustSet
+    try {
+      parsedTrustSet = parseTrustSet(JSON.parse(env.VENDOR_ENTITLEMENT_TRUST_SET))
+    } catch {
+      return reject(postgresPersistence, "trust_set_invalid", await sha256Hex(envelope), null)
+    }
+    return await createDeploymentControlService({ persistence: postgresPersistence, trustSet: parsedTrustSet })
+      .applySignedEntitlement(envelope, expectedDeploymentId)
+  } finally {
+    clearDeploymentAccessCache()
   }
-  return createDeploymentControlService({ persistence: postgresPersistence, trustSet: parsedTrustSet })
-    .applySignedEntitlement(envelope, expectedDeploymentId)
 }
 
-export function getDeploymentAccess(now = new Date()): Promise<DeploymentAccess> {
+export function getDeploymentAccess(now?: Date): Promise<DeploymentAccess> {
   // A local checkout must remain usable without vendor-issued production
   // licensing. Keep this bypass explicitly limited to non-production runtimes;
   // production continues to require a verified signed entitlement.
@@ -443,7 +513,15 @@ export function getDeploymentAccess(now = new Date()): Promise<DeploymentAccess>
       planId: "local-development",
     })
   }
-  return getAccess(postgresPersistence, now)
+  if (now !== undefined) {
+    return getAccess(postgresPersistence, now)
+  }
+  const currentNow = new Date()
+  const cachedPersistence: DeploymentControlPersistence = {
+    ...postgresPersistence,
+    getState: (observedAt) => postgresStateCache.get(observedAt ?? currentNow),
+  }
+  return getAccess(cachedPersistence, currentNow)
 }
 
 /** Status reporting must distinguish an absent lease from an unavailable database. */
