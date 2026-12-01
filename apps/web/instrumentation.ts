@@ -104,4 +104,12 @@ export async function register() {
         errors.map((e) => `  - ${e}`).join("\n")
     )
   }
+
+  if (
+    process.env.VITEST !== "true" &&
+    process.env.NEXT_PHASE !== "phase-production-build"
+  ) {
+    const { startEmailOutboxSweeper } = await import("@/server/services/mailer")
+    startEmailOutboxSweeper()
+  }
 }

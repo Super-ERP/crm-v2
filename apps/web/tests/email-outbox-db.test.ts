@@ -16,6 +16,7 @@ vi.mock("@/db", () => ({
 
 import { enqueueNotification } from "@/server/services/notifications"
 import {
+  drainDueEmailOutboxes,
   drainEmailOutbox,
   resolveEmailProvider,
   isEmailConfigured,
@@ -271,5 +272,110 @@ describe.skipIf(!url)("JIE-20 email outbox, Resend/SMTP routing & RLS in Postgre
       return (await sqlTx`SELECT id FROM email_outbox`).length
     })
     expect(tenantBOutbox).toBe(0)
+  })
+
+  it("sweeps overdue pending rows across tenants while skipping future-scheduled and disabled-service runs", async () => {
+    const appDb = drizzle(pg)
+    await pg`INSERT INTO "user"(id, name, email) VALUES ('b-req-u', 'B Requester', 'b-req@outbox.invalid') ON CONFLICT DO NOTHING`
+    await pg`INSERT INTO member(id, organization_id, user_id) VALUES ('b-mgr', ${tenantB}, 'b-req-u') ON CONFLICT DO NOTHING`
+    await pg`INSERT INTO membership_profiles(tenant_id, member_id, status) VALUES (${tenantB}, 'b-mgr', 'active') ON CONFLICT DO NOTHING`
+
+    const dueTenantA = await appDb.transaction(async (tx) =>
+      enqueueNotification(tx as unknown as Tx, {
+        tenantId: tenantA,
+        recipientMemberId: "req",
+        actorMemberId: "mgr",
+        kind: "approval.requested",
+        title: "Overdue A",
+        body: "Retry me A",
+        href: "/approvals",
+        sendEmail: true,
+      })
+    )
+    const futureTenantA = await appDb.transaction(async (tx) =>
+      enqueueNotification(tx as unknown as Tx, {
+        tenantId: tenantA,
+        recipientMemberId: "req",
+        actorMemberId: "mgr",
+        kind: "approval.decided",
+        title: "Future A",
+        body: "Wait until backoff expires",
+        href: "/approvals",
+        sendEmail: true,
+      })
+    )
+    const dueTenantB = await appDb.transaction(async (tx) =>
+      enqueueNotification(tx as unknown as Tx, {
+        tenantId: tenantB,
+        recipientMemberId: "b-mgr",
+        actorMemberId: "req",
+        kind: "approval.requested",
+        title: "Overdue B",
+        body: "Retry me B",
+        href: "/approvals",
+        sendEmail: true,
+      })
+    )
+
+    // Simulate dueTenantA having failed once earlier, now due again
+    const typedDb = appDb as unknown as Parameters<typeof drainDueEmailOutboxes>[0] extends infer O
+      ? O extends { db?: infer D }
+        ? D
+        : never
+      : never
+    const transientFail = await drainEmailOutbox(tenantA, {
+      db: typedDb,
+      outboxIds: [dueTenantA.outboxId!],
+      sendMail: async () => {
+        throw new Error("Temporary outage")
+      },
+    })
+    expect(transientFail.retried).toBe(1)
+
+    await pg`UPDATE email_outbox SET next_attempt_at = now() - interval '2 seconds' WHERE id = ${dueTenantA.outboxId}`
+    await pg`UPDATE email_outbox SET next_attempt_at = now() + interval '10 minutes' WHERE id = ${futureTenantA.outboxId}`
+    await pg`UPDATE email_outbox SET next_attempt_at = now() - interval '2 seconds' WHERE id = ${dueTenantB.outboxId}`
+
+    const delivered: OutboundEmailMessage[] = []
+    const disabledResult = await drainDueEmailOutboxes({
+      db: typedDb,
+      checkAccess: async () => ({ mode: "service_disabled" }),
+      sendMail: async (msg) => {
+        delivered.push(msg)
+      },
+    })
+    expect(disabledResult).toEqual({
+      tenantsScanned: 0,
+      claimed: 0,
+      sent: 0,
+      skipped: 0,
+      failed: 0,
+      retried: 0,
+    })
+    expect(delivered).toHaveLength(0)
+
+    const sweepResult = await drainDueEmailOutboxes({
+      db: typedDb,
+      checkAccess: async () => ({ mode: "active" }),
+      sendMail: async (msg) => {
+        delivered.push(msg)
+      },
+    })
+    expect(sweepResult).toMatchObject({
+      tenantsScanned: 2,
+      claimed: 2,
+      sent: 2,
+      skipped: 0,
+      failed: 0,
+      retried: 0,
+    })
+    expect(delivered.map((m) => m.to).sort()).toEqual([
+      "b-req@outbox.invalid",
+      "req@outbox.invalid",
+    ])
+
+    const [futureRow] = await pg`SELECT status, attempts FROM email_outbox WHERE id = ${futureTenantA.outboxId}`
+    expect(futureRow.status).toBe("pending")
+    expect(futureRow.attempts).toBe(0)
   })
 })

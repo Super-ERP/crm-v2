@@ -4,7 +4,8 @@ import { eq, sql } from "drizzle-orm"
 import { after } from "next/server"
 import nodemailer from "nodemailer"
 import { db, type AppDB, type Tx } from "@/db"
-import { emailOutbox } from "@/db/schema"
+import { emailOutbox, organization } from "@/db/schema"
+import { getDeploymentAccess } from "@/lib/deployment-control"
 import { renderNotificationEmail } from "@/lib/email-templates"
 
 export type EmailProviderSetting = "auto" | "resend" | "smtp"
@@ -51,6 +52,10 @@ export type OutboxDrainResult = {
   skipped: number
   failed: number
   retried: number
+}
+
+export type OutboxSweepResult = OutboxDrainResult & {
+  tenantsScanned: number
 }
 
 function normalizeProviderSetting(raw: string | undefined): EmailProviderSetting {
@@ -407,4 +412,125 @@ export async function sendTestEmail(
     html: rendered.htmlBody,
     text: rendered.textBody,
   })
+}
+
+const globalForOutboxSweeper = globalThis as unknown as {
+  __crmEmailOutboxSweeper?: ReturnType<typeof setInterval>
+}
+
+function resolveOutboxSweepIntervalMs(override?: number): number {
+  if (override !== undefined) {
+    return Number.isFinite(override) && override >= 1 ? Math.trunc(override) : 60_000
+  }
+  const parsed = Number(process.env.EMAIL_OUTBOX_SWEEP_INTERVAL_MS || "60000")
+  if (!Number.isFinite(parsed)) return 60_000
+  return Math.max(10_000, Math.min(3_600_000, Math.trunc(parsed)))
+}
+
+/**
+ * Sweeps overdue pending `email_outbox` rows (`next_attempt_at <= now()`)
+ * across all organizations so transient transport errors recover cleanly.
+ */
+export async function drainDueEmailOutboxes(options?: {
+  limitPerTenant?: number
+  db?: AppDB
+  sendMail?: (msg: OutboundEmailMessage) => Promise<void>
+  config?: EmailConfig
+  fetchImpl?: typeof fetch
+  checkAccess?: () => Promise<{ mode: string }>
+}): Promise<OutboxSweepResult> {
+  const cfg = options?.config ?? getEmailConfig()
+  const empty: OutboxSweepResult = {
+    tenantsScanned: 0,
+    claimed: 0,
+    sent: 0,
+    skipped: 0,
+    failed: 0,
+    retried: 0,
+  }
+  if (!options?.sendMail && !isEmailConfigured(cfg)) {
+    return empty
+  }
+  const access = await (options?.checkAccess ?? (() => getDeploymentAccess()))()
+  if (access.mode === "service_disabled") {
+    return empty
+  }
+
+  const targetDb = options?.db ?? db
+  const orgs = await targetDb.select({ id: organization.id }).from(organization)
+  const limit = options?.limitPerTenant ?? 25
+
+  const totals: OutboxSweepResult = { ...empty }
+  for (const org of orgs) {
+    totals.tenantsScanned += 1
+    try {
+      const res = await drainEmailOutbox(org.id, {
+        limit,
+        db: targetDb,
+        sendMail: options?.sendMail,
+        config: options?.config,
+        fetchImpl: options?.fetchImpl,
+      })
+      totals.claimed += res.claimed
+      totals.sent += res.sent
+      totals.skipped += res.skipped
+      totals.failed += res.failed
+      totals.retried += res.retried
+    } catch (err) {
+      console.error("[mailer] outbox sweep failed for tenant", org.id, err)
+    }
+  }
+  return totals
+}
+
+/**
+ * Starts a periodic non-overlapping interval timer that drains due outbox rows.
+ */
+export function startEmailOutboxSweeper(options?: {
+  intervalMs?: number
+  sweep?: () => Promise<unknown>
+}): { stop: () => void } {
+  const useSingleton = !options?.sweep
+  if (useSingleton && globalForOutboxSweeper.__crmEmailOutboxSweeper) {
+    const existing = globalForOutboxSweeper.__crmEmailOutboxSweeper
+    return {
+      stop: () => {
+        clearInterval(existing)
+        if (globalForOutboxSweeper.__crmEmailOutboxSweeper === existing) {
+          globalForOutboxSweeper.__crmEmailOutboxSweeper = undefined
+        }
+      },
+    }
+  }
+
+  const sweep = options?.sweep ?? (() => drainDueEmailOutboxes())
+  const intervalMs = resolveOutboxSweepIntervalMs(options?.intervalMs)
+  let running = false
+
+  const timer = setInterval(() => {
+    if (running) return
+    running = true
+    Promise.resolve()
+      .then(() => sweep())
+      .catch((err) => {
+        console.error("[mailer] outbox sweep tick failed", err)
+      })
+      .finally(() => {
+        running = false
+      })
+  }, intervalMs)
+  timer.unref()
+
+  if (useSingleton) {
+    globalForOutboxSweeper.__crmEmailOutboxSweeper = timer
+  }
+
+  return {
+    stop: () => {
+      clearInterval(timer)
+      if (useSingleton && globalForOutboxSweeper.__crmEmailOutboxSweeper === timer) {
+        globalForOutboxSweeper.__crmEmailOutboxSweeper = undefined
+      }
+    },
+  }
 }
