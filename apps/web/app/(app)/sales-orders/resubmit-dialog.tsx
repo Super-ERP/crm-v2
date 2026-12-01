@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { showActionError } from "@/lib/show-action-error"
+import { attachmentSizeError, formatUploadError } from "@/lib/attachment-limits"
 import {
   Dialog,
   DialogContent,
@@ -41,34 +42,44 @@ export function ResubmitDialog({
   const [submitting, setSubmitting] = React.useState(false)
 
   async function onSubmit() {
-    setSubmitting(true)
-    const res = await resubmitSalesOrder(order.id, {
-      notes: notes.trim() || undefined,
-    })
-    if (!res.ok) {
-      showActionError(res)
-      setSubmitting(false)
-      return
-    }
-    // A replacement document is optional on resubmit; upload if provided.
     const file = files[0]
     if (file) {
-      const fd = new FormData()
-      fd.set("file", file)
-      fd.set("attachableType", "sales_order")
-      fd.set("attachableId", order.id)
-      fd.set("revalidate", `/projects/${projectId}`)
-      const up = await uploadEntityAttachment(fd)
-      if (!up.ok) {
-        showActionError(up)
-        setSubmitting(false)
+      const sizeErr = attachmentSizeError(file)
+      if (sizeErr) {
+        toast.error(sizeErr)
         return
       }
     }
-    toast.success("Sales order resubmitted")
-    onOpenChange(false)
-    router.refresh()
-    setSubmitting(false)
+    setSubmitting(true)
+    try {
+      const res = await resubmitSalesOrder(order.id, {
+        notes: notes.trim() || undefined,
+      })
+      if (!res.ok) {
+        showActionError(res)
+        return
+      }
+      // A replacement document is optional on resubmit; upload if provided.
+      if (file) {
+        const fd = new FormData()
+        fd.set("file", file)
+        fd.set("attachableType", "sales_order")
+        fd.set("attachableId", order.id)
+        fd.set("revalidate", `/projects/${projectId}`)
+        const up = await uploadEntityAttachment(fd)
+        if (!up.ok) {
+          showActionError(up)
+          return
+        }
+      }
+      toast.success("Sales order resubmitted")
+      onOpenChange(false)
+      router.refresh()
+    } catch (err) {
+      toast.error(formatUploadError(err))
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   return (

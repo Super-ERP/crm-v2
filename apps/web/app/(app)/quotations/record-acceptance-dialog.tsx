@@ -4,6 +4,7 @@ import * as React from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { showActionError } from "@/lib/show-action-error"
+import { attachmentSizeError, formatUploadError } from "@/lib/attachment-limits"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -27,20 +28,30 @@ export function RecordAcceptanceDialog({ quotationId, quoteNumber, validUntil, q
   const lapsed = !!validUntil && acceptedOn > validUntil
 
   async function submit() {
+    const sizeErr = file ? attachmentSizeError(file) : null
+    if (sizeErr) {
+      toast.error(sizeErr)
+      return
+    }
     setBusy(true)
-    const form = new FormData()
-    form.set("quotationId", quotationId)
-    form.set("acceptedOn", acceptedOn)
-    form.set("note", note)
-    if (file) form.set("file", file)
-    const res = await recordQuotationAcceptanceAction(form)
-    setBusy(false)
-    if (!res.ok) return showActionError(res)
-    setOpen(false)
-    toast.success(`${quoteNumber} recorded as accepted`, res.data.needsReplan
-      ? { description: "The payment milestones don’t match this quotation. Re-plan them in the Payment milestones tab." }
-      : res.data.relinkedMilestones ? { description: `${res.data.relinkedMilestones} payment milestone(s) moved onto this quotation.` } : undefined)
-    router.refresh()
+    try {
+      const form = new FormData()
+      form.set("quotationId", quotationId)
+      form.set("acceptedOn", acceptedOn)
+      form.set("note", note)
+      if (file) form.set("file", file)
+      const res = await recordQuotationAcceptanceAction(form)
+      if (!res.ok) return showActionError(res)
+      setOpen(false)
+      toast.success(`${quoteNumber} recorded as accepted`, res.data.needsReplan
+        ? { description: "The payment milestones don’t match this quotation. Re-plan them in the Payment milestones tab." }
+        : res.data.relinkedMilestones ? { description: `${res.data.relinkedMilestones} payment milestone(s) moved onto this quotation.` } : undefined)
+      router.refresh()
+    } catch (err) {
+      toast.error(formatUploadError(err))
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -86,12 +97,17 @@ export function UndoAcceptanceDialog({ quotationId, quoteNumber }: { quotationId
 
   async function submit() {
     setBusy(true)
-    const res = await undoQuotationAcceptanceAction(quotationId, reason)
-    setBusy(false)
-    if (!res.ok) return showActionError(res)
-    setOpen(false)
-    toast.success(`${quoteNumber} acceptance undone`, { description: `Status is now ${res.data.status.replace("_", " ")}.` })
-    router.refresh()
+    try {
+      const res = await undoQuotationAcceptanceAction(quotationId, reason)
+      if (!res.ok) return showActionError(res)
+      setOpen(false)
+      toast.success(`${quoteNumber} acceptance undone`, { description: `Status is now ${res.data.status.replace("_", " ")}.` })
+      router.refresh()
+    } catch (err) {
+      toast.error(formatUploadError(err))
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (

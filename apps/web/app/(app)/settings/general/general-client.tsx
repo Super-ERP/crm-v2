@@ -9,6 +9,7 @@ import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
 import { toast } from "sonner"
 import { showActionError } from "@/lib/show-action-error"
+import { formatUploadError } from "@/lib/attachment-limits"
 import { Copy } from "lucide-react"
 
 import {
@@ -426,6 +427,8 @@ function CompanyProfileCard({
       toast.success("Logo updated")
       setLogoVersion((v) => v + 1)
       router.refresh()
+    } catch (err) {
+      toast.error(formatUploadError(err))
     } finally {
       setLogoBusy(false)
     }

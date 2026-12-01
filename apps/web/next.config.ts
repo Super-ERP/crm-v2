@@ -15,6 +15,10 @@ const nextConfig: NextConfig = {
   productionBrowserSourceMaps: false,
   experimental: {
     serverSourceMaps: false,
+    serverActions: {
+      // Accommodate MAX_ATTACHMENT_BYTES (25 MB) plus multipart/form-data overhead.
+      bodySizeLimit: "28mb",
+    },
   },
   outputFileTracingRoot: process.env.LOCAL_TURBOPACK_ROOT
     ? path.resolve(process.env.LOCAL_TURBOPACK_ROOT)

@@ -14,7 +14,7 @@ describe("public ingress internal deployment denial", () => {
     expect(denial).toBeGreaterThan(matcher)
     expect(proxy).toBeGreaterThan(denial)
     expect(caddyfile).not.toContain("handle_path /api/internal/deployment")
-    expect(caddyfile).toContain("max_size 16MB")
+    expect(caddyfile).toContain("max_size 28MB")
     expect(caddyfile).toContain("dial_timeout 10s")
     expect(caddyfile).toContain("response_header_timeout 30s")
     expect(caddyfile).not.toContain("read_timeout")

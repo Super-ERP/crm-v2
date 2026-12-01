@@ -8,12 +8,11 @@ import { PERMISSIONS } from "@/lib/permissions"
 import { runAction, type ActionResult } from "@/lib/action-result"
 import { requireContext, assertCan } from "@/lib/server-context"
 import { storage } from "@/lib/storage"
+import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_LABEL } from "@/lib/attachment-limits"
 import { toDateString } from "@/lib/dates"
 import { backfillAcceptanceDate, classifyBackfill, type BackfillAction } from "@/lib/quotation-acceptance"
 import type { QuotationStatus } from "@/lib/quotation-transitions"
 import { recordQuotationAcceptance, switchToAcceptedPrimary, undoQuotationAcceptance } from "@/server/services/quotation-acceptance"
-
-const MAX_FILE = 25 * 1024 * 1024
 
 function revalidateQuotation(quotationId: string, funnelId: string) {
   revalidatePath("/quotations")
@@ -34,7 +33,7 @@ export async function recordQuotationAcceptanceAction(formData: FormData): Promi
     if (!quotationId) throw new Error("Quotation not found")
     let attachment = null
     if (file instanceof File && file.size > 0) {
-      if (file.size > MAX_FILE) throw new Error("File exceeds 25 MB")
+      if (file.size > MAX_ATTACHMENT_BYTES) throw new Error(`File exceeds ${MAX_ATTACHMENT_LABEL}`)
       const stored = await storage.put(ctx.tenantId, file.name, Buffer.from(await file.arrayBuffer()))
       attachment = { fileName: file.name, contentType: file.type || "application/octet-stream", byteSize: stored.size, storageKey: stored.key }
     }
