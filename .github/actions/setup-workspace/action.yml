@@ -1,0 +1,28 @@
+name: Setup CRM workspace
+description: Configure pnpm 11.6.0, Node 22 with pnpm store cache, and install workspace dependencies
+inputs:
+  filter:
+    description: Optional pnpm --filter arguments
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      with:
+        version: 11.6.0
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      with:
+        node-version: 22
+        cache: pnpm
+    - name: Install workspace dependencies
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ -n "${{ inputs.filter }}" ]; then
+          read -r -a filter_args <<< "${{ inputs.filter }}"
+          pnpm install --frozen-lockfile "${filter_args[@]}"
+        else
+          pnpm install --frozen-lockfile
+        fi

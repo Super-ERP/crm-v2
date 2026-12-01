@@ -86,14 +86,9 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: ./.github/actions/setup-workspace
         with:
-          version: 11.6.0
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          filter: "--filter web... --filter @crm/deployment-agent..."
       - run: pnpm --filter @crm/control-protocol run build
       - run: pnpm --filter @crm/control-protocol typecheck
       - run: pnpm --filter @crm/control-protocol test
@@ -108,18 +103,11 @@ jobs:
           CRM_APP_PASSWORD: crm_app_test
           BETTER_AUTH_SECRET: ci-test-secret-32-bytes-minimum-value
       - name: Test, requiring PostgreSQL enforcement coverage
-        run: pnpm test
+        run: pnpm run test:db
         env:
           REQUIRE_DEPLOYMENT_CONTROL_DB_TESTS: "1"
           TEST_DATABASE_ADMIN_URL: postgres://postgres:postgres@localhost:5432/crm
           TEST_DATABASE_URL: postgres://crm_app:crm_app_test@localhost:5432/crm
-      - name: Check QA/QM quotation page boundaries
-        run: |
-          if ! command -v pdftotext >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y poppler-utils
-          fi
-          pnpm test:quotation-pagination
 
   web-checks:
     needs: scope
@@ -131,19 +119,44 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: ./.github/actions/setup-workspace
         with:
-          version: 11.6.0
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+          filter: "--filter web..."
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          path: apps/web/.next/cache
+          key: ${{ runner.os }}-web-cache-${{ hashFiles('pnpm-lock.yaml', 'apps/web/next.config.ts', 'apps/web/eslint.config.mjs') }}-${{ hashFiles('apps/web/app/**', 'apps/web/components/**', 'apps/web/hooks/**', 'apps/web/lib/**', 'apps/web/server/**', 'packages/control-protocol/src/**') }}
+          restore-keys: |
+            ${{ runner.os }}-web-cache-${{ hashFiles('pnpm-lock.yaml', 'apps/web/next.config.ts', 'apps/web/eslint.config.mjs') }}-
+            ${{ runner.os }}-web-cache-
       - run: pnpm --filter @crm/control-protocol run build
-      - run: pnpm run lint
+      - name: Lint web (cached)
+        run: pnpm --filter web exec eslint --max-warnings=0 --cache --cache-location .next/cache/.eslintcache
       - run: pnpm run typecheck
+      - run: pnpm run test:unit
       - run: pnpm run build
         if: ${{ github.event_name == 'pull_request' || github.ref_name == 'staging' || inputs.run_build == true }}
+
+  quotation-pagination:
+    needs: scope
+    if: needs.scope.outputs.erp == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+        with:
+          filter: "--filter web..."
+      - name: Check QA/QM quotation page boundaries
+        run: |
+          if ! command -v pdftotext >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends -qq poppler-utils
+          fi
+          pnpm test:quotation-pagination
 
   vendor:
     needs: scope
@@ -155,14 +168,9 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: ./.github/actions/setup-workspace
         with:
-          version: 11.6.0
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          filter: "--filter control-plane..."
       - run: pnpm --filter @crm/control-protocol run build
       - run: pnpm --filter @crm/control-protocol typecheck
       - run: pnpm --filter @crm/control-protocol test
@@ -184,12 +192,7 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: ./.github/actions/setup-workspace
         with:
-          version: 11.6.0
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          filter: "--filter ."
       - run: pnpm run test:workflows

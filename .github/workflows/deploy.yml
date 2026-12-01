@@ -33,6 +33,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: self-hosted
+    timeout-minutes: 30
     environment: production
     env:
       GH_TOKEN: ${{ github.token }}

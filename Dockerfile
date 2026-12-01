@@ -59,7 +59,7 @@ COPY --from=migrator-deps /app/apps/web/node_modules ./apps/web/node_modules
 COPY --from=migrator-deps /app/packages/control-protocol/node_modules ./packages/control-protocol/node_modules
 COPY . .
 RUN pnpm --filter @crm/control-protocol run build
-RUN pnpm --filter web run build:migrator --turbopack
+RUN pnpm --filter web run build:migrator
 
 # ---- source-free privileged migrate/seed job image ----
 FROM base AS migrator

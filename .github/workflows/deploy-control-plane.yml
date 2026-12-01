@@ -25,11 +25,13 @@ jobs:
   verify:
     outputs:
       source_commit: ${{ steps.verified.outputs.source_commit }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           ref: ${{ inputs.source_sha || github.sha }}
+          persist-credentials: false
       - name: Reuse exact-commit quality evidence
         id: verified
         env:
@@ -40,20 +42,17 @@ jobs:
 
   deploy:
     needs: verify
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     environment: ${{ inputs.environment }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           ref: ${{ needs.verify.outputs.source_commit }}
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
         with:
-          version: 11.6.0
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          filter: "--filter control-plane..."
       - name: Build shared protocol package
         run: pnpm --filter @crm/control-protocol build
       - name: Validate protected values and render deploy config
