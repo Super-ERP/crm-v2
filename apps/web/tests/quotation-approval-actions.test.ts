@@ -62,6 +62,7 @@ type Chain = {
   from: ReturnType<typeof vi.fn>
   innerJoin: ReturnType<typeof vi.fn>
   where: ReturnType<typeof vi.fn>
+  orderBy: ReturnType<typeof vi.fn>
   limit: ReturnType<typeof vi.fn>
   for: ReturnType<typeof vi.fn>
   set: ReturnType<typeof vi.fn>
@@ -77,6 +78,7 @@ function chain(value: unknown, updates: unknown[]): Chain {
   q.from = vi.fn(() => q)
   q.innerJoin = vi.fn(() => q)
   q.where = vi.fn(() => q)
+  q.orderBy = vi.fn(() => q)
   q.limit = vi.fn(() => q)
   q.for = vi.fn(() => q)
   q.set = vi.fn((payload: unknown) => {
@@ -321,6 +323,27 @@ describe("quotation approval actions", () => {
     })
   })
 
+  it("allows returning Approved to Draft on a Closed Won funnel, while rejecting Accepted quotations", async () => {
+    const wonFixture = txWithSelects([
+      [{ id: "quote-1", funnelId: "funnel-1", status: "approved" }],
+      [{ ownerMemberId: "rep", status: "won" }],
+    ])
+    currentTx = wonFixture.tx
+    expect(await returnApprovedQuotationToDraft("quote-1")).toMatchObject({ ok: true })
+    expect(wonFixture.updates[0]).toMatchObject({ status: "draft" })
+
+    const acceptedFixture = txWithSelects([
+      [{ id: "quote-1", funnelId: "funnel-1", status: "accepted" }],
+      [{ ownerMemberId: "rep", status: "won" }],
+    ])
+    currentTx = acceptedFixture.tx
+    expect(await returnApprovedQuotationToDraft("quote-1")).toEqual({
+      ok: false,
+      error: "Only approved quotations can be returned to Draft",
+    })
+    expect(acceptedFixture.updates).toHaveLength(0)
+  })
+
   it("does not send Draft even when sender has send permission", async () => {
     const fixture = txWithSelects([
       [{ id: "quote-1", funnelId: "funnel-1", status: "draft" }],
@@ -334,6 +357,51 @@ describe("quotation approval actions", () => {
       ok: false,
       error: "Quotation must be approved before it can be sent",
     })
+  })
+
+  it.each(["open", "won"])("sends Approved quotations on %s funnels including lapsed validUntil dates", async (status) => {
+    const fixture = txWithSelects([
+      [{
+        id: "quote-1",
+        funnelId: "funnel-1",
+        status: "approved",
+        validUntil: "2025-04-30",
+        taxSettingId: null,
+        headerDiscount: "0.00",
+        isPrimary: false,
+        quoteNumber: "Q-1",
+      }],
+      [{ ownerMemberId: "rep", status }],
+      [{ taxInclusive: false }],
+      [],
+    ])
+    currentTx = fixture.tx
+
+    const result = await sendQuotation("quote-1")
+
+    expect(result).toEqual({ ok: true, data: undefined })
+    expect(fixture.updates[0]).toMatchObject({ status: "sent" })
+    expect(mocks.writeAudit).toHaveBeenCalledWith(
+      fixture.tx,
+      ctx,
+      expect.objectContaining({ action: "quotation.sent" })
+    )
+  })
+
+  it.each(["lost", "on_hold"])("rejects sending quotations on %s funnels", async (status) => {
+    const fixture = txWithSelects([
+      [{ id: "quote-1", funnelId: "funnel-1", status: "approved", validUntil: null }],
+      [{ ownerMemberId: "rep", status }],
+    ])
+    currentTx = fixture.tx
+
+    const result = await sendQuotation("quote-1")
+
+    expect(result).toEqual({
+      ok: false,
+      error: "This funnel is closed lost or on hold, so its quotation can't be sent.",
+    })
+    expect(fixture.updates).toHaveLength(0)
   })
 
   it.each(["open", "won", "lost", "kiv"])("accepts Sent on a %s Funnel and syncs the primary quote without changing stage or creating a Project", async (status) => {
@@ -368,6 +436,47 @@ describe("quotation approval actions", () => {
     expect(mocks.seedDefaultFunnelMilestone).not.toHaveBeenCalled()
     expect(JSON.stringify(result)).not.toContain("project")
     expect(mocks.findManagerApprover).not.toHaveBeenCalled()
+  })
+
+  it("accepts Sent quotations with a lapsed validUntil while rejecting when another quote is already accepted", async () => {
+    const lapsedFixture = txWithSelects([
+      [{
+        id: "quote-1",
+        funnelId: "funnel-1",
+        status: "sent",
+        validUntil: "2025-04-30",
+        isPrimary: false,
+        quoteNumber: "Q-0011",
+        total: "26000.00",
+      }],
+      [{ ownerMemberId: "rep", status: "won", accountId: "account-1" }],
+      [],
+    ])
+    currentTx = lapsedFixture.tx
+    expect(await acceptQuotation("quote-1")).toEqual({
+      ok: true,
+      data: { funnelId: "funnel-1", accountId: "account-1" },
+    })
+    expect(lapsedFixture.updates[0]).toMatchObject({ status: "accepted" })
+
+    const duplicateFixture = txWithSelects([
+      [{
+        id: "quote-2",
+        funnelId: "funnel-1",
+        status: "sent",
+        validUntil: "2025-04-30",
+        isPrimary: false,
+        quoteNumber: "Q-0012",
+        total: "26000.00",
+      }],
+      [{ ownerMemberId: "rep", status: "won", accountId: "account-1" }],
+      [{ id: "quote-1" }],
+    ])
+    currentTx = duplicateFixture.tx
+    expect(await acceptQuotation("quote-2")).toEqual({
+      ok: false,
+      error: "Another quotation has already been accepted for this funnel.",
+    })
   })
 
   it("allows customer rejection only from Sent", async () => {
