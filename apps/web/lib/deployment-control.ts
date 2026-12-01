@@ -405,7 +405,13 @@ export function createPostgresDeploymentControlPersistence(
   }
 }
 
-const postgresPersistence = createPostgresDeploymentControlPersistence(db)
+let postgresPersistenceInstance: DeploymentControlPersistence | null = null
+
+function getPostgresPersistence(): DeploymentControlPersistence {
+  // Defer reading `db` until runtime so tests mocking only `@/db` `runInTenant` don't trip on module import.
+  postgresPersistenceInstance ??= createPostgresDeploymentControlPersistence(db)
+  return postgresPersistenceInstance
+}
 
 /**
  * Caches verified deployment entitlement state for a short TTL with
@@ -465,7 +471,7 @@ export function createCachedDeploymentStateLoader(
 }
 
 const postgresStateCache = createCachedDeploymentStateLoader(
-  (observedAt) => postgresPersistence.getState(observedAt),
+  (observedAt) => getPostgresPersistence().getState(observedAt),
   { ttlMs: 5_000 },
 )
 
@@ -477,14 +483,15 @@ export async function applySignedEntitlement(
   envelope: unknown,
   expectedDeploymentId: string,
 ): Promise<EntitlementApplicationResult> {
+  const persistence = getPostgresPersistence()
   try {
     let parsedTrustSet: VendorEntitlementTrustSet
     try {
       parsedTrustSet = parseTrustSet(JSON.parse(env.VENDOR_ENTITLEMENT_TRUST_SET))
     } catch {
-      return reject(postgresPersistence, "trust_set_invalid", await sha256Hex(envelope), null)
+      return reject(persistence, "trust_set_invalid", await sha256Hex(envelope), null)
     }
-    return await createDeploymentControlService({ persistence: postgresPersistence, trustSet: parsedTrustSet })
+    return await createDeploymentControlService({ persistence, trustSet: parsedTrustSet })
       .applySignedEntitlement(envelope, expectedDeploymentId)
   } finally {
     clearDeploymentAccessCache()
@@ -513,12 +520,13 @@ export function getDeploymentAccess(now?: Date): Promise<DeploymentAccess> {
       planId: "local-development",
     })
   }
+  const persistence = getPostgresPersistence()
   if (now !== undefined) {
-    return getAccess(postgresPersistence, now)
+    return getAccess(persistence, now)
   }
   const currentNow = new Date()
   const cachedPersistence: DeploymentControlPersistence = {
-    ...postgresPersistence,
+    ...persistence,
     getState: (observedAt) => postgresStateCache.get(observedAt ?? currentNow),
   }
   return getAccess(cachedPersistence, currentNow)
@@ -526,5 +534,5 @@ export function getDeploymentAccess(now?: Date): Promise<DeploymentAccess> {
 
 /** Status reporting must distinguish an absent lease from an unavailable database. */
 export function getDeploymentAccessForStatus(now = new Date()): Promise<DeploymentAccess> {
-  return readAccess(postgresPersistence, now)
+  return readAccess(getPostgresPersistence(), now)
 }
