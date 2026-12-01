@@ -39,7 +39,8 @@ DECLARE
     'sales_orders', 'project_counters', 'products', 'deal_costs',
     'lead_companies', 'opportunity_products', 'contracts',
     'contract_years', 'pending_invites', 'finance_docs',
-    'platform_subscription_invoices', 'platform_subscription_collection_milestones'
+    'platform_subscription_invoices', 'platform_subscription_collection_milestones',
+    'funnel_creation_requests', 'funnel_void_requests', 'record_void_requests'
   ];
 BEGIN
   FOREACH t IN ARRAY tenant_tables LOOP
@@ -232,6 +233,34 @@ CREATE POLICY tenant_isolation ON table_preferences
  USING (organization_id = current_setting('app.current_tenant', true))
  WITH CHECK (organization_id = current_setting('app.current_tenant', true));
 GRANT SELECT, INSERT, UPDATE, DELETE ON table_preferences TO crm_app;
+
+-- Quotation templates: tenant-scoped by organization_id ----------------------
+ALTER TABLE quotation_templates ENABLE ROW LEVEL SECURITY;
+ALTER TABLE quotation_templates FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation ON quotation_templates;
+CREATE POLICY tenant_isolation ON quotation_templates
+  USING (organization_id = current_setting('app.current_tenant', true))
+  WITH CHECK (organization_id = current_setting('app.current_tenant', true));
+
+-- intercompany_deal_parties: owned by the origin funnel's tenant -------------
+ALTER TABLE intercompany_deal_parties ENABLE ROW LEVEL SECURITY;
+ALTER TABLE intercompany_deal_parties FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation ON intercompany_deal_parties;
+CREATE POLICY tenant_isolation ON intercompany_deal_parties
+  USING (
+    EXISTS (
+      SELECT 1 FROM funnels f
+      WHERE f.id = intercompany_deal_parties.funnel_id
+        AND f.tenant_id = current_setting('app.current_tenant', true)
+    )
+  )
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM funnels f
+      WHERE f.id = intercompany_deal_parties.funnel_id
+        AND f.tenant_id = current_setting('app.current_tenant', true)
+    )
+  );
 
 -- GeoNames is shared public reference data; only the privileged migrator may change it.
 REVOKE INSERT, UPDATE, DELETE ON location_catalogue, location_catalogue_imports FROM crm_app;
