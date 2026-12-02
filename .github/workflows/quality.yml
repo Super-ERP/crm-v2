@@ -171,7 +171,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
         with:
-          filter: "--filter control-plane..."
+          # The control-plane protocol test imports the deployment agent's client.
+          filter: "--filter control-plane... --filter @crm/deployment-agent..."
       - run: pnpm --filter @crm/control-protocol run build
       - run: pnpm --filter @crm/control-protocol typecheck
       - run: pnpm --filter @crm/control-protocol test
