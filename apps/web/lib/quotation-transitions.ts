@@ -84,7 +84,3 @@ export function quotationActionsFor(
       return []
   }
 }
-
-export function isQuotationEditable(status: QuotationStatus): boolean {
-  return status === "draft"
-}

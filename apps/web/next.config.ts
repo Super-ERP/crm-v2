@@ -15,6 +15,10 @@ const nextConfig: NextConfig = {
   productionBrowserSourceMaps: false,
   experimental: {
     serverSourceMaps: false,
+    serverActions: {
+      // Accommodate MAX_ATTACHMENT_BYTES (25 MB) plus multipart/form-data overhead.
+      bodySizeLimit: "28mb",
+    },
   },
   outputFileTracingRoot: process.env.LOCAL_TURBOPACK_ROOT
     ? path.resolve(process.env.LOCAL_TURBOPACK_ROOT)
@@ -25,7 +29,7 @@ const nextConfig: NextConfig = {
     : {}),
   serverExternalPackages: ["postgres"],
   allowedDevOrigins: [
-    '192.168.68.100', '10.1.30.86', 'localhost',
+    'localhost',
     ...(process.env.LOCAL_DEV_ORIGINS ?? '').split(',').map(host => host.trim()).filter(Boolean),
     ...[process.env.APP_URL, process.env.BETTER_AUTH_URL].flatMap((url) => {
       if (!url) return [];

@@ -75,3 +75,48 @@ export function formatPercent(p: string | number | null | undefined): string {
   const n = typeof p === "string" ? Number(p) : (p ?? 0)
   return `${Number.isFinite(n) ? n : 0}%`
 }
+
+const MINUTES_PER_DAY = 1440
+const MINUTES_PER_MONTH = 43_200
+const MINUTES_PER_YEAR = 525_600
+
+/** Strict distance between dates (e.g. "2 hours ago", "in 3 days"). */
+export function formatRelativeDistance(date: Date, baseDate: Date): string {
+  const diff = date.getTime() - baseDate.getTime()
+  const [earlier, later] = diff > 0 ? [baseDate, date] : [date, baseDate]
+  const ms = later.getTime() - earlier.getTime()
+  const minutes = ms / 60_000
+  const tzOffsetMs = (earlier.getTimezoneOffset() - later.getTimezoneOffset()) * 60_000
+  const dstMinutes = (ms + tzOffsetMs) / 60_000
+
+  let count: number
+  let unit: string
+  if (minutes < 1) {
+    count = Math.round(ms / 1000)
+    unit = "second"
+  } else if (minutes < 60) {
+    count = Math.round(minutes)
+    unit = "minute"
+  } else if (minutes < MINUTES_PER_DAY) {
+    count = Math.round(minutes / 60)
+    unit = "hour"
+  } else if (dstMinutes < MINUTES_PER_MONTH) {
+    count = Math.round(dstMinutes / MINUTES_PER_DAY)
+    unit = "day"
+  } else if (dstMinutes < MINUTES_PER_YEAR) {
+    const months = Math.round(dstMinutes / MINUTES_PER_MONTH)
+    if (months === 12) {
+      count = 1
+      unit = "year"
+    } else {
+      count = months
+      unit = "month"
+    }
+  } else {
+    count = Math.round(dstMinutes / MINUTES_PER_YEAR)
+    unit = "year"
+  }
+
+  const label = `${count} ${unit}${count === 1 ? "" : "s"}`
+  return diff > 0 ? `in ${label}` : `${label} ago`
+}

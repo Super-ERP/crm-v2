@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 const mode = vi.hoisted(() => ({ editing: false, permitted: true }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {} }) }))
 vi.mock("@/components/command-palette", () => ({ usePermissions: () => ({ has: () => mode.permitted }) }))
-vi.mock("@/components/use-record-editor", () => ({ useRecordEditor: ({initial}: {initial: object}) => ({ record: initial, editing: mode.editing, saving: false, session: 0, error: "", stage() {}, start() {}, save() {}, cancel() {}, markDirty() {} }) }))
+vi.mock("@/hooks/use-record-editor", () => ({ useRecordEditor: ({initial}: {initial: object}) => ({ record: initial, editing: mode.editing, saving: false, session: 0, error: "", stage() {}, start() {}, save() {}, cancel() {}, markDirty() {} }) }))
 vi.mock("@/components/record-void-button", () => ({ RecordVoidButton: () => createElement("button", null, "More") }))
 vi.mock("@/app/(app)/leads/actions", () => ({ updateLead: vi.fn(), setLeadStatus: vi.fn(), setLeadStage: vi.fn() }))
 vi.mock("@/app/(app)/persons/actions", () => ({ updatePerson: vi.fn() }))

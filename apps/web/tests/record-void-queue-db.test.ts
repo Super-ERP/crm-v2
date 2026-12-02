@@ -1,10 +1,7 @@
-import { randomBytes, randomUUID } from 'node:crypto'
-import { resolve } from 'node:path'
-import postgres, { type Sql } from 'postgres'
-import { drizzle } from 'drizzle-orm/postgres-js'
-import { migrate } from 'drizzle-orm/postgres-js/migrator'
+import { randomUUID } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest'
+import { createIsolatedMigratedDb, type IsolatedMigratedDb } from './_helpers/pg-test'
 const mocks = vi.hoisted(() => ({ context: vi.fn(), tenant: vi.fn() }))
 vi.mock('@/lib/server-context', () => ({ requireContext: mocks.context }))
 vi.mock('@/db', () => ({ runInTenant: mocks.tenant }))
@@ -12,18 +9,14 @@ vi.mock('@/lib/action-result', () => ({ runAction: vi.fn() }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('@/lib/modules.server', () => ({ getEntitledModuleMap: async () => ({finance: false, projects: false, salesOrders: false}), requireEntitledModule: vi.fn() }))
 vi.mock('@/lib/access-scope', () => ({ visibleMemberIds: async () => null, canManageAllRecords: () => true, ownsOrManages: () => true }))
-import { listUniversalVoidRequests } from '@/app/(app)/record-void-actions'
+import { listUniversalVoidRequests } from '@/app/(app)/_shared/record-void-actions'
 const url = process.env.TEST_DATABASE_ADMIN_URL
 ;(url ? describe : describe.skip)('record void queue on PostgreSQL', () => {
-  let admin: Sql, pg: Sql, database: string
+  let dbHandle: IsolatedMigratedDb, pg: IsolatedMigratedDb['pg']
   const tenant = randomUUID(), base = randomUUID(), financial = randomUUID()
   beforeAll(async () => {
-    const uri = new URL(url!); uri.pathname = '/postgres'; admin = postgres(uri.toString(), {max: 1})
-    database = `crm_void_queue_${randomBytes(5).toString('hex')}`
-    await admin.unsafe(`create database "${database}"`)
-    uri.pathname = `/${database}`; pg = postgres(uri.toString(), {max: 2})
-    const db = drizzle(pg)
-    await migrate(db, {migrationsFolder: resolve(process.cwd(), 'db/migrations')})
+    dbHandle = await createIsolatedMigratedDb('void_queue'); pg = dbHandle.pg
+    const db = dbHandle.db
     mocks.tenant.mockImplementation((_tenant, work) => db.transaction(async tx => {
       await tx.execute(sql`select set_config('app.current_tenant',${tenant},true)`)
       return work(tx)
@@ -38,10 +31,7 @@ const url = process.env.TEST_DATABASE_ADMIN_URL
       await pg`insert into record_void_requests(id,tenant_id,entity_type,entity_id,requester_member_id,reason,impact) values (${id},${tenant},'account',${randomUUID()},'requester','Correction',${JSON.stringify(impact)}::jsonb)`
     }
   })
-  afterAll(async () => {
-    if (pg) await pg.end()
-    if (admin) { if (database) await admin.unsafe(`drop database if exists "${database}" with (force)`); await admin.end() }
-  })
+  afterAll(() => dbHandle?.cleanup())
   function context(permissions: string[]) {
     const keys = new Set(permissions)
     mocks.context.mockResolvedValue({tenantId: tenant, memberId: 'reviewer', permissions: keys, can: (key: string) => keys.has(key)})

@@ -9,6 +9,7 @@ import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
 import { toast } from "sonner"
 import { showActionError } from "@/lib/show-action-error"
+import { formatUploadError } from "@/lib/attachment-limits"
 import { Copy } from "lucide-react"
 
 import {
@@ -58,8 +59,6 @@ const generalSchema = z.object({
   fiscalYearStartMonth: z.coerce.number().int().min(1, "1–12").max(12, "1–12"),
   followUpDueDays: z.coerce.number().int().min(1, "1–90").max(90, "1–90"),
   autoCompleteProjectOnPaid: z.boolean(),
-  intercoAutoMirror: z.boolean(),
-  documentationModule: z.boolean(),
   /** Empty = feature off. */
   staleDealDays: z
     .string()
@@ -127,8 +126,6 @@ function GeneralForm({
       fiscalYearStartMonth: settings.fiscalYearStartMonth,
       followUpDueDays: settings.followUpDueDays,
       autoCompleteProjectOnPaid: settings.autoCompleteProjectOnPaid,
-      intercoAutoMirror: settings.intercoAutoMirror,
-      documentationModule: settings.documentationModule,
       staleDealDays:
         settings.staleDealDays == null ? "" : String(settings.staleDealDays),
       leadFollowUpDays:
@@ -151,8 +148,6 @@ function GeneralForm({
         fiscalYearStartMonth: parsed.fiscalYearStartMonth,
         followUpDueDays: parsed.followUpDueDays,
         autoCompleteProjectOnPaid: parsed.autoCompleteProjectOnPaid,
-        intercoAutoMirror: false,
-        documentationModule: false,
         staleDealDays:
           parsed.staleDealDays === "" ? null : Number(parsed.staleDealDays),
         leadFollowUpDays:
@@ -176,8 +171,6 @@ function GeneralForm({
         fiscalYearStartMonth: updated.fiscalYearStartMonth,
         followUpDueDays: updated.followUpDueDays,
         autoCompleteProjectOnPaid: updated.autoCompleteProjectOnPaid,
-        intercoAutoMirror: updated.intercoAutoMirror,
-        documentationModule: updated.documentationModule,
         staleDealDays:
           updated.staleDealDays == null ? "" : String(updated.staleDealDays),
         leadFollowUpDays:
@@ -434,6 +427,8 @@ function CompanyProfileCard({
       toast.success("Logo updated")
       setLogoVersion((v) => v + 1)
       router.refresh()
+    } catch (err) {
+      toast.error(formatUploadError(err))
     } finally {
       setLogoBusy(false)
     }

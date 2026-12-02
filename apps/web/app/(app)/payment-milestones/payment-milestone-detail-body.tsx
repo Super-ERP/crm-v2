@@ -10,7 +10,7 @@ import { PERMISSIONS } from "@/lib/permissions"
 import { BILLING_MONTHS } from "@/lib/billing-schedule"
 import * as React from "react"
 import { RecordHeaderActions } from "@/components/record-header-actions"
-import { useRecordEditor } from "@/components/use-record-editor"
+import { useRecordEditor } from "@/hooks/use-record-editor"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"

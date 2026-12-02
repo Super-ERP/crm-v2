@@ -44,14 +44,6 @@ export const STAGE_KIND_LABELS: Record<StageKind, string> = {
   PARKED: "Parked / on-hold (KIV)",
 }
 
-/**
- * What Kind controls: it is the locked semantic class that drives pipeline and
- * forecast logic — only OPEN/WON deals count toward the forecast, and WON/LOST
- * are terminal closes. Pick it to match the Code; it can't be changed later.
- */
-export const STAGE_KIND_DESCRIPTION =
-  ""
-
 /** Suggested Kind for a given Code (used to auto-fill on Code change). */
 export function suggestKindForCode(code: StageCode): StageKind {
   if (code === "won") return "WON"

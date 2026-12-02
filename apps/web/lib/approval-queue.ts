@@ -5,7 +5,7 @@ import type { LeadConversionApprovalRow } from '@/app/(app)/approvals/lead-conve
 
 import type { FunnelVoidApprovalRow } from '@/app/(app)/approvals/void-actions'
 
-import type { UniversalVoidRow } from '@/app/(app)/record-void-actions'
+import type { UniversalVoidRow } from '@/app/(app)/_shared/record-void-actions'
 import type { FunnelCreationApprovalRow } from '@/app/(app)/approvals/funnel-creation-actions'
 
 export const APPROVAL_KINDS = ['lead','funnel_create','quotation','stage','void','record_void'] as const

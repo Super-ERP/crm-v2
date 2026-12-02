@@ -17,7 +17,6 @@ architecture directory.
 | [Add a module](https://github.com/Q-App/docs/tree/main/pages/extensibility/adding-a-module.mdx) | Placement and integration checklist |
 | [Contributing](https://github.com/Q-App/docs/blob/main/pages/contributing.md) | Local setup and review rules |
 | [Operations](https://github.com/Q-App/docs/blob/main/pages/operations.mdx) | Deploy flow, runbooks, and operator workspace |
-| [Release log](./docs/operations/release-log.md) | Signed immutable release record |
 
 ## Module map
 
@@ -81,7 +80,6 @@ crm-v2/
 │                            control-plane and deployment-agent
 ├── docs/
 │   └── operations/          Release log (machine-appended; runbooks live in Q-App/docs)
-├── ops/                     Operational scripts and operator notes
 ├── deploy/client/           Pull-only, Cosign-verified production bundle
 ├── .github/                 CI, production, and staging workflows
 └── AGENTS.md                Rules for AI coding agents
@@ -93,8 +91,8 @@ delegate to `--filter web`, so you don't need to `cd apps/web`.
 
 ## Local development
 ```bash
-cp .env.example .env            # sensible localhost defaults; Microsoft optional for email login
-docker compose -f docker-compose.dev.yaml up -d   # local Postgres 17 on :5432 (matches .env.example)
+cp apps/web/.env.example apps/web/.env.local      # sensible localhost defaults; Microsoft optional for email login
+docker compose -f docker-compose.dev.yaml up -d   # local Postgres 17 on :5432 (matches apps/web/.env.example)
 pnpm install
 pnpm run db:generate             # (already generated; re-run after schema changes)
 pnpm run db:setup                # apply migrations + RLS + views, then seed
@@ -138,12 +136,6 @@ time. All four client image values must come from that manifest and retain the
 coordinates. The source-free bundle under `deploy/client/` verifies the exact
 workflow identity before pulling any image.
 
-For audits, the authoritative release-history file is maintained in:
-
-```text
-docs/operations/release-log.md
-```
-
 ## Production
 
 Production uses the pull-only, Cosign-verified bundle in `deploy/client/`.
@@ -160,8 +152,7 @@ immutable signed version after a contract, configuration, or approved-release
 change. See [operator onboarding, signing, and recovery](https://github.com/Q-App/docs/blob/main/archive/operations/OPERATIONS.md#operator-workspace-client-onboarding-and-signing).
 
 This is an operator workflow, not a customer or integration-partner interface.
-No documentation update records a live deployment or signed release; only
-completed `release-images` runs append to the [release log](./docs/operations/release-log.md).
+Signed release records live in GitHub Releases alongside the verified workflow artifacts.
 
 ## Upgrade notes
 

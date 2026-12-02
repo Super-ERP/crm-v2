@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import { getApiContext, withApiTenant } from "@/lib/api-auth"
 import { API_RESOURCES } from "@/lib/api-readers"
 import { corsHeaders, preflight } from "@/lib/api-cors"
+import { enforceApiRateLimit } from "@/lib/api-rate-limit"
 import { ModuleAccessDeniedError } from "@/lib/modules.server"
 import { withApiResourceEntitlement } from "@/lib/api-module-guard"
 
@@ -21,6 +22,8 @@ export async function GET(
   // Authenticate first (avoid resource-name enumeration via 404-vs-401).
   const ctx = await getApiContext(req)
   if (!ctx) return err("unauthorized", "Missing or invalid API key", 401, req)
+  const limited = enforceApiRateLimit(req, ctx)
+  if (limited) return limited
 
   const { resource, id } = await params
   const def = API_RESOURCES[resource]

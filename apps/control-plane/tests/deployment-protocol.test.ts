@@ -1,11 +1,17 @@
-import { applyD1Migrations, env, type D1Migration } from "cloudflare:test"
+import { env } from "cloudflare:test"
 import {
   deploymentRequestTranscript,
   lowercaseHex,
   sha256,
   toBase64Url,
 } from "@crm/control-protocol/deployment-auth"
-import { beforeAll, describe, expect, inject, it } from "vitest"
+import { beforeAll, describe, expect, it } from "vitest"
+import {
+  applyTestMigrations,
+  createTestBindings,
+  generateEd25519Keypair,
+  getInjectedMigrations,
+} from "./_helpers"
 
 import { publicKeyFingerprint } from "../src/auth/deployment"
 import { createApp } from "../src/index"
@@ -65,12 +71,10 @@ let legacyInstallTokensAfter0007: Array<{
 }>
 
 function bindings(database: D1Database = env.CONTROL_DB): CloudflareBindings {
-  return {
-    ...env,
+  return createTestBindings({
     CONTROL_DB: database,
-    ENVIRONMENT: "test",
     INSTALL_TOKEN_PEPPER: pepper,
-  } as unknown as CloudflareBindings
+  })
 }
 
 function randomNonce(): string {
@@ -262,15 +266,15 @@ function failingBatchDatabase(): D1Database {
 }
 
 beforeAll(async () => {
-  const migrations = inject("migrations") as D1Migration[]
-  await applyD1Migrations(env.CONTROL_DB, migrations.slice(0, 3))
+  const migrations = getInjectedMigrations()
+  await applyTestMigrations(env.CONTROL_DB, migrations.slice(0, 3))
 
-  const validPair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"])
-  const privatePair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"])
-  legacyValidPrivateKey = validPair.privateKey
-  legacyPrivatePrivateKey = privatePair.privateKey
-  const validPublicJwk = await crypto.subtle.exportKey("jwk", validPair.publicKey)
-  const privateJwk = await crypto.subtle.exportKey("jwk", privatePair.privateKey)
+  const valid = await generateEd25519Keypair()
+  const priv = await generateEd25519Keypair()
+  legacyValidPrivateKey = valid.keyPair.privateKey
+  legacyPrivatePrivateKey = priv.keyPair.privateKey
+  const validPublicJwk = valid.publicJwk
+  const privateJwk = priv.privateJwk
   const now = "2026-08-01T00:00:00.000Z"
   const legacyRows = [
     {
@@ -372,7 +376,7 @@ beforeAll(async () => {
     ).bind(legacyUsedInstallTokenId, legacyInstallTokenDeploymentId),
   ])
 
-  await applyD1Migrations(env.CONTROL_DB, migrations.slice(0, 7))
+  await applyTestMigrations(env.CONTROL_DB, migrations.slice(0, 7))
   legacyInstallTokensAfter0007 = (await env.CONTROL_DB.prepare(
     "SELECT id, used_at, superseded_at FROM install_tokens WHERE deployment_id = ? ORDER BY created_at",
   ).bind(legacyInstallTokenDeploymentId).all<{
@@ -380,7 +384,7 @@ beforeAll(async () => {
     used_at: string | null
     superseded_at: string | null
   }>()).results
-  await applyD1Migrations(env.CONTROL_DB, migrations)
+  await applyTestMigrations(env.CONTROL_DB, migrations)
   await env.CONTROL_DB.batch([
     env.CONTROL_DB.prepare(
       "INSERT INTO deployment_entitlement_schedules (deployment_id, contract_id, next_check_at, latest_version, configuration_version, release_channel, minimum_supported_app_version, approved_image_digest, state_revision, updated_at) VALUES (?, ?, '2099-01-01T00:00:00.000Z', 1, 'legacy-configuration', 'stable', '1.0.0', NULL, 1, ?)",

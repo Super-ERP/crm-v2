@@ -2,7 +2,7 @@
 	encode gzip zstd
 
 	request_body {
-		max_size 16MB
+		max_size 28MB
 	}
 
 	@internal_deployment path /api/internal/deployment/*

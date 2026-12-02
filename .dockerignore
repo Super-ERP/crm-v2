@@ -28,3 +28,10 @@ test
 tests
 **/test
 **/tests
+**/*.test.*
+**/*.spec.*
+apps/control-plane/*
+!apps/control-plane/package.json
+docker
+*.pdf
+*.docx

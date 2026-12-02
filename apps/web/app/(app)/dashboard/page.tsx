@@ -10,7 +10,6 @@ import {
   HourglassIcon,
   ReceiptTextIcon,
 } from "lucide-react"
-import { isBefore } from "date-fns"
 
 import { getServerContext } from "@/lib/server-context"
 import { SiteHeader } from "@/components/site-header"
@@ -128,9 +127,11 @@ export default async function DashboardPage() {
   const data = await getDashboardData()
   const now = new Date()
 
+  const nowMs = now.getTime()
+
   const approvalsCount = data.pendingApprovalsCount
   const followUpsCount = data.followUpsDueCount
-  const hasOverdue = data.followUpsDue.some((f) => isBefore(f.dueAt, now))
+  const hasOverdue = data.followUpsDue.some((f) => new Date(f.dueAt).getTime() < nowMs)
   const approvalsTitle = data.canApproveAll
     ? "Pending stage approvals"
     : "Stage approvals assigned to me"
@@ -192,7 +193,7 @@ export default async function DashboardPage() {
         ) : (
           <div className="flex flex-col divide-y">
             {data.followUpsDue.map((f) => {
-              const overdue = isBefore(f.dueAt, now)
+              const overdue = new Date(f.dueAt).getTime() < nowMs
               return (
                 <RowLink key={f.id} href={followUpHref(f)}>
                   <div className="min-w-0 flex-1">

@@ -1,4 +1,17 @@
 import { getQuotationDocument } from "@/app/(app)/quotations/actions"
+import { ConcurrencyLimitError, createConcurrencyLimiter } from "@/lib/concurrency-limiter"
+
+function resolveMaxConcurrent(): number {
+  const parsed = Number(process.env.GOTENBERG_MAX_CONCURRENT || "3")
+  if (!Number.isFinite(parsed)) return 3
+  return Math.max(1, Math.min(10, Math.trunc(parsed)))
+}
+
+const gotenbergLimiter = createConcurrencyLimiter({
+  maxConcurrent: resolveMaxConcurrent(),
+  maxQueued: 12,
+  queueTimeoutMs: 15_000,
+})
 
 function safeFilename(value: string): string {
   const filename = value.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "")
@@ -15,7 +28,9 @@ export async function GET(
     return Response.json({ error: "Quotation not found" }, { status: 404 })
   }
 
+  let release: (() => void) | undefined
   try {
+    release = await gotenbergLimiter.acquire(request.signal)
     const cookieHeader = request.headers.get("cookie") ?? ""
     const form = new FormData()
     const previewOrigin = process.env.QUOTATION_PREVIEW_BASE_URL ?? "http://web:3000"
@@ -55,11 +70,22 @@ export async function GET(
       },
     })
   } catch (error) {
+    if (error instanceof ConcurrencyLimitError) {
+      return Response.json(
+        { error: "PDF renderer is busy. Please retry shortly." },
+        {
+          status: 503,
+          headers: { "Retry-After": "5", "Cache-Control": "no-store" },
+        }
+      )
+    }
     console.error("[quotation-pdf] render failed", { quotationId: id, error })
     const detail = error instanceof Error ? error.message : "Unknown renderer error"
     return Response.json(
       { error: "Quotation PDF rendering failed", detail },
       { status: 502, headers: { "Cache-Control": "no-store" } }
     )
+  } finally {
+    release?.()
   }
 }

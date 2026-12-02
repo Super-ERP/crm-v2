@@ -1,11 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { randomUUID,randomBytes } from 'node:crypto'
 import { resolve } from 'node:path'
-import postgres,{type Sql} from 'postgres'
-import { drizzle } from 'drizzle-orm/postgres-js'
-import { migrate } from 'drizzle-orm/postgres-js/migrator'
 import { sql } from 'drizzle-orm'
 import { beforeAll,afterAll,describe,it,expect,vi } from 'vitest'
+import { createIsolatedMigratedDb, type IsolatedMigratedDb } from './_helpers/pg-test'
 import type { Tx } from '@/db'
 import type { ServerContext } from '@/lib/server-context'
 import { ALL_PERMISSION_KEYS,PERMISSIONS as P } from '@/lib/permissions'
@@ -15,7 +13,7 @@ import { VOID_ENTITY_TYPES } from '@/lib/record-void'
 const url=process.env.TEST_DATABASE_ADMIN_URL
 const integration=url?describe.sequential:describe.skip
 integration('universal void with actual migrations and PostgreSQL lifecycle guards',()=>{
- let server:Sql,pg:Sql,db:ReturnType<typeof drizzle>,database:string,rlsRole:string
+ let dbHandle:IsolatedMigratedDb,pg:IsolatedMigratedDb['pg'],db:IsolatedMigratedDb['db'],rlsRole:string
  const tenant='void-universal',account=randomUUID(),opp=randomUUID(),funnel=randomUUID(),pipeline=randomUUID(),stage=randomUUID(),quote=randomUUID(),project=randomUUID(),milestone=randomUUID(),cost=randomUUID(),year=randomUUID(),contract=randomUUID(),so=randomUUID(),invoice=randomUUID(),contact=randomUUID(),product=randomUUID(),lead=randomUUID()
  const repKeys=[P.OPPORTUNITY_VIEW,P.OPPORTUNITY_UPDATE,P.QUOTATION_VIEW,P.QUOTATION_UPDATE,P.PROJECT_VIEW,P.PROJECT_UPDATE,P.PAYMENT_MILESTONE_VIEW,P.PAYMENT_MILESTONE_MANAGE,P.SALES_ORDER_VIEW,P.SALES_ORDER_SUBMIT,P.FINANCE_VIEW,P.ACCOUNT_VIEW,P.ACCOUNT_UPDATE,P.PERSON_VIEW,P.PERSON_UPDATE,P.LEAD_VIEW,P.LEAD_UPDATE,P.PRODUCT_VIEW,P.PRODUCT_UPDATE]
  function context(memberId:string,keys:string[]):ServerContext {const permissions=new Set(keys);return {tenantId:tenant,memberId,userId:memberId,userName:memberId,userEmail:`${memberId}@test.invalid`,isSuperadmin:false,status:'active',tenantSuspended:false,subscriptionInactive:false,tierLevel:20,roleName:'test',permissions,can:(p:string)=>permissions.has(p)}}
@@ -23,11 +21,12 @@ integration('universal void with actual migrations and PostgreSQL lifecycle guar
  const target={type:'funnel' as const,id:funnel}
  const work=<T>(fn:(tx:Tx)=>Promise<T>)=>db.transaction(async tx=>{await tx.execute(sql`select set_config('app.current_tenant',${tenant},true)`);return fn(tx as unknown as Tx)})
  beforeAll(async()=>{
-  if(!url)throw new Error('TEST_DATABASE_ADMIN_URL required')
-  const uri=new URL(url);uri.pathname='/postgres';server=postgres(uri.toString(),{max:1});database=`crm_void_universal_${randomBytes(5).toString('hex')}`;rlsRole=`void_rls_${randomBytes(5).toString('hex')}`
-  await server.unsafe(`create database "${database}"`);uri.pathname=`/${database}`;pg=postgres(uri.toString(),{max:5});db=drizzle(pg)
-  await migrate(db,{migrationsFolder:resolve(process.cwd(),'db/migrations')})
-  await server.unsafe(`create role "${rlsRole}" nologin`)
+  rlsRole=`void_rls_${randomBytes(5).toString('hex')}`
+  dbHandle=await createIsolatedMigratedDb('void_universal',{
+   max:5,
+   afterDrop:async(admin)=>{if(rlsRole)await admin.unsafe(`drop role if exists "${rlsRole}"`)},
+  });({pg,db}=dbHandle)
+  await dbHandle.admin.unsafe(`create role "${rlsRole}" nologin`)
   await pg.unsafe(`grant usage on schema public to "${rlsRole}"; grant select on record_void_requests to "${rlsRole}"`)
   await pg`insert into organization(id,name,slug) values (${tenant},'Void tests',${tenant})`
   for(const id of ['sales','admin']) {
@@ -58,7 +57,7 @@ integration('universal void with actual migrations and PostgreSQL lifecycle guar
   await pg`insert into sales_orders(id,tenant_id,project_id,status,so_number) values (${so},${tenant},${project},'approved','SO-VOID-1')`
   await pg`insert into finance_docs(id,tenant_id,kind,number,project_id,sales_order_id,status,amount) values (${invoice},${tenant},'invoice','INV-VOID-1',${project},${so},'draft',100)`
  },60000)
- afterAll(async()=>{await pg?.end();if(database)await server.unsafe(`drop database "${database}" with (force)`);if(rlsRole)await server.unsafe(`drop role if exists "${rlsRole}"`);await server?.end()})
+ afterAll(()=>dbHandle?.cleanup())
  const targets={lead,account,person:contact,product,opportunity:opp,funnel,quotation:quote,project,payment_milestone:milestone,sales_order:so,finance_doc:invoice,contract,contract_year:year,deal_cost:cost}
  it('previews every registered module against real schema without leaking foreign records',async()=>{
   for(const type of VOID_ENTITY_TYPES)expect((await work(tx=>getRecordVoidImpact(tx,admin,{type,id:targets[type]}))).target.id).toBe(targets[type])

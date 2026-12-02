@@ -1,5 +1,5 @@
-import { applyD1Migrations, env, type D1Migration } from "cloudflare:test"
-import { afterEach, beforeAll, beforeEach, describe, expect, inject, it } from "vitest"
+import { env } from "cloudflare:test"
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import {
   type CommandAck,
@@ -21,6 +21,7 @@ import {
 } from "../src/repos/commands"
 
 import { type MutationActor } from "../src/repos/clients"
+import { applyTestMigrations, createTestBindings, generateEd25519Keypair } from "./_helpers"
 
 const DAY_MS = 24 * 60 * 60 * 1_000
 
@@ -36,18 +37,15 @@ const operatorActor: MutationActor = {
   requestId: "ops-request-1",
 }
 
-let migrations: D1Migration[]
 let privateJwk: JsonWebKey
 let publicJwk: JsonWebKey
 
 function bindings(database: D1Database = env.CONTROL_DB): CloudflareBindings {
-  return {
-    ...env,
+  return createTestBindings({
     CONTROL_DB: database,
-    ENVIRONMENT: "test",
     ENTITLEMENT_SIGNING_KEY_ID: "vendor-key-cmd",
     ENTITLEMENT_SIGNING_PRIVATE_JWK: JSON.stringify(privateJwk),
-  } as unknown as CloudflareBindings
+  })
 }
 
 async function signCommand(
@@ -89,12 +87,9 @@ async function seedDeployment(): Promise<void> {
 }
 
 beforeAll(async () => {
-  migrations = inject("migrations") as D1Migration[]
-  await applyD1Migrations(env.CONTROL_DB, migrations)
+  await applyTestMigrations()
   await seedDeployment()
-  const pair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"])
-  privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey)
-  publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey)
+  ;({ privateJwk, publicJwk } = await generateEd25519Keypair())
 })
 
 beforeEach(async () => {

@@ -2,19 +2,14 @@
 
 import * as React from "react"
 import { useRouter } from "next/navigation"
-import { useForm, useFieldArray } from "react-hook-form"
+import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
 import { toast } from "sonner"
-import { Plus, Trash2 } from "lucide-react"
-import { MAX_INTERCOMPANY_PARTIES } from "@/lib/interco-share"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { Switch } from "@/components/ui/switch"
-import { Checkbox } from "@/components/ui/checkbox"
-import { groupCustomFields, type CustomFunnelField } from "@/lib/stage-gate"
 import { showActionError } from "@/lib/show-action-error"
 import {
   Dialog,
@@ -47,11 +42,7 @@ import { ContactQuickCreate } from "@/components/quick-create-contact"
 import { useOpenOnNewParam } from "@/hooks/use-open-on-new-param"
 import { getProjectNatureOptions } from "./commit-setup-actions"
 import type { Option, MemberOption, FunnelWithStages } from "@/lib/lookups"
-import {
-  createOpportunity,
-  updateOpportunity,
-  type OpportunityListRow,
-} from "./actions"
+import { createOpportunity } from "./actions"
 
 import { DEFAULT_CURRENCIES } from "@/lib/tenant-defaults"
 
@@ -65,62 +56,29 @@ const schema = z.object({
   currency: z.string().min(1, "Currency is required"),
   expectedCloseDate: z.string().optional(),
   estimatedAmount: z.string().optional(),
-  recognizedPercent: z
-    .string()
-    .optional()
-    .refine(
-      (v) => !v || (Number(v) >= 0 && Number(v) <= 100),
-      "Allocation % must be between 0 and 100"
-    ),
   projectYear: z.string().optional(),
   description: z.string().optional(),
-  isIntercompany: z.boolean().optional(),
-  parties: z
-    .array(
-      z.object({
-        partnerEntityId: z.string().min(1, "Pick a partner entity"),
-        shareType: z.enum(["percent", "amount"]),
-        shareValue: z
-          .string()
-          .min(1, "Required")
-          .refine((v) => Number(v) > 0, "Must be greater than 0"),
-      })
-    )
-    .max(MAX_INTERCOMPANY_PARTIES, `At most ${MAX_INTERCOMPANY_PARTIES} parties`),
-  customFields: z.record(z.string(), z.string()),
 })
 
 type FormValues = z.infer<typeof schema>
 
 export function OpportunityForm({
-  mode,
   accounts,
   persons,
   members,
   pipelines,
-  customFieldDefs = [],
-  entityOptions = [],
-  financeEnabled = false,
   currencies = DEFAULT_CURRENCIES,
-  opportunity,
   opportunityId,
   presetAccountId,
   trigger,
 }: {
-  mode: "create" | "edit"
+  mode?: "create"
   accounts: Option[]
   persons: (Option & { accountId: string })[]
   members: MemberOption[]
   pipelines: FunnelWithStages[]
-  /** Tenant custom funnel fields to capture on the funnel. */
-  customFieldDefs?: CustomFunnelField[]
-  /** Other entities the user belongs to — the only valid intercompany partners. */
-  entityOptions?: Option[]
-  /** Whether the finance plugin (intercompany billing) is enabled. */
-  financeEnabled?: boolean
   /** Tenant currency picklist (Settings → General); first = default. */
   currencies?: string[]
-  opportunity?: OpportunityListRow
   /**
    * Creating a Funnel under an existing Opportunity container (e.g. from its
    * Funnels tab) — account/PPVVC/nature all cascade down from the container,
@@ -136,17 +94,7 @@ export function OpportunityForm({
   const [open, setOpen] = React.useState(false)
   const [natureOptions, setNatureOptions] = React.useState<{ code: string; name: string }[]>([])
   React.useEffect(() => { if (open) void getProjectNatureOptions().then(setNatureOptions).catch(() => toast.error("Could not load Project Natures")) }, [open])
-  // Auto-open from the header "+ New" quick-create deep link (/funnel?new=1).
-  // Only the create form responds; edit instances ignore the flag.
-  useOpenOnNewParam(() => setOpen(true), mode === "create")
-
-  // Once a primary quotation exists its currency is frozen, so the opportunity
-  // currency must not diverge — the server rejects it and the field is locked.
-  const currencyLocked = mode === "edit" && !!opportunity?.primaryQuotationId
-
-  // The primary quotation (net of tax) is the single source of truth for a
-  // funnel's value, so the form has no manual Amount input. On create the value
-  // is left unset (null); thereafter it syncs from the quote.
+  useOpenOnNewParam(() => setOpen(true), true)
 
   // Resolve the default funnel + its first OPEN stage by sortOrder.
   const defaultFunnel =
@@ -162,53 +110,22 @@ export function OpportunityForm({
 
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: opportunity
-      ? {
-          name: opportunity.name,
-          projectNatureCode: opportunity.projectNatureCode ?? "",
-          accountId: opportunity.accountId,
-          primaryPersonId: "",
-          pipelineId: opportunity.pipelineId,
-          currentStageId: opportunity.stageId,
-          currency: opportunity.currency ?? "MYR",
-          expectedCloseDate: opportunity.expectedCloseDate ?? "",
-          estimatedAmount: opportunity.estimatedAmount ?? "",
-          recognizedPercent: opportunity.recognizedPercent ?? "",
-          projectYear:
-            opportunity.projectYear != null
-              ? String(opportunity.projectYear)
-              : "",
-          description: opportunity.description ?? "",
-          isIntercompany: opportunity.isIntercompany ?? false,
-          parties: opportunity.parties.map((p) => ({
-            partnerEntityId: p.partnerEntityId,
-            shareType: p.shareType,
-            shareValue: p.shareValue,
-          })),
-          customFields: { ...(opportunity.customFields ?? {}) },
-        }
-      : {
-          name: "",
-          projectNatureCode: "",
-          accountId: opportunityId
-            ? (accounts[0]?.id ?? "")
-            : (presetAccountId ?? ""),
-          primaryPersonId: "",
-          pipelineId: defaultFunnel?.id ?? "",
-          currentStageId: firstOpenStage?.id ?? "",
-          currency: initialAccount?.currency ?? currencies[0] ?? "MYR",
-          expectedCloseDate: "",
-          estimatedAmount: "",
-          recognizedPercent: "",
-          projectYear: "",
-          description: "",
-          isIntercompany: false,
-          parties: [],
-          customFields: {},
-        },
+    defaultValues: {
+      name: "",
+      projectNatureCode: "",
+      accountId: opportunityId
+        ? (accounts[0]?.id ?? "")
+        : (presetAccountId ?? ""),
+      primaryPersonId: "",
+      pipelineId: defaultFunnel?.id ?? "",
+      currentStageId: firstOpenStage?.id ?? "",
+      currency: initialAccount?.currency ?? currencies[0] ?? "MYR",
+      expectedCloseDate: "",
+      estimatedAmount: "",
+      projectYear: "",
+      description: "",
+    },
   })
-
-  const partyFields = useFieldArray({ control: form.control, name: "parties" })
 
   const selectedAccountId = form.watch("accountId")
   const selectedFunnelId = form.watch("pipelineId")
@@ -240,69 +157,42 @@ export function OpportunityForm({
     const sorted = [...f.stages].sort((a, b) => a.sortOrder - b.sortOrder)
     // SF "Only_0E_During_Funnel_Creation": a new Funnel can only start at its
     // pipeline's first OPEN stage — don't offer a choice the server will reject.
-    if (mode === "create") {
-      const first = sorted.find((s) => s.kind === "OPEN")
-      return first ? [first] : sorted
-    }
-    return sorted
-  }, [pipelines, selectedFunnelId, mode])
+    const first = sorted.find((s) => s.kind === "OPEN")
+    return first ? [first] : sorted
+  }, [pipelines, selectedFunnelId])
 
   async function onSubmit(values: FormValues) {
-    if (mode === "create" && !values.projectNatureCode) { form.setError("projectNatureCode", { message: "Project Nature is required" }); return }
-    if (mode === "create") {
-      const res = await createOpportunity({
-        opportunityId,
-        name: values.name,
-        ...(values.projectNatureCode ? { projectNatureCode: values.projectNatureCode, projectNatures: [values.projectNatureCode] } : {}),
-        accountId: values.accountId,
-        primaryPersonId: values.primaryPersonId || null,
-        pipelineId: values.pipelineId,
-        currentStageId: values.currentStageId,
-        currency: values.currency,
-        expectedCloseDate: values.expectedCloseDate || null,
-        estimatedAmount: values.estimatedAmount || null,
-        recognizedPercent: values.recognizedPercent || null,
-        projectYear: values.projectYear ? Number(values.projectYear) : null,
-        description: values.description || null,
-        isIntercompany: !!values.isIntercompany,
-        parties: values.isIntercompany ? values.parties : [],
-        customFields: values.customFields,
-      })
-      if (!res.ok) {
-        showActionError(res)
-        return
-      }
-      setOpen(false)
-      if (res.data.pending) {
-        toast.success("Funnel submitted for manager approval")
-        router.push("/approvals?tab=mine")
-      } else {
-        toast.success("Funnel created")
-        router.push(`/funnel/${res.data.id}`)
-      }
-    } else if (opportunity) {
-      const res = await updateOpportunity(opportunity.id, {
-        name: values.name,
-        ...(values.projectNatureCode ? { projectNatureCode: values.projectNatureCode, projectNatures: [values.projectNatureCode] } : {}),
-        accountId: values.accountId,
-        primaryPersonId: values.primaryPersonId || null,
-        currency: values.currency,
-        expectedCloseDate: values.expectedCloseDate || null,
-        estimatedAmount: values.estimatedAmount || null,
-        recognizedPercent: values.recognizedPercent || null,
-        projectYear: values.projectYear ? Number(values.projectYear) : null,
-        description: values.description || null,
-        isIntercompany: !!values.isIntercompany,
-        parties: values.isIntercompany ? values.parties : [],
-        customFields: values.customFields,
-      })
-      if (!res.ok) {
-        showActionError(res)
-        return
-      }
-      toast.success("Funnel updated")
-      setOpen(false)
-      router.refresh()
+    if (!values.projectNatureCode) { form.setError("projectNatureCode", { message: "Project Nature is required" }); return }
+    const res = await createOpportunity({
+      opportunityId,
+      name: values.name,
+      projectNatureCode: values.projectNatureCode,
+      projectNatures: [values.projectNatureCode],
+      accountId: values.accountId,
+      primaryPersonId: values.primaryPersonId || null,
+      pipelineId: values.pipelineId,
+      currentStageId: values.currentStageId,
+      currency: values.currency,
+      expectedCloseDate: values.expectedCloseDate || null,
+      estimatedAmount: values.estimatedAmount || null,
+      recognizedPercent: null,
+      projectYear: values.projectYear ? Number(values.projectYear) : null,
+      description: values.description || null,
+      isIntercompany: false,
+      parties: [],
+      customFields: {},
+    })
+    if (!res.ok) {
+      showActionError(res)
+      return
+    }
+    setOpen(false)
+    if (res.data.pending) {
+      toast.success("Funnel submitted for manager approval")
+      router.push("/approvals?tab=mine")
+    } else {
+      toast.success("Funnel created")
+      router.push(`/funnel/${res.data.id}`)
     }
   }
 
@@ -314,13 +204,9 @@ export function OpportunityForm({
       />
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>
-            {mode === "create" ? "New Funnel" : "Edit Funnel"}
-          </DialogTitle>
+          <DialogTitle>New Funnel</DialogTitle>
           <DialogDescription>
-            {mode === "create"
-              ? "Your reporting manager reviews new Funnels before they are created. Managers with no one above them create Funnels directly."
-              : "Update this Funnel's details."}
+            Your reporting manager reviews new Funnels before they are created. Managers with no one above them create Funnels directly.
           </DialogDescription>
         </DialogHeader>
 
@@ -329,7 +215,7 @@ export function OpportunityForm({
             onSubmit={form.handleSubmit(onSubmit)}
             className="grid gap-4"
           >
-            <FormField control={form.control} name="projectNatureCode" render={({ field }) => <FormItem><FormLabel required={mode === "create"}>Project Nature</FormLabel><FormControl><Combobox value={field.value ?? ""} onChange={field.onChange} options={natureOptions.map(n => ({ value: n.code, label: n.name }))} placeholder="Select Project Nature" /></FormControl><FormMessage /></FormItem>} />
+            <FormField control={form.control} name="projectNatureCode" render={({ field }) => <FormItem><FormLabel required>Project Nature</FormLabel><FormControl><Combobox value={field.value ?? ""} onChange={field.onChange} options={natureOptions.map(n => ({ value: n.code, label: n.name }))} placeholder="Select Project Nature" /></FormControl><FormMessage /></FormItem>} />
 
             <FormField
               control={form.control}
@@ -426,7 +312,7 @@ export function OpportunityForm({
             {/* With a single pipeline there is nothing to choose — the funnel
                 and its first stage are already defaulted, so just say so
                 instead of showing a one-option picker + a locked stage. */}
-            {mode === "create" && pipelines.length === 1 ? (
+            {pipelines.length === 1 ? (
               <p className="text-sm text-muted-foreground">
                 Starts in{" "}
                 <span className="font-medium text-foreground">
@@ -444,7 +330,7 @@ export function OpportunityForm({
               </p>
             ) : null}
 
-            {mode === "create" && pipelines.length > 1 ? (
+            {pipelines.length > 1 ? (
               <div className="grid gap-4 sm:grid-cols-2">
                 <FormField
                   control={form.control}
@@ -531,7 +417,6 @@ export function OpportunityForm({
                   <Select
                     value={field.value}
                     onValueChange={field.onChange}
-                    disabled={currencyLocked}
                     items={currencies.map((c) => ({ value: c, label: c }))}
                   >
                     <FormControl>
@@ -548,109 +433,12 @@ export function OpportunityForm({
                     </SelectContent>
                   </Select>
                   <FormDescription>
-                    {currencyLocked
-                      ? "Locked to the primary quotation's currency."
-                      : "The manual estimate and primary quotation net each use this currency."}
+                    The manual estimate and primary quotation net each use this currency.
                   </FormDescription>
                   <FormMessage />
                 </FormItem>
               )}
             />
-
-            {/* Custom fields are captured progressively when advancing stages
-                (each stage asks only for what it needs), so the create form
-                stays lean — only edit exposes them for later corrections. */}
-            {mode === "edit" && customFieldDefs.length > 0 ? (
-              <div className="grid gap-4 rounded-md border p-3">
-                {groupCustomFields(customFieldDefs).map((group) => (
-                  <div key={group.category ?? "__none__"} className="grid gap-3">
-                    {group.category ? (
-                      <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                        {group.category}
-                      </p>
-                    ) : null}
-                    {group.fields.map((def) => (
-                  <FormField
-                    key={def.key}
-                    control={form.control}
-                    name={`customFields.${def.key}` as `customFields.${string}`}
-                    render={({ field }) =>
-                      def.type === "checkbox" ? (
-                        <FormItem className="flex flex-row items-start gap-2 space-y-0">
-                          <FormControl>
-                            <Checkbox
-                              className="mt-0.5"
-                              checked={field.value === "true"}
-                              onCheckedChange={(c) =>
-                                field.onChange(c ? "true" : "false")
-                              }
-                            />
-                          </FormControl>
-                          <div className="grid gap-0.5">
-                            <FormLabel className="text-sm font-normal">
-                              {def.label}
-                            </FormLabel>
-                            {def.description ? (
-                              <p className="text-xs text-muted-foreground">
-                                {def.description}
-                              </p>
-                            ) : null}
-                          </div>
-                        </FormItem>
-                      ) : (
-                        <FormItem>
-                          <FormLabel className="text-xs font-normal text-muted-foreground">
-                            {def.label}
-                          </FormLabel>
-                          <FormControl>
-                            {def.type === "select" ? (
-                              <Select
-                                value={field.value || ""}
-                                onValueChange={field.onChange}
-                                items={(def.options ?? []).map((o) => ({
-                                  value: o,
-                                  label: o,
-                                }))}
-                              >
-                                <SelectTrigger>
-                                  <SelectValue placeholder="Select…" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {(def.options ?? []).map((o) => (
-                                    <SelectItem key={o} value={o}>
-                                      {o}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            ) : (
-                              <Input
-                                type={
-                                  def.type === "number"
-                                    ? "number"
-                                    : def.type === "date"
-                                      ? "date"
-                                      : "text"
-                                }
-                                {...field}
-                                value={field.value ?? ""}
-                              />
-                            )}
-                          </FormControl>
-                          {def.description ? (
-                            <p className="text-xs text-muted-foreground">
-                              {def.description}
-                            </p>
-                          ) : null}
-                        </FormItem>
-                      )
-                    }
-                  />
-                    ))}
-                  </div>
-                ))}
-              </div>
-            ) : null}
 
             <FormField
               control={form.control}
@@ -709,154 +497,6 @@ export function OpportunityForm({
               )}
             />
 
-            {false && financeEnabled ? (
-              <FormField
-                control={form.control}
-                name="isIntercompany"
-                render={({ field }) => (
-                  <FormItem className="flex items-center justify-between rounded-lg border p-3">
-                    <div className="grid gap-0.5">
-                      <FormLabel>Intercompany deal</FormLabel>
-                      <FormDescription>
-                        A partner entity handles delivery; we&apos;re the
-                        contracting middle-man and recognize only our cut.
-                      </FormDescription>
-                    </div>
-                    <FormControl>
-                      <Switch
-                        checked={!!field.value}
-                        onCheckedChange={field.onChange}
-                      />
-                    </FormControl>
-                  </FormItem>
-                )}
-              />
-            ) : null}
-
-            {false && financeEnabled && form.watch("isIntercompany") ? (
-              <div className="grid gap-3 rounded-lg border p-3">
-                <div className="flex items-center justify-between">
-                  <FormLabel>
-                    Handling partner{partyFields.fields.length !== 1 ? "s" : ""}
-                  </FormLabel>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={partyFields.fields.length >= MAX_INTERCOMPANY_PARTIES}
-                    onClick={() =>
-                      partyFields.append({
-                        partnerEntityId: "",
-                        shareType: "amount",
-                        shareValue: "",
-                      })
-                    }
-                  >
-                    <Plus className="size-4" /> Add party
-                  </Button>
-                </div>
-                <FormDescription>
-                  Other entities that handle delivery — not external customers.
-                  Our allocated share = deal value − all parties&apos; shares.
-                </FormDescription>
-
-                {partyFields.fields.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">
-                    No parties yet — add one above.
-                  </p>
-                ) : (
-                  partyFields.fields.map((field, index) => {
-                    const chosenElsewhere = form
-                      .watch("parties")
-                      .filter((_, i) => i !== index)
-                      .map((p) => p.partnerEntityId)
-                    return (
-                      <div
-                        key={field.id}
-                        className="grid grid-cols-[1fr_auto_1fr_auto] items-start gap-2"
-                      >
-                        <FormField
-                          control={form.control}
-                          name={`parties.${index}.partnerEntityId`}
-                          render={({ field: f }) => (
-                            <FormItem>
-                              <FormControl>
-                                <Combobox
-                                  value={f.value ?? ""}
-                                  onChange={(v) => f.onChange(v || "")}
-                                  options={entityOptions
-                                    .filter((e) => !chosenElsewhere.includes(e.id))
-                                    .map((e) => ({ value: e.id, label: e.name }))}
-                                  placeholder={
-                                    entityOptions.length
-                                      ? "Select entity"
-                                      : "No other entities available"
-                                  }
-                                  searchPlaceholder="Search entities…"
-                                  emptyMessage="No other entities. Intercompany transfers only go to your own entities."
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={form.control}
-                          name={`parties.${index}.shareType`}
-                          render={({ field: f }) => (
-                            <FormItem>
-                              <Select value={f.value} onValueChange={f.onChange}>
-                                <FormControl>
-                                  <SelectTrigger className="w-[90px]">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                </FormControl>
-                                <SelectContent>
-                                  <SelectItem value="amount">Amount</SelectItem>
-                                  <SelectItem value="percent">Percent</SelectItem>
-                                </SelectContent>
-                              </Select>
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={form.control}
-                          name={`parties.${index}.shareValue`}
-                          render={({ field: f }) => (
-                            <FormItem>
-                              <FormControl>
-                                <Input
-                                  type="number"
-                                  step="0.01"
-                                  min="0"
-                                  placeholder={
-                                    form.watch(`parties.${index}.shareType`) === "percent"
-                                      ? "0-100%"
-                                      : `0.00 ${form.watch("currency")}`
-                                  }
-                                  {...f}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          aria-label="Remove party"
-                          onClick={() => partyFields.remove(index)}
-                        >
-                          <Trash2 className="size-4" />
-                        </Button>
-                      </div>
-                    )
-                  })
-                )}
-              </div>
-            ) : null}
-
             <DialogFooter>
               <Button
                 type="button"
@@ -866,7 +506,7 @@ export function OpportunityForm({
                 Cancel
               </Button>
               <Button type="submit" disabled={form.formState.isSubmitting}>
-                {mode === "create" ? "Submit Funnel" : "Save"}
+                Submit Funnel
               </Button>
             </DialogFooter>
           </form>

@@ -577,7 +577,8 @@ async function main() {
         quoteNumber: q.number,
         version: 1,
         isPrimary: q.isPrimary,
-        status: q.status,
+        // Seed void quotes as draft first so guard_inactive_record_parent allows line items.
+        status: q.status === "void" ? "draft" : q.status,
         currency: DEMO_CURRENCY,
         // inherited from the source funnel on create (editable thereafter)
         projectNatureCode: oppProjectNature.get(q.opp) ?? null,
@@ -595,26 +596,36 @@ async function main() {
         acceptedAt: q.accepted ? new Date("2026-06-01T07:30:00Z") : null,
       })
       .onConflictDoNothing()
-    for (let i = 0; i < q.lines.length; i++) {
-      const lc = totals.lines[i]
-      const line = q.lines[i]
-      await db
-        .insert(quotationLineItems)
-        .values({
-          id: det(`qli:${q.k}:${i}`),
-          tenantId: TENANT_ID,
-          quotationId: quoteId(q.k),
-          description: line.description,
-          quantity: String(line.quantity),
-          unitPrice: String(line.unitPrice),
-          discountAmount: String(line.discountAmount ?? 0),
-          taxSettingId: tax.id,
-          lineSubtotal: String(lc.lineSubtotal),
-          lineTax: String(lc.lineTax),
-          lineTotal: String(lc.lineTotal),
-          sortOrder: i,
-        })
-        .onConflictDoNothing()
+    const [existingQuote] = await db
+      .select({ status: quotations.status })
+      .from(quotations)
+      .where(eq(quotations.id, quoteId(q.k)))
+      .limit(1)
+    if (existingQuote?.status !== "void") {
+      for (let i = 0; i < q.lines.length; i++) {
+        const lc = totals.lines[i]
+        const line = q.lines[i]
+        await db
+          .insert(quotationLineItems)
+          .values({
+            id: det(`qli:${q.k}:${i}`),
+            tenantId: TENANT_ID,
+            quotationId: quoteId(q.k),
+            description: line.description,
+            quantity: String(line.quantity),
+            unitPrice: String(line.unitPrice),
+            discountAmount: String(line.discountAmount ?? 0),
+            taxSettingId: tax.id,
+            lineSubtotal: String(lc.lineSubtotal),
+            lineTax: String(lc.lineTax),
+            lineTotal: String(lc.lineTotal),
+            sortOrder: i,
+          })
+          .onConflictDoNothing()
+      }
+      if (q.status === "void") {
+        await db.update(quotations).set({ status: "void" }).where(eq(quotations.id, quoteId(q.k)))
+      }
     }
   }
   // point each won opportunity at its accepted primary quote

@@ -1,12 +1,10 @@
 import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
-import { getEntitledModuleMap } from "@/lib/modules.server"
 import {
   listAccountOptions,
   listMembers,
   listFunnelsWithStages,
   listCustomFunnelFields,
-  listEntities,
   listCurrencies,
 } from "@/lib/lookups"
 import { SiteHeader } from "@/components/site-header"
@@ -25,9 +23,7 @@ export default async function OpportunitiesPage() {
     members,
     pipelines,
     customFunnelFields,
-    entities,
     currencies,
-    modules,
   ] = await Promise.all([
     listFunnelPage({ pageIndex: 0, pageSize: 25, search: "", sorting: [], filters: [] }),
     listFunnelFilterOptions(),
@@ -36,9 +32,7 @@ export default async function OpportunitiesPage() {
     listMembers(),
     listFunnelsWithStages(),
     listCustomFunnelFields(),
-    listEntities(),
     listCurrencies(),
-    getEntitledModuleMap(),
   ])
 
   const canCreate = ctx.can(PERMISSIONS.OPPORTUNITY_CREATE)
@@ -46,14 +40,10 @@ export default async function OpportunitiesPage() {
 
   const newButton = canCreate ? (
     <OpportunityForm
-      mode="create"
       accounts={accounts}
       persons={persons}
       members={members}
       pipelines={pipelines}
-      customFieldDefs={customFunnelFields}
-      entityOptions={entities}
-      financeEnabled={modules.finance}
       currencies={currencies}
     />
   ) : undefined

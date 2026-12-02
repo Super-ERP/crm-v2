@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 const mocks=vi.hoisted(()=>({preview:vi.fn(),related:vi.fn(),submit:vi.fn()}))
 vi.mock('next/navigation',()=>({useRouter:()=>({push:vi.fn(),refresh:vi.fn()})}))
 vi.mock('sonner',()=>({toast:{success:vi.fn()}}))
-vi.mock('@/app/(app)/record-void-actions',()=>({previewRecordVoid:mocks.preview,listRelatedVoidRecords:mocks.related,submitRecordVoid:mocks.submit}))
+vi.mock('@/app/(app)/_shared/record-void-actions',()=>({previewRecordVoid:mocks.preview,listRelatedVoidRecords:mocks.related,submitRecordVoid:mocks.submit}))
 vi.mock('@/components/ui/button',()=>({Button:({children,...props}:{children:ReactNode})=>createElement('button',props,children)}))
 vi.mock('@/components/ui/textarea',()=>({Textarea:(props:object)=>createElement('textarea',props)}))
 vi.mock('@/components/ui/dialog',()=>{

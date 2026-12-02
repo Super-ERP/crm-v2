@@ -1,9 +1,7 @@
-import { randomBytes, randomUUID } from "node:crypto"
-import { resolve } from "node:path"
-import postgres, { type Sql } from "postgres"
+import { randomUUID } from "node:crypto"
 import { drizzle } from "drizzle-orm/postgres-js"
-import { migrate } from "drizzle-orm/postgres-js/migrator"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { createIsolatedMigratedDb, type IsolatedMigratedDb } from "./_helpers/pg-test"
 import type { Tx } from "@/db"
 import type { ServerContext } from "@/lib/server-context"
 vi.mock("@/lib/modules.server", () => ({ getEntitledModuleMap: async () => ({ finance: false }) }))
@@ -12,15 +10,11 @@ import { funnelsList } from "@/lib/api-readers"
 const url = process.env.TEST_DATABASE_ADMIN_URL
 const integration = url ? describe.sequential : describe.skip
 integration("Funnel board full-stage currency totals", () => {
-  let admin: Sql, pg: Sql, database: string
+  let dbHandle: IsolatedMigratedDb, pg: IsolatedMigratedDb["pg"]
   const tenant = "stage-currency-test", account = randomUUID(), opportunity = randomUUID(), pipeline = randomUUID(), stage = randomUUID()
   const ctx = { tenantId: tenant, memberId: "owner", isSuperadmin: true, can: () => true } as unknown as ServerContext
   beforeAll(async () => {
-    const uri = new URL(url!); uri.pathname = "/postgres"
-    admin = postgres(uri.toString(), { max: 1 }); database = `crm_stage_currency_${randomBytes(5).toString("hex")}`
-    await admin.unsafe(`create database "${database}"`)
-    uri.pathname = `/${database}`; pg = postgres(uri.toString(), { max: 2 })
-    await migrate(drizzle(pg), { migrationsFolder: resolve(process.cwd(), "db/migrations") })
+    dbHandle = await createIsolatedMigratedDb("stage_currency"); pg = dbHandle.pg
     await pg`insert into organization(id,name,slug) values (${tenant},'Stage currency tests',${tenant})`
     await pg`insert into "user"(id,name,email) values ('owner','Owner','stage@example.invalid')`
     await pg`insert into member(id,organization_id,user_id) values ('owner',${tenant},'owner')`
@@ -32,7 +26,7 @@ integration("Funnel board full-stage currency totals", () => {
     for (const [estimate,quoted] of [[null,"120"],["0","500"],[null,null]]) await pg`insert into funnels(id,tenant_id,opportunity_id,name,account_id,pipeline_id,current_stage_id,owner_member_id,currency,estimated_amount,amount) values (${randomUUID()},${tenant},${opportunity},'Matching deal',${account},${pipeline},${stage},'owner','USD',${estimate},${quoted})`
     await pg`insert into funnels(id,tenant_id,opportunity_id,name,account_id,pipeline_id,current_stage_id,owner_member_id,currency,estimated_amount) values (${randomUUID()},${tenant},${opportunity},'Other deal',${account},${pipeline},${stage},'owner','MYR',9999)`
   }, 60000)
-  afterAll(async () => { await pg?.end(); if (database) await admin.unsafe(`drop database "${database}" with (force)`); await admin?.end() })
+  afterAll(() => dbHandle?.cleanup())
   it("keeps MYR and USD separate, totals beyond page 1, retains zero over quote fallback and honors search", async () => {
     const db = drizzle(pg)
     const read = (offset: number) => db.transaction(tx => funnelsList(tx as unknown as Tx, ctx, {

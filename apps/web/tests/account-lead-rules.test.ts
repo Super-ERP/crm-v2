@@ -4,7 +4,6 @@ import { resolveConfiguredCurrency as resolveAccountCurrency } from "@/server/se
 import { normalizeLeadInput, type LeadInput } from "@/lib/lead-rules"
 import { resolveDefaultSalesFunnel } from "@/server/services/conversion"
 import {
-  resolveAccountCurrencyBackfill,
   assertCurrencyLock,
   resolveConfiguredCurrency,
   resolveCurrencyOverride,
@@ -52,17 +51,6 @@ describe("opportunity and quotation currency persistence", () => {
 })
 
 describe("tenant currency migration behavior", () => {
-  it("keeps a configured default, otherwise chooses first configured currency", () => {
-    expect(resolveAccountCurrencyBackfill("usd", ["MYR", "USD"])).toBe("USD")
-    expect(resolveAccountCurrencyBackfill("EUR", ["MYR", "USD"])).toBe("MYR")
-  })
-
-  it("falls back to MYR when settings have no valid currencies", () => {
-    expect(resolveAccountCurrencyBackfill("EUR", [])).toBe("MYR")
-    expect(resolveAccountCurrencyBackfill("EUR", { currencies: ["USD"] } as never)).toBe("MYR")
-    expect(resolveAccountCurrencyBackfill("EUR", "USD" as never)).toBe("MYR")
-  })
-
   it("uses the first configured currency when tenant default is invalid", () => {
     expect(resolveConfiguredCurrency(undefined, ["SGD", "USD"], "EUR")).toBe("SGD")
   })

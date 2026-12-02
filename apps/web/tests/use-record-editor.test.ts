@@ -3,9 +3,9 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 const mocks=vi.hoisted(()=>({confirm:vi.fn(),refresh:vi.fn(),error:vi.fn()}))
 vi.mock('next/navigation',()=>({useRouter:()=>({refresh:mocks.refresh})}))
-vi.mock('@/components/use-unsaved-changes',()=>({useUnsavedChanges:()=>mocks.confirm}))
+vi.mock('@/hooks/use-unsaved-changes',()=>({useUnsavedChanges:()=>mocks.confirm}))
 vi.mock('@/lib/show-action-error',()=>({showActionError:mocks.error}))
-import { useRecordEditor } from '@/components/use-record-editor'
+import { useRecordEditor } from '@/hooks/use-record-editor'
 type Record={name:string;phone:string}
 let editor:ReturnType<typeof useRecordEditor<Record>>,view:ReactTestRenderer
 const initial={name:'Original',phone:'+60123456789'}

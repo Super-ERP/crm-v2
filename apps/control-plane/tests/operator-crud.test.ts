@@ -1,13 +1,15 @@
-import { applyD1Migrations, env, type D1Migration } from "cloudflare:test"
+import { env } from "cloudflare:test"
 import { jsx } from "hono/jsx"
-import { beforeAll, describe, expect, inject, it } from "vitest"
+import { beforeAll, describe, expect, it } from "vitest"
 import { renderToString } from "hono/jsx/dom/server"
 
-import {
-  AccessTokenInvalidError,
-  type AccessVerifier,
-} from "../src/auth/access"
 import { createApp } from "../src/index"
+import {
+  applyTestMigrations,
+  createOperatorRequester,
+  createStaticAccessVerifier,
+  createTestBindings,
+} from "./_helpers"
 import {
   Card,
   DataList,
@@ -31,81 +33,22 @@ let clientId = ""
 let secondClientId = ""
 let contractId = ""
 
-const accessVerifier: AccessVerifier = async (token) => {
-  if (token === "owner-token") {
-    return { subject: ownerSubject, email: "owner@example.com" }
-  }
-  if (token === "billing-token") {
-    return { subject: billingSubject, email: "billing@example.com" }
-  }
-  throw new AccessTokenInvalidError()
-}
-
-const app = createApp({ accessVerifier })
+const app = createApp({
+  accessVerifier: createStaticAccessVerifier({
+    "owner-token": { subject: ownerSubject, email: "owner@example.com" },
+    "billing-token": { subject: billingSubject, email: "billing@example.com" },
+  }),
+})
 
 function bindings(database: D1Database = env.CONTROL_DB): CloudflareBindings {
-  return {
-    ...env,
+  return createTestBindings({
     CONTROL_DB: database,
-    ENVIRONMENT: "test",
     BOOTSTRAP_OWNER_EMAIL: "owner@example.com",
     OPERATOR_ORIGIN: "https://control.invalid",
-  } as unknown as CloudflareBindings
-}
-
-function operatorRequest(
-  path: string,
-  options: {
-    token?: "owner-token" | "billing-token"
-    method?: "GET" | "POST"
-    form?: Record<string, string | readonly string[]>
-    json?: Record<string, unknown>
-    origin?: string | null
-    fetchSite?: string | null
-    jsonGuard?: boolean
-    accept?: string
-    host?: string
-    database?: D1Database
-  } = {},
-) {
-  const method = options.method ?? "GET"
-  const headers = new Headers({
-    "Cf-Access-Jwt-Assertion": options.token ?? "owner-token",
   })
-  let body: BodyInit | undefined
-
-  if (options.form) {
-    const form = new URLSearchParams()
-    for (const [key, value] of Object.entries(options.form)) {
-      for (const item of Array.isArray(value) ? value : [value]) {
-        form.append(key, item)
-      }
-    }
-    headers.set("Content-Type", "application/x-www-form-urlencoded")
-    body = form
-  } else if (options.json) {
-    headers.set("Content-Type", "application/json")
-    body = JSON.stringify(options.json)
-  }
-
-  if (method === "POST" && options.origin !== null) {
-    headers.set("Origin", options.origin ?? "https://control.invalid")
-    if (options.fetchSite !== null) {
-      headers.set("Sec-Fetch-Site", options.fetchSite ?? "same-origin")
-    }
-  }
-  if (options.jsonGuard) {
-    headers.set("X-Control-Request", "same-origin")
-  }
-  if (options.accept) {
-    headers.set("Accept", options.accept)
-  }
-
-  return app.fetch(
-    new Request(`${options.host ?? "https://control.invalid"}${path}`, { method, headers, body }),
-    bindings(options.database),
-  )
 }
+
+const operatorRequest = createOperatorRequester<"owner-token" | "billing-token">(app, bindings)
 
 function trackBatchSizes(batchSizes: number[]): D1Database {
   return new Proxy(env.CONTROL_DB, {
@@ -128,7 +71,7 @@ async function countRows(sql: string, value: string): Promise<number> {
 }
 
 beforeAll(async () => {
-  await applyD1Migrations(env.CONTROL_DB, inject("migrations") as D1Migration[])
+  await applyTestMigrations()
 
   expect((await operatorRequest("/operator")).status).toBe(200)
 

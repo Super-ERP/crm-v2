@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { VoidImpactDetails } from '@/components/record-void-button'
 import type { VoidImpact } from '@/lib/record-void'
-import { previewRecordVoid,decideUniversalVoid,type UniversalVoidRow } from '@/app/(app)/record-void-actions'
+import { previewRecordVoid,decideUniversalVoid,type UniversalVoidRow } from '@/app/(app)/_shared/record-void-actions'
 import { ApprovalReviewFrame } from './approval-review-parts'
 import { formatDate } from '@/lib/format'
 

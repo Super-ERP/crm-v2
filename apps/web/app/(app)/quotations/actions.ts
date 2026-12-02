@@ -846,8 +846,6 @@ export async function createQuotation(input: {
   })
 }
 
-const WON_QUOTATION_LOCKED = "This Funnel is Closed Won, so this quotation can’t be reopened for editing. Duplicate it or create a revision instead."
-
 export async function updateQuotation(
   id: string,
   input: QuotationHeaderInput
@@ -1396,8 +1394,6 @@ async function returnQuotationToDraft(
     await withTenant(PERMISSIONS.QUOTATION_UPDATE, async (tx, ctx) => {
       const quotation = await getLockedQuotation(tx, id)
       await assertQuotationAccess(tx, ctx, quotation)
-      const [wonCheck] = await tx.select({ status: funnels.status }).from(funnels).where(eq(funnels.id, quotation.funnelId)).limit(1)
-      if (wonCheck?.status === "won") throw new Error(WON_QUOTATION_LOCKED)
       if (quotation.status !== expectedStatus) {
         throw new Error(expectedStatus === "pending_approval"
           ? "Only quotations pending approval can be recalled"
@@ -1480,15 +1476,10 @@ export async function sendQuotation(id: string): Promise<ActionResult<void>> {
     if (!canManageAllRecords(ctx) && !ownsOrManages(visible, opp?.ownerMemberId ?? null))
       throw new Error("FORBIDDEN: not permitted on this quotation")
     assertQuotationTransition(q.status, "sent")
-    // The funnel must still be live: don't send proposals on won/lost/parked deals.
-    if (opp && opp.status !== "open")
+    // Allow sending on open and Closed Won funnels; block closed lost / on hold.
+    if (opp && opp.status !== "open" && opp.status !== "won")
       throw new Error(
-        "This funnel is no longer open, so its quotation can't be sent."
-      )
-    // Don't send an already-lapsed proposal.
-    if (q.validUntil && q.validUntil < toDateString())
-      throw new Error(
-        `This quotation lapsed on ${q.validUntil}. Update “Valid until” before sending.`
+        "This funnel is closed lost or on hold, so its quotation can't be sent."
       )
 
     // Freeze the document: snapshot the tax rate AND recompute + persist the
@@ -1597,11 +1588,6 @@ export async function acceptQuotation(
       throw new Error("FORBIDDEN: not permitted on this quotation")
     if (q.status !== "sent")
       throw new Error("Only sent quotations can be accepted")
-    // Don't accept on lapsed terms.
-    if (q.validUntil && q.validUntil < toDateString())
-      throw new Error(
-        `This quotation lapsed on ${q.validUntil}. Create a revision before accepting.`
-      )
     // Only one accepted quotation per funnel.
     const [otherAccepted] = await tx
       .select({ id: quotations.id })

@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { FileDropzone } from "@/components/file-dropzone"
 import { showActionError } from "@/lib/show-action-error"
+import { attachmentSizeError, formatUploadError } from "@/lib/attachment-limits"
 import {
   uploadEntityAttachment,
   type AttachmentRow,
@@ -60,18 +61,27 @@ export function AttachmentUpload({
       toast.error("Choose a file first")
       return
     }
+    const sizeErr = attachmentSizeError(file)
+    if (sizeErr) {
+      toast.error(sizeErr)
+      return
+    }
     const fd = new FormData()
     fd.set("file", file)
     fd.set("attachableType", attachableType)
     fd.set("attachableId", attachableId)
     startTransition(async () => {
-      const res = await uploadEntityAttachment(fd)
-      if (res.ok) {
-        toast.success("File uploaded")
-        setFile(null)
-        onUploaded?.()
-      } else {
-        showActionError(res)
+      try {
+        const res = await uploadEntityAttachment(fd)
+        if (res.ok) {
+          toast.success("File uploaded")
+          setFile(null)
+          onUploaded?.()
+        } else {
+          showActionError(res)
+        }
+      } catch (err) {
+        toast.error(formatUploadError(err))
       }
     })
   }

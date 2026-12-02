@@ -9,13 +9,12 @@
   },
   "scripts": {
     "db:migrate:local": "wrangler d1 migrations apply CONTROL_DB --local",
-    "test": "node --test tests-node/*.test.mjs && vitest run",
-    "typecheck": "tsc --noEmit",
-    "types": "wrangler types --env-interface CloudflareBindings"
+    "test": "pnpm run types && node --test tests-node/*.test.mjs && vitest run",
+    "typecheck": "pnpm run types && tsc --noEmit",
+    "types": "CI=true wrangler types --env-interface CloudflareBindings"
   },
   "dependencies": {
     "@crm/control-protocol": "workspace:*",
-    "drizzle-orm": "0.45.2",
     "hono": "^4.12.27",
     "jose": "6.2.3",
     "zod": "^4.4.3"

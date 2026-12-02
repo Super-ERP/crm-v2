@@ -9,6 +9,7 @@ import { DialogFooter } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { showActionError } from "@/lib/show-action-error"
+import { attachmentSizeError, formatUploadError } from "@/lib/attachment-limits"
 import {
   Select,
   SelectContent,
@@ -85,33 +86,44 @@ export function SubmitSalesOrderForm({
       toast.error("Add at least one document")
       return
     }
-    setSubmitting(true)
-    // Each dropped document becomes its own sales-order submission, created
-    // atomically with its file so a row never exists without its document.
     for (const file of files) {
-      const fd = new FormData()
-      fd.set("file", file)
-      fd.set("projectId", projectId)
-      if (notes.trim()) fd.set("notes", notes.trim())
-      if (documentKind) fd.set("documentKind", documentKind)
-      if (paymentTerm) fd.set("paymentTerm", paymentTerm)
-      const res = await submitSalesOrderWithDocument(fd)
-      if (!res.ok) {
-        showActionError(res)
-        setSubmitting(false)
+      const sizeErr = attachmentSizeError(file)
+      if (sizeErr) {
+        toast.error(`${file.name}: ${sizeErr}`)
         return
       }
     }
-    toast.success(
-      files.length > 1
-        ? `${files.length} sales orders submitted`
-        : "Sales order submitted"
-    )
-    setFiles([])
-    setNotes("")
-    router.refresh()
-    setSubmitting(false)
-    onDone()
+    setSubmitting(true)
+    try {
+      // Each dropped document becomes its own sales-order submission, created
+      // atomically with its file so a row never exists without its document.
+      for (const file of files) {
+        const fd = new FormData()
+        fd.set("file", file)
+        fd.set("projectId", projectId)
+        if (notes.trim()) fd.set("notes", notes.trim())
+        if (documentKind) fd.set("documentKind", documentKind)
+        if (paymentTerm) fd.set("paymentTerm", paymentTerm)
+        const res = await submitSalesOrderWithDocument(fd)
+        if (!res.ok) {
+          showActionError(res)
+          return
+        }
+      }
+      toast.success(
+        files.length > 1
+          ? `${files.length} sales orders submitted`
+          : "Sales order submitted"
+      )
+      setFiles([])
+      setNotes("")
+      router.refresh()
+      onDone()
+    } catch (err) {
+      toast.error(formatUploadError(err))
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   return (

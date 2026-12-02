@@ -1,10 +1,10 @@
 "use client"
-import { useRecordTab } from "@/components/use-record-tab"
+import { useRecordTab } from "@/hooks/use-record-tab"
 
 import { RecordHeaderActions } from "@/components/record-header-actions"
 import { SetPrimaryQuotationButton } from "./set-primary-quotation-button"
 import { DetailCardHeader } from "@/components/detail-page"
-import { useUnsavedChanges } from "@/components/use-unsaved-changes"
+import { useUnsavedChanges } from "@/hooks/use-unsaved-changes"
 
 import { canSetQuotationPrimary } from "@/lib/quotation-primary"
 import { toDateString } from "@/lib/dates"

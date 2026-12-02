@@ -8,7 +8,7 @@ import { formatMoney } from "@/lib/format"
 import { BILLING_MONTHS, validateBillingSchedule, quotationItemAllocations, billingRowsFromQuotationItems, validateQuotationItemAllocation, type BillingScheduleInput } from "@/lib/billing-schedule"
 import { prepareQuotationBillingSchedule } from "@/app/(app)/payment-milestones/actions"
 import { BillingScheduleEditor, type ScheduleErrors } from "./billing-schedule-editor"
-import { useUnsavedChanges } from "./use-unsaved-changes"
+import { useUnsavedChanges } from "@/hooks/use-unsaved-changes"
 import { Button } from "./ui/button"
 import { MilestoneAllocation } from "./payment-milestone-table"
 

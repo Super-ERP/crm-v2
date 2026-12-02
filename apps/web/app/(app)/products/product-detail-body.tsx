@@ -2,7 +2,7 @@
 
 import { CRM_TERMS } from "@/lib/crm-terminology"
 import * as React from "react"
-import { useRecordEditor } from "@/components/use-record-editor"
+import { useRecordEditor } from "@/hooks/use-record-editor"
 import { RecordHeaderActions } from "@/components/record-header-actions"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"

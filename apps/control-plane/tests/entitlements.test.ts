@@ -1,5 +1,5 @@
-import { applyD1Migrations, env, type D1Migration } from "cloudflare:test"
-import { beforeAll, describe, expect, inject, it } from "vitest"
+import { env } from "cloudflare:test"
+import { beforeAll, describe, expect, it } from "vitest"
 
 import { canonicalJson, evaluateLease, signEnvelope, verifyEnvelope, type EntitlementLease, type SignedEnvelope } from "@crm/control-protocol"
 import { deploymentRequestTranscript, lowercaseHex, sha256, toBase64Url } from "@crm/control-protocol/deployment-auth"
@@ -13,6 +13,7 @@ import {
   runEntitlementRenewal,
   updateEntitlementControls,
 } from "../src/repos/entitlements"
+import { applyTestMigrations, createTestBindings, generateEd25519Keypair } from "./_helpers"
 
 const now = new Date("2026-08-10T12:00:00.000Z")
 const DAY_MS = 24 * 60 * 60 * 1_000
@@ -21,14 +22,12 @@ let privateJwk: JsonWebKey
 let publicJwk: JsonWebKey
 
 function bindings(database: D1Database = env.CONTROL_DB, overrides: Record<string, unknown> = {}): CloudflareBindings {
-  return {
-    ...env,
+  return createTestBindings({
     CONTROL_DB: database,
-    ENVIRONMENT: "test",
     ENTITLEMENT_SIGNING_KEY_ID: "vendor-key-a",
     ENTITLEMENT_SIGNING_PRIVATE_JWK: JSON.stringify(privateJwk),
     ...overrides,
-  } as unknown as CloudflareBindings
+  })
 }
 
 async function seed(options: {
@@ -91,10 +90,8 @@ async function count(table: string, where = "", bind: string[] = []) {
 }
 
 beforeAll(async () => {
-  await applyD1Migrations(env.CONTROL_DB, inject("migrations") as D1Migration[])
-  const pair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"])
-  privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey)
-  publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey)
+  await applyTestMigrations()
+  ;({ privateJwk, publicJwk } = await generateEd25519Keypair())
   await env.CONTROL_DB.prepare("INSERT INTO operator_users (id, email, status, access_subject, created_at, updated_at) VALUES (?, 'owner@example.com', 'active', 'owner', ?, ?)")
     .bind(ownerId, now.toISOString(), now.toISOString()).run()
 })

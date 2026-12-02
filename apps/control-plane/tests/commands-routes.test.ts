@@ -1,5 +1,5 @@
-import { applyD1Migrations, env, type D1Migration } from "cloudflare:test"
-import { beforeAll, beforeEach, describe, expect, inject, it } from "vitest"
+import { env } from "cloudflare:test"
+import { beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import {
   deploymentRequestTranscript,
@@ -18,6 +18,7 @@ import { issueInstallToken } from "../src/repos/deployments"
 import { readCommandEnvelope } from "../src/repos/commands"
 
 import { getCommandHistory } from "../src/repos/commands"
+import { applyTestMigrations, createTestBindings, generateEd25519Keypair } from "./_helpers"
 
 const pepper = "test-only-install-token-pepper"
 const deploymentId = "11111111-4111-4111-8111-aaaaaaaaaaaa"
@@ -25,25 +26,19 @@ const clientId = "22222222-4222-4222-8222-aaaaaaaaaaaa"
 const operatorId = "33333333-4333-4333-8333-aaaaaaaaaaaa"
 
 function bindings(database: D1Database = env.CONTROL_DB): CloudflareBindings {
-  return {
-    ...env,
+  return createTestBindings({
     CONTROL_DB: database,
-    ENVIRONMENT: "test",
     ENTITLEMENT_SIGNING_KEY_ID: "vendor-key-cmd-route",
     ENTITLEMENT_SIGNING_PRIVATE_JWK: JSON.stringify(privateJwk),
-  } as unknown as CloudflareBindings
+  })
 }
 
-let migrations: D1Migration[]
 let privateJwk: JsonWebKey
 let publicJwk: JsonWebKey
 
 beforeAll(async () => {
-  migrations = inject("migrations") as D1Migration[]
-  await applyD1Migrations(env.CONTROL_DB, migrations)
-  const pair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"])
-  privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey)
-  publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey)
+  await applyTestMigrations()
+  ;({ privateJwk, publicJwk } = await generateEd25519Keypair())
   const now = new Date("2026-08-19T00:00:00.000Z").toISOString()
   await env.CONTROL_DB.batch([
     env.CONTROL_DB.prepare("INSERT INTO operator_users (id, email, access_subject, status, created_at, updated_at) VALUES (?, 'vendor@example.com', 'sub-cmd-route', 'active', ?, ?)")
@@ -54,8 +49,7 @@ beforeAll(async () => {
       .bind(deploymentId, clientId, `dep-cmd-route`, now, now),
   ])
 
-  const agentPair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"])
-  const agentPublic = await crypto.subtle.exportKey("jwk", agentPair.publicKey)
+  const { privateJwk: agentPrivateJwk, publicJwk: agentPublic } = await generateEd25519Keypair()
   const token = await issueInstallToken(
     env.CONTROL_DB,
     deploymentId,
@@ -80,7 +74,7 @@ beforeAll(async () => {
     bindings(),
   )
   seedRegisteredDeploymentKeyResult = {
-    privateJwk: await crypto.subtle.exportKey("jwk", agentPair.privateKey),
+    privateJwk: agentPrivateJwk,
     keyId,
   }
 })

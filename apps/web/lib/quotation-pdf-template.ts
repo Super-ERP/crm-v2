@@ -58,12 +58,6 @@ export function normalizeQuotationPdfTemplateCode(
   return normalized.length > 0 ? normalized : null
 }
 
-export function isQuotationPdfTemplateCode(
-  value: string | null | undefined
-): boolean {
-  return normalizeQuotationPdfTemplateCode(value) !== null
-}
-
 export function isBuiltinQuotationPdfTemplateCode(
   value: string | null | undefined
 ): value is QuotationPdfTemplateKey {

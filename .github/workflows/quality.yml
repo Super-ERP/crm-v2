@@ -34,23 +34,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  quality:
+  scope:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: crm
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d crm"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
+    timeout-minutes: 5
+    outputs:
+      erp: ${{ steps.scope.outputs.erp }}
+      vendor: ${{ steps.scope.outputs.vendor }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -72,21 +61,41 @@ jobs:
             export BASE_SHA
           fi
           node .github/workflows/scripts/release-scope.mjs
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+
+  quality:
+    needs: scope
+    if: needs.scope.outputs.erp == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: crm
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d crm"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          version: 11.6.0
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
         with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          filter: "--filter web... --filter @crm/deployment-agent..."
       - run: pnpm --filter @crm/control-protocol run build
-      - run: pnpm run lint
-        if: steps.scope.outputs.erp == 'true'
-      - run: pnpm run typecheck
-        if: steps.scope.outputs.erp == 'true'
+      - run: pnpm --filter @crm/control-protocol typecheck
+      - run: pnpm --filter @crm/control-protocol test
+      - run: pnpm --filter @crm/control-protocol run test:runtime
+      - run: pnpm --filter @crm/deployment-agent typecheck
+      - run: pnpm --filter @crm/deployment-agent test
       - name: Migrate PostgreSQL enforcement test database
-        if: steps.scope.outputs.erp == 'true'
         run: pnpm --filter web run db:migrate
         env:
           DATABASE_ADMIN_URL: postgres://postgres:postgres@localhost:5432/crm
@@ -94,28 +103,98 @@ jobs:
           CRM_APP_PASSWORD: crm_app_test
           BETTER_AUTH_SECRET: ci-test-secret-32-bytes-minimum-value
       - name: Test, requiring PostgreSQL enforcement coverage
-        if: steps.scope.outputs.erp == 'true'
-        run: pnpm test
+        run: pnpm run test:db
         env:
           REQUIRE_DEPLOYMENT_CONTROL_DB_TESTS: "1"
           TEST_DATABASE_ADMIN_URL: postgres://postgres:postgres@localhost:5432/crm
           TEST_DATABASE_URL: postgres://crm_app:crm_app_test@localhost:5432/crm
+
+  web-checks:
+    needs: scope
+    if: needs.scope.outputs.erp == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+        with:
+          filter: "--filter web..."
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/web/.next/cache
+          key: ${{ runner.os }}-web-cache-${{ hashFiles('pnpm-lock.yaml', 'apps/web/next.config.ts', 'apps/web/eslint.config.mjs', 'apps/web/tsconfig.json') }}-${{ hashFiles('apps/web/app/**', 'apps/web/components/**', 'apps/web/hooks/**', 'apps/web/lib/**', 'apps/web/server/**', 'packages/control-protocol/src/**') }}
+          restore-keys: |
+            ${{ runner.os }}-web-cache-${{ hashFiles('pnpm-lock.yaml', 'apps/web/next.config.ts', 'apps/web/eslint.config.mjs', 'apps/web/tsconfig.json') }}-
+            ${{ runner.os }}-web-cache-
+      - run: pnpm --filter @crm/control-protocol run build
+      - name: Lint web (cached)
+        run: pnpm --filter web exec eslint --max-warnings=0 --cache --cache-location .next/cache/.eslintcache
+      - name: Typecheck web (incremental)
+        run: pnpm --filter web exec tsc --noEmit --incremental --tsBuildInfoFile .next/cache/.tsbuildinfo
+      - run: pnpm run test:unit
+      - run: pnpm run build
+        if: ${{ github.event_name == 'pull_request' || github.ref_name == 'staging' || inputs.run_build == true }}
+
+  quotation-pagination:
+    needs: scope
+    if: needs.scope.outputs.erp == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+        with:
+          filter: "--filter web..."
       - name: Check QA/QM quotation page boundaries
-        if: steps.scope.outputs.erp == 'true'
         run: |
           if ! command -v pdftotext >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y poppler-utils
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends -qq poppler-utils
           fi
           pnpm test:quotation-pagination
+
+  vendor:
+    needs: scope
+    if: needs.scope.outputs.vendor == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+        with:
+          # The control-plane protocol test imports the deployment agent's client.
+          filter: "--filter control-plane... --filter @crm/deployment-agent..."
+      - run: pnpm --filter @crm/control-protocol run build
+      - run: pnpm --filter @crm/control-protocol typecheck
+      - run: pnpm --filter @crm/control-protocol test
+      - run: pnpm --filter @crm/control-protocol run test:runtime
       - name: Verify vendor service
-        if: steps.scope.outputs.vendor == 'true'
         run: |
           pnpm --filter control-plane exec wrangler types --env-interface CloudflareBindings
           pnpm --filter control-plane exec wrangler d1 migrations apply CONTROL_DB --local --persist-to=/tmp/control-plane-migration-check
-          pnpm --filter control-plane typecheck
+          pnpm --filter control-plane exec tsc --noEmit
+          pnpm --filter control-plane exec node --test tests-node/*.test.mjs
           pnpm --filter control-plane exec vitest run
           pnpm --filter control-plane exec wrangler deploy --dry-run --env=""
+
+  workflows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+        with:
+          filter: "--filter ."
       - run: pnpm run test:workflows
-      - run: pnpm run build
-        if: ${{ steps.scope.outputs.erp == 'true' && (github.event_name == 'pull_request' || github.ref_name == 'staging' || inputs.run_build == true) }}

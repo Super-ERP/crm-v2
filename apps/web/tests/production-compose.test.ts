@@ -4,6 +4,15 @@ import { describe, expect, it } from "vitest"
 
 const repositoryRoot = fileURLToPath(new URL("../../..", import.meta.url))
 const deploymentEnvironment = {
+  COMPOSE_PROJECT_NAME: "crm-compose-test",
+  STORAGE_ID: "storage-compose-test",
+  DB_NAME: "crm",
+  POSTGRES_IMAGE: "postgres:17-alpine@sha256:0000000000000000000000000000000000000000000000000000000000000001",
+  MIGRATOR_IMAGE: "ghcr.io/quandatics/crm-migrator@sha256:0000000000000000000000000000000000000000000000000000000000000002",
+  WEB_IMAGE: "ghcr.io/quandatics/crm-web@sha256:0000000000000000000000000000000000000000000000000000000000000003",
+  AGENT_IMAGE: "ghcr.io/quandatics/crm-deployment-agent@sha256:0000000000000000000000000000000000000000000000000000000000000004",
+  BACKUP_IMAGE: "ghcr.io/quandatics/crm-backup@sha256:0000000000000000000000000000000000000000000000000000000000000005",
+  CADDY_IMAGE: "caddy:2-alpine@sha256:0000000000000000000000000000000000000000000000000000000000000006",
   POSTGRES_PASSWORD: "compose-test-postgres:@/?#[]",
   CRM_APP_PASSWORD: "compose-test-app:@/?#[]",
   DATABASE_ADMIN_URL: "postgres://postgres:compose-test-postgres%3A%40%2F%3F%23%5B%5D@db:5432/crm",
@@ -13,9 +22,15 @@ const deploymentEnvironment = {
   PLATFORM_MASTER_EMAIL: "owner@example.invalid",
   PLATFORM_MASTER_PASSWORD: "compose-test-owner-password",
   DEPLOYMENT_ID: "11111111-1111-4111-8111-111111111111",
+  DEPLOYMENT_ENV: "production",
   AGENT_WEB_SECRET: "A".repeat(43),
   APPLICATION_VERSION: "2.3.4",
+  AGENT_VERSION: "2.3.4",
+  IMAGE_DIGEST: "sha256:0000000000000000000000000000000000000000000000000000000000000003",
   MIGRATION_VERSION: "0067",
+  RELEASE_TAG: "v2.3.4",
+  SOURCE_COMMIT_SHA: "0123456789abcdef0123456789abcdef01234567",
+  CONTROL_PLANE_URL: "https://control.example.invalid",
   VENDOR_ENTITLEMENT_TRUST_SET: "[]",
 }
 
@@ -29,6 +44,10 @@ function composeConfig(overrides: Record<string, string | undefined> = {}) {
   }
   return JSON.parse(execFileSync("docker", [
     "compose",
+    "-f",
+    "deploy/client/compose.yaml",
+    "--profile",
+    "deploy",
     "--env-file",
     "/dev/null",
     "config",
@@ -59,7 +78,7 @@ describe("production Compose deployment-control environment", () => {
     })
   })
 
-  it("passes required deployment identity, shared agent secret, immutable versions, and trust set to web only", () => {
+  it("passes required deployment identity, shared agent secret, immutable versions, and trust set to expected services", () => {
     const config = composeConfig()
     const expectedWebOnly = {
       DEPLOYMENT_ID: deploymentEnvironment.DEPLOYMENT_ID,
@@ -72,10 +91,19 @@ describe("production Compose deployment-control environment", () => {
       ...expectedWebOnly,
       PLATFORM_MASTER_EMAIL: deploymentEnvironment.PLATFORM_MASTER_EMAIL,
     })
+    expect(config.services.agent.environment).toMatchObject({
+      DEPLOYMENT_ID: deploymentEnvironment.DEPLOYMENT_ID,
+      AGENT_WEB_SECRET: deploymentEnvironment.AGENT_WEB_SECRET,
+      APPLICATION_VERSION: deploymentEnvironment.APPLICATION_VERSION,
+      MIGRATION_VERSION: deploymentEnvironment.MIGRATION_VERSION,
+    })
+    expect(config.services.agent.environment).not.toHaveProperty("VENDOR_ENTITLEMENT_TRUST_SET")
 
-    for (const serviceName of ["db", "migrate", "caddy", "backup"]) {
+    for (const serviceName of ["db", "migrate", "gotenberg", "backup", "gateway"]) {
+      const service = config.services[serviceName]
+      expect(service).toBeDefined()
       for (const key of Object.keys(expectedWebOnly)) {
-        expect(config.services[serviceName]?.environment).not.toHaveProperty(key)
+        expect(service?.environment ?? {}).not.toHaveProperty(key)
       }
     }
   })

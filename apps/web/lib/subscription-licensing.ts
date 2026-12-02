@@ -1,5 +1,6 @@
+import "server-only"
 import { and, eq, ne, sql } from "drizzle-orm"
-import { runInTenant, type Tx } from "@/db"
+import { type Tx } from "@/db"
 import { member, membershipProfiles, tenantSettings, user } from "@/db/schema"
 
 export type SubscriptionStatus =
@@ -32,16 +33,6 @@ export function isSubscriptionEntitlementActive(
   if (state.startsAt && state.startsAt > now) return false
   if (state.endsAt && state.endsAt < now) return false
   return true
-}
-
-export function canActivateAdditionalMembers(
-  state: TenantLicenseState,
-  additionalMembers: number,
-  now: Date
-): boolean {
-  if (!getActiveLicenseState(now, state)) return false
-  if (state.seatLimit == null) return true
-  return state.activeMemberCount + additionalMembers <= state.seatLimit
 }
 
 export async function getLicenseStateForTenant(
@@ -88,20 +79,4 @@ export async function getLicenseStateForTenant(
 
   state.isSubscriptionActive = getActiveLicenseState(now, state)
   return state
-}
-
-export async function getLicenseStateWithTenantContext(
-  tenantId: string,
-  now = new Date()
-): Promise<TenantLicenseState> {
-  return runInTenant(tenantId, (tx) => getLicenseStateForTenant(tx, tenantId, now))
-}
-
-export function formatLicenseWindowLabel(
-  startsAt: Date | null,
-  endsAt: Date | null
-): string {
-  const from = startsAt ? startsAt.toISOString().slice(0, 10) : "(not set)"
-  const to = endsAt ? endsAt.toISOString().slice(0, 10) : "(not set)"
-  return `${from} → ${to}`
 }

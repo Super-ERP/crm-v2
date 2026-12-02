@@ -21,6 +21,7 @@ import {
 import { FileDropzone } from "@/components/file-dropzone"
 import { formatDate } from "@/lib/format"
 import { showActionError } from "@/lib/show-action-error"
+import { attachmentSizeError, formatUploadError } from "@/lib/attachment-limits"
 import {
   DocumentViewerButton,
   FileTypeIcon,
@@ -74,21 +75,31 @@ export function DocumentsSection({
 
   async function onUpload(files: File[]) {
     setBusy(true)
-    for (const file of files) {
-      const fd = new FormData()
-      fd.append("file", file)
-      fd.append("attachableType", uploadType)
-      fd.append("attachableId", uploadId)
-      if (revalidate) fd.append("revalidate", revalidate)
-      const res = await uploadEntityAttachment(fd)
-      if (res.ok) {
-        toast.success(`${file.name} attached`)
-      } else {
-        showActionError(res)
+    try {
+      for (const file of files) {
+        const sizeErr = attachmentSizeError(file)
+        if (sizeErr) {
+          toast.error(`${file.name}: ${sizeErr}`)
+          continue
+        }
+        const fd = new FormData()
+        fd.append("file", file)
+        fd.append("attachableType", uploadType)
+        fd.append("attachableId", uploadId)
+        if (revalidate) fd.append("revalidate", revalidate)
+        const res = await uploadEntityAttachment(fd)
+        if (res.ok) {
+          toast.success(`${file.name} attached`)
+        } else {
+          showActionError(res)
+        }
       }
+      router.refresh()
+    } catch (err) {
+      toast.error(formatUploadError(err))
+    } finally {
+      setBusy(false)
     }
-    router.refresh()
-    setBusy(false)
   }
 
   async function onRename(id: string, next: string) {

@@ -1,22 +1,17 @@
 # Code ownership + required reviewers. Teams live in the Quandatics-Malaysia org.
-# See CONTRIBUTING.md and docs/superpowers/specs/2026-07-17-monorepo-org-structure-design.md
-#
-# Add per-module lines as module teams are created, e.g.:
-#   /app/(app)/<x>/   @Quandatics-Malaysia/module-<x> @Quandatics-Malaysia/core
 
 # Everything defaults to the core team.
 *                          @Quandatics-Malaysia/core
 
 # Highest blast radius — migrations, RLS, and schema.
-/db/migrations/            @Quandatics-Malaysia/core
-/db/schema/                @Quandatics-Malaysia/core
+/apps/web/db/migrations/   @Quandatics-Malaysia/core
+/apps/web/db/schema/       @Quandatics-Malaysia/core
 
 # The module-system core files.
-/lib/                      @Quandatics-Malaysia/core
-/modules.config.ts         @Quandatics-Malaysia/core
+/apps/web/lib/             @Quandatics-Malaysia/core
+/apps/web/modules.config.ts @Quandatics-Malaysia/core
 
 # Ops, deployment, CI.
-/ops/                      @Quandatics-Malaysia/ops @Quandatics-Malaysia/core
+/deploy/                   @Quandatics-Malaysia/ops @Quandatics-Malaysia/core
 /Dockerfile                @Quandatics-Malaysia/ops @Quandatics-Malaysia/core
-/docker-compose.yaml       @Quandatics-Malaysia/ops @Quandatics-Malaysia/core
 /.github/                  @Quandatics-Malaysia/core

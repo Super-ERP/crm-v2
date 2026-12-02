@@ -1,4 +1,4 @@
-import { applyD1Migrations, env, SELF, type D1Migration } from "cloudflare:test"
+import { env, SELF } from "cloudflare:test"
 import {
   createLocalJWKSet,
   errors as joseErrors,
@@ -7,7 +7,7 @@ import {
   SignJWT,
   type JWK,
 } from "jose"
-import { beforeAll, describe, expect, inject, it } from "vitest"
+import { beforeAll, describe, expect, it } from "vitest"
 
 import {
   AccessTokenInvalidError,
@@ -17,19 +17,18 @@ import {
 } from "../src/auth/access"
 import { sanitizeAuditMetadata, writeOperatorAudit } from "../src/audit"
 import { createApp } from "../src/index"
+import { applyTestMigrations, createTestBindings } from "./_helpers"
 
 const issuer = "https://team.cloudflareaccess.com"
 const audience = "operator-audience"
 
 function bindings(overrides: Partial<CloudflareBindings> = {}): CloudflareBindings {
-  return {
-    ...env,
-    ENVIRONMENT: "test",
+  return createTestBindings({
     ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com",
     ACCESS_AUD: audience,
     BOOTSTRAP_OWNER_EMAIL: "owner@example.com",
     ...overrides,
-  } as unknown as CloudflareBindings
+  })
 }
 
 async function signedAccessToken(
@@ -63,9 +62,7 @@ async function fetchSession(verifier: AccessVerifier, token = "verified-token", 
   )
 }
 
-beforeAll(async () => {
-  await applyD1Migrations(env.CONTROL_DB, inject("migrations") as D1Migration[])
-})
+beforeAll(() => applyTestMigrations())
 
 describe("operator authentication", () => {
   it("rejects a request without the Access assertion even when an email header is spoofed", async () => {

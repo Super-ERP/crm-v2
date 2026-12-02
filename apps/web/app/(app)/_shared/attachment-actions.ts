@@ -26,6 +26,7 @@ import {
 } from "@/db/schema"
 import { FINANCE_KINDS, type FinanceDocKind } from "@/lib/finance-kinds"
 import { storage } from "@/lib/storage"
+import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_LABEL } from "@/lib/attachment-limits"
 import { logActivity, type ActivityEntity } from "@/server/services/activity"
 import { writeAudit } from "@/server/audit"
 import { getEntitledModuleMap } from "@/lib/modules.server"
@@ -295,7 +296,7 @@ export async function uploadEntityAttachment(
     if (!file || !id || !type) throw new Error("Missing file or target")
     await requireAttachableEntitlement(type)
     assertCan(ctx, attachWritePerm(type))
-    if (file.size > 25 * 1024 * 1024) throw new Error("File exceeds 25 MB")
+    if (file.size > MAX_ATTACHMENT_BYTES) throw new Error(`File exceeds ${MAX_ATTACHMENT_LABEL}`)
 
     const buf = Buffer.from(await file.arrayBuffer())
     const stored = await storage.put(ctx.tenantId, file.name, buf)

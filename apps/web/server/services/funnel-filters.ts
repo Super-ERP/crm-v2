@@ -1,3 +1,4 @@
+import "server-only"
 import { or, sql, type SQLWrapper } from "drizzle-orm"
 
 /** Date ranges include every day in a selected year and keep null dates excluded. */

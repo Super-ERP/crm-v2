@@ -1,9 +1,6 @@
-import { randomBytes, randomUUID } from "node:crypto"
-import { resolve } from "node:path"
-import postgres, { type Sql } from "postgres"
-import { drizzle } from "drizzle-orm/postgres-js"
-import { migrate } from "drizzle-orm/postgres-js/migrator"
+import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { createIsolatedMigratedDb, type IsolatedMigratedDb } from "./_helpers/pg-test"
 import type { Tx } from "@/db"
 import type { ServerContext } from "@/lib/server-context"
 
@@ -20,16 +17,11 @@ import { updateOpportunity } from "@/app/(app)/funnel/actions"
 const url = process.env.TEST_DATABASE_ADMIN_URL
 const integration = url ? describe.sequential : describe.skip
 integration("atomic Funnel and linked Opportunity record save", () => {
-  let admin: Sql, pg: Sql, database: string
+  let dbHandle: IsolatedMigratedDb, pg: IsolatedMigratedDb["pg"]
   const tenant = "atomic-record-save", account = randomUUID(), opportunity = randomUUID(), funnel = randomUUID(), pipeline = randomUUID(), stage = randomUUID()
   const ctx = { tenantId: tenant, userId: "owner", memberId: "owner", isSuperadmin: true, can: () => true } as unknown as ServerContext
   beforeAll(async () => {
-    const uri = new URL(url!); uri.pathname = "/postgres"
-    admin = postgres(uri.toString(), { max: 1 }); database = `crm_atomic_save_${randomBytes(5).toString("hex")}`
-    await admin.unsafe(`create database "${database}"`)
-    uri.pathname = `/${database}`; pg = postgres(uri.toString(), { max: 2 })
-    const db = drizzle(pg)
-    await migrate(db, { migrationsFolder: resolve(process.cwd(), "db/migrations") })
+    dbHandle = await createIsolatedMigratedDb("atomic_save"); pg = dbHandle.pg; const db = dbHandle.db
     runtime.transaction.mockImplementation((work: (tx: Tx, context: ServerContext) => Promise<unknown>) => db.transaction(tx => work(tx as unknown as Tx, ctx)))
     await pg`insert into organization(id,name,slug) values (${tenant},'Atomic tests',${tenant})`
     await pg`insert into tenant_settings(organization_id,product_types) values (${tenant}, ${JSON.stringify([{ code: "WEB", name: "Web" }])}::jsonb)`
@@ -41,7 +33,7 @@ integration("atomic Funnel and linked Opportunity record save", () => {
     await pg`insert into pipeline_stages(id,tenant_id,pipeline_id,name,code,sort_order,kind) values (${stage},${tenant},${pipeline},'Open','1d',1,'OPEN')`
     await pg`insert into funnels(id,tenant_id,opportunity_id,name,account_id,pipeline_id,current_stage_id,owner_member_id,status,estimated_amount) values (${funnel},${tenant},${opportunity},'Original',${account},${pipeline},${stage},'owner','open',100)`
   }, 60000)
-  afterAll(async () => { await pg?.end(); if (database) await admin.unsafe(`drop database "${database}" with (force)`); await admin?.end() })
+  afterAll(() => dbHandle?.cleanup())
   it("leaves the Funnel and audit unchanged when the linked container patch references an unavailable contact", async () => {
     const beforeAudit = await pg`select count(*) as n from audit_log`
     const result = await updateOpportunity(funnel, { name: "Must roll back", estimatedAmount: "250", opportunityFields: { ownerContactId: randomUUID() } })

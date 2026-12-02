@@ -1,6 +1,6 @@
 "use client"
 
-import { useConversionDuplicateCheck } from "@/components/use-conversion-duplicate-check"
+import { useConversionDuplicateCheck } from "@/hooks/use-conversion-duplicate-check"
 import * as React from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"

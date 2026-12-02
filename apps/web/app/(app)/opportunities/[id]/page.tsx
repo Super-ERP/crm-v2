@@ -3,13 +3,10 @@ import { notFound } from "next/navigation"
 import { PageBody } from "@/components/page-header"
 import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
-import { getEntitledModuleMap } from "@/lib/modules.server"
 import {
   listProjectNatures,
   listMembers,
   listFunnelsWithStages,
-  listCustomFunnelFields,
-  listEntities,
   listCurrencies,
 } from "@/lib/lookups"
 import { getOpportunity } from "../actions"
@@ -34,10 +31,7 @@ export default async function OpportunityDetailPage({
     projectNatures,
     members,
     pipelines,
-    customFunnelFields,
-    entities,
     currencies,
-    modules,
   ] = await Promise.all([
     requireContext(),
     getOpportunity(id),
@@ -47,10 +41,7 @@ export default async function OpportunityDetailPage({
     listProjectNatures(),
     listMembers(),
     listFunnelsWithStages(),
-    listCustomFunnelFields(),
-    listEntities(),
     listCurrencies(),
-    getEntitledModuleMap(),
   ])
   if (!detail) notFound()
   const o = detail.opportunity
@@ -58,15 +49,11 @@ export default async function OpportunityDetailPage({
   const canCreateFunnel = ctx.can(PERMISSIONS.OPPORTUNITY_CREATE)
   const newFunnelButton = canCreateFunnel ? (
     <OpportunityForm
-      mode="create"
       opportunityId={o.id}
       accounts={[{ id: detail.accountId, name: detail.accountName, currency: detail.accountCurrency, ownerMemberId: o.ownerMemberId }]}
       persons={persons}
       members={members}
       pipelines={pipelines}
-      customFieldDefs={customFunnelFields}
-      entityOptions={entities}
-      financeEnabled={modules.finance}
       currencies={currencies}
     />
   ) : undefined

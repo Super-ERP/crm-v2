@@ -1,9 +1,7 @@
-import {randomUUID,randomBytes} from 'node:crypto'
-import {resolve} from 'node:path'
-import postgres from 'postgres'
-import {drizzle} from 'drizzle-orm/postgres-js'
-import {migrate} from 'drizzle-orm/postgres-js/migrator'
+import {randomUUID} from 'node:crypto'
 import {describe,beforeAll,afterAll,it,expect,vi} from 'vitest'
+import {drizzle} from 'drizzle-orm/postgres-js'
+import {createIsolatedMigratedDb,type IsolatedMigratedDb} from './_helpers/pg-test'
 import type {ServerContext} from '@/lib/server-context'
 import type {Tx} from '@/db'
 const runtime=vi.hoisted(()=>({run:vi.fn()}))
@@ -19,11 +17,11 @@ import {assignFunnelProjectCode,availableProjectCodes,sharedProjectCodeImpact,re
 const url=process.env.TEST_DATABASE_ADMIN_URL
 
 describe.skipIf(!url)('commit setup transaction',()=>{
- let admin:ReturnType<typeof postgres>,pg:ReturnType<typeof postgres>,name:string
+ let dbHandle:IsolatedMigratedDb,pg:IsolatedMigratedDb['pg']
  const tenant=randomUUID(),account=randomUUID(),parent=randomUUID(),pipeline=randomUUID(),early=randomUUID(),commit=randomUUID(),won=randomUUID(),funnel=randomUUID(),quote=randomUUID(),other=randomUUID(),quote2=randomUUID()
  const ctx={tenantId:tenant,memberId:'commit-owner',userId:'commit-owner',isSuperadmin:true,can:()=>true} as unknown as ServerContext
  beforeAll(async()=>{
-  const uri=new URL(url!);uri.pathname='/postgres';admin=postgres(uri.toString(),{max:1});name='crm_commit_'+randomBytes(5).toString('hex');await admin.unsafe(`create database "${name}"`);uri.pathname='/'+name;pg=postgres(uri.toString(),{max:2});await migrate(drizzle(pg),{migrationsFolder:resolve(process.cwd(),'db/migrations')})
+  dbHandle=await createIsolatedMigratedDb('commit');pg=dbHandle.pg
   await pg`insert into organization(id,name,slug) values(${tenant},'Commit test',${tenant})`
   await pg`insert into "user"(id,name,email) values('commit-owner','Owner','commit@example.invalid')`
   await pg`insert into member(id,organization_id,user_id) values('commit-owner',${tenant},'commit-owner')`
@@ -44,7 +42,7 @@ describe.skipIf(!url)('commit setup transaction',()=>{
   }
   runtime.run.mockImplementation(async(_tenant:string,work:(tx:Tx)=>unknown)=>drizzle(pg).transaction(async tx=>work(tx as unknown as Tx)))
  },60000)
- afterAll(async()=>{await pg?.end();if(name)await admin.unsafe(`drop database "${name}" with(force)`);await admin?.end()})
+ afterAll(()=>dbHandle?.cleanup())
  it('blocks bypasses and atomically applies dated schedule with an explicit new code',async()=>{
   await expect(requestStageAdvance(ctx,{funnelId:funnel,targetStageId:commit})).rejects.toThrow('Choose Generate')
   const choice={mode:'new' as const}

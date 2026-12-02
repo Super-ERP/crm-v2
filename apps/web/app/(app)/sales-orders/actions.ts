@@ -33,6 +33,7 @@ import {
   DEFAULT_SO_DOCUMENT_KINDS,
 } from "@/lib/tenant-defaults"
 import { storage } from "@/lib/storage"
+import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_LABEL } from "@/lib/attachment-limits"
 import { nextSoNumber, isDuplicateNumberError } from "@/server/services/numbering"
 import { logActivity } from "@/server/services/activity"
 import { requireEntitledModule } from "@/lib/modules.server"
@@ -297,7 +298,7 @@ export async function submitSalesOrderWithDocument(
     throw new Error("A supporting document and project are required")
   }
   if (file.size === 0) throw new Error("The document is empty")
-  if (file.size > 25 * 1024 * 1024) throw new Error("File exceeds 25 MB")
+  if (file.size > MAX_ATTACHMENT_BYTES) throw new Error(`File exceeds ${MAX_ATTACHMENT_LABEL}`)
   const notes =
     typeof notesRaw === "string" && notesRaw.trim() ? notesRaw.trim() : null
   // Free-form (tenant-configurable picklist in Settings); length-capped only.

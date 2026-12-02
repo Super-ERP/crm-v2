@@ -61,7 +61,9 @@ test("release reuses quality and PR compilation remains explicit", () => {
     default: true,
   })
 
-  const qualityBuild = (qualityWorkflow.jobs?.quality?.steps ?? []).find((step) => step.run === "pnpm run build")
+  const qualityBuild = Object.values(qualityWorkflow.jobs ?? {})
+    .flatMap((job) => job?.steps ?? [])
+    .find((step) => step.run === "pnpm run build")
   assert.ok(qualityBuild, "quality workflow must retain the application build step")
   assert.match(
     qualityBuild.if ?? "",
@@ -78,6 +80,9 @@ test("release reuses quality and PR compilation remains explicit", () => {
 
 test("release jobs have bounded execution time", () => {
   assert.equal(qualityWorkflow.jobs?.quality?.["timeout-minutes"], 15)
+  for (const job of Object.values(qualityWorkflow.jobs ?? {})) {
+    assert.ok(job?.["timeout-minutes"] > 0 && job?.["timeout-minutes"] <= 15)
+  }
   assert.equal(workflow.jobs?.["validate-tag"]?.["timeout-minutes"], 10)
   assert.equal(workflow.jobs?.build?.["timeout-minutes"], 45)
   assert.equal(workflow.jobs?.manifest?.["timeout-minutes"], 10)

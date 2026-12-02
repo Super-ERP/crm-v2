@@ -642,38 +642,6 @@ export async function deleteAccount(id: string): Promise<ActionResult<void>> {
   })
 }
 
-/** Reverse a soft delete (undo). Clears deletedAt for an account the caller owns/manages. */
-export async function restoreAccount(id: string): Promise<ActionResult<void>> {
-  return runAction(async () => {
-    await withTenant(PERMISSIONS.ACCOUNT_DELETE, async (tx, ctx) => {
-      const [before] = await tx
-        .select()
-        .from(accounts)
-        .where(eq(accounts.id, id))
-        .limit(1)
-      if (!before) throw new Error("Account not found.")
-      if (!before.deletedAt) return // already active
-
-      const visible = await visibleMemberIds(tx, ctx)
-      if (!canManageAllRecords(ctx) && !ownsOrManages(visible, before.ownerMemberId)) {
-        throw new Error("FORBIDDEN: not permitted on this account")
-      }
-
-      await tx
-        .update(accounts)
-        .set({ deletedAt: null, updatedAt: new Date() })
-        .where(eq(accounts.id, id))
-      await writeAudit(tx, ctx, {
-        action: "account.restore",
-        entityType: "account",
-        entityId: id,
-        after: before,
-      })
-    })
-    revalidatePath("/accounts")
-  })
-}
-
 /**
  * Parent-account options for a form. Excludes the given account itself and all
  * of its descendants, so a parent can never be picked that would form a cycle.

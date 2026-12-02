@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import { getApiContext, withApiTenant } from "@/lib/api-auth"
 import { PERMISSIONS } from "@/lib/permissions"
 import { corsHeaders, preflight } from "@/lib/api-cors"
+import { enforceApiRateLimit } from "@/lib/api-rate-limit"
 import { quotationTemplateCreateSchema, listQuotationTemplates, toNormalizedTemplateCode, getQuotationTemplateByCode } from "@/lib/quotation-template-api"
 import { quotationTemplates } from "@/db/schema"
 
@@ -21,6 +22,8 @@ function withTemplatePayload<T>(payload: T, req: Request, status = 200) {
 export async function GET(req: Request) {
   const ctx = await getApiContext(req)
   if (!ctx) return err("unauthorized", "Missing or invalid API key", 401, req)
+  const limited = enforceApiRateLimit(req, ctx)
+  if (limited) return limited
 
   try {
     const rows = await withApiTenant(ctx, PERMISSIONS.TENANT_SETTINGS, (tx) =>
@@ -39,6 +42,8 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const ctx = await getApiContext(req)
   if (!ctx) return err("unauthorized", "Missing or invalid API key", 401, req)
+  const limited = enforceApiRateLimit(req, ctx)
+  if (limited) return limited
 
   const body = await req.json().catch(() => null)
   const parsed = quotationTemplateCreateSchema.safeParse(body)
