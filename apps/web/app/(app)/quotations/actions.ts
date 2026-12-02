@@ -1,4 +1,5 @@
 "use server"
+import { canEditQuotationAtStatus, isQuotationLapsed, lapsedQuotationBlocker, quotationEditBlockedMessage } from "@/lib/quotation-role-rules"
 import { updateQuotationLines } from "@/server/services/quotation-lines"
 import { reassignPrimaryAfterRemoval } from "@/server/services/quotation-primary"
 import { isPrimaryEligibleStatus } from "@/lib/quotation-primary"
@@ -658,7 +659,7 @@ export async function getQuotationFormMeta(funnelId?: string | null, billToAccou
           )
         )
         .limit(1)
-      if (!funnel || (!canManageAllRecords(ctx) && !ownsOrManages(visible, funnel.ownerMemberId))) {
+      if (!funnel || (!canAccessAnyQuotation(ctx) && !ownsOrManages(visible, funnel.ownerMemberId))) {
         throw new Error("Funnel not found")
       }
       let existingBillToAccountId: string | null = null
@@ -807,7 +808,7 @@ export async function createQuotation(input: {
       .where(and(eq(funnels.id, input.funnelId), isNull(funnels.deletedAt)))
       .limit(1)
     if (!opp) throw new Error("Funnel not found")
-    if (!canManageAllRecords(ctx) && !ownsOrManages(visible, opp.ownerMemberId))
+    if (!canAccessAnyQuotation(ctx) && !ownsOrManages(visible, opp.ownerMemberId))
       throw new Error("FORBIDDEN")
     // Inherit the funnel's project nature as the default when the user didn't
     // pick one; the quotation keeps it editable from here on.
@@ -986,10 +987,11 @@ export async function updateQuotation(
       .from(funnels)
       .where(eq(funnels.id, existing.funnelId))
       .limit(1)
-    if (!canManageAllRecords(ctx) && !ownsOrManages(visible, opp?.ownerMemberId ?? null))
+    if (!canAccessAnyQuotation(ctx) && !ownsOrManages(visible, opp?.ownerMemberId ?? null))
       throw new Error("FORBIDDEN: not permitted on this quotation")
-    if (existing.status !== "draft")
-      throw new Error("Only draft quotations can be edited")
+    const manageAny = ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY)
+    if (!canEditQuotationAtStatus(existing.status, manageAny))
+      throw new Error(quotationEditBlockedMessage(manageAny))
     const resolvedCurrency = await tenantCurrencyForRecord(
       tx,
       ctx.tenantId,
@@ -1067,6 +1069,8 @@ export async function updateQuotation(
         billToAccountId,
         billingSnapshot,
         attentionContactId,
+        // A sent quotation keeps its tax snapshot in step with the edited totals.
+        ...(existing.status === "sent" ? { taxRateSnapshot: ratePercent, taxInclusive } : {}),
         updatedAt: new Date(),
       })
       .where(eq(quotations.id, id))
@@ -1119,6 +1123,12 @@ async function getLockedQuotation(tx: Tx, id: string): Promise<QuotationRow> {
   return quotation
 }
 
+
+/** Owner, Admin and Sales Admin work on any quotation (JIE-114). */
+function canAccessAnyQuotation(ctx: Parameters<typeof canManageAllRecords>[0]): boolean {
+  return canManageAllRecords(ctx) || ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY)
+}
+
 async function assertQuotationAccess(
   tx: Tx,
   ctx: Parameters<typeof visibleMemberIds>[1],
@@ -1130,7 +1140,7 @@ async function assertQuotationAccess(
     .from(funnels)
     .where(eq(funnels.id, quotation.funnelId))
     .limit(1)
-  if (!canManageAllRecords(ctx) && !ownsOrManages(visible, funnel?.ownerMemberId ?? null)) {
+  if (!canAccessAnyQuotation(ctx) && !ownsOrManages(visible, funnel?.ownerMemberId ?? null)) {
     throw new Error("FORBIDDEN: not permitted on this quotation")
   }
   return funnel?.ownerMemberId ?? null
@@ -1236,7 +1246,7 @@ async function createQuotationCopy(
       if (!funnel) throw new Error("Destination funnel not found")
       const crossFunnel = destinationFunnelId !== source.funnelId
       const visible = await visibleMemberIds(tx, ctx)
-      if (crossFunnel && !canManageAllRecords(ctx) && !ownsOrManages(visible, funnel.ownerMemberId)) {
+      if (crossFunnel && !canAccessAnyQuotation(ctx) && !ownsOrManages(visible, funnel.ownerMemberId)) {
         throw new Error("FORBIDDEN: not permitted on destination funnel")
       }
       if (crossFunnel && funnel.currency !== source.currency) throw new Error("Choose a funnel with the same currency as the quotation.")
@@ -1418,7 +1428,10 @@ export async function submitQuotationForApproval(
       const quotation = await getLockedQuotation(tx, id)
       const ownerId = await assertQuotationAccess(tx, ctx, quotation)
       if (!ownerId) throw new Error("Assign an account owner before requesting quotation approval.")
-      const route = await resolveApprovalRoute(tx, ctx, PERMISSIONS.QUOTATION_APPROVE)
+      // Sales Admin and Admin skip internal approval (JIE-114, decision 5).
+      const route = ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY)
+        ? { direct: true as const, approverMemberId: null }
+        : await resolveApprovalRoute(tx, ctx, PERMISSIONS.QUOTATION_APPROVE)
       const approverId = route.direct ? ctx.memberId : route.approverMemberId
       const status = route.direct ? "approved" : "pending_approval"
       assertQuotationTransition(quotation.status, "pending_approval")
@@ -1766,9 +1779,11 @@ export async function sendQuotation(id: string): Promise<ActionResult<void>> {
       .from(funnels)
       .where(eq(funnels.id, q.funnelId))
       .limit(1)
-    if (!canManageAllRecords(ctx) && !ownsOrManages(visible, opp?.ownerMemberId ?? null))
+    if (!canAccessAnyQuotation(ctx) && !ownsOrManages(visible, opp?.ownerMemberId ?? null))
       throw new Error("FORBIDDEN: not permitted on this quotation")
     assertQuotationTransition(q.status, "sent")
+    const sendLapsedBlocker = lapsedQuotationBlocker(q.validUntil, toDateString(), ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY), "sent")
+    if (sendLapsedBlocker) throw new Error(sendLapsedBlocker)
     // Allow sending on open and Closed Won funnels; block closed lost / on hold.
     if (opp && opp.status !== "open" && opp.status !== "won")
       throw new Error(
@@ -1841,6 +1856,7 @@ export async function sendQuotation(id: string): Promise<ActionResult<void>> {
       action: "quotation.sent",
       entityType: "quotation",
       entityId: id,
+      ...(isQuotationLapsed(q.validUntil, toDateString()) ? { metadata: { lapsed: true, validUntil: q.validUntil } } : {}),
     })
   })
   revalidatePath("/quotations")
@@ -1878,10 +1894,12 @@ export async function acceptQuotation(
       .where(eq(funnels.id, q.funnelId))
       .limit(1)
     if (!opp) throw new Error("Funnel not found")
-    if (!canManageAllRecords(ctx) && !ownsOrManages(visible, opp.ownerMemberId))
+    if (!canAccessAnyQuotation(ctx) && !ownsOrManages(visible, opp.ownerMemberId))
       throw new Error("FORBIDDEN: not permitted on this quotation")
     if (q.status !== "sent")
       throw new Error("Only sent quotations can be accepted")
+    const wonLapsedBlocker = lapsedQuotationBlocker(q.validUntil, toDateString(), ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY), "won")
+    if (wonLapsedBlocker) throw new Error(wonLapsedBlocker)
     // Only one accepted quotation per funnel.
     const [otherAccepted] = await tx
       .select({ id: quotations.id })
@@ -1937,6 +1955,7 @@ export async function acceptQuotation(
         funnelId: q.funnelId,
         amount: quoteNet({ subtotal: q.subtotal, discountTotal: q.discountTotal }),
       },
+      ...(isQuotationLapsed(q.validUntil, toDateString()) ? { metadata: { lapsed: true, validUntil: q.validUntil } } : {}),
     })
 
     return {
@@ -1973,7 +1992,7 @@ export async function rejectCustomerQuotation(id: string): Promise<ActionResult<
       .from(funnels)
       .where(eq(funnels.id, q.funnelId))
       .limit(1)
-    if (!canManageAllRecords(ctx) && !ownsOrManages(visible, opp?.ownerMemberId ?? null))
+    if (!canAccessAnyQuotation(ctx) && !ownsOrManages(visible, opp?.ownerMemberId ?? null))
       throw new Error("FORBIDDEN: not permitted on this quotation")
     assertQuotationTransition(q.status, "rejected")
     await tx
@@ -2033,7 +2052,7 @@ export async function setPrimaryQuotation(
       .limit(1)
       .for("update")
     if (!opp) throw new Error("Funnel not found")
-    if (!canManageAllRecords(ctx) && !ownsOrManages(visible, opp?.ownerMemberId ?? null))
+    if (!canAccessAnyQuotation(ctx) && !ownsOrManages(visible, opp?.ownerMemberId ?? null))
       throw new Error("FORBIDDEN: not permitted on this quotation")
     if (opp.status === "lost") {
       throw new Error("Cannot change the primary quotation on a Closed Lost Funnel.")
@@ -2154,7 +2173,7 @@ export async function getFunnelProductsForQuotationImport(funnelId: string): Pro
         .limit(1)
       if (!opp) throw new Error("Funnel not found")
       const visible = await visibleMemberIds(tx, ctx)
-      if (!canManageAllRecords(ctx) && !ownsOrManages(visible, opp.ownerMemberId)) {
+      if (!canAccessAnyQuotation(ctx) && !ownsOrManages(visible, opp.ownerMemberId)) {
         throw new Error("FORBIDDEN")
       }
       const rows = await tx

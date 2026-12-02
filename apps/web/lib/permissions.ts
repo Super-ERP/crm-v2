@@ -53,6 +53,8 @@ export const PERMISSIONS = {
   QUOTATION_RECORD_ACCEPTANCE: "quotation.record_acceptance",
   QUOTATION_ACCEPTANCE_UNDO: "quotation.acceptance_undo",
   QUOTATION_ACCEPTANCE_BACKFILL: "quotation.acceptance_backfill",
+  /** Edit any quotation at draft/approved/sent, skip approval, send or win past Valid Until (JIE-114). */
+  QUOTATION_MANAGE_ANY: "quotation.manage_any",
   TAX_VIEW: "tax.view",
   TAX_CONFIGURE: "tax.configure",
   // payment milestones (core, funnel-attached)
@@ -253,6 +255,7 @@ export const ALL_PERMISSION_GROUPS: PermissionGroup[] = [
       { key: PERMISSIONS.QUOTATION_RECORD_ACCEPTANCE, label: "Record customer acceptance (skips approval and validity; backfill)" },
       { key: PERMISSIONS.QUOTATION_ACCEPTANCE_UNDO, label: "Undo a recorded quotation acceptance" },
       { key: PERMISSIONS.QUOTATION_ACCEPTANCE_BACKFILL, label: "Bulk backfill quotation acceptance on Won Funnels" },
+      { key: PERMISSIONS.QUOTATION_MANAGE_ANY, label: "Edit any quotation, skip approval, and send or win it past its Valid Until date (Sales Admin)" },
       { key: PERMISSIONS.TAX_VIEW, label: "View tax settings" },
       { key: PERMISSIONS.TAX_CONFIGURE, label: "Configure tax" },
     ],
@@ -413,7 +416,8 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       PERMISSIONS.ACCOUNT_VIEW, PERMISSIONS.ACCOUNT_CREATE, PERMISSIONS.ACCOUNT_UPDATE, PERMISSIONS.ACCOUNT_CODE_MANAGE,
       PERMISSIONS.PERSON_VIEW, PERMISSIONS.PERSON_CREATE, PERMISSIONS.PERSON_UPDATE, PERMISSIONS.OPPORTUNITY_VIEW, PERMISSIONS.RECORDS_VIEW_ALL,
       PERMISSIONS.PROJECT_CODE_ENTER, PERMISSIONS.OPPORTUNITY_CREATE, PERMISSIONS.FUNNEL_CREATE_FOR_OWNER,
-      PERMISSIONS.QUOTATION_VIEW, PERMISSIONS.QUOTATION_RECORD_ACCEPTANCE, PERMISSIONS.RECORD_VOID_APPROVE, PERMISSIONS.FUNNEL_VOID_APPROVE,
+      PERMISSIONS.QUOTATION_VIEW, PERMISSIONS.QUOTATION_CREATE, PERMISSIONS.QUOTATION_UPDATE, PERMISSIONS.QUOTATION_SEND, PERMISSIONS.QUOTATION_ACCEPT,
+      PERMISSIONS.QUOTATION_RECORD_ACCEPTANCE, PERMISSIONS.QUOTATION_MANAGE_ANY, PERMISSIONS.RECORD_VOID_APPROVE, PERMISSIONS.FUNNEL_VOID_APPROVE,
       PERMISSIONS.PAYMENT_MILESTONE_VIEW, PERMISSIONS.PRODUCT_VIEW],
   },
   {

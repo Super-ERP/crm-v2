@@ -116,7 +116,8 @@ const ctx = {
   memberId: "member-1",
   userId: "user-1",
   isSuperadmin: false,
-  can: () => true,
+  // Every permission except Sales Admin's quotation bypass (JIE-114).
+  can: (key: string) => key !== "quotation.manage_any",
 }
 
 describe("quotation approval actions", () => {
@@ -197,6 +198,20 @@ describe("quotation approval actions", () => {
     expect(mocks.resolveApprovalRoute).toHaveBeenCalledWith(currentTx, ctx, "quotation.approve")
     expect(fixture.updates[0]).toMatchObject({ status: "approved", approverMemberId: "member-1", approvedAt: expect.any(Date) })
     expect(mocks.writeAudit).toHaveBeenCalledWith(currentTx, ctx, expect.objectContaining({ action: "quotation.approved" }))
+  })
+
+  it("approves Sales Admin's quotation without routing it for approval (JIE-114)", async () => {
+    const salesAdmin = { ...ctx, can: () => true }
+    mocks.withTenant.mockImplementation(async (_permission, work) => work(currentTx, salesAdmin))
+    const fixture = txWithSelects([
+      [{ id: "account-1" }],
+      [{ id: "quote-1", funnelId: "funnel-1", status: "draft" }],
+      [{ ownerMemberId: "rep" }],
+    ])
+    currentTx = fixture.tx
+    expect(await submitQuotationForApproval("quote-1")).toMatchObject({ ok: true, data: { status: "approved" } })
+    expect(mocks.resolveApprovalRoute).not.toHaveBeenCalled()
+    expect(fixture.updates[0]).toMatchObject({ status: "approved", approverMemberId: "member-1" })
   })
 
   it("routes decisions above the actual manager requester rather than the quote owner", async () => {
@@ -366,7 +381,9 @@ describe("quotation approval actions", () => {
     })
   })
 
-  it.each(["open", "won"])("sends Approved quotations on %s funnels including lapsed validUntil dates", async (status) => {
+  it.each(["open", "won"])("lets Sales Admin send Approved quotations on %s funnels past Valid Until (JIE-114)", async (status) => {
+    const salesAdmin = { ...ctx, can: () => true }
+    mocks.withTenant.mockImplementation(async (_permission, work) => work(currentTx, salesAdmin))
     const fixture = txWithSelects([
       [{
         id: "quote-1",
@@ -390,8 +407,8 @@ describe("quotation approval actions", () => {
     expect(fixture.updates[0]).toMatchObject({ status: "sent" })
     expect(mocks.writeAudit).toHaveBeenCalledWith(
       fixture.tx,
-      ctx,
-      expect.objectContaining({ action: "quotation.sent" })
+      salesAdmin,
+      expect.objectContaining({ action: "quotation.sent", metadata: { lapsed: true, validUntil: "2025-04-30" } })
     )
   })
 
@@ -445,7 +462,21 @@ describe("quotation approval actions", () => {
     expect(mocks.findManagerApprover).not.toHaveBeenCalled()
   })
 
-  it("accepts Sent quotations with a lapsed validUntil while rejecting when another quote is already accepted", async () => {
+  it("blocks Sales from sending or winning a quotation past Valid Until (JIE-114)", async () => {
+    currentTx = txWithSelects([
+      [{ id: "quote-1", funnelId: "funnel-1", status: "approved", validUntil: "2025-04-30", taxSettingId: null, headerDiscount: "0.00", isPrimary: false, quoteNumber: "Q-1" }],
+      [{ ownerMemberId: "rep", status: "open" }],
+    ]).tx
+    expect(await sendQuotation("quote-1")).toMatchObject({ ok: false, error: expect.stringContaining("Valid Until date (2025-04-30) has passed") })
+    currentTx = txWithSelects([
+      [{ id: "quote-1", funnelId: "funnel-1", status: "sent", validUntil: "2025-04-30", isPrimary: false, quoteNumber: "Q-0011", total: "26000.00" }],
+      [{ ownerMemberId: "rep", status: "won", accountId: "account-1" }],
+    ]).tx
+    expect(await acceptQuotation("quote-1")).toMatchObject({ ok: false, error: expect.stringContaining("can't be won") })
+  })
+
+  it("lets Sales Admin accept Sent quotations past Valid Until while rejecting when another quote is already accepted", async () => {
+    mocks.withTenant.mockImplementation(async (_permission, work) => work(currentTx, { ...ctx, can: () => true }))
     const lapsedFixture = txWithSelects([
       [{
         id: "quote-1",

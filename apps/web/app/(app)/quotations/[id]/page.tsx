@@ -80,6 +80,7 @@ export default async function QuotationDetailPage({
     canCreateRevision: ctx.can(PERMISSIONS.QUOTATION_CREATE),
     canRecordAcceptance: ctx.can(PERMISSIONS.QUOTATION_RECORD_ACCEPTANCE),
     canUndoAcceptance: ctx.can(PERMISSIONS.QUOTATION_ACCEPTANCE_UNDO),
+    canManageAny: ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY),
   }
 
   const [funnelMeta, schedule] = await Promise.all([

@@ -106,7 +106,7 @@ describe("quotation edit currency persistence", () => {
       [{ taxInclusive: false }],
     ])
     mocks.withTenant.mockImplementation(async (_permission, work) =>
-      work(tx, { tenantId: "tenant-1" })
+      work(tx, { tenantId: "tenant-1", can: () => false })
     )
 
     const result = await updateQuotation("quotation-1", {
@@ -149,7 +149,7 @@ describe("quotation edit currency persistence", () => {
       [{ taxInclusive: false }],
     ], updated)
     mocks.withTenant.mockImplementation(async (_permission, work) =>
-      work(tx, { tenantId: "tenant-1" })
+      work(tx, { tenantId: "tenant-1", can: () => false })
     )
 
     const result = await updateQuotation("quotation-1", {
@@ -195,7 +195,7 @@ it.each(["reseller", "end-user"])("stores the Bill To address independently from
     [{ accountId: contactAccountId }], [{ name: "Uniti", code: null, phone: null, address: { line1: "Billing street" } }],
     [{ firstName: "Billing", lastName: "Contact", email: null, phone: null }],
   ])
-  mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1" }))
+  mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1", can: () => false }))
   await updateQuotation("quotation-1", { billToAccountId: "reseller", attentionContactId: "billing-contact", taxSettingId: null, validUntil: null, notes: null, lines: [] })
   expect(updates[0]).toMatchObject({ billToAccountId: "reseller", attentionContactId: "billing-contact", billingSnapshot: { account: { name: "Uniti", address: { line1: "Billing street" } }, contact: { name: "Billing Contact" } } })
 })
@@ -207,7 +207,7 @@ it("rejects an unrelated contact when billing changes to a reseller", async () =
     [{ currencies: ["MYR"], defaultCurrency: "MYR" }], [{ taxInclusive: false }],
     [{ id: "reseller", accountType: "reseller", ownerMemberId: "other" }], [{ accountId: "unrelated" }],
   ])
-  mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1" }))
+  mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1", can: () => false }))
   await expect(updateQuotation("quotation-1", { billToAccountId: "reseller", attentionContactId: "end-contact", taxSettingId: null, validUntil: null, notes: null, lines: [] })).rejects.toThrow("Attention contact must belong to the Bill To account or funnel customer")
   expect(updates).toEqual([])
 })
@@ -220,7 +220,7 @@ it("renders issued billing snapshots after live company details change", async (
     [], [{ name: "Uniti renamed", billingAddress: { line1: "New street" }, accountType: "reseller", endUserAccountId: "another-end-user" }],
     [{ name: "Seller", slug: "seller" }], [],
   ])
-  mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1" }))
+  mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1", can: () => false }))
   const document = await getQuotationDocument("quote")
   expect(document?.account).toEqual(billingSnapshot.account)
   expect(document?.contact).toEqual(billingSnapshot.contact)
@@ -236,7 +236,7 @@ it("labels both customer and Bill To contacts with their company while retaining
     [{ id: "customer-contact", accountId: "dell", firstName: "Customer", lastName: "Contact", isPrimary: true },
      { id: "payer-contact", accountId: "psmb", firstName: "Payer", lastName: "Contact", isPrimary: true }],
   ])
-  mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1" }))
+  mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1", can: () => false }))
   const meta = await getQuotationFormMeta("funnel-1", "psmb")
   expect(meta.contacts).toEqual([
     expect.objectContaining({ id: "customer-contact", companyName: "Dell" }),
@@ -253,7 +253,7 @@ it("renders customer Attention independently from Bill To even without a saved s
     [{ accountId: "dell", firstName: "Customer", lastName: "Contact", email: "customer@example.test", phone: null }],
     [{ name: "Seller", slug: "seller" }], [],
   ])
-  mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1" }))
+  mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1", can: () => false }))
   const doc = await getQuotationDocument("quote")
   expect(doc?.account).toMatchObject({ name: "PSMB", address: { line1: "PSMB street" } })
   expect(doc?.contact).toMatchObject({ name: "Customer Contact", email: "customer@example.test" })
@@ -270,7 +270,7 @@ it.each(["approved", "sent", "accepted"] as const)(
       [{ id: "quote-2" }],
       ...(status === "accepted" ? [] : [[]]),
     ])
-    mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1" }))
+    mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1", can: () => false }))
     expect(await setPrimaryQuotation("quote-2")).toMatchObject({ ok: true, data: { previousPrimaryId: "quote-1" } })
     expect(updates).toEqual([
       { isPrimary: false },
@@ -286,7 +286,7 @@ it.each(["draft", "pending_approval", "rejected", "expired", "void"] as const)(
   async status => {
     mocks.canManageAllRecords.mockReturnValue(true)
     const { tx, updates } = txWithSelects([[{ id: "quote-2", funnelId: "funnel-1", status, currency: "MYR" }]])
-    mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1" }))
+    mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1", can: () => false }))
     await expect(setPrimaryQuotation("quote-2")).rejects.toThrow("Only approved, sent, or accepted quotations")
     expect(updates).toEqual([])
   }
@@ -298,14 +298,14 @@ it("rejects setting primary when quotation currency mismatches funnel currency",
     [{ id: "quote-2", funnelId: "funnel-1", status: "approved", currency: "USD" }],
     [{ ownerMemberId: "member-1", primaryQuotationId: null, currency: "MYR", status: "open" }],
   ])
-  mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1" }))
+  mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1", can: () => false }))
   await expect(setPrimaryQuotation("quote-2")).rejects.toThrow("currency")
   expect(updates).toEqual([])
 })
 
 it("does not assign primary on an archived or unavailable funnel", async () => {
   const { tx, updates } = txWithSelects([[{ id: "quote-2", funnelId: "archived", status: "approved", currency: "MYR" }], []])
-  mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1" }))
+  mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1", can: () => false }))
   await expect(setPrimaryQuotation("quote-2")).rejects.toThrow("Funnel not found")
   expect(updates).toEqual([])
 })

@@ -1,4 +1,6 @@
 "use client"
+import { StatusCallout } from "@/components/status-callout"
+import { canEditQuotationAtStatus, isQuotationLapsed } from "@/lib/quotation-role-rules"
 import { LineMoveButtons } from "@/components/line-move-buttons"
 import { useRecordTab } from "@/hooks/use-record-tab"
 
@@ -151,6 +153,8 @@ export type QuotationPerms = {
   canRecordAcceptance?: boolean
   /** Owner / Admin: undo an acceptance while nothing is invoiced. */
   canUndoAcceptance?: boolean
+  /** Owner / Admin / Sales Admin: edit approved and sent quotations, skip approval, act past Valid Until (JIE-114). */
+  canManageAny?: boolean
 }
 
 const ALL_QUOTATION_PERMS: QuotationPerms = {
@@ -214,7 +218,11 @@ export function QuotationForm({
   const isAccepted = quotation.status === "accepted"
   // A draft is only editable when the user also holds the update permission.
   const [editing, setEditing] = React.useState(false)
-  const canEditDraft = isDraft && perms.canUpdate && editing
+  const isEditableStatus = canEditQuotationAtStatus(quotation.status, !!perms.canManageAny)
+  const canEditDraft = isEditableStatus && perms.canUpdate && editing
+  // Live totals while drafting or while Sales Admin edits an approved/sent quote.
+  const isLive = isDraft || canEditDraft
+  const lapsed = isQuotationLapsed(quotation.validUntil, toDateString())
   const createProjectHref = `/projects/new?funnelId=${quotation.funnelId}`
   const [busy, setBusy] = React.useState(false)
   const [approvalReason, setApprovalReason] = React.useState("")
@@ -400,7 +408,7 @@ export function QuotationForm({
   // A draft live-previews from the form; a sent/accepted/etc. quote is a frozen
   // document — render the stored snapshot totals/line breakdown so editing a tax
   // rate later never retro-alters it.
-  const display = isDraft
+  const display = isLive
     ? {
         subtotal: totals.subtotal,
         discountTotal: totals.discountTotal,
@@ -414,7 +422,7 @@ export function QuotationForm({
         total: Number(quotation.total),
       }
   const lineTotalAt = (i: number): number | string =>
-    isDraft ? totals.lines[i]?.lineTotal ?? 0 : lines[i]?.lineTotal ?? 0
+    isLive ? totals.lines[i]?.lineTotal ?? 0 : lines[i]?.lineTotal ?? 0
 
   const resolvedEntityTemplate = preview
     ? resolveQuotationPdfTemplate({
@@ -430,7 +438,7 @@ export function QuotationForm({
     resolvedEntityTemplate === "qar" || resolvedEntityTemplate === "cc"
       ? resolvedEntityTemplate
       : null
-  const liveEntityPreview = preview && isDraft
+  const liveEntityPreview = preview && isLive
     ? {
         ...preview,
         account: billingAccount,
@@ -460,11 +468,11 @@ export function QuotationForm({
     : preview
   // A draft tracks the live tenant flag; a frozen quote shows the value snapshot
   // onto it at create/send time, so the label never drifts after a settings flip.
-  const labelTaxInclusive = isDraft ? taxInclusive : quotation.taxInclusive
+  const labelTaxInclusive = isLive ? taxInclusive : quotation.taxInclusive
 
   // Rows for the read-only Preview document — live form values for a draft, the
   // frozen snapshot otherwise.
-  const previewLines = isDraft
+  const previewLines = isLive
     ? (watchedLines ?? []).map((l, i) => ({
         description: l.description,
         quantity: l.quantity,
@@ -644,7 +652,14 @@ export function QuotationForm({
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSave)} className="grid gap-6">
             <fieldset disabled={busy} className="contents">
-            {!isDraft ? (
+            {lapsed && !isAccepted ? (
+              <StatusCallout tone={perms.canManageAny ? "warning" : "danger"}>
+                {perms.canManageAny
+                  ? `The Valid Until date (${quotation.validUntil}) has passed. You can still send it or mark it won; this is recorded in the audit log.`
+                  : `The Valid Until date (${quotation.validUntil}) has passed, so it can't be sent or won. Create a revision with a new Valid Until date, or ask Sales Admin.`}
+              </StatusCallout>
+            ) : null}
+            {!isLive ? (
               <div className="rounded-lg border border-border bg-muted/50 p-3 text-sm text-muted-foreground">
                 {isPendingApproval
                   ? "This quotation is pending approval and is now read-only."
@@ -1201,7 +1216,7 @@ export function QuotationForm({
           <DetailCardHeader kind="quotation" eyebrow="Quotation" title={quotation.quoteNumber}
             actions={<div className="flex min-w-0 flex-wrap items-center gap-2">
               <StatusBadge status={quotation.status} className="capitalize" />
-              <RecordHeaderActions canEdit={isDraft && perms.canUpdate} editing={editing} saving={busy || billingLoading}
+              <RecordHeaderActions canEdit={isEditableStatus && perms.canUpdate} editing={editing} saving={busy || billingLoading}
                 onEdit={() => setEditing(true)} onSave={form.handleSubmit(onSave)} onCancel={cancelEditing}
                 voidTarget={showVoid ? { type: "quotation", id: quotation.id } : undefined} />
             </div>} />

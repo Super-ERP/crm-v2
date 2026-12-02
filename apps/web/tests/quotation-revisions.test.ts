@@ -88,6 +88,7 @@ const ctx = {
   tenantId: "tenant-1",
   memberId: "member-1",
   userId: "user-1",
+  can: () => false,
 }
 
 const source = {

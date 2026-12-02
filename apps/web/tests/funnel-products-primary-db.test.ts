@@ -87,7 +87,7 @@ describe.skipIf(!url)("JIE-24 & JIE-25 funnel products, approved-only primary & 
       "opportunity.view",
       "opportunity.update",
     ]),
-    can: () => true,
+    can: (key: string) => key !== "quotation.manage_any",
   } as unknown as ServerContext
 
   const mgrCtx: ServerContext = {
@@ -96,7 +96,7 @@ describe.skipIf(!url)("JIE-24 & JIE-25 funnel products, approved-only primary & 
     userId: "mgr-user",
     isSuperadmin: true,
     permissions: ctx.permissions,
-    can: () => true,
+    can: (key: string) => key !== "quotation.manage_any",
   } as unknown as ServerContext
 
   beforeAll(async () => {

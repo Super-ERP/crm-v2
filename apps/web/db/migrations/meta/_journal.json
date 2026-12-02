@@ -848,6 +848,13 @@
 			"when": 1795046407000,
 			"tag": "0120_account_reseller_customer_status",
 			"breakpoints": true
+		},
+		{
+			"idx": 121,
+			"version": "7",
+			"when": 1795046408000,
+			"tag": "0121_quotation_manage_any",
+			"breakpoints": true
 		}
 	]
 }
