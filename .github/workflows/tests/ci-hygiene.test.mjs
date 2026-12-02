@@ -71,7 +71,7 @@ test("quality.yml scopes pnpm installs, splits unit/DB suites, and caches web bu
   assert.equal(setupFilter("quality"), "--filter web... --filter @crm/deployment-agent...")
   assert.equal(setupFilter("web-checks"), "--filter web...")
   assert.equal(setupFilter("quotation-pagination"), "--filter web...")
-  assert.equal(setupFilter("vendor"), "--filter control-plane...")
+  assert.equal(setupFilter("vendor"), "--filter control-plane... --filter @crm/deployment-agent...")
   assert.equal(setupFilter("workflows"), "--filter .")
 
   const qualityRuns = (jobs.quality?.steps ?? []).map((s) => s.run).filter(Boolean)
