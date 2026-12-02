@@ -13,8 +13,6 @@ import { ChevronDown, ChevronUp, Plus, SplitIcon} from "lucide-react"
 import { MilestoneSplitDialog } from "@/components/milestone-split-dialog"
 import { EmptyState } from "@/components/empty-state"
 
-import { usePermissions } from "@/components/command-palette"
-import { PERMISSIONS } from "@/lib/permissions"
 import { Button } from "@/components/ui/button"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { showActionError } from "@/lib/show-action-error"
@@ -98,9 +96,8 @@ export function MilestonesPanel({
   /** Configure an empty schedule or split an uninvoiced full-value row. */
   onSplit?: (parts: { title: string; amount: string }[]) => Promise<ActionResult<unknown>>
 }) {
-  const permissions = usePermissions()
-  const canRequestVoid = permissions.has(PERMISSIONS.PAYMENT_MILESTONE_MANAGE) && permissions.has(PERMISSIONS.PAYMENT_MILESTONE_VIEW)
-  const showActions = canManage || canRequestVoid
+  // Payment milestones can't be voided on their own (JIE-115).
+  const showActions = canManage
   const router = useRouter()
   const [editingRow,setEditingRow] = React.useState<string|null>(null)
   const [adding, setAdding] = React.useState(false)
@@ -203,7 +200,7 @@ export function MilestonesPanel({
       ) : null}
       {milestones.length > 0 ? <PaymentMilestoneTable toolbar={planHref && (canEditPlan ?? canManage) ? <Button variant="outline" nativeButton={false} render={<Link href={planHref}/>} className="justify-self-end">Edit payment plan</Button> : null} rows={sortedMilestones} currency={currency} linkRecords={linkRecords} expandedId={editingRow} rowDetails={canManage && !planHref ? (_row,index)=>editingRow===sortedMilestones[index].id ? <MilestoneRowEditor key={editingRow} row={sortedMilestones[index]} currency={currency} onSave={patch=>onUpdate(sortedMilestones[index].id,patch)} onCancel={()=>{setEditingRow(null);router.refresh()}}/> : <Button variant="outline" size="sm" onClick={()=>setEditingRow(sortedMilestones[index].id)}>Edit milestone</Button> : undefined} actions={showActions ? (_row,index)=>{
         const m=sortedMilestones[index]
-        return <RecordVoidButton target={{type:'payment_milestone',id:m.id}} allowVoid={canRequestVoid} allowRelated={false} actionLabel={`More actions for ${m.title}`} menuItems={canManage ? <>
+        return <RecordVoidButton target={{type:'payment_milestone',id:m.id}} allowVoid={false} allowRelated={false} actionLabel={`More actions for ${m.title}`} menuItems={canManage ? <>
           {!planHref ? <DropdownMenuItem disabled={pending} onClick={()=>setEditingRow(m.id)}>Edit milestone</DropdownMenuItem> : null}
           <DropdownMenuItem disabled={pending || index===0} onClick={()=>move(index,-1)}><ChevronUp/>Move up</DropdownMenuItem>
           <DropdownMenuItem disabled={pending || index===sortedMilestones.length-1} onClick={()=>move(index,1)}><ChevronDown/>Move down</DropdownMenuItem>

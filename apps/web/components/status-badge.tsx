@@ -39,6 +39,7 @@ const STATUS_TONE: Record<string, StatusTone> = {
   pending: "warning",
   pending_review: "warning",
   pending_invoicing: "warning",
+  ready: "warning",
   parked: "warning",
   kiv: "warning",
   invited: "warning",

@@ -7,6 +7,24 @@ import { voidEntityCatalog,loadVoidRecord } from './record-void-registry'
 import { recomputeOpportunityTotal } from './opportunity-container'
 import { reassignPrimaryAfterRemoval } from './quotation-primary'
 
+
+/** Parents whose payment milestones are voided with them (JIE-115: milestones can't be voided on their own). */
+const MILESTONE_PARENT_COLUMN={funnel:'funnel_id',quotation:'quotation_id',project:'project_id'} as const
+type MilestoneParent=keyof typeof MILESTONE_PARENT_COLUMN
+const isMilestoneParent=(type:string):type is MilestoneParent=>type in MILESTONE_PARENT_COLUMN
+
+async function milestoneCascadeImpact(tx:Tx,ctx:ServerContext,type:MilestoneParent,id:string,blockers:VoidBlocker[],effects:string[]) {
+ const column=sql.identifier(MILESTONE_PARENT_COLUMN[type])
+ const [row]=await tx.execute<{n:number;invoiced:number;finance:number}>(sql`select count(*)::int as n,
+   count(*) filter (where m.status='invoiced' or m.invoice_number is not null or m.invoice_date is not null or m.so_number is not null)::int as invoiced,
+   count(*) filter (where exists(select 1 from finance_docs d where d.tenant_id=m.tenant_id and d.milestone_id=m.id and d.status<>'cancelled'))::int as finance
+   from payment_milestones m where m.tenant_id=${ctx.tenantId} and m.${column}=${id} and m.deleted_at is null`)
+ if(!row?.n)return
+ if(row.finance)blockers.push({code:'live_dependency',message:`Cancel the finance documents on ${row.finance} linked payment milestone(s) first.`})
+ if(row.invoiced&&!ctx.can('finance.reverse'))blockers.push({code:'financial_review',message:'An authorised financial reviewer must reconcile the invoiced payment milestones before voiding this record.'})
+ effects.push(`Its ${row.n} payment milestone(s) are voided with it. Their amounts and invoice history stay stored; no external invoice is cancelled.`)
+}
+
 /** Only ownership edges block upstream void. Shared master references are not cascaded. */
 export async function getSalesVoidImpact(tx:Tx,ctx:ServerContext,target:VoidTarget):Promise<{blockers:VoidBlocker[];effects:string[]}> {
  const {data,record}=await loadVoidRecord(tx,ctx,target,'review')
@@ -17,6 +35,7 @@ export async function getSalesVoidImpact(tx:Tx,ctx:ServerContext,target:VoidTarg
   if(row.n)blockers.push({code:'live_dependency',message:`Resolve ${row.n} linked ${label} first.`})
  }
  const tenant=ctx.tenantId,id=target.id
+ if(isMilestoneParent(target.type))await milestoneCascadeImpact(tx,ctx,target.type,id,blockers,effects)
  switch(target.type) {
  case 'opportunity':
   await references('funnels',sql`select id from funnels where tenant_id=${tenant} and opportunity_id=${id} and deleted_at is null`)
@@ -24,7 +43,6 @@ export async function getSalesVoidImpact(tx:Tx,ctx:ServerContext,target:VoidTarg
  case 'funnel':
   await references('quotations',sql`select id from quotations where tenant_id=${tenant} and funnel_id=${id} and deleted_at is null and status<>'void'`)
   await references('projects',sql`select id from projects where tenant_id=${tenant} and funnel_id=${id} and deleted_at is null`)
-  await references('payment milestones',sql`select id from payment_milestones where tenant_id=${tenant} and funnel_id=${id} and deleted_at is null`)
   await references('contracts',sql`select id from contracts where tenant_id=${tenant} and funnel_id=${id} and deleted_at is null`)
   await references('contract years',sql`select id from contract_years where tenant_id=${tenant} and funnel_id=${id} and deleted_at is null and status<>'cancelled'`)
   await references('purchase costs',sql`select id from deal_costs where tenant_id=${tenant} and funnel_id=${id} and deleted_at is null`)
@@ -32,7 +50,6 @@ export async function getSalesVoidImpact(tx:Tx,ctx:ServerContext,target:VoidTarg
   effects.push('Parent Opportunity totals are recalculated; pending stage approvals are cancelled. Original stage and Won/Lost history remain.');break
  case 'quotation':
   await references('projects',sql`select id from projects where tenant_id=${tenant} and quotation_id=${id} and deleted_at is null`)
-  await references('payment milestones',sql`select id from payment_milestones where tenant_id=${tenant} and quotation_id=${id} and deleted_at is null`)
   const [parent]=await tx.execute<{primary:string|null}>(sql`select primary_quotation_id as primary from funnels where tenant_id=${tenant} and id=${data.funnel_id}`)
   if(parent?.primary===id) {
    const [next]=await tx.execute<{number:string;net:string;currency:string}>(sql`select q.quote_number as number,(q.subtotal-q.discount_total)::text as net,q.currency from quotations q join funnels f on f.id=q.funnel_id and f.tenant_id=q.tenant_id where q.tenant_id=${tenant} and q.funnel_id=${data.funnel_id} and q.id<>${id} and q.deleted_at is null and q.status in ('approved','sent','accepted') and q.currency=f.currency order by q.created_at desc,q.id desc limit 1`)
@@ -41,7 +58,6 @@ export async function getSalesVoidImpact(tx:Tx,ctx:ServerContext,target:VoidTarg
   effects.push('Historical quotation amounts remain unchanged.');break
  case 'project':
   await references('Sales Orders',sql`select id from sales_orders where tenant_id=${tenant} and project_id=${id} and status not in ('void','rejected')`)
-  await references('payment milestones',sql`select id from payment_milestones where tenant_id=${tenant} and project_id=${id} and deleted_at is null`)
   await references('finance documents',sql`select id from finance_docs where tenant_id=${tenant} and project_id=${id} and status<>'cancelled'`)
   if(data.intercompany_deal_id)blockers.push({code:'intercompany',message:'Reconcile the intercompany project before voiding it.'})
   effects.push('The project leaves delivery totals; its source quotation and funnel stay unchanged.');break
@@ -92,6 +108,7 @@ export async function executeSalesVoid(tx:Tx,ctx:ServerContext,target:VoidTarget
  const impact=await getSalesVoidImpact(tx,ctx,target)
  if(impact.blockers.length)throw new Error(impact.blockers.map(row=>row.message).join(' '))
  const table=voidEntityCatalog[target.type].table
+ if(isMilestoneParent(target.type))await tx.execute(sql`update payment_milestones set deleted_at=now(),updated_at=now() where tenant_id=${ctx.tenantId} and ${sql.identifier(MILESTONE_PARENT_COLUMN[target.type])}=${target.id} and deleted_at is null`)
  if(target.type==='quotation') {
   await tx.execute(sql`update quotations set status='void',is_primary=false,deleted_at=now(),updated_at=now() where tenant_id=${ctx.tenantId} and id=${target.id}`)
   await reassignPrimaryAfterRemoval(tx,ctx,String(data.funnel_id),target.id)

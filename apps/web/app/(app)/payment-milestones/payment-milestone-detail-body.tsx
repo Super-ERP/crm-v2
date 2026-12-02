@@ -44,13 +44,11 @@ export function PaymentMilestoneDetailBody({
   funnelProducts = [],
   accountFamily = [],
   canManage,
-  canVoid,
 }: {
   milestone: PaymentMilestoneDetail
   funnelProducts?: { id: string; description: string; totalPrice: string }[]
   accountFamily?: { id: string; name: string; label?: string }[]
   canManage: boolean
-  canVoid: boolean
 }) {
   const permissions = usePermissions()
   const canViewQuote = permissions.has(PERMISSIONS.QUOTATION_VIEW)
@@ -113,7 +111,7 @@ export function PaymentMilestoneDetailBody({
             kind="milestone"
             eyebrow="Payment milestone"
             title={milestone.title}
-            actions={<RecordHeaderActions canEdit={canManage} editing={editor.editing} saving={editor.saving} onEdit={editor.start} onSave={editor.save} onCancel={editor.cancel} voidTarget={canVoid && !historyLocked ? { type: "payment_milestone", id: milestone.id } : undefined} />}
+            actions={<RecordHeaderActions canEdit={canManage} editing={editor.editing} saving={editor.saving} onEdit={editor.start} onSave={editor.save} onCancel={editor.cancel} />}
           />
           <CardContent key={editor.session} onChangeCapture={editor.markDirty} className="grid gap-3">
             <p className="text-sm text-muted-foreground">Planned amount (excl. tax)</p>

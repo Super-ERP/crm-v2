@@ -2,6 +2,7 @@ import type { TableFieldType } from "./types"
 
 /** Explicit metadata for existing CRM column IDs, never inferred from row values. */
 export const FIELD_TYPES: Record<string, TableFieldType> = {
+  phase: "enum",
   expectedInvoice: "text",
   quotationItemDescription: "text",
   "account": "relation",

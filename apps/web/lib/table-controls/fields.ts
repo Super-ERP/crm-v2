@@ -1,4 +1,5 @@
 import type { TableFieldDefinition, TableFieldType } from './types'
+import { MILESTONE_PHASE_OPTIONS } from "@/lib/payment-milestone-lifecycle"
 import { LEAD_STATUS_OPTIONS, MILESTONE_STATUS_OPTIONS, PROJECT_STATUS_OPTIONS } from '@/lib/status-meta'
 import { QUOTATION_STATUSES } from '@/lib/quotation-transitions'
 
@@ -46,6 +47,7 @@ const quotationStatuses = choices(QUOTATION_STATUSES)
 export function tableFieldOptions(listKey: string, fieldId: string): TableFieldDefinition['options'] {
   if (fieldId === 'funnelStatus') return funnelStatuses
   if (fieldId === 'quotationStatus') return quotationStatuses
+  if (fieldId === 'phase' && listKey === 'payment-milestones') return MILESTONE_PHASE_OPTIONS
   if (fieldId !== 'status') return undefined
   if (['leads'].includes(listKey)) return LEAD_STATUS_OPTIONS
   if (['funnel','account-pipelines','person-pipelines','opp-funnels'].includes(listKey)) return funnelStatuses

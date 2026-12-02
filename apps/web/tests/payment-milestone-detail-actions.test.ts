@@ -10,24 +10,24 @@ vi.mock("@/components/record-header-actions", () => ({ RecordHeaderActions: ({ c
 vi.mock("@/app/(app)/payment-milestones/actions", () => ({ updateFunnelMilestone: vi.fn() }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 const milestone = { id: "m1", title: "Deposit", amount: "100", currency: "USD", status: "pending_invoicing", dueDate: null, description: null } as PaymentMilestoneDetail
-function render(status = "pending_invoicing", canManage = true, canVoid = true) {
-  return renderToStaticMarkup(createElement(PaymentMilestoneDetailBody, { milestone: { ...milestone, status } as PaymentMilestoneDetail, canManage, canVoid }))
+function render(status = "pending_invoicing", canManage = true) {
+  return renderToStaticMarkup(createElement(PaymentMilestoneDetailBody, { milestone: { ...milestone, status } as PaymentMilestoneDetail, canManage }))
 }
 beforeEach(() => { state.editing = false; state.saving = false })
 describe("milestone record actions", () => {
-  it("shows explicit edit and independent void permissions without inline editing in view mode", () => {
+  it("shows explicit edit without inline editing in view mode, and no void (JIE-115)", () => {
     const html = render()
     expect(html).toContain("Edit record")
-    expect(html).toContain("Void record")
+    expect(html).not.toContain("Void record")
     expect(html).not.toContain("Click to edit")
     expect(html).toContain("Workflow actions")
     expect(html).toContain("Mark invoiced")
     expect(html).not.toContain("Highlights")
   })
-  it("keeps project-only milestones read-only while preserving their void permission", () => {
-    const html = render("pending_invoicing", false, true)
+  it("keeps project-only milestones read-only", () => {
+    const html = render("pending_invoicing", false)
     expect(html).not.toContain("Edit record")
-    expect(html).toContain("Void record")
+    expect(html).not.toContain("Void record")
     expect(html).not.toContain("Mark invoiced")
   })
   it("disables fields while saving and status workflow during a draft", () => {

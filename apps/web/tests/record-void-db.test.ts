@@ -60,7 +60,9 @@ integration('universal void with actual migrations and PostgreSQL lifecycle guar
  afterAll(()=>dbHandle?.cleanup())
  const targets={lead,account,person:contact,product,opportunity:opp,funnel,quotation:quote,project,payment_milestone:milestone,sales_order:so,finance_doc:invoice,contract,contract_year:year,deal_cost:cost}
  it('previews every registered module against real schema without leaking foreign records',async()=>{
-  for(const type of VOID_ENTITY_TYPES)expect((await work(tx=>getRecordVoidImpact(tx,admin,{type,id:targets[type]}))).target.id).toBe(targets[type])
+  for(const type of VOID_ENTITY_TYPES.filter(type=>type!=='payment_milestone'))expect((await work(tx=>getRecordVoidImpact(tx,admin,{type,id:targets[type]}))).target.id).toBe(targets[type])
+  // Payment milestones can't be voided on their own (JIE-115).
+  await expect(work(tx=>getRecordVoidImpact(tx,admin,{type:'payment_milestone',id:milestone}))).rejects.toThrow(/FORBIDDEN/)
   const foreign={...rep,tenantId:'other-tenant'}
   await expect(work(tx=>getRecordVoidImpact(tx,foreign,target))).rejects.toThrow(/not available/)
  })
@@ -94,7 +96,7 @@ integration('universal void with actual migrations and PostgreSQL lifecycle guar
   await work(tx=>decideRecordVoid(tx,admin,{requestId:id,approve:false,note:'Confirmed still needed'}))
  })
  it('resolves leaves first, preserves history and amounts, recalculates parent totals and forbids reuse',async()=>{
-  for(const type of ['finance_doc','sales_order','payment_milestone','project','quotation','contract_year','contract','deal_cost','funnel','opportunity'] as const) {
+  for(const type of ['finance_doc','sales_order','project','quotation','contract_year','contract','deal_cost','funnel','opportunity'] as const) {
    const value={type,id:targets[type]},impact=await work(tx=>getRecordVoidImpact(tx,rep,value))
    expect(impact.blockers,`${type} blockers`).toEqual([])
    const id=await work(tx=>requestRecordVoid(tx,rep,{target:value,reason:'Correct mistaken records',fingerprint:impact.fingerprint}))

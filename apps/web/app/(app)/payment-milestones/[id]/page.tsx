@@ -49,7 +49,6 @@ export default async function PaymentMilestoneDetailPage({
           funnelProducts={funnelProducts}
           accountFamily={accountFamily}
           canManage={canManage}
-          canVoid={ctx.can(PERMISSIONS.PAYMENT_MILESTONE_MANAGE)}
         />
       </PageBody>
     </>

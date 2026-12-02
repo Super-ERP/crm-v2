@@ -26,7 +26,8 @@ const catalog: Record<VoidEntityType,{table:string;label:string;path:string;view
 }
 export const voidEntityCatalog = catalog
 export type VoidLoadedRecord={record:VoidRecord;data:Record<string,unknown>}
-export function canRequestRecordVoid(ctx:Pick<ServerContext,'can'>,type:VoidEntityType) {return catalog[type].request.some(permission=>ctx.can(permission))}
+/** Payment milestones are not voidable on their own (JIE-115); voiding the Funnel covers them. */
+export function canRequestRecordVoid(ctx:Pick<ServerContext,'can'>,type:VoidEntityType) {return type!=='payment_milestone'&&catalog[type].request.some(permission=>ctx.can(permission))}
 export async function loadVoidRecord(tx:Tx,ctx:ServerContext,target:VoidTarget,mode:'request'|'review'='request',allowInactive=false):Promise<VoidLoadedRecord> {
  const definition=catalog[target.type]
  if(!ctx.can(definition.view)||(mode==='request'&&!canRequestRecordVoid(ctx,target.type)))throw new Error('FORBIDDEN: insufficient record permissions')

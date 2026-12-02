@@ -1,5 +1,6 @@
 "use server"
 
+import { MILESTONE_PHASES, type MilestonePhase } from "@/lib/payment-milestone-lifecycle"
 import { BILLING_MONTHS, validateBillingSchedule } from "@/lib/billing-schedule"
 import { lockRecordVoidGraph } from "@/server/services/record-void-lock"
 import {relatedQueryRegistry,relationshipSortColumns} from "@/server/services/table-controls/relationships"
@@ -29,6 +30,7 @@ import {
   opportunityProducts,
   products,
   opportunities,
+  pipelineStages,
 } from "@/db/schema"
 import { runAction, type ActionResult } from "@/lib/action-result"
 import { validateMilestoneDetails,isForecastOnlyMilestoneUpdate } from "@/lib/billing-schedule"
@@ -53,7 +55,16 @@ export type PaymentMilestoneListItem = PaymentMilestoneRow & {
   currency: string | null
   funnelName: string | null
   quoteNumber: string | null
+  /** Planned / Ready to invoice / Invoiced (JIE-115), derived from the quotation and Funnel. */
+  phase: MilestonePhase
 }
+
+/** Mirrors milestonePhase(): ready once its quotation is won and the Funnel is at 4a or Closed Won. */
+const milestonePhaseSql = sql<MilestonePhase>`case
+  when ${paymentMilestones.status} = 'invoiced' then 'invoiced'
+  when ${quotations.status} = 'accepted' and ${funnels.status} in ('open', 'won')
+    and (${pipelineStages.kind} = 'WON' or (${pipelineStages.kind} = 'OPEN' and ${pipelineStages.code} = '4a')) then 'ready'
+  else 'planned' end`
 
 /** A single milestone plus its resolved funnel name + quote number. */
 export type PaymentMilestoneDetail = PaymentMilestoneRow & {
@@ -111,16 +122,17 @@ async function resolveMilestoneProduct(
 export async function listPaymentMilestonePage(input: ServerTableQuery): Promise<{ rows: PaymentMilestoneListItem[]; total: number }> {
   return withTenant(PERMISSIONS.PAYMENT_MILESTONE_VIEW, async (tx, ctx) => {
     const { limit, offset, query } = normalizeRecordListQuery(input,
-      ["title", "amount", "quoteNumber", "status", "funnelName"], ["status"],getTableFields("payment-milestones"))
+      ["title", "amount", "quoteNumber", "status", "phase", "funnelName"], ["status", "phase"],getTableFields("payment-milestones"))
     const search = query.search ? `%${query.search.replace(/[\\%_]/g, "\\$&")}%` : null
     const statuses = query.selections.status?.filter((value): value is (typeof paymentMilestoneStatus.enumValues)[number] => paymentMilestoneStatus.enumValues.includes(value as (typeof paymentMilestoneStatus.enumValues)[number]))
     const relatedFields=await relatedQueryRegistry(tx,ctx,"payment-milestones",query.filterTree,query.sorting)
-  const tableFieldColumns = {title:paymentMilestones.title,amount:paymentMilestones.amount,quoteNumber:quotations.quoteNumber,expectedInvoiceMonth:paymentMilestones.expectedInvoiceMonth,expectedInvoiceYear:paymentMilestones.expectedInvoiceYear,status:paymentMilestones.status,funnelName:funnels.name}
+  const tableFieldColumns = {title:paymentMilestones.title,amount:paymentMilestones.amount,quoteNumber:quotations.quoteNumber,expectedInvoiceMonth:paymentMilestones.expectedInvoiceMonth,expectedInvoiceYear:paymentMilestones.expectedInvoiceYear,status:paymentMilestones.status,phase:milestonePhaseSql,funnelName:funnels.name}
     const where = and(recordFilterRelated("payment-milestones",query.filterTree,tableFieldColumns,relatedFields,{currency:milestoneCurrency}),
       await milestoneReadScope(tx, ctx),
       search ? or(ilike(paymentMilestones.title, search), ilike(funnels.name, search), ilike(quotations.quoteNumber, search)) : undefined,
-      statuses?.length ? inArray(paymentMilestones.status, statuses) : undefined)
-    const sortColumns = { ...relationshipSortColumns(relatedFields), ...tableFieldColumns,  title: paymentMilestones.title, amount: paymentMilestones.amount, quoteNumber: quotations.quoteNumber, status: paymentMilestones.status, funnelName: funnels.name }
+      statuses?.length ? inArray(paymentMilestones.status, statuses) : undefined,
+      query.selections.phase?.length ? inArray(milestonePhaseSql, query.selections.phase.filter(value => (MILESTONE_PHASES as readonly string[]).includes(value))) : undefined)
+    const sortColumns = { ...relationshipSortColumns(relatedFields), ...tableFieldColumns,  title: paymentMilestones.title, amount: paymentMilestones.amount, quoteNumber: quotations.quoteNumber, status: paymentMilestones.status, phase: milestonePhaseSql, funnelName: funnels.name }
     const sortColumn = query.sort?.id ? sortColumns[query.sort.id as keyof typeof sortColumns] : undefined
     const ordering = sortColumn ? query.sort?.desc ? desc(sortColumn) : asc(sortColumn) : desc(paymentMilestones.createdAt)
     const [rows, totalRows] = await Promise.all([tx
@@ -129,15 +141,18 @@ export async function listPaymentMilestonePage(input: ServerTableQuery): Promise
         currency: milestoneCurrency,
         funnelName: funnels.name,
         quoteNumber: quotations.quoteNumber,
+        phase: milestonePhaseSql,
       })
       .from(paymentMilestones)
       .leftJoin(funnels, eq(paymentMilestones.funnelId, funnels.id))
+      .leftJoin(pipelineStages, eq(funnels.currentStageId, pipelineStages.id))
       .leftJoin(quotations, eq(paymentMilestones.quotationId, quotations.id))
       .where(where)
       .orderBy(...recordSort(query.sorting,sortColumns,ordering, "payment-milestones"), desc(paymentMilestones.id))
       .limit(limit).offset(offset),
       tx.select({ count: sql<number>`count(*)::int` }).from(paymentMilestones)
         .leftJoin(funnels, eq(paymentMilestones.funnelId, funnels.id))
+        .leftJoin(pipelineStages, eq(funnels.currentStageId, pipelineStages.id))
         .leftJoin(quotations, eq(paymentMilestones.quotationId, quotations.id)).where(where),
     ])
     return { rows: await enrichTableRows(tx, "payment-milestones", rows.map((r) => ({
@@ -145,6 +160,7 @@ export async function listPaymentMilestonePage(input: ServerTableQuery): Promise
       currency:r.currency,
       funnelName: r.funnelName,
       quoteNumber: r.quoteNumber,
+      phase: r.phase,
     })), ctx.tenantId), total: totalRows[0]?.count ?? 0 }
   })
 }
