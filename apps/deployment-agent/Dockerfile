@@ -4,7 +4,7 @@ FROM node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a55
 # Patch the digest-pinned Alpine base before building or stripping package managers.
 RUN apk add --no-cache \
     musl=1.2.6-r3 musl-utils=1.2.6-r3 zlib=1.4-r0 \
-    libcrypto3=3.5.9-r0 libssl3=3.5.9-r0
+    libcrypto3=3.5.10-r0 libssl3=3.5.10-r0 busybox=1.37.0-r32 ssl_client=1.37.0-r32
 RUN npm install -g pnpm@11.6.0
 WORKDIR /build
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -22,7 +22,7 @@ FROM node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a55
 # Patch the digest-pinned Alpine base before building or stripping package managers.
 RUN apk add --no-cache \
     musl=1.2.6-r3 musl-utils=1.2.6-r3 zlib=1.4-r0 \
-    libcrypto3=3.5.9-r0 libssl3=3.5.9-r0
+    libcrypto3=3.5.10-r0 libssl3=3.5.10-r0 busybox=1.37.0-r32 ssl_client=1.37.0-r32
 ENV NODE_ENV=production
 COPY scripts/strip-runtime-package-managers.sh /tmp/strip-runtime-package-managers.sh
 RUN /tmp/strip-runtime-package-managers.sh / --container-root \
