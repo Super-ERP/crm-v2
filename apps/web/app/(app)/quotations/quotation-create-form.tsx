@@ -1,5 +1,6 @@
 "use client"
 
+import { LineMoveButtons } from "@/components/line-move-buttons"
 import * as React from "react"
 import { useForm, useFieldArray, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -251,7 +252,7 @@ export function QuotationCreateForm({
     return () => subscription.unsubscribe()
   }, [draftKey, draftReady, form])
 
-  const { fields, append, remove } = useFieldArray({
+  const { fields, append, remove, move } = useFieldArray({
     control: form.control,
     name: "lines",
   })
@@ -934,6 +935,8 @@ export function QuotationCreateForm({
                         {formatMoney(line?.lineTotal ?? 0, displayCurrency)}
                       </td>
                       <td className="py-1.5 pr-2 text-right">
+                        <div className="flex items-center justify-end gap-0.5">
+                        <LineMoveButtons index={i} count={fields.length} onMove={move} />
                         <Button
                           type="button"
                           variant="ghost"
@@ -944,6 +947,7 @@ export function QuotationCreateForm({
                         >
                           <Trash2 className="size-4" />
                         </Button>
+                        </div>
                       </td>
                     </tr>
                     <tr className="border-b last:border-0">

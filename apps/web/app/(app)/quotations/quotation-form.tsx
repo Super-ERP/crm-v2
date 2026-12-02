@@ -1,4 +1,5 @@
 "use client"
+import { LineMoveButtons } from "@/components/line-move-buttons"
 import { useRecordTab } from "@/hooks/use-record-tab"
 
 import { RecordHeaderActions } from "@/components/record-header-actions"
@@ -359,7 +360,7 @@ export function QuotationForm({
     return () => { active = false }
   }, [quotation.id, quotation.funnelId, watchedBillToAccountId])
 
-  const { fields, append, remove } = useFieldArray({
+  const { fields, append, remove, move } = useFieldArray({
     control: form.control,
     name: "lines",
   })
@@ -1140,6 +1141,8 @@ export function QuotationForm({
                               </td>
                               {canEditDraft ? (
                                 <td className="py-1.5 text-right">
+                                  <div className="flex items-center justify-end gap-0.5">
+                                  <LineMoveButtons index={i} count={fields.length} onMove={move} />
                                   <Button
                                     type="button"
                                     variant="ghost"
@@ -1150,6 +1153,7 @@ export function QuotationForm({
                                   >
                                     <Trash2 className="size-4" />
                                   </Button>
+                                  </div>
                                 </td>
                               ) : null}
                             </tr>
