@@ -1,5 +1,6 @@
 "use server"
 
+import { normalizeCustomerStatus } from "@/lib/account-kind"
 import { normalizeRegistrationNumber } from "@/lib/lead-conversion-approval"
 import { normalizeAccountCode as normalizeCode, authorizeAccountCode } from "@/lib/account-code"
 
@@ -91,6 +92,8 @@ export type AccountInput = {
   accountType?: string | null
   /** Required for resellers: the end-user client account. */
   endUserAccountId?: string | null
+  /** Client (true) or Prospect (false); a reseller may have neither (null). Omit to keep. */
+  isCustomer?: boolean | null
   /**
    * Account owner (Salesforce "Account Owner"). When changed
    * on update, the new owner cascades to its contacts, opportunities, funnels,
@@ -126,15 +129,17 @@ async function tenantAccountCurrency(
  * Preserve the optional legacy default end user. Actual billing relationships
  * are quote-specific and allow a reseller to serve multiple end users.
  */
-function resolveAccountType(input: AccountInput): {
+function resolveAccountType(input: AccountInput, previousIsCustomer?: boolean | null): {
   accountType: "client" | "reseller"
   endUserAccountId: string | null
+  isCustomer: boolean | null
 } {
   const accountType = input.accountType === "reseller" ? "reseller" : "client"
+  const isCustomer = normalizeCustomerStatus(accountType, input.isCustomer === undefined ? previousIsCustomer : input.isCustomer)
   if (accountType === "reseller") {
-    return { accountType, endUserAccountId: input.endUserAccountId || null }
+    return { accountType, endUserAccountId: input.endUserAccountId || null, isCustomer }
   }
-  return { accountType, endUserAccountId: null }
+  return { accountType, endUserAccountId: null, isCustomer }
 }
 
 function normalizeAccountInput(input: AccountInput): AccountInput {
@@ -500,7 +505,7 @@ export async function createAccount(
       authorizeAccountCode(code, undefined, ctx.can(PERMISSIONS.ACCOUNT_CODE_MANAGE))
       if (!code) throw new Error("Account code is required")
       await assertCodeUnique(tx, ctx.tenantId, code)
-      const { accountType, endUserAccountId } = resolveAccountType(accountInput)
+      const { accountType, endUserAccountId, isCustomer } = resolveAccountType(accountInput)
       if (endUserAccountId) await assertEndUserValid(tx, ctx, endUserAccountId)
       const currency = await tenantAccountCurrency(
         tx,
@@ -520,6 +525,7 @@ export async function createAccount(
           parentAccountId,
           accountType,
           endUserAccountId,
+          isCustomer,
           industry: normalized.industry ?? null,
           website: normalized.website ?? null,
           phone: normalized.phone ?? null,
@@ -600,7 +606,7 @@ export async function updateAccount(
       const code = input.code === undefined ? before.code : normalizeCode(input.code, before.code)
       authorizeAccountCode(code, before.code, ctx.can(PERMISSIONS.ACCOUNT_CODE_MANAGE))
       if (code) await assertCodeUnique(tx, ctx.tenantId, code, id)
-      const { accountType, endUserAccountId } = resolveAccountType(input)
+      const { accountType, endUserAccountId, isCustomer } = resolveAccountType(input, before.isCustomer)
       if (endUserAccountId === id) {
         throw new Error("An account cannot be its own end user.")
       }
@@ -646,6 +652,7 @@ export async function updateAccount(
         parentAccountId,
         accountType,
         endUserAccountId,
+        isCustomer,
         ownerMemberId: newOwnerMemberId,
         industry: normalized.industry ?? null,
         website: normalized.website ?? null,

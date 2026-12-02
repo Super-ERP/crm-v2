@@ -1,5 +1,6 @@
 "use client"
 
+import { ACCOUNT_KINDS, accountKindFields, accountKindLabel, accountKindOf } from "@/lib/account-kind"
 import { LocationField } from "@/components/location-fields"
 
 import * as React from "react"
@@ -62,6 +63,7 @@ export type AccountChild = {
   id: string
   name: string
   accountType: string | null
+  isCustomer?: boolean | null
 }
 
 /** Structured billing-address subfields, each its own inline editor. */
@@ -169,10 +171,13 @@ export function AccountDetailBody(props: AccountDetailData) {
   const saveField = async (patch: Partial<AccountInput>): Promise<void> => { editor.stage(patch) }
 
   const typeEditor = () => <InlineCombobox
-    value={record.accountType === "reseller" ? "reseller" : "client"}
-    display={<Badge variant="outline">{record.accountType === "reseller" ? "Reseller" : "Client"}</Badge>}
-    options={[{ value: "client", label: "Client" }, { value: "reseller", label: "Reseller" }]}
-    onSave={(next) => saveField({ accountType: next, ...(next === "client" ? { endUserAccountId: null } : {}) })}
+    value={accountKindOf(record)}
+    display={<Badge variant="outline">{accountKindLabel(record)}</Badge>}
+    options={ACCOUNT_KINDS.map(kind => ({ value: kind.value, label: kind.label }))}
+    onSave={(next) => {
+      const fields = accountKindFields(next)
+      return saveField({ ...fields, ...(fields.accountType === "client" ? { endUserAccountId: null } : {}) })
+    }}
     title="Click to change account type"
   />
 
@@ -323,7 +328,7 @@ export function AccountDetailBody(props: AccountDetailData) {
         header: "Type",
         cell: ({ row }) => (
           <Badge variant="outline">
-            {row.original.accountType === "reseller" ? "Reseller" : "Client"}
+            {accountKindLabel(row.original)}
           </Badge>
         ),
       },

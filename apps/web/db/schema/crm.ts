@@ -12,6 +12,7 @@ import {
   uniqueIndex,
   index,
   foreignKey,
+  check,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core"
 import { sql } from "drizzle-orm"
@@ -48,10 +49,11 @@ export const accounts = pgTable(
     /** Explicit quotation template override for this account. */
     quotationTemplateCode: text("quotation_template_code"),
     /**
-     * Customer lifecycle (Salesforce "Prospect → Customer"): false = prospect,
-     * flipped true automatically when a funnel on this account reaches Closed Won.
+     * Client (true) or Prospect (false); flipped to Client automatically when a
+     * funnel on this account reaches Closed Won. A plain reseller may have
+     * neither (null); end-user accounts must have one (JIE-116).
      */
-    isCustomer: boolean("is_customer").notNull().default(false),
+    isCustomer: boolean("is_customer").default(false),
     /** Budgeting date (Salesforce "Budgeting Date" — drives budget-expiry reminders). */
     budgetingDate: date("budgeting_date"),
     /** For reseller accounts: the end-user client account. */
@@ -79,6 +81,7 @@ export const accounts = pgTable(
   },
   (t) => [
     unique("accounts_tenant_id_uq").on(t.tenantId, t.id),
+    check("accounts_end_user_customer_status", sql`${t.accountType} = 'reseller' OR ${t.isCustomer} IS NOT NULL`),
     uniqueIndex("accounts_active_code_unique").on(t.tenantId, sql`upper(btrim(${t.code}))`).where(sql`${t.deletedAt} IS NULL AND nullif(btrim(${t.code}), '') IS NOT NULL`),
     index("accounts_tenant_parent_idx").on(t.tenantId, t.parentAccountId).where(sql`${t.deletedAt} IS NULL`),
   ]

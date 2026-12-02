@@ -3,7 +3,7 @@ import { requiresCommitSetup, type ProjectCodeChoice } from "@/lib/commit-stage"
 import { assertFunnelCodeAccess, assignFunnelProjectCode, assertCommitNature } from "./project-code-assignment"
 import { assertBillingScheduleForFunnel, saveBillingSchedule, type BillingScheduleInput } from "./billing-schedule"
 import { findManagerApprover, resolveApprovalRoute } from "./approval-routing"
-import { and, eq, inArray, isNull, sql } from "drizzle-orm"
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm"
 import { runInTenant, type Tx } from "@/db"
 import {
   funnels,
@@ -318,7 +318,7 @@ async function applyStageMove(
     await tx
       .update(accounts)
       .set({ isCustomer: true })
-      .where(and(inArray(accounts.id, [...customerAccountIds]), eq(accounts.isCustomer, false)))
+      .where(and(inArray(accounts.id, [...customerAccountIds]), or(eq(accounts.isCustomer, false), isNull(accounts.isCustomer))))
     // Estimated amount may have changed → refresh the container rollup.
     await recomputeOpportunityTotal(tx, ctx.tenantId, opp.opportunityId)
 

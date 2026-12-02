@@ -1,4 +1,5 @@
 
+import { accountKindLabel } from "@/lib/account-kind"
 import Link from "next/link"
 import { listRelatedProjectCodes } from "@/app/(app)/_shared/project-code-actions"
 import { ProjectCodePanel } from "@/app/(app)/_shared/project-code-panel"
@@ -65,7 +66,6 @@ export default async function AccountDetailPage({
     pipelines,
     ownerName,
   } = data
-  const isReseller = account.accountType === "reseller"
 
   const [
     activity,
@@ -123,7 +123,7 @@ export default async function AccountDetailPage({
       editKey: "accountType",
       value: (
         <Badge variant="outline">
-          {isReseller ? "Reseller" : "Client"}
+          {accountKindLabel(account)}
         </Badge>
       ),
     },
@@ -194,6 +194,7 @@ export default async function AccountDetailPage({
     code: account.code,
     parentAccountId: account.parentAccountId,
     accountType: account.accountType,
+    isCustomer: account.isCustomer,
     endUserAccountId: account.endUserAccountId,
     ownerMemberId: account.ownerMemberId,
     industry: account.industry,
