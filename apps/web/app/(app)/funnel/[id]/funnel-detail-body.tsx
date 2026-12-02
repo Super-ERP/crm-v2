@@ -428,16 +428,12 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         accessorKey: "quoteNumber",
         header: ({ column }) => <SortableHeader column={column} title="Number" />,
         cell: ({ row }) => {
-          const hasOtherAccepted = quotations.some(
-            (q) => !q.deletedAt && q.status === "accepted" && q.id !== row.original.id
-          )
           const showSetPrimary = canSetQuotationPrimary(
             row.original,
             props.canUpdateQuote ?? false,
             {
               funnelCurrency: currency,
               funnelStatus: status,
-              hasOtherAccepted,
             }
           )
           return (
@@ -503,7 +499,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         ),
       },
     ],
-    [canCreateQuote, currency, props.canUpdateQuote, quotations, router, setPendingPrimaryQuote, settingPrimary, status]
+    [canCreateQuote, currency, props.canUpdateQuote, router, setPendingPrimaryQuote, settingPrimary, status]
   )
 
   const projectColumns = React.useMemo<ColumnDef<OpportunityProjectRow>[]>(

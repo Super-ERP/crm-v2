@@ -1,11 +1,11 @@
 import { notFound } from "next/navigation"
-import { and, asc, isNull, eq, ne, sql } from "drizzle-orm"
+import { and, asc, isNull, eq, sql } from "drizzle-orm"
 import { withTenant } from "@/lib/actions"
 import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
 import { getEntitledModuleMap } from "@/lib/modules.server"
 import { QuotationBillingSchedule } from "@/components/quotation-billing-schedule"
-import { tenantSettings, paymentMilestones, funnels, quotations } from "@/db/schema"
+import { tenantSettings, paymentMilestones, funnels } from "@/db/schema"
 import { listTaxOptions, listProjectNatures, listProductOptions } from "@/lib/lookups"
 import { PageBody } from "@/components/page-header"
 import { listEntityAttachments } from "@/app/(app)/_shared/attachment-actions"
@@ -99,24 +99,10 @@ export default async function QuotationDetailPage({
           )
         )
         .limit(1)
-      const [otherAccepted] = await tx
-        .select({ id: quotations.id })
-        .from(quotations)
-        .where(
-          and(
-            eq(quotations.tenantId, tctx.tenantId),
-            eq(quotations.funnelId, detail.quotation.funnelId),
-            ne(quotations.id, id),
-            eq(quotations.status, "accepted"),
-            isNull(quotations.deletedAt)
-          )
-        )
-        .limit(1)
       return {
         funnelCurrency: funnel?.currency ?? null,
         funnelStatus: funnel?.status ?? null,
         hasExistingPrimary: !!funnel?.primaryQuotationId && funnel.primaryQuotationId !== id,
-        hasOtherAccepted: !!otherAccepted,
       }
     }),
     ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW)
@@ -169,7 +155,6 @@ export default async function QuotationDetailPage({
           billingScheduleCount={schedule?.length ?? 0}
           funnelCurrency={funnelMeta.funnelCurrency}
           funnelStatus={funnelMeta.funnelStatus}
-          hasOtherAccepted={funnelMeta.hasOtherAccepted}
           hasExistingPrimary={funnelMeta.hasExistingPrimary}
           billingSchedule={
             schedule ? (

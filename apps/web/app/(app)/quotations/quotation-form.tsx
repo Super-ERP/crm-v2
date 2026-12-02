@@ -178,7 +178,6 @@ export function QuotationForm({
   billingScheduleCount = 0,
   funnelCurrency,
   funnelStatus,
-  hasOtherAccepted = false,
   hasExistingPrimary = false,
   perms = ALL_QUOTATION_PERMS,
 }: {
@@ -201,7 +200,6 @@ export function QuotationForm({
   billingScheduleCount?: number
   funnelCurrency?: string | null
   funnelStatus?: string | null
-  hasOtherAccepted?: boolean
   hasExistingPrimary?: boolean
   documents?: SectionDocument[]
   perms?: QuotationPerms
@@ -248,7 +246,6 @@ export function QuotationForm({
   const showSetPrimary = canSetQuotationPrimary(quotation, perms.canUpdate, {
     funnelCurrency,
     funnelStatus,
-    hasOtherAccepted,
   })
   const showVoid = perms.canUpdate && !quotation.deletedAt
   const recordableStatus = ["draft", "approved", "sent", "expired"].includes(quotation.status)

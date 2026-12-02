@@ -2035,8 +2035,8 @@ export async function setPrimaryQuotation(
     if (!opp) throw new Error("Funnel not found")
     if (!canManageAllRecords(ctx) && !ownsOrManages(visible, opp?.ownerMemberId ?? null))
       throw new Error("FORBIDDEN: not permitted on this quotation")
-    if (opp.status === "won" || opp.status === "lost") {
-      throw new Error("Cannot change the primary quotation on a closed Funnel.")
+    if (opp.status === "lost") {
+      throw new Error("Cannot change the primary quotation on a Closed Lost Funnel.")
     }
     if (q.currency && opp.currency && q.currency !== opp.currency) {
       throw new Error(
@@ -2047,26 +2047,6 @@ export async function setPrimaryQuotation(
       .where(and(eq(quotations.id, id), eq(quotations.tenantId, ctx.tenantId), eq(quotations.funnelId, q.funnelId), isNull(quotations.deletedAt)))
       .limit(1).for("update")
     if (!liveQuote) throw new Error("Quotation not found")
-    if (q.status !== "accepted") {
-      const [acceptedQuote] = await tx
-        .select({ quoteNumber: quotations.quoteNumber })
-        .from(quotations)
-        .where(
-          and(
-            eq(quotations.tenantId, ctx.tenantId),
-            eq(quotations.funnelId, q.funnelId),
-            ne(quotations.id, id),
-            eq(quotations.status, "accepted"),
-            isNull(quotations.deletedAt)
-          )
-        )
-        .limit(1)
-      if (acceptedQuote) {
-        throw new Error(
-          `Cannot replace an accepted primary quotation (${acceptedQuote.quoteNumber}) with an unaccepted quotation.`
-        )
-      }
-    }
     // Capture the prior primary so the caller can offer an Undo (it changes the
     // funnel's reported value/forecast, so a reversible affordance matters).
     const previousPrimaryId =

@@ -16,13 +16,13 @@ export function canSetQuotationPrimary(
   options?: {
     funnelCurrency?: string | null
     funnelStatus?: string | null
-    hasOtherAccepted?: boolean
   }
 ): boolean {
   if (!canUpdate || quotation.isPrimary || quotation.deletedAt != null) return false
   if (!isPrimaryEligibleStatus(quotation.status)) return false
-  if (options?.funnelStatus === "won" || options?.funnelStatus === "lost") return false
-  if (options?.hasOtherAccepted && quotation.status !== "accepted") return false
+  // Primary stays switchable, including away from a won quotation and on a
+  // Closed Won Funnel (decision 4, 2 Dec 2026). A lost deal has nothing to price.
+  if (options?.funnelStatus === "lost") return false
   if (options?.funnelCurrency && quotation.currency && quotation.currency !== options.funnelCurrency) {
     return false
   }

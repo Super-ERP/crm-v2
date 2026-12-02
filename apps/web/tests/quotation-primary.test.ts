@@ -14,7 +14,7 @@ it("allows only approved, sent, or accepted non-primary live quotations matching
       canSetQuotationPrimary(
         { isPrimary: false, status, deletedAt: null, currency: "MYR" },
         true,
-        { funnelCurrency: "MYR", funnelStatus: "open", hasOtherAccepted: false }
+        { funnelCurrency: "MYR", funnelStatus: "open" }
       )
     ).toBe(true)
   }
@@ -44,14 +44,17 @@ it("allows only approved, sent, or accepted non-primary live quotations matching
     canSetQuotationPrimary(
       { isPrimary: false, status: "approved", deletedAt: null, currency: "MYR" },
       true,
-      { funnelCurrency: "MYR", funnelStatus: "won" }
+      { funnelCurrency: "MYR", funnelStatus: "lost" }
     )
   ).toBe(false)
+})
+
+it("keeps primary switchable on a Closed Won Funnel (decision 4)", () => {
   expect(
     canSetQuotationPrimary(
       { isPrimary: false, status: "approved", deletedAt: null, currency: "MYR" },
       true,
-      { funnelCurrency: "MYR", funnelStatus: "open", hasOtherAccepted: true }
+      { funnelCurrency: "MYR", funnelStatus: "won" }
     )
-  ).toBe(false)
+  ).toBe(true)
 })
