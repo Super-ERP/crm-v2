@@ -137,11 +137,11 @@ flowchart TD
     P -->|"Reject with reason or Recall"| D
     A -->|"Return to Draft"| D
     A -->|"Send"| S["Sent"]
-    S --> C["Accepted"]
+    S -->|"Mark as Won"| C["Won"]
     S --> R["Rejected by customer"]
 ```
 
-**Revision is a separate record:** an eligible historical quotation creates a new Draft copy. The original Sent or Accepted quote does not change back to Draft when you revise it.
+**Revision is a separate record:** an eligible historical quotation creates a new Draft copy. The original Sent or Won quote does not change back to Draft when you revise it.
 
 ### `Draft`
 The sales rep selects **Edit** in the left quotation header to change Draft line items, notes and pricing. **Save changes** validates and saves the full form; **Cancel** restores its saved values. Workflow actions are unavailable while that draft is being edited.
@@ -160,33 +160,47 @@ The eligible reporting manager approves the queued quotation, or an eligible top
 ### `Sent`
 Once delivered to the customer via email or formal meeting, use **Send** to record sending.
 
-### `Accepted` or `Rejected`
+### `Won` or `Rejected`
 
-* **Accepted**: The customer accepts the proposal. *(Note: Customer acceptance records commercial agreement; it does not automatically move the Funnel stage).*
+* **Won**: The customer bought. Use **Mark as Won** on the quotation (see below). It records the Proof of Purchase and moves the Funnel to Closed Won in the same step.
 * **Rejected**: The customer rejected the proposal.
+
+### Mark as Won
+
+**Mark as Won** replaces the former Accept and Record customer acceptance actions. Open the Sent quotation and choose **Mark as Won**. The dialog shows everything that would stop or surprise you before you press the button.
+
+* **Date accepted** defaults to today. It cannot be in the future or before the quotation date.
+* **Proof of Purchase (PO / LOA)** is required for salespeople. Sales Admin and Admin can tick "No Proof of Purchase available" and must then give a reason, which is kept in the audit log.
+* **Project Nature** and **Project Code** appear in the dialog only when the Funnel is missing them. Generate or select the code there.
+* **Blockers** disable the button and show the fix: a quotation past Valid until (salespeople create a revision or ask Sales Admin; Sales Admin and Admin see a warning and the lapse is audited), another quotation already Won on the Funnel (a variation order or extra PO needs a new Funnel with the same Opportunity and Project Code), a payment schedule that does not match this quotation's total (use **Adjust milestones**), or a Closed Won requirement you cannot fix inline such as the Account Code (use **Open Funnel**).
+* **Info** lines tell you what happens automatically: milestones are re-linked to this quotation, a single 100% milestone is created if none exists, and a pending stage request on the Funnel is replaced.
+* **Below 4a** the move skips 4a, so your manager must approve. Submitting sends a **Won request**. The quotation shows **Won — waiting for approval** and cannot be edited. When the manager approves, the quotation becomes Won and the Funnel Closed Won together. If the request is rejected or cancelled, the quotation status and Funnel stage do not change, but a Primary switch, a seeded 100% Planned milestone and any Project Nature or Code you entered stay; Sales Admin can switch Primary back or delete the Planned row.
+* Choosing **Closed Won** on a Funnel whose Primary quotation is not Won opens Mark as Won for that quotation. A Funnel with no quotations moves to Closed Won as before.
+
+**Undo Won** (Sales Admin and Admin, reason required) returns the quotation to its previous status and, if this Won closed the Funnel, reopens the Funnel at 4a. It is blocked while a Project is linked (archive or unlink it first) or a milestone is invoiced.
 
 ---
 
 ## Actions by status
 
-In this guide, **live quotation** means a quotation that has not been deleted; it does not mean Sent or Accepted. An **eligible top manager** means an active member with the matching approval permission and no reporting manager above them, rather than a particular job title.
+In this guide, **live quotation** means a quotation that has not been deleted; it does not mean Sent or Won. An **eligible top manager** means an active member with the matching approval permission and no reporting manager above them, rather than a particular job title.
 
-Each action also requires record access and its permission. **Edit quotations** allows editing Drafts, submitting them, recalling Pending Approval quotations, and returning Approved quotations to Draft. **Create quotations** allows duplicating live quotations and creating eligible revisions. **Approve quotations** is limited to the current eligible reviewer. **Send quotations** and **Accept quotations** are separate permissions.
+Each action also requires record access and its permission. **Edit quotations** allows editing Drafts, submitting them, recalling Pending Approval quotations, and returning Approved quotations to Draft. **Create quotations** allows duplicating live quotations and creating eligible revisions. **Approve quotations** is limited to the current eligible reviewer. **Send quotations** and **Accept quotations** (which allows Mark as Won) are separate permissions.
 
 | Current status | Available lifecycle actions | Editing and revision |
 | --- | --- | --- |
 | Draft | Submit for approval, or direct approval by an eligible top manager. | Edit this record; no revision action. |
 | Pending Approval | Eligible reviewer approves or rejects with a reason; an authorized editor can Recall to Draft. | Read-only until recalled or rejected to Draft. Edit and resubmit with the same number. No revision action for a live record. |
 | Approved | Send, or Return to Draft. | Read-only until returned to Draft. Returning clears approval; resubmit after editing. No revision action for a live record. |
-| Sent | Record customer acceptance or rejection. | Read-only; create a separate Draft revision with Create quotations permission. |
-| Accepted or customer Rejected | No further lifecycle decision on this record. | Read-only; an eligible revision starts a separate Draft. |
+| Sent | Mark as Won, or record customer rejection. | Read-only; create a separate Draft revision with Create quotations permission. |
+| Won or customer Rejected | No further lifecycle decision on this record; Sales Admin and Admin can Undo Won. | Read-only; an eligible revision starts a separate Draft. |
 | Expired or Void | Expired records can request Void; already voided records are read-only. | Eligible historical states for a separate Draft revision. |
 
 **Send checks:** the funnel must still be open and the quotation must not be past **Valid until**. If an Approved quotation has lapsed, return it to Draft, update its validity, and obtain approval again. **Send** records sending; deliver the document to the customer through your usual channel.
 
-**Acceptance checks:** only a Sent quotation on an open funnel can be accepted, and its validity date must not have passed. Only one live quotation per funnel can be Accepted. Creating a revision of an Accepted quote does not replace that acceptance; the current workflow blocks accepting another quote while the earlier live quote remains Accepted. There is no direct cancel-acceptance action. An Accepted quotation can be voided through a reviewed Void request after linked projects and milestones are resolved; its acceptance and numbers remain in history. It cannot be returned directly to Draft. A revision can be prepared, but another quote cannot be accepted while the original remains live and Accepted. Sending and acceptance are also blocked once the Funnel is Won. Ask support to review the case; do not treat a prepared revision as accepted.
+**Won checks:** a Sent quotation on an open (or already Closed Won) Funnel can be marked Won within its validity date; Sales Admin and Admin can also mark Draft, Approved and Expired quotations (backfill) and go past the validity date or skip the file with a reason. Only one live quotation per Funnel can be Won. Creating a revision of a Won quote does not replace it; to change a Won quotation, Sales Admin or Admin uses **Undo Won**, or a reviewed Void request after linked projects and milestones are resolved. A Won quotation cannot be returned directly to Draft. Do not treat a prepared revision as Won.
 
-**Other actions:** **Set primary** is shown for any non-deleted, non-primary quotation with Edit quotations permission, including Draft, Pending Approval and Approved. Selecting it does not approve, send or change the quotation status. Existing rejected/expired/void value-exclusion rules still apply. It selects the quotation used for linked funnel values; it does not approve it. Removal now uses a reviewed **Void** request, including for Accepted quotations after dependencies are resolved. Void is separate from customer rejection and approval rejection.
+**Other actions:** **Set primary** is shown for any non-deleted, non-primary quotation with Edit quotations permission, including Draft, Pending Approval and Approved. Selecting it does not approve, send or change the quotation status. Existing rejected/expired/void value-exclusion rules still apply. It selects the quotation used for linked funnel values; it does not approve it. Removal now uses a reviewed **Void** request, including for Won quotations after dependencies are resolved. Void is separate from customer rejection and approval rejection.
 
 **PDF checks:** Preview and exporting do not approve or send the quotation. Sending captures the tax rate and recomputes stored totals using the current tax configuration. The Send action reads the current tax rate and tax-inclusive setting, recalculates header and line totals, and stores that snapshot. It does not compare the recalculated figures with the approved figures or request fresh approval if they differ. For example, if the configured tax rate changes between approval and sending, the Sent quotation can have different tax and total amounts. Review the final PDF's tax and totals before sharing.
 
@@ -198,7 +212,7 @@ Use **Duplicate quotation** on a live quotation with **Create quotations** permi
 
 * Choose the **same funnel** or **another accessible funnel in the same entity and currency**, then review Bill To and Attention before creating.
 * It starts as a new, non-primary Draft with a fresh number prefix (for example, a copy of Q-0123-R2 becomes Q-0124). The source keeps its content, status, and history.
-* Pricing, line items, notes, delivery and payment terms are copied. Approval, sending and customer acceptance metadata are cleared.
+* Pricing, line items, notes, delivery and payment terms are copied. Approval, sending and Won (Proof of Purchase) metadata are cleared.
 * The quotation date resets to today and **Valid until** is cleared. Review dates, contacts, pricing and tax before submitting the copy for its own approval.
 * Duplication creates an independent quotation; **Create revision** additionally links the new Draft to its source as a revision.
 * Deleted quotations cannot be duplicated. Eligible deleted non-Draft history can still be used to create a revision.
@@ -227,7 +241,7 @@ Existing quotation series created in the earlier format keep that format when re
 
 Skipping numbers avoids ambiguity when an earlier PDF was emailed, downloaded, referenced in an approval, or retained by a customer. A visible gap is preferable to two different documents bearing the same reference.
 
-Void requests require Edit quotations and current record access. A reviewer with **Review record void requests (Manager / Sales Admin)** must approve, and linked projects/milestones must be resolved first. This includes Accepted quotations. Voiding a primary quotation selects another eligible live quotation or clears the primary reference and updates the linked funnel value. Use Recall or Return to Draft when the intention is to edit an existing quotation rather than archive it.
+Void requests require Edit quotations and current record access. A reviewer with **Review record void requests (Manager / Sales Admin)** must approve, and linked projects/milestones must be resolved first. This includes Won quotations. Voiding a primary quotation selects another eligible live quotation or clears the primary reference and updates the linked funnel value. Use Recall or Return to Draft when the intention is to edit an existing quotation rather than archive it.
 
 ## Managing Revisions
 
@@ -240,14 +254,14 @@ Customers often request scope adjustments or discount updates after a quote is s
 
 #### Open the source quotation
 
-Open the existing sent or accepted quotation.
+Open the existing sent or won quotation.
 
 {% endstep %}
 {% step %}
 
 #### Create a revision
 
-Use the revision action available on the quotation. Sent, Accepted, Rejected, Expired, and Void quotations are eligible historical states.
+Use the revision action available on the quotation. Sent, Won, Rejected, Expired, and Void quotations are eligible historical states.
 
 {% endstep %}
 {% step %}
@@ -258,7 +272,7 @@ The system executes the following:
 
 * **Preserves Source**: The source quotation keeps its status and history; its content remains read-only.
 * **Creates Revision**: A new linked draft copy is created. Use its displayed quotation number when referring to the revision.
-* The new revision has no approver, approval date, sending date, or customer acceptance. It starts non-primary. Review copied items, terms, dates, and tax before submitting it through its own approval flow.
+* The new revision has no approver, approval date, sending date, or Won record. It starts non-primary. Review copied items, terms, dates, and tax before submitting it through its own approval flow.
 
 {% endstep %}
 {% endstepper %}
@@ -305,7 +319,7 @@ Draft quotations have an editable **Quotation date** beside **Valid until**. Sel
 
 ## Reviewed Void
 
-Use **Void** to request correction of any live quotation, including Accepted. The preview identifies linked projects/milestones that must be resolved first. A reviewer with **Review record void requests (Manager / Sales Admin)** reviews it in **Approvals → Needs my review** (filter **Record voids**). Approved voids preserve the quotation number, amounts, lines and attachments, remove it from active value, and reassign the funnel’s primary quote and derived products when needed. There is no direct Delete bypass or self-service Undo. See [Void records](07-void-records.md).
+Use **Void** to request correction of any live quotation, including Won. The preview identifies linked projects/milestones that must be resolved first. A reviewer with **Review record void requests (Manager / Sales Admin)** reviews it in **Approvals → Needs my review** (filter **Record voids**). Approved voids preserve the quotation number, amounts, lines and attachments, remove it from active value, and reassign the funnel’s primary quote and derived products when needed. There is no direct Delete bypass or self-service Undo. See [Void records](07-void-records.md).
 
 ## Amounts and primary-quotation help
 

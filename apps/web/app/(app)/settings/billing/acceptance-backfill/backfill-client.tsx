@@ -15,8 +15,8 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { runAcceptanceBackfill, type BackfillOutcome, type BackfillRow } from "@/app/(app)/quotations/won-actions"
 
 const ACTION_LABEL: Record<BackfillRow["action"], string> = {
-  accept: "Record acceptance",
-  switch_primary: "Make accepted quotation primary",
+  accept: "Mark as Won",
+  switch_primary: "Make the Won quotation primary",
   skip: "Skipped",
 }
 
@@ -25,7 +25,7 @@ export function AcceptanceBackfillClient({ rows }: { rows: BackfillRow[] }) {
   const actionable = rows.filter(row => row.action !== "skip")
   const skipped = rows.filter(row => row.action === "skip")
   const [selected, setSelected] = React.useState<Set<string>>(() => new Set(actionable.map(row => row.funnelId)))
-  const [note, setNote] = React.useState("Backfill: legacy import — customer acceptance recorded for a Closed Won Funnel.")
+  const [note, setNote] = React.useState("Backfill: legacy import — quotation marked Won for a Closed Won Funnel.")
   const [busy, setBusy] = React.useState(false)
   const [outcome, setOutcome] = React.useState<BackfillOutcome | null>(null)
 
@@ -42,28 +42,28 @@ export function AcceptanceBackfillClient({ rows }: { rows: BackfillRow[] }) {
     setBusy(false)
     if (!res.ok) return showActionError(res)
     setOutcome(res.data)
-    toast.success(`Backfill done: ${res.data.accepted} accepted, ${res.data.switched} primary switched`)
+    toast.success(`Won backfill done: ${res.data.accepted} marked Won, ${res.data.switched} primary switched`)
     router.refresh()
   }
 
   return (
     <div className="grid gap-6">
       <div>
-        <h2 className="text-lg font-semibold">Acceptance backfill</h2>
+        <h2 className="text-lg font-semibold">Won backfill</h2>
         <p className="text-sm text-muted-foreground">
-          Closed Won Funnels whose primary quotation isn’t accepted yet. Recording the acceptance lets their payment milestones be invoiced. The acceptance date is the Funnel’s close date (today if it’s missing or in the future). Validity dates are ignored. Every change is audited with this batch’s note.
+          Mark old Closed Won Funnels as Won: these Funnels’ primary quotations aren’t Won yet. Marking them Won lets their payment milestones be invoiced. The Won date is the Funnel’s close date (today if it’s missing or in the future). Validity dates are ignored. Every change is audited with this batch’s note.
         </p>
       </div>
 
       {outcome ? (
         <StatusCallout tone="success">
-          {outcome.accepted} accepted, {outcome.switched} primary switched, {outcome.skipped.length} skipped.
+          {outcome.accepted} marked Won, {outcome.switched} primary switched, {outcome.skipped.length} skipped.
           {outcome.needsReplan.length ? ` Payment milestones need re-planning on: ${outcome.needsReplan.join(", ")}.` : ""}
         </StatusCallout>
       ) : null}
 
       {actionable.length === 0 ? (
-        <StatusCallout tone="info">Nothing to backfill. Every Closed Won Funnel with a usable primary quotation is already accepted.</StatusCallout>
+        <StatusCallout tone="info">Nothing to backfill. Every Closed Won Funnel with a usable primary quotation is already Won.</StatusCallout>
       ) : (
         <>
           <div className="grid gap-2">
@@ -79,7 +79,7 @@ export function AcceptanceBackfillClient({ rows }: { rows: BackfillRow[] }) {
                   <TableHead>Project code</TableHead>
                   <TableHead>Quotation</TableHead>
                   <TableHead>Status now</TableHead>
-                  <TableHead>Acceptance date</TableHead>
+                  <TableHead>Won date</TableHead>
                   <TableHead>Action</TableHead>
                 </TableRow>
               </TableHeader>
@@ -103,9 +103,9 @@ export function AcceptanceBackfillClient({ rows }: { rows: BackfillRow[] }) {
               <AlertDialogTrigger render={<Button disabled={busy || selected.size === 0 || !note.trim()}>{busy ? "Applying…" : `Apply to ${selected.size} Funnel(s)`}</Button>} />
               <AlertDialogContent>
                 <AlertDialogHeader>
-                  <AlertDialogTitle>Apply the acceptance backfill?</AlertDialogTitle>
+                  <AlertDialogTitle>Apply the Won backfill?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    {counts.accept} quotation(s) will be recorded as accepted and {counts.switch} Funnel(s) will have their accepted quotation made primary. All changes are saved together; any Funnel that changed since this page loaded is skipped. Owners and Admins can undo individual acceptances until something is invoiced.
+                    {counts.accept} quotation(s) will be marked Won and {counts.switch} Funnel(s) will have their Won quotation made primary. All changes are saved together; any Funnel that changed since this page loaded is skipped. Sales Admin and Admin can undo individual Won quotations until something is invoiced.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
@@ -121,7 +121,7 @@ export function AcceptanceBackfillClient({ rows }: { rows: BackfillRow[] }) {
       {skipped.length ? (
         <div className="grid gap-2">
           <h3 className="text-sm font-semibold">Needs review ({skipped.length})</h3>
-          <p className="text-sm text-muted-foreground">These are left untouched. Open each one to create, revise or record its quotation.</p>
+          <p className="text-sm text-muted-foreground">These are left untouched. Open each one to create, revise or mark its quotation as Won.</p>
           <div className="overflow-x-auto rounded-md border">
             <Table>
               <TableHeader>

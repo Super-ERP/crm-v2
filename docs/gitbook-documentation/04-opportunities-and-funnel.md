@@ -105,7 +105,7 @@ Sales-stage badges show **0e, 1d, 2c, 3b, 4a**, or **Won/Lost/KIV**. Hover for t
 * **`4a` Commit**: The pursuit is near commitment. Confirm the customer decision and quotation details before recording the outcome.
 * **Closed Won** *(Terminal)*:
    * Contract executed and deal won.
-   * **Payment milestones**: Closing Won does not create a schedule or change milestone status. Explicit setup requires a customer Accepted quotation and an eligible stage.
+   * **Payment milestones**: Closing Won does not create a schedule or change milestone status. Explicit setup requires a Won quotation and an eligible stage. **Mark as Won** on the quotation moves the Funnel here; choosing Closed Won on a Funnel whose Primary quotation is not Won opens Mark as Won.
    * Locks the stage from further changes.
 * **Closed Lost** *(Terminal)*:
    * Prospect decided against the purchase or chose a competitor.

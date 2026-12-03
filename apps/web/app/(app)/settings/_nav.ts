@@ -67,7 +67,7 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
         permission: PERMISSIONS.TAX_VIEW,
       },
       {
-        label: "Acceptance backfill",
+        label: "Won backfill",
         href: "/settings/billing/acceptance-backfill",
         permission: PERMISSIONS.QUOTATION_ACCEPTANCE_BACKFILL,
       },

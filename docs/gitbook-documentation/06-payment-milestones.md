@@ -29,7 +29,7 @@ Plan billing events and record when confirmed milestones have been invoiced.
 
 ## Setting Up Milestones
 
-The Funnel's **Payment Milestones** tab is shown to users with **View payment milestones**, at any stage, so a payment plan prepared before 4a is visible there. Adding milestones directly on the Funnel, splitting and **Mark invoiced** require **Add / edit / delete payment milestones** and an eligible Funnel: its quotation is customer Accepted and its stage is 4a or Closed Won.
+The Funnel's **Payment Milestones** tab is shown to users with **View payment milestones**, at any stage, so a payment plan prepared before 4a is visible there. Adding milestones directly on the Funnel, splitting and **Mark invoiced** require **Add / edit / delete payment milestones** and an eligible Funnel: its quotation is Won and its stage is 4a or Closed Won.
 
 {% stepper %}
 {% step %}
@@ -64,7 +64,7 @@ A new milestone is saved without a due date. After saving, use **Edit milestone*
 
 #### Verify the saved schedule
 
-Check the resulting title, amount and expected invoice period. Adding a row does not allocate the remaining deal value automatically. Review the allocated total against the accepted quotation’s net value before recording billing.
+Check the resulting title, amount and expected invoice period. Adding a row does not allocate the remaining deal value automatically. Review the allocated total against the Won quotation’s net value before recording billing.
 
 {% endstep %}
 {% endstepper %}
@@ -73,7 +73,7 @@ Check the resulting title, amount and expected invoice period. Adding a row does
 
 ## Creating a schedule and splitting
 
-Stage changes, quotation changes, project creation and sales-order approval do not create milestones automatically. Eligible funnels without a schedule show **Payment schedule not configured**. On a Funnel without a primary quotation, use **Create payment schedule** to enter at least two titled amounts totaling the full net value of the Accepted quotation (after discounts, excluding tax), or add a single milestone directly. Set due dates after setup.
+Stage changes, quotation changes, project creation and sales-order approval do not create milestones automatically. Eligible funnels without a schedule show **Payment schedule not configured**. On a Funnel without a primary quotation, use **Create payment schedule** to enter at least two titled amounts totaling the full net value of the Won quotation (after discounts, excluding tax), or add a single milestone directly. Set due dates after setup.
 
 **Split payment** is available for one uninvoiced milestone matching the full current value. An individual uninvoiced row can also be split with **More actions → Split milestone**. Invoiced milestones cannot be split.
 
@@ -81,7 +81,7 @@ Stage changes, quotation changes, project creation and sales-order approval do n
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PendingInvoicing: Explicit setup after acceptance at 4a or Won
+    [*] --> PendingInvoicing: Explicit setup once the quotation is Won, at 4a or Closed Won
     PendingInvoicing --> Invoiced: User records billing
 ```
 

@@ -7,6 +7,10 @@ icon: book-open
 
 ## 2026
 
+### December 3
+
+* Replaced Accept and Record customer acceptance with **Mark as Won** across the quotation, stage, milestone and approval guides; added Undo Won and the Won request rules.
+
 ### October 16
 
 * Aligned quick starts and references with the unified Approvals queue, current tab names, oldest-first ordering and review panel.

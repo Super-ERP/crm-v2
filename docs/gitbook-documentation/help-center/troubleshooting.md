@@ -134,7 +134,7 @@ Only a **Draft** quotation is editable. Choose the action that matches its curre
 | --- | --- |
 | Pending Approval | Wait for review, or use **Recall to Draft** with quotation-edit permission and record access. A rejection returns it to Draft with a reason. |
 | Approved | Use **Return to Draft**, edit, and submit for approval again. |
-| Sent, Accepted, Rejected, Expired, or Void | Use the revision action to create a separate Draft where permitted. |
+| Sent, Won, Rejected, Expired, or Void | Use the revision action to create a separate Draft where permitted. |
 | Draft, but actions are missing | Ask your administrator to check quotation update permissions and record access. |
 
 **Expected result:** edits happen on an editable draft, with the original historical quotation preserved when a revision is created.
@@ -185,7 +185,7 @@ Check the milestone's current status. Only **Pending invoicing → Invoiced** is
 
 #### Check the linked funnel
 
-The quotation must be customer Accepted and the funnel at 4a or Closed Won. Moving below 4a, to Lost or KIV blocks new invoicing. Closing Won does not change milestone status.
+The quotation must be Won and the funnel at 4a or Closed Won. Moving below 4a, to Lost or KIV blocks new invoicing. Closing Won does not change milestone status.
 
 {% endstep %}
 {% step %}
