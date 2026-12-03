@@ -9,7 +9,7 @@ icon: book-open
 
 ### December 3
 
-* Replaced Accept and Record customer acceptance with **Mark as Won** across the quotation, stage, milestone and approval guides; added Undo Won and the Won request rules.
+* Replaced Accept and Record customer acceptance with **Mark as Won** across the quotation, stage, milestone and approval guides; added Undo Won and the Won request rules, the renamed Won permission labels, Sales Admin's Undo Won, the seeded 100% milestone, and closing an open Funnel from an already Won quotation.
 
 ### October 16
 

@@ -176,6 +176,8 @@ Once delivered to the customer via email or formal meeting, use **Send** to reco
 * **Info** lines tell you what happens automatically: milestones are re-linked to this quotation, a single 100% milestone is created if none exists, and a pending stage request on the Funnel is replaced.
 * **Below 4a** the move skips 4a, so your manager must approve. Submitting sends a **Won request**. The quotation shows **Won — waiting for approval** and cannot be edited. When the manager approves, the quotation becomes Won and the Funnel Closed Won together. If the request is rejected or cancelled, the quotation status and Funnel stage do not change, but a Primary switch, a seeded 100% Planned milestone and any Project Nature or Code you entered stay; Sales Admin can switch Primary back or delete the Planned row.
 * Choosing **Closed Won** on a Funnel whose Primary quotation is not Won opens Mark as Won for that quotation. A Funnel with no quotations moves to Closed Won as before.
+* **Already Won, Funnel still open** (for example a Won quotation from before Mark as Won): **Mark as Won** on that quotation only closes the Funnel. The Won date and proof on record are kept and no new proof is asked for; the usual Closed Won checks still apply.
+* **No milestones yet:** Mark as Won creates a single 100% Planned milestone for the month accepted. A Funnel that is already Closed Won, or a backfill, gets none.
 
 **Undo Won** (Sales Admin and Admin, reason required) returns the quotation to its previous status and, if this Won closed the Funnel, reopens the Funnel at 4a. It is blocked while a Project is linked (archive or unlink it first) or a milestone is invoiced.
 
@@ -185,7 +187,7 @@ Once delivered to the customer via email or formal meeting, use **Send** to reco
 
 In this guide, **live quotation** means a quotation that has not been deleted; it does not mean Sent or Won. An **eligible top manager** means an active member with the matching approval permission and no reporting manager above them, rather than a particular job title.
 
-Each action also requires record access and its permission. **Edit quotations** allows editing Drafts, submitting them, recalling Pending Approval quotations, and returning Approved quotations to Draft. **Create quotations** allows duplicating live quotations and creating eligible revisions. **Approve quotations** is limited to the current eligible reviewer. **Send quotations** and **Accept quotations** (which allows Mark as Won) are separate permissions.
+Each action also requires record access and its permission. **Edit quotations** allows editing Drafts, submitting them, recalling Pending Approval quotations, and returning Approved quotations to Draft. **Create quotations** allows duplicating live quotations and creating eligible revisions. **Approve quotations** is limited to the current eligible reviewer. **Send quotations** and **Mark quotations as Won** are separate permissions.
 
 | Current status | Available lifecycle actions | Editing and revision |
 | --- | --- | --- |

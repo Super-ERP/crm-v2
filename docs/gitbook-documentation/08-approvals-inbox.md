@@ -178,7 +178,7 @@ There is no delegated or proxy-approval button. The eligible reviewer must act w
 
 ## Related document rules
 
-See [Documents, actions, and approval](https://jienweng.gitbook.io/q-app/reference/documents-and-actions) for the difference between stage approval, quotation approval, customer acceptance, and supporting attachments.
+See [Documents, actions, and approval](https://jienweng.gitbook.io/q-app/reference/documents-and-actions) for the difference between stage approval, quotation approval, Mark as Won, and supporting attachments.
 
 ## Continue
 

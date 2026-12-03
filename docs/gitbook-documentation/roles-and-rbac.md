@@ -60,7 +60,7 @@ Create/edit includes leads, accounts, contacts, opportunities, and funnel detail
 | Rep | Yes | No | No |
 | Viewer | No | No | No |
 
-All default roles except Sales Admin can view quotations within their record scope. Approval follows the submitter's reporting line. A member with the matching approval permission and no superior can proceed directly; managers with a superior require approval. Customer acceptance/rejection uses the separate **Accept quotations** permission. Owner, Admin, Developer, and Manager also have **Delete quotations**, subject to deletion restrictions.
+All default roles except Sales Admin can view quotations within their record scope. Approval follows the submitter's reporting line. A member with the matching approval permission and no superior can proceed directly; managers with a superior require approval. Mark as Won and recording a customer rejection use the separate **Mark quotations as Won** permission; Sales Admin holds it and can close the Funnel through Mark as Won without **Advance stages**. **Undo Won on a quotation** belongs to Owner, Admin and Sales Admin. Owner, Admin, Developer, and Manager also have **Delete quotations**, subject to deletion restrictions.
 
 {% endtab %}
 {% tab title="Stages & planning" %}
@@ -165,7 +165,7 @@ For a read-only member, assign **Viewer alone** if organization-wide reading is 
 * **Quotation reviewer:** active eligible manager in the submitter's reporting line with **Approve quotations** and quotation access.
 * **Stage reviewer:** active manager in the requester's reporting line with **Approve stage advances**, assigned to the Pending request and still eligible at decision time.
 * **Sender:** **Send quotations** plus access to the Approved quotation.
-* **Won recorder:** **Accept quotations** (it allows Mark as Won) plus access to the Sent quotation. Undo Won needs **Undo a recorded quotation acceptance**.
+* **Won recorder:** **Mark quotations as Won** plus access to the Sent quotation, and **Advance stages** or **Edit any quotation…(Sales Admin)** to close the Funnel. Undo Won needs **Undo Won on a quotation**.
 * **Role administrator:** **Manage users** to access the team/role pages and **Manage roles** to change custom roles.
 
 See [Approval routing](https://jienweng.gitbook.io/q-app/reference/permissions-and-approvals) and [Documents, actions, and approval](https://jienweng.gitbook.io/q-app/reference/documents-and-actions) for the complete rules.
