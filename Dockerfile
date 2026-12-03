@@ -5,8 +5,10 @@ ARG BUILDPLATFORM
 FROM node:22-alpine AS base
 RUN apk add --no-cache \
     libc6-compat \
-    libcrypto3=3.5.9-r0 \
-    libssl3=3.5.9-r0
+    libcrypto3=3.5.10-r0 \
+    libssl3=3.5.10-r0 \
+    busybox=1.37.0-r32 \
+    ssl_client=1.37.0-r32
 # Pin pnpm globally. We use `npm i -g` rather than corepack: corepack is being
 # unbundled from newer Node and its registry-signature checks are a recurring
 # CI failure. The version must match packageManager in package.json.
@@ -41,8 +43,10 @@ RUN --mount=type=cache,id=nextjs-web-cache,target=/app/apps/web/.next/cache \
 FROM --platform=$BUILDPLATFORM node:22-alpine AS migrator-base
 RUN apk add --no-cache \
     libc6-compat \
-    libcrypto3=3.5.9-r0 \
-    libssl3=3.5.9-r0 \
+    libcrypto3=3.5.10-r0 \
+    libssl3=3.5.10-r0 \
+    busybox=1.37.0-r32 \
+    ssl_client=1.37.0-r32 \
     && npm install -g pnpm@11.6.0
 WORKDIR /app
 

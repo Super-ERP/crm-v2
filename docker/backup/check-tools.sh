@@ -49,8 +49,11 @@ for package_pin in \
   zlib=1.4-r0 \
   ca-certificates=20261020-r0 \
   libpq=18.7-r0 \
-  libcrypto3=3.5.9-r0 \
-  libssl3=3.5.9-r0 \
+  libcrypto3=3.5.10-r0 \
+  libssl3=3.5.10-r0 \
+  busybox=1.37.0-r31 \
+  busybox-binsh=1.37.0-r31 \
+  ssl_client=1.37.0-r31 \
   libncursesw=6.5_p20251123-r0 \
   lz4-libs=1.10.0-r0 \
   ncurses-terminfo-base=6.5_p20251123-r0 \
@@ -60,7 +63,7 @@ for package_pin in \
   rsync=3.5.2-r1 \
   openssh-client-default=10.2_p1-r1 \
   tzdata=2026f-r0 \
-  zstd-libs=1.5.7-r2
+  zstd-libs=1.6.0-r1
 do
   package=${package_pin%%=*}
   expected=${package_pin#*=}
