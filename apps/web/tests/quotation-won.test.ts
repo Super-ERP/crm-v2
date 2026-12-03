@@ -137,6 +137,8 @@ describe("evaluateWonChecks", () => {
     const c = find({ missingStageAdvance: true }, "stage_permission")
     expect(c?.level).toBe("blocker")
     expect(c?.message).toContain("permission to move Funnel stages")
+    // Sales Admin can act (quotation.manage_any stands in for stage.advance, R16).
+    expect(c?.message).toContain("Ask Sales Admin to mark this quotation as Won.")
     expect(find({ missingStageAdvance: true, needsApproval: true }, "stage_permission")?.level).toBe("blocker")
     expect(find({ missingStageAdvance: true, funnelStatus: "won" }, "stage_permission")).toBeUndefined()
   })

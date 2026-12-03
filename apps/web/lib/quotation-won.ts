@@ -103,7 +103,7 @@ export type WonCheckInput = {
   productsFollowQuoteNumber?: string | null
   /** The Funnel's pipeline has no Closed Won stage to move to. */
   noWonStage?: boolean
-  /** The actor lacks `stage.advance`, which moving (or requesting to move) the Funnel needs. */
+  /** The actor lacks both `stage.advance` and `quotation.manage_any`, one of which moving (or requesting to move) the Funnel needs. */
   missingStageAdvance?: boolean
 }
 
@@ -161,7 +161,7 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
   const funnelMoves = i.funnelStatus === "open"
   if (funnelMoves && i.noWonStage) add("blocker", "no_won_stage", "This Funnel’s pipeline has no Closed Won stage. Ask an administrator to add one.")
   if (funnelMoves && i.missingStageAdvance) {
-    add("blocker", "stage_permission", "You don’t have permission to move Funnel stages, so you can’t close this Funnel. Ask your manager or Sales Admin.")
+    add("blocker", "stage_permission", "You don’t have permission to move Funnel stages, so you can’t close this Funnel. Ask Sales Admin to mark this quotation as Won.")
   }
   if (i.missingAccountCode) add("blocker", "account_code", "The Account has no Account Code. Ask Sales Admin to assign the Account Code.")
   if (i.missingStageFields.length > 0) {

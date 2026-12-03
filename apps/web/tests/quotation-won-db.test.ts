@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/postgres-js"
 import { createIsolatedMigratedDb, type IsolatedMigratedDb } from "./_helpers/pg-test"
 import type { Tx } from "@/db"
 import type { ServerContext } from "@/lib/server-context"
-import { PERMISSIONS } from "@/lib/permissions"
+import { PERMISSIONS, ROLE_TEMPLATES } from "@/lib/permissions"
 import { toDateString } from "@/lib/dates"
 
 const runtime = vi.hoisted(() => ({ run: vi.fn(), ctx: null as unknown as ServerContext }))
@@ -49,6 +51,13 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
   const saCtx = {
     tenantId: tenant, memberId: "won-sa", userId: "won-sa", isSuperadmin: false,
     can: (key: string) => key !== PERMISSIONS.STAGE_ADVANCE_APPROVE,
+  } as unknown as ServerContext
+
+  // Sales Admin exactly as the seeded role template grants it (no stage.advance).
+  const salesAdminKeys = new Set(ROLE_TEMPLATES.find((role) => role.name === "Sales Admin")!.permissions as string[])
+  const templateSaCtx = {
+    tenantId: tenant, memberId: "won-sa", userId: "won-sa", isSuperadmin: false,
+    can: (key: string) => salesAdminKeys.has(key),
   } as unknown as ServerContext
 
   const proof: StoredFile = { fileName: "po.pdf", contentType: "application/pdf", byteSize: 12, storageKey: "won/po.pdf" }
@@ -207,6 +216,46 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
     expect(rows).toEqual([{ amount: "100.00", quotation_id: quote }])
     const [req] = await pg`select won_payload from stage_approval_requests where id=${result.approvalRequestId!}`
     expect(req.won_payload).toMatchObject({ previousStatus: "draft", noProofReason: "Backfill batch: old deals", attachmentId: null })
+  })
+
+  it("Sales Admin with the seeded template marks a Sent quotation Won on a 4a Funnel (R16)", async () => {
+    expect(salesAdminKeys.has(PERMISSIONS.STAGE_ADVANCE)).toBe(false)
+    const { funnel, quote } = await makeFunnel({ stage: s4a, code: `ACME-${randomUUID().slice(0, 6)}` })
+    const pre = await runtime.run(tenant, (tx: Tx) => getWonPreflight(tx, templateSaCtx, { quotationId: quote, acceptedOn: today, hasProof: true, noProofReason: null })) as Awaited<ReturnType<typeof getWonPreflight>>
+    expect(pre.checks.filter((c) => c.level === "blocker")).toEqual([])
+    const result = await mark(templateSaCtx, input(quote))
+    expect(result.outcome).toBe("moved")
+    expect(await quoteRow(quote)).toMatchObject({ status: "won", is_primary: true })
+    expect(await funnelRow(funnel)).toMatchObject({ status: "won", current_stage_id: sWon })
+  })
+
+  it("Sales Admin with the seeded template below 4a sends a Won request (R16)", async () => {
+    const { funnel, quote } = await makeFunnel({ stage: s3 })
+    const result = await mark(templateSaCtx, input(quote, { projectCodeChoice: { mode: "new" } }))
+    expect(result.outcome).toBe("approval_requested")
+    expect((await funnelRow(funnel)).current_stage_id).toBe(s3)
+  })
+
+  it("Sales Admin with the seeded template can Undo Won (R16)", async () => {
+    expect(salesAdminKeys.has(PERMISSIONS.QUOTATION_ACCEPTANCE_UNDO)).toBe(true)
+    const { funnel, quote } = await makeFunnel({ stage: s4a, code: `ACME-${randomUUID().slice(0, 6)}` })
+    await mark(templateSaCtx, input(quote))
+    const result = await runtime.run(tenant, (tx: Tx) => undoQuotationWon(tx, templateSaCtx, { quotationId: quote, reason: "Wrong quotation" })) as Awaited<ReturnType<typeof undoQuotationWon>>
+    expect(result).toMatchObject({ status: "sent", funnelReopened: true })
+    expect(await funnelRow(funnel)).toMatchObject({ status: "open", current_stage_id: s4a })
+  })
+
+  it("0124 grants Undo Won to system Sales Admin roles only", async () => {
+    const system = randomUUID(), custom = randomUUID()
+    await pg`insert into roles(id,tenant_id,name,is_system) values(${system},${tenant},' Sales admin ',true),(${custom},${tenant},'Sales Admin (custom)',false)`
+    const sqlText = readFileSync(resolve(process.cwd(), "db/migrations/0124_sales_admin_won_undo.sql"), "utf8")
+    for (const stmt of sqlText.split("--> statement-breakpoint").map((s) => s.trim()).filter(Boolean)) {
+      await pg.unsafe(stmt)
+      await pg.unsafe(stmt) // idempotent
+    }
+    const granted = await pg`select rp.role_id from role_permissions rp join permissions p on p.id=rp.permission_id
+      where p.key=${PERMISSIONS.QUOTATION_ACCEPTANCE_UNDO} and rp.role_id in (${system},${custom})`
+    expect(granted.map((r) => r.role_id)).toEqual([system])
   })
 
   it("second concurrent Mark as Won on the same Funnel gets the friendly blocker", async () => {

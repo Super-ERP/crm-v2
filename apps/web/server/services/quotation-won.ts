@@ -172,6 +172,16 @@ function storedAcceptedOn(acceptedAt: Date | null): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kuala_Lumpur", year: "numeric", month: "2-digit", day: "2-digit" }).format(acceptedAt)
 }
 
+/**
+ * Whether the actor may move (or request to move) the Funnel to Closed Won
+ * through Mark as Won. Sales Admin holds `quotation.manage_any` but not
+ * `stage.advance` (ruling R16); this stands in for it on this path only, not
+ * for ordinary stage moves.
+ */
+function canCloseFunnelThroughWon(ctx: ServerContext): boolean {
+  return ctx.can(PERMISSIONS.STAGE_ADVANCE) || ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY)
+}
+
 const otherWonMessage = (quoteNumber: string) => `${quoteNumber} is already Won for this Funnel. A VO or extra PO needs a new Funnel.`
 
 type WonContext = {
@@ -274,7 +284,7 @@ async function loadWonContext(
     becomesPrimaryQuoteNumber: becomesPrimary ? quote.quoteNumber : null,
     productsFollowQuoteNumber,
     noWonStage: funnelStatus === "open" && !wonStage,
-    missingStageAdvance: funnelStatus === "open" && !ctx.can(PERMISSIONS.STAGE_ADVANCE),
+    missingStageAdvance: funnelStatus === "open" && !canCloseFunnelThroughWon(ctx),
   }
   return { quote, funnel, stageName: current?.name ?? "", wonStageId: wonStage?.id ?? null, otherWon, outcome, becomesPrimary, checkInput }
 }
@@ -339,7 +349,8 @@ function normalizeMarkInput(input: MarkWonInput) {
  * quotation becomes Won + Primary and the Funnel moves to Closed Won with the
  * same entry checks as a manual move. Below 4a without stage-approval rights
  * it creates a Won request instead and leaves the quotation unchanged. The
- * caller holds `quotation.accept` and drains `outboxIds` after commit.
+ * caller holds `quotation.accept` and drains `outboxIds` after commit; moving
+ * the Funnel also needs `stage.advance` or `quotation.manage_any` (R16).
  */
 export async function markQuotationWon(tx: Tx, ctx: ServerContext, input: MarkWonInput): Promise<MarkWonResult> {
   const { note, noProofReason } = normalizeMarkInput(input)
@@ -367,7 +378,7 @@ export async function markQuotationWon(tx: Tx, ctx: ServerContext, input: MarkWo
   const proof = funnelOnly ? null : input.proof
   const won = await loadWonContext(tx, ctx, quote, funnel, { acceptedOn, hasProof: !!proof, noProofReason })
   // A permission failure stays a FORBIDDEN error (humanized, with who to ask), ahead of the other blockers.
-  if (won.outcome !== "already_won" && !ctx.can(PERMISSIONS.STAGE_ADVANCE)) throw new Error("FORBIDDEN: missing stage.advance")
+  if (won.outcome !== "already_won" && !canCloseFunnelThroughWon(ctx)) throw new Error("FORBIDDEN: missing stage.advance")
   const blocker = evaluateWonChecks(won.checkInput).find(check => check.level === "blocker")
   if (blocker) throw new Error(blocker.message)
   if (won.outcome !== "already_won") {
