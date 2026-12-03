@@ -203,10 +203,10 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
     expect((await wonAudits(quote))[0].metadata).toMatchObject({ stageOutcome: "already_won" })
   })
 
-  it("Sales Admin backfills a Draft below 4a without stage approval rights", async () => {
+  it("Sales Admin marks a Draft below 4a Won without stage approval rights: request, milestone seeded first", async () => {
     const { funnel, quote } = await makeFunnel({ stage: s3, quoteStatus: "draft", primary: false, milestone: null })
     const result = await mark(saCtx, input(quote, {
-      proof: null, noProofReason: "Backfill batch: old deals", source: "backfill", projectCodeChoice: { mode: "new" },
+      proof: null, noProofReason: "Backfill batch: old deals", projectCodeChoice: { mode: "new" },
     }))
     expect(result.outcome).toBe("approval_requested")
     expect((await quoteRow(quote)).status).toBe("draft")
@@ -216,6 +216,22 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
     expect(rows).toEqual([{ amount: "100.00", quotation_id: quote }])
     const [req] = await pg`select won_payload from stage_approval_requests where id=${result.approvalRequestId!}`
     expect(req.won_payload).toMatchObject({ previousStatus: "draft", noProofReason: "Backfill batch: old deals", attachmentId: null })
+  })
+
+  it("a backfill or an already Closed Won Funnel seeds no milestone (R17)", async () => {
+    // Backfill: old Closed Won deals that Finance may have invoiced outside the CRM.
+    const a = await makeFunnel({ stage: sWon, funnelStatus: "won", code: `ACME-${randomUUID().slice(0, 6)}`, milestone: null })
+    const backfilled = await mark(saCtx, input(a.quote, { proof: null, noProofReason: "Backfill", source: "backfill", batchId: randomUUID() }))
+    expect(backfilled.outcome).toBe("already_won")
+    expect((await quoteRow(a.quote)).status).toBe("won")
+    expect(await pg`select id from payment_milestones where funnel_id=${a.funnel}`).toHaveLength(0)
+    expect((await wonAudits(a.quote))[0].metadata).toMatchObject({ seededMilestone: false, source: "backfill" })
+    // A manual Mark as Won on a Funnel that is already Closed Won.
+    const b = await makeFunnel({ stage: sWon, funnelStatus: "won", code: `ACME-${randomUUID().slice(0, 6)}`, milestone: null })
+    const pre = await runtime.run(tenant, (tx: Tx) => getWonPreflight(tx, repCtx, { quotationId: b.quote, acceptedOn: today, hasProof: true, noProofReason: null })) as Awaited<ReturnType<typeof getWonPreflight>>
+    expect(pre.checks.map((c) => c.code)).not.toContain("seed_milestone")
+    expect((await mark(repCtx, input(b.quote))).outcome).toBe("already_won")
+    expect(await pg`select id from payment_milestones where funnel_id=${b.funnel}`).toHaveLength(0)
   })
 
   it("Sales Admin with the seeded template marks a Sent quotation Won on a 4a Funnel (R16)", async () => {

@@ -447,7 +447,8 @@ export async function markQuotationWon(tx: Tx, ctx: ServerContext, input: MarkWo
   if (won.becomesPrimary || funnel.primaryQuotationId === quote.id) {
     await relinkMilestones(tx, ctx, funnel.id, quote)
   }
-  const seededMilestone = await seedDefaultMilestone(tx, ctx, funnel.id, quote, acceptedOn)
+  // Ruling R17: a backfill never seeds a milestone (old deals may be invoiced outside the CRM).
+  const seededMilestone = input.source === "backfill" ? false : await seedDefaultMilestone(tx, ctx, funnel.id, quote, acceptedOn)
   await cancelOtherPendingApprovalRequests(tx, ctx, funnel.id, won.wonStageId!)
   const requested = await advanceStageInTx(tx, ctx, {
     funnelId: funnel.id, targetStageId: won.wonStageId!, projectCodeChoice, skipPpvvc: false, wonQuotationId: quote.id, wonRequest: payload, wonSeededMilestone: seededMilestone,
@@ -506,7 +507,10 @@ export async function applyQuotationWon(
   }
   await makePrimary(tx, ctx, q.funnelId, q.id)
   const milestones = await relinkMilestones(tx, ctx, q.funnelId, q)
-  const seededMilestone = await seedDefaultMilestone(tx, ctx, q.funnelId, q, payload.acceptedOn)
+  // Ruling R17: no default milestone for a backfill or a Funnel that was
+  // already Closed Won; those deals may have been invoiced outside the CRM.
+  const seeds = meta.source !== "backfill" && meta.stageOutcome !== "already_won"
+  const seededMilestone = seeds ? await seedDefaultMilestone(tx, ctx, q.funnelId, q, payload.acceptedOn) : false
 
   await logActivity(tx, ctx, {
     entityType: "opportunity",

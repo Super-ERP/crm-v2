@@ -191,7 +191,8 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
   if (i.milestones.count > 0 && i.milestones.relinkable > 0 && i.milestones.totalMatches) {
     add("info", "relink", "Payment milestones will be re-linked to this quotation.")
   }
-  if (i.milestones.count === 0) {
+  // Ruling R17: a Funnel that is already Closed Won gets no default milestone.
+  if (i.milestones.count === 0 && i.funnelStatus !== "won") {
     add("info", "seed_milestone", "A single 100% milestone will be created. You can adjust it in Payment milestones.")
   }
   if (i.pendingRequestStageName) {
