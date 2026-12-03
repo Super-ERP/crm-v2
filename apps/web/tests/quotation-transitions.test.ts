@@ -43,7 +43,7 @@ describe("quotation approval state machine", () => {
     expect(() => assertQuotationTransition("sent", "won")).not.toThrow()
     expect(() => assertQuotationTransition("sent", "rejected")).not.toThrow()
     expect(() => assertQuotationTransition("approved", "won")).toThrow(
-      "Only sent quotations can be accepted"
+      "Only sent quotations can be marked as Won"
     )
     expect(() => assertQuotationTransition("draft", "rejected")).toThrow(
       "Only sent quotations can be rejected by the customer"
@@ -51,8 +51,8 @@ describe("quotation approval state machine", () => {
   })
 
   it("never offers Funnel-changing behavior as a quotation transition", () => {
+    // Won goes through Mark as Won, not a quotation transition action.
     expect(quotationActionsFor("sent", fullPermissions)).toEqual([
-      "accept",
       "reject_customer",
     ])
   })

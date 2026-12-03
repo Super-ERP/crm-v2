@@ -148,6 +148,12 @@ describe.skipIf(!url)("stage advance inside a caller transaction (JIE-113)", () 
     await expect(db.transaction((tx) => assertBillingScheduleForFunnel(tx as unknown as Tx, funnel, { quotationId: quote })))
       .rejects.toThrow("This quotation does not belong to the Funnel.")
     await pg`update quotations set deleted_at=null where id=${quote}`
+    // Funnel products that don't add up name this quotation, not the primary one.
+    const product = randomUUID()
+    await pg`insert into opportunity_products(id,tenant_id,funnel_id,total_price) values(${product},${tenant},${funnel},90)`
+    await expect(db.transaction((tx) => assertBillingScheduleForFunnel(tx as unknown as Tx, funnel, { quotationId: quote })))
+      .rejects.toThrow("The Funnel Product List total must equal this quotation’s net amount.")
+    await pg`delete from opportunity_products where id=${product}`
     await pg`update funnels set primary_quotation_id=${quote} where id=${funnel}`
 
     // Through the advance itself: a direct mover takes a Draft-primary Funnel to Closed Won.

@@ -289,7 +289,7 @@ it.each(["draft", "pending_approval", "rejected", "expired", "void"] as const)(
     mocks.canManageAllRecords.mockReturnValue(true)
     const { tx, updates } = txWithSelects([[{ id: "quote-2", funnelId: "funnel-1", status, currency: "MYR" }]])
     mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1", can: () => false }))
-    await expect(setPrimaryQuotation("quote-2")).rejects.toThrow("Only approved, sent, or accepted quotations")
+    await expect(setPrimaryQuotation("quote-2")).rejects.toThrow("Only approved, sent or Won quotations")
     expect(updates).toEqual([])
   }
 )

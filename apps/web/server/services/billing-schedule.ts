@@ -22,7 +22,8 @@ async function assertProductSumMatchesQuote(
   tx: Tx,
   tenantId: string,
   funnelId: string,
-  targetCents: number
+  targetCents: number,
+  message = "Funnel Product List total must equal the primary quotation net amount before saving payment milestones."
 ): Promise<void> {
   const rows = await tx.execute<{ n?: number; total?: string }>(
     sql`select count(*)::int as n, coalesce(sum(total_price), 0)::text as total from opportunity_products where tenant_id = ${tenantId} and funnel_id = ${funnelId}`
@@ -31,9 +32,7 @@ async function assertProductSumMatchesQuote(
   if (agg && typeof agg.n === "number" && agg.n > 0) {
     const prodCents = toCents(agg.total)
     if (prodCents !== targetCents) {
-      throw new Error(
-        "Funnel Product List total must equal the primary quotation net amount before saving payment milestones."
-      )
+      throw new Error(message)
     }
   }
 }
@@ -382,5 +381,7 @@ export async function assertBillingScheduleForFunnel(tx: Tx, funnelId: string, o
     )
   }
 
-  await assertProductSumMatchesQuote(tx, funnel!.tenantId, funnelId, targetCents)
+  await assertProductSumMatchesQuote(tx, funnel!.tenantId, funnelId, targetCents, override
+    ? "The Funnel Product List total must equal this quotation’s net amount. Adjust the Funnel products first."
+    : undefined)
 }

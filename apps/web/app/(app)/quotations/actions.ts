@@ -1932,7 +1932,7 @@ export async function setPrimaryQuotation(
       .limit(1)
     if (!q) throw new Error("Quotation not found")
     if (!isPrimaryEligibleStatus(q.status)) {
-      throw new Error("Only approved, sent, or accepted quotations can be set as primary.")
+      throw new Error("Only approved, sent or Won quotations can be set as primary.")
     }
     const visible = await visibleMemberIds(tx, ctx)
     const [opp] = await tx

@@ -412,7 +412,7 @@ export function QuotationForm({
     [watchedLines, ratePercent, watchedHeaderDiscount, taxInclusive]
   )
 
-  // A draft live-previews from the form; a sent/accepted/etc. quote is a frozen
+  // A draft live-previews from the form; a sent/Won/etc. quote is a frozen
   // document — render the stored snapshot totals/line breakdown so editing a tax
   // rate later never retro-alters it.
   const display = isLive
