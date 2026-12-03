@@ -67,6 +67,7 @@ export function MarkWonDialog({
   canCreateRevision,
   canCreateProject,
   projectNatures,
+  onWon,
 }: {
   quotationId: string
   quoteNumber: string
@@ -75,6 +76,8 @@ export function MarkWonDialog({
   canCreateRevision: boolean
   canCreateProject: boolean
   projectNatures: { code: string; name: string }[]
+  /** Called after a successful Mark as Won (moved, or approval requested), e.g. to close a parent dialog. */
+  onWon?: (result: { funnelId: string; outcome: "moved" | "approval_requested" | "already_won" }) => void
 }) {
   const router = useRouter()
   const today = todayInMalaysia()
@@ -213,6 +216,7 @@ export function MarkWonDialog({
         duration: 10000,
         ...(createProject ? { action: createProject, cancel: viewFunnel } : { action: viewFunnel }),
       })
+      onWon?.({ funnelId, outcome })
       router.refresh()
     } catch (err) {
       toast.error(formatUploadError(err))

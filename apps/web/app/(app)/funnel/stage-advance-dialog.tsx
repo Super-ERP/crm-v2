@@ -528,6 +528,10 @@ export function StageAdvanceDialog({
                     canCreateRevision={wonQuotation.canCreateRevision}
                     canCreateProject={wonQuotation.canCreateProject}
                     projectNatures={wonQuotation.projectNatures}
+                    onWon={() => {
+                      setOpen(false)
+                      reset()
+                    }}
                   />
                 ) : null
               ) : (
