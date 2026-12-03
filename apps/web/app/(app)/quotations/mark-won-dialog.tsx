@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { showActionError } from "@/lib/show-action-error"
 import { attachmentSizeError, formatUploadError, MAX_ATTACHMENT_LABEL } from "@/lib/attachment-limits"
-import { hasWonBlocker, type WonCheck } from "@/lib/quotation-won"
+import { hasWonBlocker, wonSuccessTitle, type WonCheck } from "@/lib/quotation-won"
 import type { ProjectCodeChoice } from "@/lib/commit-stage"
 import type { StatusTone } from "@/components/status-badge"
 import type { WonPreflight } from "@/server/services/quotation-won"
@@ -58,12 +58,6 @@ export function wonEffects(pre: WonPreflight): string[] {
     ...milestones,
     "Make the Funnel’s accounts Clients.",
   ]
-}
-
-function successTitle(quoteNumber: string, outcome: "moved" | "approval_requested" | "already_won", approverName: string | null) {
-  if (outcome === "approval_requested") return `${quoteNumber} is Won · waiting for ${approverName ?? "your manager"} to approve`
-  if (outcome === "already_won") return `${quoteNumber} is Won · the Funnel was already Closed Won`
-  return `${quoteNumber} is Won · Funnel moved to Closed Won`
 }
 
 export function MarkWonDialog({
@@ -215,7 +209,7 @@ export function MarkWonDialog({
       const createProject = canCreateProject && outcome !== "approval_requested"
         ? { label: "Create Project", onClick: () => router.push(`/projects/new?funnelId=${funnelId}&quotationId=${quotationId}`) }
         : null
-      toast.success(successTitle(res.data.quoteNumber, outcome, approverName), {
+      toast.success(wonSuccessTitle(res.data.quoteNumber, outcome, approverName), {
         duration: 10000,
         ...(createProject ? { action: createProject, cancel: viewFunnel } : { action: viewFunnel }),
       })

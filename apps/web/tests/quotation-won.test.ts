@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { acceptanceDateError, backfillAcceptanceDate, canSeeMarkAsWon, classifyBackfill, evaluateWonChecks, hasWonBlocker, type WonCheckInput } from "@/lib/quotation-won"
+import { acceptanceDateError, backfillAcceptanceDate, canSeeMarkAsWon, classifyBackfill, evaluateWonChecks, hasWonBlocker, wonSuccessTitle, type WonCheckInput } from "@/lib/quotation-won"
 import { lapsedQuotationBlocker } from "@/lib/quotation-role-rules"
 
 describe("acceptanceDateError", () => {
@@ -168,5 +168,16 @@ describe("canSeeMarkAsWon", () => {
   it("hides it for finished quotations and closed funnels", () => {
     for (const s of ["rejected", "void"] as const) expect(canSeeMarkAsWon(s, "open", true, false)).toBe(false)
     for (const f of ["lost", "on_hold"]) expect(canSeeMarkAsWon("sent", f, true, false)).toBe(false)
+  })
+})
+
+describe("wonSuccessTitle", () => {
+  it("says a Won request was sent, not that the quotation is Won (R14)", () => {
+    expect(wonSuccessTitle("QM-1", "approval_requested", "Ann")).toBe("Won request sent for QM-1 · waiting for Ann to approve")
+    expect(wonSuccessTitle("QM-1", "approval_requested", null)).toBe("Won request sent for QM-1 · waiting for your manager to approve")
+  })
+  it("keeps the moved and already Closed Won titles", () => {
+    expect(wonSuccessTitle("QM-1", "moved", null)).toBe("QM-1 is Won · Funnel moved to Closed Won")
+    expect(wonSuccessTitle("QM-1", "already_won", null)).toBe("QM-1 is Won · the Funnel was already Closed Won")
   })
 })

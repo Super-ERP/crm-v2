@@ -206,3 +206,13 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
 export function hasWonBlocker(checks: WonCheck[]): boolean {
   return checks.some((c) => c.level === "blocker")
 }
+
+/**
+ * Success toast title after Mark as Won. A Won request has not made the
+ * quotation Won yet (ruling R14), so it says the request was sent.
+ */
+export function wonSuccessTitle(quoteNumber: string, outcome: "moved" | "approval_requested" | "already_won", approverName: string | null): string {
+  if (outcome === "approval_requested") return `Won request sent for ${quoteNumber} · waiting for ${approverName ?? "your manager"} to approve`
+  if (outcome === "already_won") return `${quoteNumber} is Won · the Funnel was already Closed Won`
+  return `${quoteNumber} is Won · Funnel moved to Closed Won`
+}
