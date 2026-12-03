@@ -12,7 +12,8 @@ import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_LABEL } from "@/lib/attachment-lim
 import { toDateString } from "@/lib/dates"
 import { backfillAcceptanceDate, classifyBackfill, type BackfillAction } from "@/lib/quotation-won"
 import type { QuotationStatus } from "@/lib/quotation-transitions"
-import { markQuotationWon, recordQuotationAcceptance, switchToWonPrimary, undoQuotationAcceptance } from "@/server/services/quotation-won"
+import { markQuotationWon, recordQuotationAcceptance, switchToWonPrimary, undoQuotationWon } from "@/server/services/quotation-won"
+import { scheduleOutboxDrain } from "@/server/services/mailer"
 
 function revalidateQuotation(quotationId: string, funnelId: string) {
   revalidatePath("/quotations")
@@ -47,7 +48,8 @@ export async function recordQuotationAcceptanceAction(formData: FormData): Promi
 /** Owner / Admin: undo an acceptance while nothing has been invoiced against it. */
 export async function undoQuotationAcceptanceAction(quotationId: string, reason: string): Promise<ActionResult<{ status: string }>> {
   return runAction(async () => {
-    const result = await withTenant(PERMISSIONS.QUOTATION_ACCEPTANCE_UNDO, (tx, ctx) => undoQuotationAcceptance(tx, ctx, { quotationId, reason }))
+    const result = await withTenant(PERMISSIONS.QUOTATION_ACCEPTANCE_UNDO, async (tx, ctx) => ({ ...(await undoQuotationWon(tx, ctx, { quotationId, reason })), tenantId: ctx.tenantId }))
+    scheduleOutboxDrain(result.tenantId, result.outboxIds)
     revalidateQuotation(quotationId, result.funnelId)
     return { status: result.status }
   })

@@ -22,7 +22,7 @@ vi.mock("@/lib/action-result", () => ({
 }))
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
 
-import { applyQuotationWon, getWonPreflight, markQuotationWon, pendingWonRequestFor, QUOTATION_WON, type MarkWonInput, type StoredFile } from "@/server/services/quotation-won"
+import { undoQuotationWon, applyQuotationWon, getWonPreflight, markQuotationWon, pendingWonRequestFor, QUOTATION_WON, type MarkWonInput, type StoredFile } from "@/server/services/quotation-won"
 import { decideApproval } from "@/server/services/stage"
 import { sendQuotation, updateQuotation } from "@/app/(app)/quotations/actions"
 
@@ -448,6 +448,85 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
     await addQuote(funnel, other, `QM-${++seq}`, "sent")
     const pre = await runtime.run(tenant, (tx: Tx) => getWonPreflight(tx, repCtx, { quotationId: other, acceptedOn: today, hasProof: true, noProofReason: null })) as Awaited<ReturnType<typeof getWonPreflight>>
     expect(pre.checks.find((c) => c.code === "replace_pending")?.message).toBe(`The pending Won request for ${number} will be replaced.`)
+  })
+
+  const undo = (ctx: ServerContext, quotationId: string, reason = "Customer withdrew") =>
+    runtime.run(tenant, (tx: Tx) => undoQuotationWon(tx, ctx, { quotationId, reason })) as ReturnType<typeof undoQuotationWon>
+
+  it("restores the previous status and reopens the Funnel at 4a when this Won moved it", async () => {
+    const { funnel, quote } = await makeFunnel({ stage: s4a, code: `ACME-${randomUUID().slice(0, 6)}` })
+    await mark(repCtx, input(quote))
+    const result = await undo(saCtx, quote)
+    expect(result).toMatchObject({ funnelId: funnel, status: "sent", funnelReopened: true })
+    expect(await quoteRow(quote)).toMatchObject({ status: "sent", is_primary: true, accepted_at: null })
+    expect(await funnelRow(funnel)).toMatchObject({ status: "open", current_stage_id: s4a })
+    const history = await pg`select reason, source::text from funnel_stage_history where funnel_id=${funnel} order by changed_at desc`
+    expect(history.some((h) => h.reason === "Customer withdrew" && h.source === "manual")).toBe(true)
+    const [audit] = await pg`select metadata from audit_log where entity_id=${quote} and action='quotation.won_undone'`
+    expect(audit.metadata).toMatchObject({ reason: "Customer withdrew", funnelReopened: true })
+  })
+
+  it("leaves a legacy Closed Won funnel closed", async () => {
+    const { funnel, quote } = await makeFunnel({ stage: sWon, funnelStatus: "won", code: `ACME-${randomUUID().slice(0, 6)}` })
+    await mark(repCtx, input(quote))
+    expect((await wonAudits(quote))[0].metadata).toMatchObject({ stageOutcome: "already_won" })
+    const result = await undo(saCtx, quote)
+    expect(result).toMatchObject({ status: "sent", funnelReopened: false })
+    expect(await funnelRow(funnel)).toMatchObject({ status: "won", current_stage_id: sWon })
+  })
+
+  it("clears Primary when the restored status is Draft or Expired", async () => {
+    for (const status of ["draft", "expired"]) {
+      const { funnel, quote } = await makeFunnel({ stage: sWon, funnelStatus: "won", quoteStatus: status, code: `ACME-${randomUUID().slice(0, 6)}`, primary: false })
+      await mark(saCtx, input(quote, { noProofReason: "Verbal", proof: null }))
+      expect((await quoteRow(quote)).is_primary).toBe(true)
+      expect((await undo(saCtx, quote)).status).toBe(status)
+      expect(await quoteRow(quote)).toMatchObject({ status, is_primary: false })
+      expect((await funnelRow(funnel)).status).toBe("won")
+    }
+  })
+
+  it("re-mark then undo restores the real previous status and reopens the Funnel", async () => {
+    const { funnel, quote } = await makeFunnel({ stage: s4a, code: `ACME-${randomUUID().slice(0, 6)}`, quoteStatus: "won" })
+    await mark(repCtx, input(quote, { acceptedOn: "", proof }))
+    // Seed an earlier non-funnel-only Won audit that recorded "sent" as the previous status.
+    await pg`insert into audit_log(tenant_id,action,entity_type,entity_id,metadata,created_at) values(${tenant},'quotation.won','quotation',${quote},${JSON.stringify({ previousStatus: "sent", stageOutcome: "already_won", funnelOnly: false })}::jsonb, now() - interval '1 day')`
+    const result = await undo(saCtx, quote)
+    expect(result).toMatchObject({ status: "sent", funnelReopened: true })
+    expect(await funnelRow(funnel)).toMatchObject({ status: "open", current_stage_id: s4a })
+  })
+
+  it("is blocked when a Project is linked", async () => {
+    const { funnel, quote } = await makeFunnel({ stage: s4a, code: `ACME-${randomUUID().slice(0, 6)}` })
+    await mark(repCtx, input(quote))
+    const project = randomUUID()
+    await pg`insert into projects(id,tenant_id,project_code,name,account_id,funnel_id) values(${project},${tenant},${`P-${project.slice(0, 8)}`},'Proj',${account},${funnel})`
+    await expect(undo(saCtx, quote)).rejects.toThrow("Archive or unlink the Project first")
+    await pg`update projects set deleted_at=now() where id=${project}`
+    await pg`insert into projects(id,tenant_id,project_code,name,account_id,quotation_id) values(${randomUUID()},${tenant},${`P-${randomUUID().slice(0, 8)}`},'Proj2',${account},${quote})`
+    await expect(undo(saCtx, quote)).rejects.toThrow("Archive or unlink the Project first")
+    expect((await quoteRow(quote)).status).toBe("won")
+  })
+
+  it("is blocked when a milestone is invoiced", async () => {
+    const { quote } = await makeFunnel({ stage: s4a, code: `ACME-${randomUUID().slice(0, 6)}` })
+    await mark(repCtx, input(quote))
+    await pg`update payment_milestones set status='invoiced' where quotation_id=${quote}`
+    await expect(undo(saCtx, quote)).rejects.toThrow("has been invoiced")
+    expect((await quoteRow(quote)).status).toBe("won")
+  })
+
+  it("refuses to reopen when the pipeline has no 4a stage", async () => {
+    const pl = randomUUID(), a = randomUUID(), w = randomUUID(), funnel = randomUUID(), quote = randomUUID()
+    await pg`insert into pipelines(id,tenant_id,name) values(${pl},${tenant},'No4a')`
+    await pg`insert into pipeline_stages(id,tenant_id,pipeline_id,name,code,kind,sort_order,required_fields) values
+      (${a},${tenant},${pl},'Open','3b','OPEN',0,'[]'::jsonb),(${w},${tenant},${pl},'Closed Won','won','WON',1,'[]'::jsonb)`
+    await pg`insert into funnels(id,tenant_id,opportunity_id,name,account_id,pipeline_id,current_stage_id,owner_member_id,currency,project_code,status)
+      values(${funnel},${tenant},${parent},'No 4a',${account},${pl},${w},'won-rep','MYR','X-1','won')`
+    await addQuote(funnel, quote, `QM-${++seq}`, "won")
+    await pg`insert into audit_log(tenant_id,action,entity_type,entity_id,metadata) values(${tenant},'quotation.won','quotation',${quote},${JSON.stringify({ previousStatus: "sent", stageOutcome: "moved" })}::jsonb)`
+    await expect(undo(saCtx, quote)).rejects.toThrow("This pipeline has no 4a stage to reopen the Funnel at.")
+    expect((await quoteRow(quote)).status).toBe("won")
   })
 
   const pendingWonRequestForRun = (quote: string) =>

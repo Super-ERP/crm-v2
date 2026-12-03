@@ -1,5 +1,5 @@
 import "server-only"
-import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm"
 import type { Tx } from "@/db"
 import {
   accounts,
@@ -9,6 +9,7 @@ import {
   funnels,
   paymentMilestones,
   pipelineStages,
+  projects,
   quotations,
   stageApprovalRequests,
   tenantSettings,
@@ -574,7 +575,11 @@ export async function switchToWonPrimary(tx: Tx, ctx: ServerContext, funnelId: s
  * as long as no milestone on the Funnel has been invoiced against it or has
  * finance history. Quotation only; replaced by undoQuotationWon.
  */
-export async function undoQuotationAcceptance(tx: Tx, ctx: ServerContext, input: { quotationId: string; reason: string }) {
+export async function undoQuotationWon(
+  tx: Tx,
+  ctx: ServerContext,
+  input: { quotationId: string; reason: string }
+): Promise<{ funnelId: string; status: QuotationStatus; funnelReopened: boolean; outboxIds: string[] }> {
   const reason = input.reason.trim()
   if (!reason) throw new Error("Enter a reason for undoing Won.")
   await tx.execute(sql`select id from funnels where tenant_id=${ctx.tenantId} and id=(select funnel_id from quotations where id=${input.quotationId} and tenant_id=${ctx.tenantId}) for update`)
@@ -583,12 +588,37 @@ export async function undoQuotationAcceptance(tx: Tx, ctx: ServerContext, input:
   if (q.status !== "won") throw new Error("Only a Won quotation can have Won undone.")
   const locked = await tx.execute(sql`select 1 from payment_milestones m where m.quotation_id = ${q.id} and m.tenant_id = ${ctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id)) limit 1`)
   if (locked.length) throw new Error("A payment milestone on this quotation has been invoiced, so Won can’t be undone.")
-  const [recorded] = await tx.select({ before: auditLog.before, metadata: auditLog.metadata }).from(auditLog)
+  const linkedProject = await tx.select({ id: projects.id }).from(projects)
+    .where(and(eq(projects.tenantId, ctx.tenantId), isNull(projects.deletedAt), or(eq(projects.quotationId, q.id), eq(projects.funnelId, q.funnelId))))
+    .limit(1)
+  if (linkedProject.length) throw new Error("A Project is linked to this quotation or its Funnel. Archive or unlink the Project first.")
+
+  const audits = await tx.select({ action: auditLog.action, before: auditLog.before, metadata: auditLog.metadata }).from(auditLog)
     .where(and(eq(auditLog.tenantId, ctx.tenantId), eq(auditLog.entityType, "quotation"), eq(auditLog.entityId, q.id), inArray(auditLog.action, [QUOTATION_WON, LEGACY_ACCEPTANCE_RECORDED])))
-    .orderBy(desc(auditLog.createdAt)).limit(1)
-  const previous = (recorded?.metadata as { previousStatus?: QuotationStatus } | null)?.previousStatus
-    ?? (recorded?.before as { status?: QuotationStatus } | null)?.status
+    .orderBy(desc(auditLog.createdAt))
+  type WonMeta = { previousStatus?: QuotationStatus; funnelOnly?: boolean; stageOutcome?: string }
+  const metaOf = (a: { metadata: unknown }) => (a.metadata ?? {}) as WonMeta
+  // The real previous status comes from the latest Won that changed the quotation (a Funnel-only re-mark records "won"),
+  // then the legacy acceptance audit. The Funnel outcome comes from the LATEST Won audit of any kind.
+  const statusAudit = audits.find((a) => a.action === QUOTATION_WON && !metaOf(a).funnelOnly)
+    ?? audits.find((a) => a.action === LEGACY_ACCEPTANCE_RECORDED)
+  const previous = statusAudit?.action === QUOTATION_WON
+    ? metaOf(statusAudit).previousStatus
+    : (statusAudit?.before as { status?: QuotationStatus } | null)?.status
   const restored: QuotationStatus = previous && previous !== "won" ? previous : "sent"
+  const latestWon = audits.find((a) => a.action === QUOTATION_WON)
+  const reopen = latestWon !== undefined && metaOf(latestWon).stageOutcome === "moved"
+
+  const [funnel] = await tx.select({ status: funnels.status, pipelineId: funnels.pipelineId }).from(funnels)
+    .where(and(eq(funnels.id, q.funnelId), eq(funnels.tenantId, ctx.tenantId))).limit(1)
+  let target: string | null = null
+  if (reopen && funnel?.status === "won") {
+    const [stage4a] = await tx.select({ id: pipelineStages.id }).from(pipelineStages)
+      .where(and(eq(pipelineStages.pipelineId, funnel.pipelineId), eq(pipelineStages.code, "4a"))).limit(1)
+    if (!stage4a) throw new Error("This pipeline has no 4a stage to reopen the Funnel at.")
+    target = stage4a.id
+  }
+
   const clearedPrimary = q.isPrimary && !isPrimaryEligibleStatus(restored)
   await tx
     .update(quotations)
@@ -602,14 +632,21 @@ export async function undoQuotationAcceptance(tx: Tx, ctx: ServerContext, input:
   if (clearedPrimary) {
     await reassignPrimaryAfterRemoval(tx, ctx, q.funnelId, q.id)
   }
-  await logActivity(tx, ctx, { entityType: "opportunity", entityId: q.funnelId, type: "system", subject: `Quotation ${q.quoteNumber} Won undone` })
+  let outboxIds: string[] = []
+  if (target) {
+    // Won → 4a is a direct rollback (the undo right covers it; no stage.advance or approval needed).
+    const advanced = await advanceStageInTx(tx, ctx, { funnelId: q.funnelId, targetStageId: target, reason, source: "manual", skipPpvvc: true })
+    if (!advanced.moved) throw new Error("The Funnel could not be reopened at 4a. Try again.")
+    outboxIds = advanced.outboxIds
+  }
+  await logActivity(tx, ctx, { entityType: "opportunity", entityId: q.funnelId, type: "system", subject: `Quotation ${q.quoteNumber} Won undone${target ? "; Funnel reopened at 4a" : ""}` })
   await writeAudit(tx, ctx, {
     action: QUOTATION_WON_UNDONE,
     entityType: "quotation",
     entityId: q.id,
     before: { status: "won", acceptedAt: q.acceptedAt },
     after: { status: restored },
-    metadata: { reason },
+    metadata: { reason, funnelReopened: target !== null },
   })
-  return { funnelId: q.funnelId, status: restored }
+  return { funnelId: q.funnelId, status: restored, funnelReopened: target !== null, outboxIds }
 }
