@@ -516,6 +516,17 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
     expect((await funnelRow(c.funnel)).status).toBe("open")
   })
 
+  it("approving a plain Closed Won request while the Primary quotation isn't Won closes it as obsolete (R18)", async () => {
+    const { funnel, quote, number } = await makeFunnel({ stage: s3 })
+    const [req] = await pg`insert into stage_approval_requests(tenant_id,funnel_id,requester_member_id,from_stage_id,target_stage_id,reason,status,approver_member_id)
+      values(${tenant},${funnel},'won-rep',${s3},${sWon},'Closing','pending','won-mgr') returning id`
+    const note = `Use Mark as Won on ${number} to close this Funnel.`
+    expect(await decide(mgrCtx, req.id, "approved")).toEqual({ status: "obsolete", message: note })
+    expect(await requestRow(req.id)).toEqual({ status: "rejected", decision_note: note })
+    expect(await funnelRow(funnel)).toMatchObject({ status: "open", current_stage_id: s3 })
+    expect((await quoteRow(quote)).status).toBe("sent")
+  })
+
   it("a quotation with a pending Won request can't be edited or re-sent", async () => {
     const { quote, requestId } = await wonRequest()
     expect(await pendingWonRequestForRun(quote)).toEqual({ id: requestId })

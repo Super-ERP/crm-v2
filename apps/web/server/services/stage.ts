@@ -42,7 +42,7 @@ import { scheduleOutboxDrain } from "@/server/services/mailer"
 import { getEntitledModuleMap } from "@/lib/modules.server"
 import type { ServerContext } from "@/lib/server-context"
 import { normalizeCustomFieldValue } from "@/lib/input-validation"
-import { WON_STARTABLE_STATUSES, type WonRequestPayload } from "@/lib/quotation-won"
+import { WON_STARTABLE_STATUSES, wonStageMoveBlockedMessage, type WonRequestPayload } from "@/lib/quotation-won"
 import type { QuotationStatus } from "@/lib/quotation-transitions"
 // Shared LOCAL YYYY-MM-DD formatter. Deriving `actualCloseDate` from this (a
 // local-calendar slice) instead of a raw UTC `toISOString().slice(0,10)` keeps
@@ -1046,6 +1046,29 @@ export async function decideApproval(
         (quote.status === "won" || WON_STARTABLE_STATUSES.includes(quote.status as QuotationStatus))
       if (!startable || otherWon) {
         const closeNote = "The quotation changed after the request; request closed."
+        const note = input.note?.trim()
+          ? `${input.note.trim()} — ${closeNote}`
+          : closeNote
+        return resolveApprovalAsObsolete(tx, ctx, req.id, note)
+      }
+    }
+
+    // A plain Closed Won request (no Won quotation) filed before JIE-113:
+    // with a live, non-Won Primary the Funnel closes through Mark as Won
+    // instead (ruling R18), so the request is closed as obsolete.
+    if (!won && target.kind === "WON" && opp.primaryQuotationId) {
+      const [primary] = await tx
+        .select({ quoteNumber: quotations.quoteNumber, status: quotations.status })
+        .from(quotations)
+        .where(and(
+          eq(quotations.id, opp.primaryQuotationId),
+          eq(quotations.tenantId, ctx.tenantId),
+          eq(quotations.funnelId, opp.id),
+          isNull(quotations.deletedAt)
+        ))
+        .limit(1)
+      if (primary && primary.status !== "won") {
+        const closeNote = wonStageMoveBlockedMessage(primary.quoteNumber)
         const note = input.note?.trim()
           ? `${input.note.trim()} — ${closeNote}`
           : closeNote
