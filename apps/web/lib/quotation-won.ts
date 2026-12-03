@@ -133,7 +133,7 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
   if (i.missingStageFields.length > 0) {
     add("blocker", "stage_fields", `Fill in the required Funnel fields before Closed Won: ${i.missingStageFields.join(", ")}.`)
   }
-  if (i.milestones.count > 0 && i.milestones.relinkable > 0 && !i.milestones.totalMatches) {
+  if (i.milestones.count > 0 && !i.milestones.totalMatches) {
     add("blocker", "billing_mismatch", "The billing schedule total doesn’t match this quotation. Adjust the payment milestones so they add up.")
   }
 
