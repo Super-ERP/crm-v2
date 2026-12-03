@@ -32,6 +32,7 @@ import {
 } from "@/lib/quotation-won"
 import { writeAudit } from "@/server/audit"
 import { logActivity } from "./activity"
+import { lookupMemberName } from "./notifications"
 import { assertFunnelCodeAccess, assignFunnelProjectCode } from "./project-code-assignment"
 import { reassignPrimaryAfterRemoval } from "./quotation-primary"
 import { syncFunnelProductsFromQuote } from "./quote-sync"
@@ -76,6 +77,8 @@ export type MarkWonResult = {
   quoteNumber: string
   outcome: "moved" | "approval_requested" | "already_won"
   approvalRequestId?: string
+  /** Won request only: who has to approve it. */
+  approverName?: string | null
   outboxIds: string[]
   /** Milestones point at another quotation and could not be re-linked safely. */
   needsReplan?: boolean
@@ -270,6 +273,8 @@ async function loadWonContext(
     pendingWonQuoteNumber: pendingWon?.quoteNumber ?? null,
     becomesPrimaryQuoteNumber: becomesPrimary ? quote.quoteNumber : null,
     productsFollowQuoteNumber,
+    noWonStage: funnelStatus === "open" && !wonStage,
+    missingStageAdvance: funnelStatus === "open" && !ctx.can(PERMISSIONS.STAGE_ADVANCE),
   }
   return { quote, funnel, stageName: current?.name ?? "", wonStageId: wonStage?.id ?? null, otherWon, outcome, becomesPrimary, checkInput }
 }
@@ -278,15 +283,16 @@ async function readQuoteAndFunnel(tx: Tx, ctx: ServerContext, quotationId: strin
   const [ref] = await tx.select({ funnelId: quotations.funnelId }).from(quotations).where(and(eq(quotations.id, quotationId), eq(quotations.tenantId, ctx.tenantId))).limit(1)
   if (!ref) throw new Error("Quotation not found")
   // Funnel → quotation lock order, shared with billing and primary changes.
-  // assertFunnelCodeAccess also enforces the actor's record access.
-  const funnel = await assertFunnelCodeAccess(tx, ctx, ref.funnelId)
+  // assertFunnelCodeAccess also enforces the actor's record access; a
+  // read-only caller (the preflight) skips the row lock.
+  const funnel = await assertFunnelCodeAccess(tx, ctx, ref.funnelId, { lock })
   const query = tx.select().from(quotations).where(and(eq(quotations.id, quotationId), eq(quotations.tenantId, ctx.tenantId))).limit(1)
   const [quote] = lock ? await query.for("update") : await query
   if (!quote || quote.funnelId !== funnel.id) throw new Error("Quotation not found")
   return { quote, funnel }
 }
 
-/** What the Mark as Won dialog shows. Writes nothing (the Funnel row lock ends with the read transaction). */
+/** What the Mark as Won dialog shows. Writes nothing and takes no row locks. */
 export async function getWonPreflight(
   tx: Tx,
   ctx: ServerContext,
@@ -360,10 +366,11 @@ export async function markQuotationWon(tx: Tx, ctx: ServerContext, input: MarkWo
   const acceptedOn = funnelOnly ? storedAcceptedOn(quote.acceptedAt) : input.acceptedOn
   const proof = funnelOnly ? null : input.proof
   const won = await loadWonContext(tx, ctx, quote, funnel, { acceptedOn, hasProof: !!proof, noProofReason })
+  // A permission failure stays a FORBIDDEN error (humanized, with who to ask), ahead of the other blockers.
+  if (won.outcome !== "already_won" && !ctx.can(PERMISSIONS.STAGE_ADVANCE)) throw new Error("FORBIDDEN: missing stage.advance")
   const blocker = evaluateWonChecks(won.checkInput).find(check => check.level === "blocker")
   if (blocker) throw new Error(blocker.message)
   if (won.outcome !== "already_won") {
-    if (!ctx.can(PERMISSIONS.STAGE_ADVANCE)) throw new Error("FORBIDDEN: missing stage.advance")
     if (!won.wonStageId) throw new Error("This pipeline has no Closed Won stage.")
     if (won.checkInput.missingNature) throw new Error("Choose the Project Nature before marking this quotation as Won.")
     if (won.checkInput.missingProjectCode) throw new Error("Choose the Project Code before marking this quotation as Won.")
@@ -441,7 +448,11 @@ export async function markQuotationWon(tx: Tx, ctx: ServerContext, input: MarkWo
     type: "system",
     subject: `Quotation ${quote.quoteNumber} marked as Won — waiting for approval`,
   })
-  return { ...base, outcome: "approval_requested", approvalRequestId: requested.approvalRequestId, outboxIds: requested.outboxIds }
+  const [request] = requested.approvalRequestId
+    ? await tx.select({ approverMemberId: stageApprovalRequests.approverMemberId }).from(stageApprovalRequests).where(eq(stageApprovalRequests.id, requested.approvalRequestId)).limit(1)
+    : []
+  const approverName = request?.approverMemberId ? await lookupMemberName(tx, ctx.tenantId, request.approverMemberId) : null
+  return { ...base, outcome: "approval_requested", approvalRequestId: requested.approvalRequestId, approverName, outboxIds: requested.outboxIds }
 }
 
 /** The pending Won request naming this quotation, if any. While it exists the quotation is locked from edits and status changes. */
@@ -519,38 +530,6 @@ export async function applyQuotationWon(
   return { relinkedMilestones: milestones.relinked, needsReplan: milestones.needsReplan, seededMilestone }
 }
 
-/**
- * Interim (until the Mark as Won actions replace acceptance-actions.ts):
- * the Sales Admin quotation-only record used by the existing dialog. It runs
- * the Won checks that apply to the quotation but does not move the Funnel.
- * @deprecated Use markQuotationWon.
- */
-export async function recordQuotationAcceptance(
-  tx: Tx,
-  ctx: ServerContext,
-  input: { quotationId: string; acceptedOn: string; note: string; source: "manual" | "backfill"; batchId?: string; attachment?: StoredFile | null }
-) {
-  const note = input.note.trim()
-  if (!note) throw new Error("Enter a note explaining why the quotation is Won.")
-  if (note.length > 2000) throw new Error("Keep the note under 2,000 characters.")
-  const { quote, funnel } = await readQuoteAndFunnel(tx, ctx, input.quotationId, true)
-  if (quote.status === "won") throw new Error("This quotation is already Won.")
-  const won = await loadWonContext(tx, ctx, quote, funnel, { acceptedOn: input.acceptedOn, hasProof: true, noProofReason: null })
-  const quotationOnly = { ...won.checkInput, manageAny: true, needsApproval: false, missingAccountCode: false, missingStageFields: [], milestones: { count: 1, relinkable: 0, totalMatches: true } }
-  const blocker = evaluateWonChecks(quotationOnly).find(check => check.level === "blocker")
-  if (blocker) throw new Error(blocker.message)
-  let attachmentId: string | null = null
-  if (input.attachment) {
-    const [row] = await tx.insert(attachments).values({ tenantId: ctx.tenantId, attachableType: "quotation", attachableId: quote.id, ...input.attachment, uploadedByMemberId: ctx.memberId }).returning({ id: attachments.id })
-    attachmentId = row.id
-  }
-  const applied = await applyQuotationWon(tx, ctx, quote.id, {
-    acceptedOn: input.acceptedOn, note, attachmentId, noProofReason: null,
-    lapsed: isQuotationLapsed(quote.validUntil, won.checkInput.today), validUntil: quote.validUntil, previousStatus: quote.status as QuotationStatus,
-  }, { source: input.source, stageOutcome: "already_won", batchId: input.batchId })
-  return { funnelId: funnel.id, quoteNumber: quote.quoteNumber, relinkedMilestones: applied.relinkedMilestones, needsReplan: applied.needsReplan }
-}
-
 /** Backfill helper: a Won quotation exists but is not primary. */
 export async function switchToWonPrimary(tx: Tx, ctx: ServerContext, funnelId: string, batchId: string, note: string) {
   await tx.execute(sql`select id from funnels where tenant_id=${ctx.tenantId} and id=${funnelId} for update`)
@@ -571,9 +550,14 @@ export async function switchToWonPrimary(tx: Tx, ctx: ServerContext, funnelId: s
 }
 
 /**
- * Owner/Admin only: put a Won quotation back to the status it had before,
- * as long as no milestone on the Funnel has been invoiced against it or has
- * finance history. Quotation only; replaced by undoQuotationWon.
+ * Undo Won (caller holds `quotation.acceptance_undo`: Owner / Admin / Sales
+ * Admin). The quotation returns to the status it had before it was Won (from
+ * the audit trail; Sent if unknown) and keeps Primary only when that status
+ * allows it. If this Won moved the Funnel to Closed Won, the Funnel goes back
+ * to 4a directly, with the reason as the reopen reason; a Funnel that was
+ * already Closed Won stays. Refused while a milestone on the quotation is
+ * invoiced or has finance history, or a Project is linked. The caller drains
+ * `outboxIds` after commit.
  */
 export async function undoQuotationWon(
   tx: Tx,

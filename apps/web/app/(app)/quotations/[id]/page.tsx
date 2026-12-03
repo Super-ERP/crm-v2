@@ -19,6 +19,7 @@ import {
   getQuotationFormMeta,
 } from "../actions"
 import { QuotationForm } from "../quotation-form"
+import { pendingWonRequestFor } from "@/server/services/quotation-won"
 
 async function getTaxInclusive(): Promise<boolean> {
   return withTenant(PERMISSIONS.QUOTATION_VIEW, async (tx, ctx) => {
@@ -78,8 +79,8 @@ export default async function QuotationDetailPage({
     canCreateProject:
       modules.projects && ctx.can(PERMISSIONS.PROJECT_CREATE),
     canCreateRevision: ctx.can(PERMISSIONS.QUOTATION_CREATE),
-    canRecordAcceptance: ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY),
-    canUndoAcceptance: ctx.can(PERMISSIONS.QUOTATION_ACCEPTANCE_UNDO),
+    canMarkWon: ctx.can(PERMISSIONS.QUOTATION_ACCEPT),
+    canUndoWon: ctx.can(PERMISSIONS.QUOTATION_ACCEPTANCE_UNDO),
     canManageAny: ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY),
   }
 
@@ -104,6 +105,7 @@ export default async function QuotationDetailPage({
         funnelCurrency: funnel?.currency ?? null,
         funnelStatus: funnel?.status ?? null,
         hasExistingPrimary: !!funnel?.primaryQuotationId && funnel.primaryQuotationId !== id,
+        pendingWonRequest: !!(await pendingWonRequestFor(tx, tctx.tenantId, id)),
       }
     }),
     ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW)
@@ -157,6 +159,7 @@ export default async function QuotationDetailPage({
           funnelCurrency={funnelMeta.funnelCurrency}
           funnelStatus={funnelMeta.funnelStatus}
           hasExistingPrimary={funnelMeta.hasExistingPrimary}
+          pendingWonRequest={funnelMeta.pendingWonRequest}
           billingSchedule={
             schedule ? (
               <QuotationBillingSchedule

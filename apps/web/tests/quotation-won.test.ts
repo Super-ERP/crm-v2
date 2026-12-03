@@ -127,6 +127,19 @@ describe("evaluateWonChecks", () => {
     expect(find({ productsFollowQuoteNumber: "QM-7" }, "billing_mismatch")?.message).toContain("Funnel products follow QM-7")
     expect(find({ becomesPrimaryQuoteNumber: "QM-8" }, "becomes_primary")).toMatchObject({ level: "info", message: "QM-8 becomes the Primary quotation now." })
   })
+  it("blocks when the pipeline has no Closed Won stage", () => {
+    const c = find({ noWonStage: true }, "no_won_stage")
+    expect(c).toMatchObject({ level: "blocker", message: "This Funnel’s pipeline has no Closed Won stage. Ask an administrator to add one." })
+    // An already Closed Won Funnel does not move, so the stage is not needed.
+    expect(find({ noWonStage: true, funnelStatus: "won" }, "no_won_stage")).toBeUndefined()
+  })
+  it("blocks an actor who can't move Funnel stages when the Funnel has to move", () => {
+    const c = find({ missingStageAdvance: true }, "stage_permission")
+    expect(c?.level).toBe("blocker")
+    expect(c?.message).toContain("permission to move Funnel stages")
+    expect(find({ missingStageAdvance: true, needsApproval: true }, "stage_permission")?.level).toBe("blocker")
+    expect(find({ missingStageAdvance: true, funnelStatus: "won" }, "stage_permission")).toBeUndefined()
+  })
   it("rejects bad dates", () => {
     const c = find({ acceptedOn: "2026-12-04" }, "date")
     expect(c).toMatchObject({ level: "blocker", message: acceptanceDateError("2026-12-04", "2026-12-03", "2026-11-01") })

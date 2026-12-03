@@ -65,7 +65,7 @@ export type WonCheckCode =
   | "deleted" | "status" | "pending_approval" | "funnel_closed" | "lapsed" | "no_proof"
   | "other_won" | "funnel_already_won" | "needs_approval" | "nature" | "project_code" | "account_code"
   | "stage_fields" | "relink" | "billing_mismatch" | "seed_milestone" | "replace_pending" | "date"
-  | "becomes_primary" | "funnel_only"
+  | "becomes_primary" | "funnel_only" | "no_won_stage" | "stage_permission"
 export type WonCheck = { code: WonCheckCode; level: "blocker" | "warning" | "info"; message: string }
 
 export type WonCheckInput = {
@@ -101,6 +101,10 @@ export type WonCheckInput = {
   becomesPrimaryQuoteNumber?: string | null
   /** The Funnel products follow this other (Primary) quotation and don't add up to this one. */
   productsFollowQuoteNumber?: string | null
+  /** The Funnel's pipeline has no Closed Won stage to move to. */
+  noWonStage?: boolean
+  /** The actor lacks `stage.advance`, which moving (or requesting to move) the Funnel needs. */
+  missingStageAdvance?: boolean
 }
 
 /** A Won quotation on an open Funnel: Mark as Won only closes the Funnel (idempotent on the quotation). */
@@ -153,6 +157,12 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
     add("blocker", "other_won", `${i.otherWonQuoteNumber} is already Won for this Funnel. A VO or extra PO needs a new Funnel.`)
   }
 
+  // Only an open Funnel moves; an already Closed Won one needs neither the stage nor the right.
+  const funnelMoves = i.funnelStatus === "open"
+  if (funnelMoves && i.noWonStage) add("blocker", "no_won_stage", "This Funnel’s pipeline has no Closed Won stage. Ask an administrator to add one.")
+  if (funnelMoves && i.missingStageAdvance) {
+    add("blocker", "stage_permission", "You don’t have permission to move Funnel stages, so you can’t close this Funnel. Ask your manager or Sales Admin.")
+  }
   if (i.missingAccountCode) add("blocker", "account_code", "The Account has no Account Code. Ask Sales Admin to assign the Account Code.")
   if (i.missingStageFields.length > 0) {
     add("blocker", "stage_fields", `Fill in the required Funnel fields before Closed Won: ${i.missingStageFields.join(", ")}.`)

@@ -335,6 +335,35 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
     expect((await quoteRow(quote)).status).toBe("sent")
     expect(await pg`select id from stage_approval_requests where funnel_id=${funnel}`).toHaveLength(0)
   })
+  it("getWonPreflight takes no row lock on the Funnel or the quotation", async () => {
+    const { funnel, quote } = await makeFunnel({ stage: s4a, code: `ACME-${randomUUID().slice(0, 6)}` })
+    await runtime.run(tenant, async (tx: Tx) => {
+      await getWonPreflight(tx, repCtx, { quotationId: quote, acceptedOn: today, hasProof: true, noProofReason: null })
+      // Another connection can still lock both rows while the preflight transaction is open.
+      await pg.begin(async (other) => {
+        await other`select id from funnels where id=${funnel} for update nowait`
+        await other`select id from quotations where id=${quote} for update nowait`
+      })
+    })
+  })
+
+  it("getWonPreflight blocks up front when the actor can't move stages or the pipeline has no Closed Won stage", async () => {
+    const { quote } = await makeFunnel({ stage: s4a, code: `ACME-${randomUUID().slice(0, 6)}` })
+    const noAdvance = { ...repCtx, can: (key: string) => repCtx.can(key) && key !== PERMISSIONS.STAGE_ADVANCE } as ServerContext
+    const preflight = (ctx: ServerContext, quotationId: string) => runtime.run(tenant, (tx: Tx) =>
+      getWonPreflight(tx, ctx, { quotationId, acceptedOn: today, hasProof: true, noProofReason: null })) as ReturnType<typeof getWonPreflight>
+    expect((await preflight(noAdvance, quote)).checks).toContainEqual(expect.objectContaining({ code: "stage_permission", level: "blocker" }))
+
+    const bare = randomUUID(), bareStage = randomUUID()
+    await pg`insert into pipelines(id,tenant_id,name) values(${bare},${tenant},'No Won')`
+    await pg`insert into pipeline_stages(id,tenant_id,pipeline_id,name,code,kind,sort_order,required_fields) values(${bareStage},${tenant},${bare},'4A Commit','4a','OPEN',4,'[]'::jsonb)`
+    const made = await makeFunnel({ stage: s4a, code: `ACME-${randomUUID().slice(0, 6)}` })
+    await pg`update funnels set pipeline_id=${bare}, current_stage_id=${bareStage} where id=${made.funnel}`
+    const pre = await preflight(repCtx, made.quote)
+    expect(pre.checks).toContainEqual(expect.objectContaining({ code: "no_won_stage", level: "blocker" }))
+    await expect(mark(repCtx, input(made.quote))).rejects.toThrow("no Closed Won stage")
+  })
+
   // ── Won requests: approve / reject / cancel (Task 5) ──────────────────────
   const decide = (ctx: ServerContext, requestId: string, decision: "approved" | "rejected" | "cancelled", note?: string) =>
     decideApproval(ctx, { requestId, decision, note })

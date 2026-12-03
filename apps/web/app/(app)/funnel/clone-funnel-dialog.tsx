@@ -35,10 +35,13 @@ export function CloneFunnelDialog({
   sourceFunnelId,
   sourceFunnelName,
   compact = false,
+  label = "Clone funnel",
 }: {
   sourceFunnelId: string
   sourceFunnelName: string
   compact?: boolean
+  /** Trigger text for the full-size button. */
+  label?: string
 }) {
   const router = useRouter()
   const [open, setOpen] = React.useState(false)
@@ -135,7 +138,7 @@ export function CloneFunnelDialog({
           ) : (
             <Button type="button" variant="outline">
               <CopyPlus className="size-4" />
-              Clone funnel
+              {label}
             </Button>
           )
         }

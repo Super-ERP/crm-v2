@@ -138,8 +138,8 @@ export const quotations = pgTable(
     index("quotations_bill_to_account_idx").on(t.tenantId, t.billToAccountId),
     index("quotations_revision_of_idx").on(t.revisionOfId),
     uniqueIndex("quotations_series_version_uq").on(t.tenantId, t.seriesKey, t.version),
-    // DB-level backstops for the app-side guards in acceptQuotation /
-    // setPrimaryQuotation: at most ONE live accepted and ONE live primary
+    // DB-level backstops for the app-side guards in markQuotationWon /
+    // setPrimaryQuotation: at most ONE live Won and ONE live primary
     // quotation per funnel, even under concurrent requests.
     uniqueIndex("quotations_won_uq")
       .on(t.funnelId)

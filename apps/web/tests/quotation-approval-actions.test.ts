@@ -56,7 +56,6 @@ vi.mock("@/server/services/mailer", () => ({
 }))
 
 import {
-  acceptQuotation,
   approveQuotation,
   canApproveQuotation,
   rejectQuotation,
@@ -431,51 +430,12 @@ describe("quotation approval actions", () => {
     expect(fixture.updates).toHaveLength(0)
   })
 
-  it.each(["open", "won", "lost", "kiv"])("accepts Sent on a %s Funnel and syncs the primary quote without changing stage or creating a Project", async (status) => {
-    const fixture = txWithSelects([
-      [{
-        id: "quote-1",
-        funnelId: "funnel-1",
-        status: "sent",
-        validUntil: null,
-        isPrimary: false,
-        quoteNumber: "Q-1",
-        total: "100.00",
-      }],
-      [{ ownerMemberId: "rep", status, accountId: "account-1" }],
-      [],
-    ])
-    currentTx = fixture.tx
-
-    const result = await acceptQuotation("quote-1")
-
-    expect(result).toEqual({
-      ok: true,
-      data: { funnelId: "funnel-1", accountId: "account-1" },
-    })
-    expect(fixture.tx.select).toHaveBeenCalledTimes(3)
-    expect(fixture.updates).toContainEqual(
-      expect.objectContaining({ primaryQuotationId: "quote-1" })
-    )
-    expect(fixture.updates.some(value => "currentStageId" in (value as object))).toBe(false)
-    expect(mocks.syncOpportunityAmount).toHaveBeenCalledWith(fixture.tx, expect.anything(), "funnel-1")
-    expect(mocks.syncFunnelProductsFromQuote).toHaveBeenCalledWith(fixture.tx, "tenant-1", "funnel-1", "quote-1")
-    expect(mocks.seedDefaultFunnelMilestone).not.toHaveBeenCalled()
-    expect(JSON.stringify(result)).not.toContain("project")
-    expect(mocks.findManagerApprover).not.toHaveBeenCalled()
-  })
-
-  it("blocks Sales from sending or winning a quotation past Valid Until (JIE-114)", async () => {
+  it("blocks Sales from sending a quotation past Valid Until (JIE-114; winning is covered by quotation-won tests)", async () => {
     currentTx = txWithSelects([
       [{ id: "quote-1", funnelId: "funnel-1", status: "approved", validUntil: "2025-04-30", taxSettingId: null, headerDiscount: "0.00", isPrimary: false, quoteNumber: "Q-1" }],
       [{ ownerMemberId: "rep", status: "open" }],
     ]).tx
     expect(await sendQuotation("quote-1")).toMatchObject({ ok: false, error: expect.stringContaining("Valid Until date (2025-04-30) has passed") })
-    currentTx = txWithSelects([
-      [{ id: "quote-1", funnelId: "funnel-1", status: "sent", validUntil: "2025-04-30", isPrimary: false, quoteNumber: "Q-0011", total: "26000.00" }],
-      [{ ownerMemberId: "rep", status: "won", accountId: "account-1" }],
-    ]).tx
-    expect(await acceptQuotation("quote-1")).toMatchObject({ ok: false, error: expect.stringContaining("can't be won") })
   })
 
   it("blocks Sales from sending a lapsed quotation on a Closed Won funnel (JIE-114 over the interim relief)", async () => {
@@ -502,48 +462,6 @@ describe("quotation approval actions", () => {
       error: "Only draft quotations can be edited. Ask Sales Admin to change a sent quotation.",
     })
     expect(fixture.updates).toHaveLength(0)
-  })
-
-  it("lets Sales Admin accept Sent quotations past Valid Until while rejecting when another quote is already accepted", async () => {
-    mocks.withTenant.mockImplementation(async (_permission, work) => work(currentTx, { ...ctx, can: () => true }))
-    const lapsedFixture = txWithSelects([
-      [{
-        id: "quote-1",
-        funnelId: "funnel-1",
-        status: "sent",
-        validUntil: "2025-04-30",
-        isPrimary: false,
-        quoteNumber: "Q-0011",
-        total: "26000.00",
-      }],
-      [{ ownerMemberId: "rep", status: "won", accountId: "account-1" }],
-      [],
-    ])
-    currentTx = lapsedFixture.tx
-    expect(await acceptQuotation("quote-1")).toEqual({
-      ok: true,
-      data: { funnelId: "funnel-1", accountId: "account-1" },
-    })
-    expect(lapsedFixture.updates[0]).toMatchObject({ status: "won" })
-
-    const duplicateFixture = txWithSelects([
-      [{
-        id: "quote-2",
-        funnelId: "funnel-1",
-        status: "sent",
-        validUntil: "2025-04-30",
-        isPrimary: false,
-        quoteNumber: "Q-0012",
-        total: "26000.00",
-      }],
-      [{ ownerMemberId: "rep", status: "won", accountId: "account-1" }],
-      [{ id: "quote-1" }],
-    ])
-    currentTx = duplicateFixture.tx
-    expect(await acceptQuotation("quote-2")).toEqual({
-      ok: false,
-      error: "Another quotation has already been accepted for this funnel.",
-    })
   })
 
   it("allows customer rejection only from Sent", async () => {

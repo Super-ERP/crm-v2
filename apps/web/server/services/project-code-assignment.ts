@@ -10,8 +10,10 @@ import { getAccountFamily } from './account-family'
 import { nextProjectCode } from './numbering'
 import { writeAudit } from '@/server/audit'
 
-export async function assertFunnelCodeAccess(tx: Tx, ctx: ServerContext, funnelId: string) {
-  const [funnel] = await tx.select().from(funnels).where(and(eq(funnels.id,funnelId),eq(funnels.tenantId,ctx.tenantId),isNull(funnels.deletedAt))).for('update')
+/** Read the Funnel the actor may access. Locks the row (FOR UPDATE) unless `lock: false` (read-only callers such as the Mark as Won preflight). */
+export async function assertFunnelCodeAccess(tx: Tx, ctx: ServerContext, funnelId: string, options: { lock?: boolean } = {}) {
+  const query = tx.select().from(funnels).where(and(eq(funnels.id,funnelId),eq(funnels.tenantId,ctx.tenantId),isNull(funnels.deletedAt)))
+  const [funnel] = options.lock === false ? await query : await query.for('update')
   if (!funnel) throw new Error('Funnel not found')
   const visible = await visibleMemberIds(tx,ctx)
   if (!canManageAllRecords(ctx) && !ownsOrManages(visible,funnel.ownerMemberId)) throw new Error('FORBIDDEN: not permitted on this Funnel')

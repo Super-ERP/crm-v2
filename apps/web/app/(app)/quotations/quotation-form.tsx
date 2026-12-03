@@ -35,7 +35,8 @@ import { StatusBadge } from "@/components/status-badge"
 import { RelatedQuickLinks } from "@/components/object-tile"
 import { DocumentsSection, type SectionDocument } from "@/components/documents-section"
 import { Separator } from "@/components/ui/separator"
-import { RecordAcceptanceDialog, UndoAcceptanceDialog } from "./record-acceptance-dialog"
+import { MarkWonDialog, UndoWonDialog } from "./mark-won-dialog"
+import { canSeeMarkAsWon, PENDING_WON_LOCK_MESSAGE } from "@/lib/quotation-won"
 import { showActionError } from "@/lib/show-action-error"
 import {
   Card,
@@ -102,7 +103,6 @@ import {
   returnApprovedQuotationToDraft,
   recallQuotation,
   sendQuotation,
-  acceptQuotation,
   rejectCustomerQuotation,
   setPrimaryQuotation,
   type QuotationAccountFamilyOption,
@@ -149,10 +149,10 @@ export type QuotationPerms = {
   canDelete: boolean
   canCreateProject: boolean
   canCreateRevision: boolean
-  /** Owner / Admin / Sales Admin: record acceptance without approval or send. */
-  canRecordAcceptance?: boolean
-  /** Owner / Admin: undo an acceptance while nothing is invoiced. */
-  canUndoAcceptance?: boolean
+  /** `quotation.accept`: Mark as Won (which statuses depends on canManageAny, see canSeeMarkAsWon). */
+  canMarkWon?: boolean
+  /** Owner / Admin / Sales Admin: Undo Won while nothing is invoiced and no Project is linked. */
+  canUndoWon?: boolean
   /** Owner / Admin / Sales Admin: edit approved and sent quotations, skip approval, act past Valid Until (JIE-114). */
   canManageAny?: boolean
 }
@@ -184,6 +184,7 @@ export function QuotationForm({
   funnelCurrency,
   funnelStatus,
   hasExistingPrimary = false,
+  pendingWonRequest = false,
   perms = ALL_QUOTATION_PERMS,
 }: {
   detail: QuotationDetail
@@ -206,6 +207,8 @@ export function QuotationForm({
   funnelCurrency?: string | null
   funnelStatus?: string | null
   hasExistingPrimary?: boolean
+  /** A Won request for this quotation waits for the manager's approval. */
+  pendingWonRequest?: boolean
   documents?: SectionDocument[]
   perms?: QuotationPerms
 }) {
@@ -245,8 +248,9 @@ export function QuotationForm({
   const showSend = isApproved && hasQuotationAction("send")
   const showRecall = isPendingApproval && hasQuotationAction("recall")
   const showReset = isApproved && hasQuotationAction("return_to_draft")
-  const showAcceptReject =
-    isSent && hasQuotationAction("accept")
+  // Accept is now Mark as Won (below); the customer can still reject a sent quotation.
+  const showCustomerReject =
+    isSent && hasQuotationAction("reject_customer") && !pendingWonRequest
   const showCreateProject = isAccepted && !project && perms.canCreateProject
   const showDuplicate = perms.canCreateRevision && !quotation.deletedAt
   const showRevision =
@@ -257,11 +261,14 @@ export function QuotationForm({
     funnelStatus,
   })
   const showVoid = perms.canUpdate && !quotation.deletedAt
-  const recordableStatus = ["draft", "approved", "sent", "expired"].includes(quotation.status)
-  const showRecordAcceptance = !!perms.canRecordAcceptance && recordableStatus && !quotation.deletedAt
-  const showUndoAcceptance = !!perms.canUndoAcceptance && isAccepted && !quotation.deletedAt
+  const showMarkWon = !!perms.canMarkWon && !quotation.deletedAt && !pendingWonRequest &&
+    canSeeMarkAsWon(quotation.status, funnelStatus ?? "", !!perms.canManageAny, lapsed)
+  // Lost / On Hold Funnel: the button is hidden; say why.
+  const showReopenFirst = !!perms.canMarkWon && !quotation.deletedAt && (funnelStatus === "lost" || funnelStatus === "on_hold") &&
+    canSeeMarkAsWon(quotation.status, "open", !!perms.canManageAny, lapsed) && quotation.status !== "won"
+  const showUndoWon = !!perms.canUndoWon && isAccepted && !quotation.deletedAt
   const hasAnyAction =
-    showRecordAcceptance || showUndoAcceptance || showSubmit || showApproval || showSend || showRecall || showReset || showAcceptReject || showCreateProject || showDuplicate || showRevision || showSetPrimary
+    showMarkWon || showReopenFirst || showUndoWon || showSubmit || showApproval || showSend || showRecall || showReset || showCustomerReject || showCreateProject || showDuplicate || showRevision || showSetPrimary
 
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -548,18 +555,6 @@ export function QuotationForm({
     setBusy(false)
   }
 
-  async function onAccept() {
-    setBusy(true)
-    const res = await acceptQuotation(quotation.id)
-    if (!res.ok) {
-      showActionError(res)
-      setBusy(false)
-      return
-    }
-    toast.success("Quotation accepted")
-    setBusy(false)
-  }
-
   async function onSetPrimary() {
     setBusy(true)
     const res = await setPrimaryQuotation(quotation.id)
@@ -659,6 +654,7 @@ export function QuotationForm({
                   : `The Valid Until date (${quotation.validUntil}) has passed, so it can't be sent or won. Create a revision with a new Valid Until date, or ask Sales Admin.`}
               </StatusCallout>
             ) : null}
+            {pendingWonRequest ? <StatusCallout tone="warning">{PENDING_WON_LOCK_MESSAGE}</StatusCallout> : null}
             {!isLive ? (
               <div className="rounded-lg border border-border bg-muted/50 p-3 text-sm text-muted-foreground">
                 {isPendingApproval
@@ -672,7 +668,7 @@ export function QuotationForm({
                         : ""
                     } and is now read-only.`
                   : isAccepted
-                    ? `This quotation was accepted${
+                    ? `This quotation was marked as Won${
                         quotation.acceptedAt
                           ? ` on ${formatDate(quotation.acceptedAt)}`
                           : ""
@@ -1216,7 +1212,8 @@ export function QuotationForm({
           <DetailCardHeader kind="quotation" eyebrow="Quotation" title={quotation.quoteNumber}
             actions={<div className="flex min-w-0 flex-wrap items-center gap-2">
               <StatusBadge status={quotation.status} className="capitalize" />
-              <RecordHeaderActions canEdit={isEditableStatus && perms.canUpdate} editing={editing} saving={busy || billingLoading}
+              {pendingWonRequest ? <StatusBadge status="pending" tone="warning" label="Won — waiting for approval" /> : null}
+              <RecordHeaderActions canEdit={isEditableStatus && perms.canUpdate && !pendingWonRequest} editing={editing} saving={busy || billingLoading}
                 onEdit={() => setEditing(true)} onSave={form.handleSubmit(onSave)} onCancel={cancelEditing}
                 voidTarget={showVoid ? { type: "quotation", id: quotation.id } : undefined} />
             </div>} />
@@ -1388,39 +1385,22 @@ export function QuotationForm({
                 </AlertDialogContent>
               </AlertDialog>
             ) : null}
-            {showRecordAcceptance ? (
-              <RecordAcceptanceDialog quotationId={quotation.id} quoteNumber={quotation.quoteNumber} validUntil={quotation.validUntil} quoteDate={quotation.quoteDate} />
+            {showMarkWon ? (
+              <MarkWonDialog
+                quotationId={quotation.id}
+                quoteNumber={quotation.quoteNumber}
+                manageAny={!!perms.canManageAny}
+                canCreateRevision={perms.canCreateRevision && canCreateQuotationRevision(quotation.status, quotation.deletedAt)}
+                canCreateProject={perms.canCreateProject}
+                projectNatures={projectNatures}
+              />
             ) : null}
-            {showUndoAcceptance ? <UndoAcceptanceDialog quotationId={quotation.id} quoteNumber={quotation.quoteNumber} /> : null}
-            {showAcceptReject ? (
+            {showReopenFirst ? (
+              <p className="text-sm text-muted-foreground">Reopen the Funnel first to mark this quotation as Won.</p>
+            ) : null}
+            {showUndoWon ? <UndoWonDialog quotationId={quotation.id} quoteNumber={quotation.quoteNumber} /> : null}
+            {showCustomerReject ? (
               <>
-                <AlertDialog>
-                  <AlertDialogTrigger
-                    render={
-                      <Button variant="default" disabled={busy}>
-                        Accept
-                      </Button>
-                    }
-                  />
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>
-                        Accept this quotation?
-                      </AlertDialogTitle>
-                      <AlertDialogDescription>
-                        Accepting marks {quotation.quoteNumber} as the funnel’s
-                        primary quotation. It does not change the Funnel stage.
-                        This can’t be undone.
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel>Cancel</AlertDialogCancel>
-                      <AlertDialogAction onClick={onAccept}>
-                        Accept
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
                 <AlertDialog>
                   <AlertDialogTrigger
                     render={

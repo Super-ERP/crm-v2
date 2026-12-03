@@ -12,7 +12,8 @@ import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_LABEL } from "@/lib/attachment-lim
 import { toDateString } from "@/lib/dates"
 import { backfillAcceptanceDate, classifyBackfill, type BackfillAction } from "@/lib/quotation-won"
 import type { QuotationStatus } from "@/lib/quotation-transitions"
-import { markQuotationWon, recordQuotationAcceptance, switchToWonPrimary, undoQuotationWon } from "@/server/services/quotation-won"
+import { getWonPreflight, markQuotationWon, switchToWonPrimary, undoQuotationWon, type MarkWonResult, type StoredFile, type WonPreflight } from "@/server/services/quotation-won"
+import type { ProjectCodeChoice } from "@/lib/commit-stage"
 import { scheduleOutboxDrain } from "@/server/services/mailer"
 
 function revalidateQuotation(quotationId: string, funnelId: string) {
@@ -22,36 +23,82 @@ function revalidateQuotation(quotationId: string, funnelId: string) {
   revalidatePath("/payment-milestones")
 }
 
-/** Record that the customer accepted a quotation (Owner / Admin / Sales Admin). */
-export async function recordQuotationAcceptanceAction(formData: FormData): Promise<ActionResult<{ relinkedMilestones: number; needsReplan: boolean }>> {
-  return runAction(async () => {
-    const ctx = await requireContext()
-    assertCan(ctx, PERMISSIONS.QUOTATION_MANAGE_ANY)
-    const quotationId = String(formData.get("quotationId") ?? "")
-    const acceptedOn = String(formData.get("acceptedOn") ?? "")
-    const note = String(formData.get("note") ?? "")
-    const file = formData.get("file")
+const text = (value: unknown, max: number) => (typeof value === "string" ? value : "").slice(0, max)
+
+/** What the Mark as Won dialog shows: every check, the outcome and the inline fields it needs. Writes nothing. */
+export async function getWonPreflightAction(input: { quotationId: string; acceptedOn: string; hasProof: boolean; noProofReason: string | null }): Promise<ActionResult<WonPreflight>> {
+  return runAction(() => {
+    const quotationId = text(input?.quotationId, 100)
     if (!quotationId) throw new Error("Quotation not found")
-    let attachment = null
-    if (file instanceof File && file.size > 0) {
-      if (file.size > MAX_ATTACHMENT_BYTES) throw new Error(`File exceeds ${MAX_ATTACHMENT_LABEL}`)
-      const stored = await storage.put(ctx.tenantId, file.name, Buffer.from(await file.arrayBuffer()))
-      attachment = { fileName: file.name, contentType: file.type || "application/octet-stream", byteSize: stored.size, storageKey: stored.key }
-    }
-    const result = await withTenant(PERMISSIONS.QUOTATION_MANAGE_ANY, (tx, ctx) =>
-      recordQuotationAcceptance(tx, ctx, { quotationId, acceptedOn, note, source: "manual", attachment }))
-    revalidateQuotation(quotationId, result.funnelId)
-    return { relinkedMilestones: result.relinkedMilestones, needsReplan: result.needsReplan }
+    const noProofReason = text(input.noProofReason, 2000) || null
+    return withTenant(PERMISSIONS.QUOTATION_ACCEPT, (tx, ctx) => getWonPreflight(tx, ctx, {
+      quotationId,
+      acceptedOn: text(input.acceptedOn, 20),
+      hasProof: input.hasProof === true,
+      noProofReason,
+    }))
   })
 }
 
-/** Owner / Admin: undo an acceptance while nothing has been invoiced against it. */
-export async function undoQuotationAcceptanceAction(quotationId: string, reason: string): Promise<ActionResult<{ status: string }>> {
+function projectCodeChoiceFrom(formData: FormData): ProjectCodeChoice | undefined {
+  const mode = String(formData.get("projectCodeMode") ?? "")
+  if (mode === "new") return { mode: "new" }
+  if (mode === "existing") {
+    const code = String(formData.get("projectCode") ?? "").trim()
+    if (!code) throw new Error("Select the Project Code.")
+    return { mode: "existing", code: code.slice(0, 80) }
+  }
+  if (mode) throw new Error("Invalid Project Code assignment mode.")
+  return undefined
+}
+
+/**
+ * Mark as Won: record the customer's acceptance and close the Funnel (or
+ * request approval to). Form fields: quotationId, acceptedOn, note, file?,
+ * noProofReason?, projectNatureCode?, projectCodeMode? ("new" | "existing"),
+ * projectCode?. Needs `quotation.accept`; the Sales Admin powers (no proof,
+ * past Valid Until, Draft/Approved/Expired) come from `quotation.manage_any`
+ * inside the service.
+ */
+export async function markQuotationWonAction(formData: FormData): Promise<ActionResult<{ outcome: MarkWonResult["outcome"]; funnelId: string; quoteNumber: string; approverName: string | null }>> {
+  return runAction(async () => {
+    const ctx = await requireContext()
+    assertCan(ctx, PERMISSIONS.QUOTATION_ACCEPT)
+    const quotationId = String(formData.get("quotationId") ?? "")
+    if (!quotationId) throw new Error("Quotation not found")
+    const acceptedOn = String(formData.get("acceptedOn") ?? "")
+    const note = String(formData.get("note") ?? "")
+    const noProofReason = String(formData.get("noProofReason") ?? "").trim() || null
+    const projectNatureCode = String(formData.get("projectNatureCode") ?? "").trim() || undefined
+    const projectCodeChoice = projectCodeChoiceFrom(formData)
+    const file = formData.get("file")
+    let proof: StoredFile | null = null
+    if (file instanceof File && file.size > 0) {
+      // Check the size before anything reaches storage.
+      if (file.size > MAX_ATTACHMENT_BYTES) throw new Error(`File exceeds ${MAX_ATTACHMENT_LABEL}`)
+      const stored = await storage.put(ctx.tenantId, file.name, Buffer.from(await file.arrayBuffer()))
+      proof = { fileName: file.name, contentType: file.type || "application/octet-stream", byteSize: stored.size, storageKey: stored.key }
+    }
+    const result = await withTenant(PERMISSIONS.QUOTATION_ACCEPT, async (tx, tctx) => ({
+      ...(await markQuotationWon(tx, tctx, {
+        quotationId, acceptedOn, note, proof, noProofReason, projectNatureCode, projectCodeChoice, source: "manual",
+      })),
+      tenantId: tctx.tenantId,
+    }))
+    scheduleOutboxDrain(result.tenantId, result.outboxIds)
+    revalidateQuotation(quotationId, result.funnelId)
+    revalidatePath("/approvals")
+    return { outcome: result.outcome, funnelId: result.funnelId, quoteNumber: result.quoteNumber, approverName: result.approverName ?? null }
+  })
+}
+
+/** Undo Won (Owner / Admin / Sales Admin): the quotation returns to its previous status and a Funnel this Won closed reopens at 4a. */
+export async function undoQuotationWonAction(quotationId: string, reason: string): Promise<ActionResult<{ status: string; funnelReopened: boolean }>> {
   return runAction(async () => {
     const result = await withTenant(PERMISSIONS.QUOTATION_ACCEPTANCE_UNDO, async (tx, ctx) => ({ ...(await undoQuotationWon(tx, ctx, { quotationId, reason })), tenantId: ctx.tenantId }))
     scheduleOutboxDrain(result.tenantId, result.outboxIds)
     revalidateQuotation(quotationId, result.funnelId)
-    return { status: result.status }
+    return { status: result.status, funnelReopened: result.funnelReopened }
   })
 }
 
@@ -98,7 +145,7 @@ async function loadBackfillRows(tx: Parameters<Parameters<typeof withTenant>[1]>
   })
 }
 
-/** Won Funnels whose primary quotation is not accepted, with what the backfill would do. */
+/** Closed Won Funnels whose primary quotation is not Won, with what the backfill would do. */
 export async function previewAcceptanceBackfill(): Promise<ActionResult<BackfillRow[]>> {
   return runAction(() => withTenant(PERMISSIONS.QUOTATION_ACCEPTANCE_BACKFILL, (tx, ctx) => loadBackfillRows(tx, ctx.tenantId)))
 }
@@ -119,6 +166,7 @@ export async function runAcceptanceBackfill(funnelIds: string[], note: string): 
     const outcome = await withTenant(PERMISSIONS.QUOTATION_ACCEPTANCE_BACKFILL, async (tx, ctx) => {
       const rows = (await loadBackfillRows(tx, ctx.tenantId)).filter(row => selected.has(row.funnelId))
       const result: BackfillOutcome = { accepted: 0, switched: 0, skipped: [], needsReplan: [], batchId }
+      const outboxIds: string[] = []
       for (const id of selected) if (!rows.some(row => row.funnelId === id)) result.skipped.push({ funnelName: id, reason: "No longer needs backfill" })
       for (const row of rows) {
         if (row.action === "skip") { result.skipped.push({ funnelName: row.funnelName, reason: row.reason }); continue }
@@ -133,13 +181,15 @@ export async function runAcceptanceBackfill(funnelIds: string[], note: string): 
           noProofReason: note.trim().slice(0, 500), source: "backfill", batchId,
         })
         result.accepted++
+        outboxIds.push(...accepted.outboxIds)
         if (accepted.needsReplan) result.needsReplan.push(row.funnelName)
       }
-      return result
+      return { result, outboxIds, tenantId: ctx.tenantId }
     })
+    scheduleOutboxDrain(outcome.tenantId, outcome.outboxIds)
     revalidatePath("/quotations")
     revalidatePath("/funnel")
     revalidatePath("/payment-milestones")
-    return outcome
+    return outcome.result
   })
 }

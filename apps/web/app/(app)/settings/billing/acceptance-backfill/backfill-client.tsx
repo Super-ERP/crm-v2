@@ -12,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { StatusCallout } from "@/components/status-callout"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
-import { runAcceptanceBackfill, type BackfillOutcome, type BackfillRow } from "@/app/(app)/quotations/acceptance-actions"
+import { runAcceptanceBackfill, type BackfillOutcome, type BackfillRow } from "@/app/(app)/quotations/won-actions"
 
 const ACTION_LABEL: Record<BackfillRow["action"], string> = {
   accept: "Record acceptance",

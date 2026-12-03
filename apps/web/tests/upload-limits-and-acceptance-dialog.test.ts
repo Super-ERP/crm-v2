@@ -36,7 +36,7 @@ describe("attachment upload limits and modal error recovery", () => {
 
   it("guards all FormData upload components with size checks and try/catch/finally cleanup so modals cannot hang", async () => {
     const dialogSrc = await readFile(
-      fileURLToPath(new URL("../app/(app)/quotations/record-acceptance-dialog.tsx", import.meta.url)),
+      fileURLToPath(new URL("../app/(app)/quotations/mark-won-dialog.tsx", import.meta.url)),
       "utf8"
     )
     const attachmentSrc = await readFile(

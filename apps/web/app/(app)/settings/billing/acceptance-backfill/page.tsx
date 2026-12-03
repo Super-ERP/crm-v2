@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation"
 import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
-import { previewAcceptanceBackfill } from "@/app/(app)/quotations/acceptance-actions"
+import { previewAcceptanceBackfill } from "@/app/(app)/quotations/won-actions"
 import { AcceptanceBackfillClient } from "./backfill-client"
 
 export default async function AcceptanceBackfillPage() {

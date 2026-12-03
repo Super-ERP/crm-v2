@@ -47,7 +47,7 @@ import type { ProductOption } from "@/lib/lookups"
 import { DEFAULT_CURRENCIES } from "@/lib/tenant-defaults"
 import { tenantCurrencyForRecord } from "@/server/services/tenant-currency"
 import { computeQuotation } from "@/server/services/quotation-math"
-import { syncOpportunityAmount, quoteNet } from "@/server/services/value"
+import { syncOpportunityAmount } from "@/server/services/value"
 import { syncFunnelProductsFromQuote } from "@/server/services/quote-sync"
 import { nextQuoteNumber } from "@/server/services/numbering"
 import { logActivity } from "@/server/services/activity"
@@ -1867,117 +1867,6 @@ export async function sendQuotation(id: string): Promise<ActionResult<void>> {
   revalidatePath("/quotations")
   revalidatePath("/approvals")
   revalidatePath(`/quotations/${id}`)
-  })
-}
-
-export type AcceptQuotationResult = {
-  funnelId: string
-  accountId: string
-}
-
-export async function acceptQuotation(
-  id: string
-): Promise<ActionResult<AcceptQuotationResult>> {
-  return runAction(async () => {
-  const result = await withTenant(PERMISSIONS.QUOTATION_ACCEPT, async (tx, ctx) => {
-    // Share the Funnel → quotation lock order with billing and primary changes.
-    await tx.execute(sql`select id from funnels where tenant_id=${ctx.tenantId} and id=(select funnel_id from quotations where id=${id} and tenant_id=${ctx.tenantId} and deleted_at is null) for update`)
-    const [q] = await tx
-      .select()
-      .from(quotations)
-      .where(and(eq(quotations.id, id), isNull(quotations.deletedAt)))
-      .limit(1)
-      .for("update")
-    if (!q) throw new Error("Quotation not found")
-    const visible = await visibleMemberIds(tx, ctx)
-    const [opp] = await tx
-      .select({
-        ownerMemberId: funnels.ownerMemberId,
-        accountId: funnels.accountId,
-      })
-      .from(funnels)
-      .where(eq(funnels.id, q.funnelId))
-      .limit(1)
-    if (!opp) throw new Error("Funnel not found")
-    if (!canAccessAnyQuotation(ctx) && !ownsOrManages(visible, opp.ownerMemberId))
-      throw new Error("FORBIDDEN: not permitted on this quotation")
-    if (q.status !== "sent")
-      throw new Error("Only sent quotations can be accepted")
-    const wonLapsedBlocker = lapsedQuotationBlocker(q.validUntil, toDateString(), ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY), "won")
-    if (wonLapsedBlocker) throw new Error(wonLapsedBlocker)
-    // Only one accepted quotation per funnel.
-    const [otherAccepted] = await tx
-      .select({ id: quotations.id })
-      .from(quotations)
-      .where(
-        and(
-          eq(quotations.funnelId, q.funnelId),
-          ne(quotations.id, id),
-          isNull(quotations.deletedAt),
-          eq(quotations.status, "won")
-        )
-      )
-      .limit(1)
-    if (otherAccepted)
-      throw new Error(
-        "Another quotation has already been accepted for this funnel."
-      )
-
-    await tx
-      .update(quotations)
-      .set({ status: "won", acceptedAt: new Date(), updatedAt: new Date() })
-      .where(eq(quotations.id, id))
-
-    // This quotation becomes the opportunity's primary; clear siblings.
-    await tx
-      .update(quotations)
-      .set({ isPrimary: false })
-      .where(
-        and(eq(quotations.funnelId, q.funnelId), ne(quotations.id, id))
-      )
-    await tx
-      .update(quotations)
-      .set({ isPrimary: true })
-      .where(eq(quotations.id, id))
-
-    await tx.update(funnels).set({ primaryQuotationId: id, updatedAt: new Date() })
-      .where(and(eq(funnels.id, q.funnelId), eq(funnels.tenantId, ctx.tenantId)))
-    await syncOpportunityAmount(tx, ctx, q.funnelId)
-    await syncFunnelProductsFromQuote(tx, ctx.tenantId, q.funnelId, id)
-
-    await logActivity(tx, ctx, {
-      entityType: "opportunity",
-      entityId: q.funnelId,
-      type: "system",
-      subject: `Quotation ${q.quoteNumber} accepted`,
-    })
-
-    await writeAudit(tx, ctx, {
-      action: "quotation.accepted",
-      entityType: "quotation",
-      entityId: id,
-      after: {
-        funnelId: q.funnelId,
-        amount: quoteNet({ subtotal: q.subtotal, discountTotal: q.discountTotal }),
-      },
-      ...(isQuotationLapsed(q.validUntil, toDateString()) ? { metadata: { lapsed: true, validUntil: q.validUntil } } : {}),
-    })
-
-    return {
-      funnelId: q.funnelId,
-      accountId: opp.accountId,
-    }
-  })
-
-  revalidatePath("/quotations")
-  revalidatePath("/approvals")
-  revalidatePath(`/quotations/${id}`)
-  revalidatePath(`/funnel/${result.funnelId}`)
-  revalidatePath("/payment-milestones")
-  return {
-    funnelId: result.funnelId,
-    accountId: result.accountId,
-  }
   })
 }
 

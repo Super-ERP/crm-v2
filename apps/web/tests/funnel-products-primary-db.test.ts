@@ -46,7 +46,8 @@ import {
   sendQuotation,
   setPrimaryQuotation,
 } from "@/app/(app)/quotations/actions"
-import { recordQuotationAcceptanceAction, undoQuotationAcceptanceAction } from "@/app/(app)/quotations/acceptance-actions"
+import { undoQuotationWonAction } from "@/app/(app)/quotations/won-actions"
+import { applyQuotationWon } from "@/server/services/quotation-won"
 import { toDateString } from "@/lib/dates"
 import { saveFunnelProductsAction, listOpportunityProducts } from "@/app/(app)/funnel/actions"
 
@@ -300,17 +301,13 @@ describe.skipIf(!url)("JIE-24 & JIE-25 funnel products, approved-only primary & 
       const afterSend = await listOpportunityProducts(funnelId)
       expect(afterSend.map((r) => r.id)).toEqual(originalIds)
 
-      // 7. Record acceptance then undo acceptance restores "sent" (still primary eligible -> remains primary)
-      const acceptForm = new FormData()
-      acceptForm.set("quotationId", quoteId)
-      acceptForm.set("acceptedOn", toDateString())
-      acceptForm.set("note", "PO received")
-      // Task 1 interim: recording acceptance is gated on quotation.manage_any until Mark as Won lands.
-      runtime.ctx = { ...mgrCtx, can: () => true } as unknown as ServerContext
-      expect((await recordQuotationAcceptanceAction(acceptForm)).ok).toBe(true)
+      // 7. Won (quotation side only; the Funnel move is covered by quotation-won-db) then Undo Won restores "sent" (still primary eligible -> remains primary)
+      await applyQuotationWon(tx as unknown as Tx, { ...mgrCtx, can: () => true } as unknown as ServerContext, quoteId, {
+        acceptedOn: toDateString(), note: "PO received", attachmentId: null, noProofReason: null, lapsed: false, validUntil: null, previousStatus: "sent",
+      }, { source: "manual", stageOutcome: "already_won" })
       runtime.ctx = mgrCtx
       expect(
-        (await undoQuotationAcceptanceAction(quoteId, "Wrong date")).ok
+        (await undoQuotationWonAction(quoteId, "Wrong date")).ok
       ).toBe(true)
       const [stillPrimary] = await tx.select().from(funnels).where(eq(funnels.id, funnelId))
       expect(stillPrimary.primaryQuotationId).toBe(quoteId)
