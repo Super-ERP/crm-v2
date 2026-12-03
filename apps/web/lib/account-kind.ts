@@ -37,3 +37,8 @@ export function accountKindFields(kind: string): { accountType: "client" | "rese
   if (!item) throw new Error("Choose an account type.")
   return { accountType: item.accountType, isCustomer: item.isCustomer }
 }
+
+/** A converted lead becomes a plain Reseller or, for an end user, a Prospect. */
+export function convertedLeadAccountFields(requestedType: string | null | undefined): { accountType: "client" | "reseller"; isCustomer: boolean | null } {
+  return accountKindFields(requestedType === "reseller" ? "reseller" : "prospect")
+}

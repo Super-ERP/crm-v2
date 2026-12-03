@@ -36,6 +36,7 @@ import {
   canManageAllRecords,
 } from "@/lib/access-scope"
 import type { ServerContext } from "@/lib/server-context"
+import { convertedLeadAccountFields } from "@/lib/account-kind"
 
 export type ConversionResult = {
   accountId: string
@@ -521,8 +522,7 @@ async function executeConversion(tx: Tx, ctx: ServerContext, input: LeadConversi
           parentAccountId,
           ownerMemberId: newOwnerMemberId,
           currency: await tenantConfiguredCurrency(tx, ctx.tenantId, parentRow?.currency),
-          accountType:
-            input.newAccount?.accountType === "reseller" ? "reseller" : "client",
+          ...convertedLeadAccountFields(input.newAccount?.accountType),
           phone: input.newAccount?.phone?.trim() || null,
           billingAddress,
           registrationNumber: inheritedRegistration,

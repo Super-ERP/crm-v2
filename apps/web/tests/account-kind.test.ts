@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { ACCOUNT_KINDS, accountKindFields, accountKindLabel, accountKindOf, normalizeCustomerStatus } from "@/lib/account-kind"
+import { ACCOUNT_KINDS, accountKindFields, accountKindLabel, accountKindOf, convertedLeadAccountFields, normalizeCustomerStatus } from "@/lib/account-kind"
 
 describe("account kind (JIE-116)", () => {
   it("offers the five allowed combinations, never Client and Prospect together", () => {
@@ -17,5 +17,14 @@ describe("account kind (JIE-116)", () => {
   })
   it("rejects an unknown type", () => {
     expect(() => accountKindFields("partner")).toThrow("Choose an account type.")
+  })
+})
+
+describe("convertedLeadAccountFields (JIE-116)", () => {
+  it("makes a lead converted as a reseller a plain Reseller, and any other lead a Prospect", () => {
+    expect(convertedLeadAccountFields("reseller")).toEqual({ accountType: "reseller", isCustomer: null })
+    expect(accountKindLabel(convertedLeadAccountFields("reseller"))).toBe("Reseller")
+    expect(convertedLeadAccountFields(undefined)).toEqual({ accountType: "client", isCustomer: false })
+    expect(convertedLeadAccountFields("client")).toEqual({ accountType: "client", isCustomer: false })
   })
 })
