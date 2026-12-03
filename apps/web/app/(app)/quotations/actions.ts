@@ -1,5 +1,5 @@
 "use server"
-import { canEditQuotationAtStatus, isQuotationLapsed, lapsedQuotationBlocker, quotationEditBlockedMessage } from "@/lib/quotation-role-rules"
+import { canEditQuotationAtStatus, isQuotationLapsed, lapsedQuotationBlocker, quotationEditBlockedMessage, returnToDraftBlocker } from "@/lib/quotation-role-rules"
 import { updateQuotationLines } from "@/server/services/quotation-lines"
 import { reassignPrimaryAfterRemoval } from "@/server/services/quotation-primary"
 import { assertNoPendingWonRequest } from "@/server/services/quotation-won"
@@ -1686,6 +1686,15 @@ async function returnQuotationToDraft(
           : "Only approved quotations can be returned to Draft")
       }
       assertQuotationTransition(quotation.status, "draft")
+      if (expectedStatus === "approved") {
+        const [funnel] = await tx
+          .select({ status: funnels.status })
+          .from(funnels)
+          .where(and(eq(funnels.tenantId, ctx.tenantId), eq(funnels.id, quotation.funnelId)))
+          .limit(1)
+        const blocker = returnToDraftBlocker(funnel?.status, ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY))
+        if (blocker) throw new Error(blocker)
+      }
 
       if (quotation.isPrimary) {
         const [linkedMilestone] = await tx

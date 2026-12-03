@@ -1,7 +1,7 @@
 "use client"
 import { StatusCallout } from "@/components/status-callout"
 import { formatQuantity } from "@/lib/quotation-quantity"
-import { canEditQuotationAtStatus, isQuotationLapsed } from "@/lib/quotation-role-rules"
+import { canEditQuotationAtStatus, isQuotationLapsed, returnToDraftBlocker } from "@/lib/quotation-role-rules"
 import { LineMoveButtons } from "@/components/line-move-buttons"
 import { useRecordTab } from "@/hooks/use-record-tab"
 
@@ -248,7 +248,8 @@ export function QuotationForm({
     isPendingApproval && hasQuotationAction("approve")
   const showSend = isApproved && hasQuotationAction("send")
   const showRecall = isPendingApproval && hasQuotationAction("recall")
-  const showReset = isApproved && hasQuotationAction("return_to_draft")
+  const showReset = isApproved && hasQuotationAction("return_to_draft") &&
+    !returnToDraftBlocker(funnelStatus, !!perms.canManageAny)
   // Accept is now Mark as Won (below); the customer can still reject a sent quotation.
   const showCustomerReject =
     isSent && hasQuotationAction("reject_customer") && !pendingWonRequest

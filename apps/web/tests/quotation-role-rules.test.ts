@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { canEditQuotationAtStatus, isQuotationLapsed, lapsedQuotationBlocker } from "@/lib/quotation-role-rules"
+import { canEditQuotationAtStatus, isQuotationLapsed, lapsedQuotationBlocker, returnToDraftBlocker } from "@/lib/quotation-role-rules"
 
 describe("quotation role rules (JIE-114)", () => {
   it("locks sent quotations for Sales, but Sales Admin and Admin edit draft, approved and sent", () => {
@@ -18,5 +18,19 @@ describe("quotation role rules (JIE-114)", () => {
     expect(lapsedQuotationBlocker("2026-12-01", "2026-12-02", false, "sent")).toMatch(/can't be sent/)
     expect(lapsedQuotationBlocker("2026-12-01", "2026-12-02", true, "won")).toBeNull()
     expect(lapsedQuotationBlocker("2026-12-31", "2026-12-02", false, "won")).toBeNull()
+  })
+})
+
+describe("Return to Draft on a Closed Won Funnel (JIE-114)", () => {
+  it("blocks a salesperson once the Funnel is won", () => {
+    expect(returnToDraftBlocker("won", false)).toMatch(/only Sales Admin/)
+  })
+  it("lets Sales Admin return it to Draft", () => {
+    expect(returnToDraftBlocker("won", true)).toBeNull()
+  })
+  it("leaves open, lost and unknown Funnels alone", () => {
+    for (const status of ["open", "lost", "on_hold", null, undefined]) {
+      expect(returnToDraftBlocker(status, false)).toBeNull()
+    }
   })
 })

@@ -27,3 +27,13 @@ export function lapsedQuotationBlocker(validUntil: string | null | undefined, to
   if (!isQuotationLapsed(validUntil, today) || manageAny) return null
   return `This quotation's Valid Until date (${validUntil}) has passed, so it can't be ${action}. Create a revision with a new Valid Until date and get it approved, or ask Sales Admin.`
 }
+
+/**
+ * Return to Draft on an approved quotation whose Funnel is already Closed Won
+ * is for "quotation.manage_any" only (JIE-114, decided 3 Dec 2026). A
+ * salesperson asks Sales Admin instead of reworking a won deal's quotation.
+ */
+export function returnToDraftBlocker(funnelStatus: string | null | undefined, manageAny: boolean): string | null {
+  if (manageAny || funnelStatus !== "won") return null
+  return "This Funnel is Closed Won, so only Sales Admin can return its quotation to Draft."
+}
