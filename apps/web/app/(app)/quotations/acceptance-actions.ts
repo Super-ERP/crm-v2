@@ -10,7 +10,7 @@ import { requireContext, assertCan } from "@/lib/server-context"
 import { storage } from "@/lib/storage"
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_LABEL } from "@/lib/attachment-limits"
 import { toDateString } from "@/lib/dates"
-import { backfillAcceptanceDate, classifyBackfill, type BackfillAction } from "@/lib/quotation-acceptance"
+import { backfillAcceptanceDate, classifyBackfill, type BackfillAction } from "@/lib/quotation-won"
 import type { QuotationStatus } from "@/lib/quotation-transitions"
 import { recordQuotationAcceptance, switchToAcceptedPrimary, undoQuotationAcceptance } from "@/server/services/quotation-acceptance"
 
