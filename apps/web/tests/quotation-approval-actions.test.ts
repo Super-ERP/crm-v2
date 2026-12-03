@@ -63,6 +63,7 @@ import {
   sendQuotation,
   submitQuotationForApproval,
   rejectCustomerQuotation,
+  updateQuotation,
 } from "@/app/(app)/quotations/actions"
 
 type Chain = {
@@ -473,6 +474,32 @@ describe("quotation approval actions", () => {
       [{ ownerMemberId: "rep", status: "won", accountId: "account-1" }],
     ]).tx
     expect(await acceptQuotation("quote-1")).toMatchObject({ ok: false, error: expect.stringContaining("can't be won") })
+  })
+
+  it("blocks Sales from sending a lapsed quotation on a Closed Won funnel (JIE-114 over the interim relief)", async () => {
+    const fixture = txWithSelects([
+      [{ id: "quote-1", funnelId: "funnel-1", status: "approved", validUntil: "2025-04-30", taxSettingId: null, headerDiscount: "0.00", isPrimary: false, quoteNumber: "Q-1" }],
+      [{ ownerMemberId: "rep", status: "won" }],
+    ])
+    currentTx = fixture.tx
+
+    expect(await sendQuotation("quote-1")).toMatchObject({ ok: false, error: expect.stringContaining("Valid Until date (2025-04-30) has passed") })
+    expect(fixture.updates).toHaveLength(0)
+    expect(mocks.writeAudit).not.toHaveBeenCalled()
+  })
+
+  it("blocks Sales from editing a sent quotation on a Closed Won funnel", async () => {
+    const fixture = txWithSelects([
+      [{ id: "quote-1", funnelId: "funnel-1", status: "sent", validUntil: "2099-01-01" }],
+      [{ ownerMemberId: "rep", currency: "MYR", accountId: "account-1" }],
+    ])
+    currentTx = fixture.tx
+
+    expect(await updateQuotation("quote-1", {} as never)).toEqual({
+      ok: false,
+      error: "Only draft quotations can be edited. Ask Sales Admin to change a sent quotation.",
+    })
+    expect(fixture.updates).toHaveLength(0)
   })
 
   it("lets Sales Admin accept Sent quotations past Valid Until while rejecting when another quote is already accepted", async () => {
