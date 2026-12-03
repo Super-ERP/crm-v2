@@ -8,6 +8,21 @@ import type { QuotationStatus } from "@/lib/quotation-transitions"
  * time on the quotation page and in bulk to backfill Won Funnels.
  */
 
+/**
+ * The Won data a stage-approval request carries (JIE-113). Stored on
+ * `stage_approval_requests.won_payload` and applied by decideApproval when the
+ * Funnel's move to Closed Won is approved.
+ */
+export type WonRequestPayload = {
+  acceptedOn: string
+  note: string
+  attachmentId: string | null
+  noProofReason: string | null
+  lapsed: boolean
+  validUntil: string | null
+  previousStatus: QuotationStatus
+}
+
 /** Statuses Mark as Won may start from (draft, approved and expired are Sales Admin only). */
 export const WON_STARTABLE_STATUSES: readonly QuotationStatus[] = ["draft", "approved", "sent", "expired"]
 

@@ -8,9 +8,12 @@ import {
   timestamp,
   index,
 } from "drizzle-orm/pg-core"
+import { sql } from "drizzle-orm"
 import { organization, member } from "./auth"
 import { funnels, pipelineStages } from "./pipeline"
+import { quotations } from "./quotations"
 import { timestamps } from "./_helpers"
+import type { WonRequestPayload } from "../../lib/quotation-won"
 
 export const approvalStatus = pgEnum("approval_status", [
   "pending",
@@ -79,8 +82,18 @@ export const stageApprovalRequests = pgTable("stage_approval_requests", {
     .notNull()
     .defaultNow(),
   decidedAt: timestamp("decided_at", { withTimezone: true }),
+  /** Mark as Won (JIE-113): the quotation to turn Won when this move is approved. */
+  wonQuotationId: uuid("won_quotation_id").references(() => quotations.id, {
+    onDelete: "set null",
+  }),
+  /** Mark as Won (JIE-113): date, proof and note applied on approval. */
+  wonPayload: jsonb("won_payload").$type<WonRequestPayload>(),
   ...timestamps,
-})
+}, (t) => [
+  index("stage_approval_requests_won_quotation_pending_idx")
+    .on(t.wonQuotationId)
+    .where(sql`${t.status} = 'pending'`),
+])
 
 /** Polymorphic file metadata. Bytes live in object storage / a mounted volume. */
 export const attachments = pgTable(

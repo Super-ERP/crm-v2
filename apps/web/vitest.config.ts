@@ -30,6 +30,7 @@ const ISOLATED_DB_TESTS = [
   "tests/related-void-records-db.test.ts",
   "tests/reset-master-db.test.ts",
   "tests/service-seat-access-db.test.ts",
+  "tests/stage-advance-in-tx-db.test.ts",
   "tests/table-core-adapters-db.test.ts",
   "tests/table-relationships-db.test.ts",
   "tests/void-duplicate-funnel-db.test.ts",

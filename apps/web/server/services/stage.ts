@@ -42,6 +42,7 @@ import { scheduleOutboxDrain } from "@/server/services/mailer"
 import { getEntitledModuleMap } from "@/lib/modules.server"
 import type { ServerContext } from "@/lib/server-context"
 import { normalizeCustomFieldValue } from "@/lib/input-validation"
+import type { WonRequestPayload } from "@/lib/quotation-won"
 // Shared LOCAL YYYY-MM-DD formatter. Deriving `actualCloseDate` from this (a
 // local-calendar slice) instead of a raw UTC `toISOString().slice(0,10)` keeps
 // the date consistent with the `closedAt` timestamptz instead of rolling a day
@@ -102,7 +103,8 @@ async function createApprovalRequest(
   opp: OppRow,
   target: StageRow,
   approverMemberId: string,
-  reason?: string
+  reason?: string,
+  won?: { quotationId?: string; payload?: WonRequestPayload }
 ): Promise<{ approvalRequestId: string; created: boolean }> {
   if (!ctx.memberId) throw new Error("No member context")
 
@@ -117,7 +119,20 @@ async function createApprovalRequest(
       )
     )
     .limit(1)
-  if (existing) return { approvalRequestId: existing.id, created: false }
+  const wonSet = {
+    ...(won?.quotationId !== undefined ? { wonQuotationId: won.quotationId } : {}),
+    ...(won?.payload !== undefined ? { wonPayload: won.payload } : {}),
+  }
+  if (existing) {
+    // A Mark as Won repeat refreshes the Won data on the pending request.
+    if (Object.keys(wonSet).length > 0) {
+      await tx
+        .update(stageApprovalRequests)
+        .set(wonSet)
+        .where(eq(stageApprovalRequests.id, existing.id))
+    }
+    return { approvalRequestId: existing.id, created: false }
+  }
 
   const [req] = await tx
     .insert(stageApprovalRequests)
@@ -132,6 +147,7 @@ async function createApprovalRequest(
       reason: reason?.trim() || "Stage advance requested",
       status: "pending",
       approverMemberId,
+      ...wonSet,
     })
     .returning()
   await writeAudit(tx, ctx, {
@@ -247,7 +263,9 @@ async function applyStageMove(
   toStage: StageRow,
   source: "manual" | "approval" | "quote_won",
   approvalRequestId?: string | null,
-  reason?: string | null
+  reason?: string | null,
+  /** Judge the billing schedule against this quotation (Mark as Won). */
+  wonQuotationId?: string
 ): Promise<void> {
   const status = kindToStatus(toStage.kind)
   const closing = status === "won" || status === "lost"
@@ -285,7 +303,7 @@ async function applyStageMove(
   if (!reopening && (toStage.kind === "WON" || (toStage.kind === "OPEN" && commitStage[0] && toStage.sortOrder >= commitStage[0].sortOrder))) {
     await assertCommitNature(tx, ctx, opp)
     if (!opp.projectCode?.trim()) throw new Error("Choose a project code before advancing to 4a.")
-    await assertBillingScheduleForFunnel(tx, opp.id)
+    await assertBillingScheduleForFunnel(tx, opp.id, { quotationId: wonQuotationId })
   }
 
   // ── Salesforce "Closed Won" automations (core) ─────────────────────────────
@@ -391,6 +409,232 @@ async function applyStageMove(
 
 export type AdvanceOutcome = { moved: boolean; approvalRequestId?: string }
 
+export type AdvanceInput = {
+  funnelId: string
+  targetStageId: string
+  reason?: string
+  /** Custom-field values captured in the advance dialog, merged onto the
+   *  funnel before the entry gate is evaluated. */
+  customFields?: Record<string, string>
+  /** Kanban moves do not require PPVVC completion before stage change. */
+  skipPpvvc?: boolean
+  projectCodeChoice?: ProjectCodeChoice
+  billingSchedule?: BillingScheduleInput[]
+  /** Stage-history source of a direct move. */
+  source?: "manual" | "quote_won"
+  /** Judge the billing schedule against this quotation as if it were Won (Mark as Won below 4a). */
+  wonQuotationId?: string
+  /** Stored on the approval request; applied by decideApproval. */
+  wonRequest?: WonRequestPayload
+}
+
+/** Approvers with no superior act directly; everyone else routes to their reporting manager. */
+async function stageApprovalRoute(
+  tx: Tx,
+  ctx: ServerContext,
+  from: StageRow,
+  target: StageRow,
+  allStages: StageRow[]
+): Promise<{ direct: boolean; approverMemberId: string | null }> {
+  return requiresApprovalForTransition(from, target, allStages)
+    ? await resolveApprovalRoute(tx, ctx, PERMISSIONS.STAGE_ADVANCE_APPROVE)
+    : { direct: true, approverMemberId: null }
+}
+
+/** Same route decision advanceStageInTx makes; used by the Won preflight. */
+export async function wouldNeedStageApproval(
+  tx: Tx,
+  ctx: ServerContext,
+  funnel: { currentStageId: string; pipelineId: string },
+  targetStageId: string
+): Promise<boolean> {
+  const allStages = await tx
+    .select()
+    .from(pipelineStages)
+    .where(eq(pipelineStages.pipelineId, funnel.pipelineId))
+  const from = allStages.find((s) => s.id === funnel.currentStageId)
+  if (!from) throw new Error("Current stage not found")
+  const target = allStages.find((s) => s.id === targetStageId)
+  if (!target) throw new Error("Stage not found")
+  return !(await stageApprovalRoute(tx, ctx, from, target, allStages)).direct
+}
+
+/**
+ * The stage move inside the caller's transaction. The caller must hold
+ * `stage.advance` and schedule an outbox drain for the returned ids after
+ * commit. See requestStageAdvance for the two gates.
+ */
+export async function advanceStageInTx(
+  tx: Tx,
+  ctx: ServerContext,
+  input: AdvanceInput
+): Promise<AdvanceOutcome & { outboxIds: string[] }> {
+  const outboxIds: string[] = []
+  const opp = await assertFunnelCodeAccess(tx, ctx, input.funnelId)
+
+  // The SF-parity validation rules read the parent Opportunity CONTAINER's
+  // live fields (e.g. `Opportunity__r.Vision__c`), not the funnel's cascaded
+  // copy, which can drift after a container edit.
+  const [container] = await tx
+    .select()
+    .from(opportunities)
+    .where(
+      and(
+        eq(opportunities.id, opp.opportunityId),
+        isNull(opportunities.deletedAt)
+      )
+    )
+    .limit(1)
+  if (!container) throw new Error("Opportunity not found")
+
+  // Every stage of this funnel — needed to resolve the requirements of any
+  // intermediate stages a multi-stage jump skips over.
+  const allStages = await tx
+    .select()
+    .from(pipelineStages)
+    .where(eq(pipelineStages.pipelineId, opp.pipelineId))
+
+  const from = allStages.find((s) => s.id === opp.currentStageId)
+  if (!from) throw new Error("Current stage not found")
+
+  const target = allStages.find((s) => s.id === input.targetStageId)
+  if (!target) throw new Error("Stage not found")
+  if (target.pipelineId !== opp.pipelineId)
+    throw new Error("Stage does not belong to this funnel")
+
+  // Enforce the stage state machine before anything else.
+  assertTransitionAllowed(from, target)
+  const rollback = isRollbackTransition(from, target)
+  if (!rollback && requiresCommitSetup(from, target, allStages)) {
+    await assertCommitNature(tx, ctx, opp)
+    if (!input.projectCodeChoice || !["new", "existing"].includes(input.projectCodeChoice.mode)) throw new Error("Choose Generate new project code or Select existing project code before advancing to 4a.")
+    opp.projectCode = await assignFunnelProjectCode(tx, ctx, opp.id, input.projectCodeChoice)
+    if (input.billingSchedule !== undefined) {
+      if (!ctx.can(PERMISSIONS.PAYMENT_MILESTONE_MANAGE)) throw new Error("FORBIDDEN: missing payment_milestone.manage")
+      await saveBillingSchedule(tx, { funnelId: opp.id, rows: input.billingSchedule })
+    }
+    await assertBillingScheduleForFunnel(tx, opp.id, { quotationId: input.wonQuotationId })
+    // Compatibility fields summarize the earliest scheduled invoice, while the
+    // schedule remains the authoritative per-row forecast.
+    const rows = await tx.execute<{month:string;year:number}>(sql`select expected_invoice_month as month, expected_invoice_year as year from payment_milestones where funnel_id=${opp.id} and tenant_id=${ctx.tenantId} and deleted_at is null order by expected_invoice_year, array_position(ARRAY['January','February','March','April','May','June','July','August','September','October','November','December'],expected_invoice_month),sort_order limit 1`)
+    if (rows[0]) {
+      opp.expectedInvoiceMonth=rows[0].month; opp.expectedInvoiceYear=rows[0].year
+      await tx.update(funnels).set({expectedInvoiceMonth:opp.expectedInvoiceMonth,expectedInvoiceYear:opp.expectedInvoiceYear}).where(eq(funnels.id,opp.id))
+    }
+  }
+
+  const [settings] = await tx
+    .select()
+    .from(tenantSettings)
+    .where(eq(tenantSettings.organizationId, ctx.tenantId))
+    .limit(1)
+  const customFieldDefs = settings?.customFunnelFields ?? []
+  const stageCustomFields = normalizeAdvanceCustomFields(
+    input.customFields,
+    customFieldDefs
+  )
+
+  // Merge the dialog's custom-field values onto the funnel before evaluating
+  // the gate, so the info the user just filled in counts.
+  const mergedCustom: Record<string, unknown> = {
+    ...((opp.customFields ?? {}) as Record<string, unknown>),
+    ...(stageCustomFields ?? {}),
+  }
+
+  // Entry requirements: the information that must be on the funnel before it
+  // may enter this stage (mirrors Salesforce's "fill the info to mark this
+  // stage" gate). Authoritative — the dialog pre-checks the same rules.
+  // Presets read real columns; custom fields read the merged values. A
+  // multi-stage jump (e.g. 0e→4a) must satisfy every stage it passes through.
+  const stageGate = buildStageGate(
+    stageGateState(opp, container),
+    mergedCustom,
+    customFieldDefs
+  )
+  const requiredKeys = requiredKeysForTransition(
+    allStages,
+    from,
+    target,
+    customFieldDefs,
+    input.skipPpvvc
+  )
+  const missing = rollback ? [] : missingFromKeys(requiredKeys, stageGate)
+  if (!rollback && missing.length > 0) {
+    throw new Error(
+      `Add ${missing.map((m) => m.label).join(", ")} before moving to ${target.name}.`
+    )
+  }
+  if (requiresTransitionReason(from, target) && !input.reason?.trim()) {
+    throw new Error(
+      `${(from.kind === "LOST" || from.kind === "WON") && !requiresCloseRemarks(target.kind) ? "Reopen reason" : closeRemarksLabel(target.kind)} is required to move to ${target.name}.`
+    )
+  }
+
+  // Persist the captured custom-field values (even when the move only queues
+  // an approval — the info is now on record for the approver).
+  if (stageCustomFields && Object.keys(stageCustomFields).length > 0) {
+    await tx
+      .update(funnels)
+      .set({ customFields: mergedCustom as Record<string, string> })
+      .where(eq(funnels.id, opp.id))
+  }
+
+  if (!ctx.memberId && !ctx.isSuperadmin) throw new Error("An active member is required to change stage")
+  const route = await stageApprovalRoute(tx, ctx, from, target, allStages)
+
+  if (route.direct) {
+    await cancelPendingApprovalRequests(tx, ctx, opp.id, rollback ? "funnel moved back" : "funnel moved directly")
+    await applyStageMove(
+      tx,
+      ctx,
+      opp,
+      target,
+      input.source ?? "manual",
+      null,
+      input.reason?.trim() || null,
+      input.wonQuotationId
+    )
+    return { moved: true, outboxIds }
+  }
+
+  if (!route.approverMemberId) throw new Error("No eligible reporting manager")
+  const { approvalRequestId, created } = await createApprovalRequest(
+    tx,
+    ctx,
+    opp,
+    target,
+    route.approverMemberId,
+    input.reason,
+    { quotationId: input.wonQuotationId, payload: input.wonRequest }
+  )
+  if (created) {
+    const requesterName = await lookupMemberName(tx, ctx.tenantId, ctx.memberId)
+    const { outboxId } = await enqueueNotification(tx, {
+      tenantId: ctx.tenantId,
+      recipientMemberId: route.approverMemberId,
+      actorMemberId: ctx.memberId,
+      kind: "approval.requested",
+      title: `Stage approval requested: ${opp.name}`,
+      body: `${requesterName} requested moving funnel "${opp.name}" from ${from.name} to ${target.name}.`,
+      href: `/approvals?tab=incoming&kind=stage&id=${approvalRequestId}`,
+      entityType: "stage_approval_request",
+      entityId: approvalRequestId,
+      sendEmail: true,
+      emailSubject: `[Approval Needed] Stage move to ${target.name}: ${opp.name}`,
+      emailCtaLabel: "Review stage request",
+      emailDetails: [
+        { label: "Funnel", value: opp.name },
+        { label: "From Stage", value: from.name },
+        { label: "Target Stage", value: target.name },
+        { label: "Requested By", value: requesterName },
+        ...(input.reason?.trim() ? [{ label: "Reason", value: input.reason.trim() }] : []),
+      ],
+    })
+    if (outboxId) outboxIds.push(outboxId)
+  }
+  return { moved: false, approvalRequestId, outboxIds }
+}
+
 /**
  * Two gates: (1) the caller must already hold `stage.advance`. (2) if the target
  * stage requires approval AND the actor does not hold stage-approval permission, the stage does NOT move — a pending approval request is
@@ -398,187 +642,14 @@ export type AdvanceOutcome = { moved: boolean; approvalRequestId?: string }
  */
 export async function requestStageAdvance(
   ctx: ServerContext,
-  input: {
-    funnelId: string
-    targetStageId: string
-    reason?: string
-    /** Custom-field values captured in the advance dialog, merged onto the
-     *  funnel before the entry gate is evaluated. */
-    customFields?: Record<string, string>
-    /** Kanban moves do not require PPVVC completion before stage change. */
-    skipPpvvc?: boolean
-    projectCodeChoice?: ProjectCodeChoice
-    billingSchedule?: BillingScheduleInput[]
-  }
+  input: AdvanceInput
 ): Promise<AdvanceOutcome> {
   if (!ctx.can(PERMISSIONS.STAGE_ADVANCE)) throw new Error("FORBIDDEN: missing stage.advance")
-  const outboxIds: string[] = []
-  const outcome = await runInTenant(ctx.tenantId, async (tx) => {
-    const opp = await assertFunnelCodeAccess(tx, ctx, input.funnelId)
-
-    // The SF-parity validation rules read the parent Opportunity CONTAINER's
-    // live fields (e.g. `Opportunity__r.Vision__c`), not the funnel's cascaded
-    // copy, which can drift after a container edit.
-    const [container] = await tx
-      .select()
-      .from(opportunities)
-      .where(
-        and(
-          eq(opportunities.id, opp.opportunityId),
-          isNull(opportunities.deletedAt)
-        )
-      )
-      .limit(1)
-    if (!container) throw new Error("Opportunity not found")
-
-    // Every stage of this funnel — needed to resolve the requirements of any
-    // intermediate stages a multi-stage jump skips over.
-    const allStages = await tx
-      .select()
-      .from(pipelineStages)
-      .where(eq(pipelineStages.pipelineId, opp.pipelineId))
-
-    const from = allStages.find((s) => s.id === opp.currentStageId)
-    if (!from) throw new Error("Current stage not found")
-
-    const target = allStages.find((s) => s.id === input.targetStageId)
-    if (!target) throw new Error("Stage not found")
-    if (target.pipelineId !== opp.pipelineId)
-      throw new Error("Stage does not belong to this funnel")
-
-    // Enforce the stage state machine before anything else.
-    assertTransitionAllowed(from, target)
-    const rollback = isRollbackTransition(from, target)
-    if (!rollback && requiresCommitSetup(from, target, allStages)) {
-      await assertCommitNature(tx, ctx, opp)
-      if (!input.projectCodeChoice || !["new", "existing"].includes(input.projectCodeChoice.mode)) throw new Error("Choose Generate new project code or Select existing project code before advancing to 4a.")
-      opp.projectCode = await assignFunnelProjectCode(tx, ctx, opp.id, input.projectCodeChoice)
-      if (input.billingSchedule !== undefined) {
-        if (!ctx.can(PERMISSIONS.PAYMENT_MILESTONE_MANAGE)) throw new Error("FORBIDDEN: missing payment_milestone.manage")
-        await saveBillingSchedule(tx, { funnelId: opp.id, rows: input.billingSchedule })
-      }
-      await assertBillingScheduleForFunnel(tx, opp.id)
-      // Compatibility fields summarize the earliest scheduled invoice, while the
-      // schedule remains the authoritative per-row forecast.
-      const rows = await tx.execute<{month:string;year:number}>(sql`select expected_invoice_month as month, expected_invoice_year as year from payment_milestones where funnel_id=${opp.id} and tenant_id=${ctx.tenantId} and deleted_at is null order by expected_invoice_year, array_position(ARRAY['January','February','March','April','May','June','July','August','September','October','November','December'],expected_invoice_month),sort_order limit 1`)
-      if (rows[0]) {
-        opp.expectedInvoiceMonth=rows[0].month; opp.expectedInvoiceYear=rows[0].year
-        await tx.update(funnels).set({expectedInvoiceMonth:opp.expectedInvoiceMonth,expectedInvoiceYear:opp.expectedInvoiceYear}).where(eq(funnels.id,opp.id))
-      }
-    }
-
-    const [settings] = await tx
-      .select()
-      .from(tenantSettings)
-      .where(eq(tenantSettings.organizationId, ctx.tenantId))
-      .limit(1)
-    const customFieldDefs = settings?.customFunnelFields ?? []
-    const stageCustomFields = normalizeAdvanceCustomFields(
-      input.customFields,
-      customFieldDefs
-    )
-
-    // Merge the dialog's custom-field values onto the funnel before evaluating
-    // the gate, so the info the user just filled in counts.
-    const mergedCustom: Record<string, unknown> = {
-      ...((opp.customFields ?? {}) as Record<string, unknown>),
-      ...(stageCustomFields ?? {}),
-    }
-
-    // Entry requirements: the information that must be on the funnel before it
-    // may enter this stage (mirrors Salesforce's "fill the info to mark this
-    // stage" gate). Authoritative — the dialog pre-checks the same rules.
-    // Presets read real columns; custom fields read the merged values. A
-    // multi-stage jump (e.g. 0e→4a) must satisfy every stage it passes through.
-    const stageGate = buildStageGate(
-      stageGateState(opp, container),
-      mergedCustom,
-      customFieldDefs
-    )
-    const requiredKeys = requiredKeysForTransition(
-      allStages,
-      from,
-      target,
-      customFieldDefs,
-      input.skipPpvvc
-    )
-    const missing = rollback ? [] : missingFromKeys(requiredKeys, stageGate)
-    if (!rollback && missing.length > 0) {
-      throw new Error(
-        `Add ${missing.map((m) => m.label).join(", ")} before moving to ${target.name}.`
-      )
-    }
-    if (requiresTransitionReason(from, target) && !input.reason?.trim()) {
-      throw new Error(
-        `${(from.kind === "LOST" || from.kind === "WON") && !requiresCloseRemarks(target.kind) ? "Reopen reason" : closeRemarksLabel(target.kind)} is required to move to ${target.name}.`
-      )
-    }
-
-    // Persist the captured custom-field values (even when the move only queues
-    // an approval — the info is now on record for the approver).
-    if (stageCustomFields && Object.keys(stageCustomFields).length > 0) {
-      await tx
-        .update(funnels)
-        .set({ customFields: mergedCustom as Record<string, string> })
-        .where(eq(funnels.id, opp.id))
-    }
-
-    if (!ctx.memberId && !ctx.isSuperadmin) throw new Error("An active member is required to change stage")
-    // Approvers with no superior act directly; everyone else routes to their reporting manager.
-    const route = requiresApprovalForTransition(from, target, allStages)
-      ? await resolveApprovalRoute(tx, ctx, PERMISSIONS.STAGE_ADVANCE_APPROVE)
-      : { direct: true, approverMemberId: null }
-
-    if (route.direct) {
-      await cancelPendingApprovalRequests(tx, ctx, opp.id, rollback ? "funnel moved back" : "funnel moved directly")
-      await applyStageMove(
-        tx,
-        ctx,
-        opp,
-        target,
-        "manual",
-        null,
-        input.reason?.trim() || null
-      )
-      return { moved: true }
-    }
-
-    if (!route.approverMemberId) throw new Error("No eligible reporting manager")
-    const { approvalRequestId, created } = await createApprovalRequest(
-      tx,
-      ctx,
-      opp,
-      target,
-      route.approverMemberId,
-      input.reason
-    )
-    if (created) {
-      const requesterName = await lookupMemberName(tx, ctx.tenantId, ctx.memberId)
-      const { outboxId } = await enqueueNotification(tx, {
-        tenantId: ctx.tenantId,
-        recipientMemberId: route.approverMemberId,
-        actorMemberId: ctx.memberId,
-        kind: "approval.requested",
-        title: `Stage approval requested: ${opp.name}`,
-        body: `${requesterName} requested moving funnel "${opp.name}" from ${from.name} to ${target.name}.`,
-        href: `/approvals?tab=incoming&kind=stage&id=${approvalRequestId}`,
-        entityType: "stage_approval_request",
-        entityId: approvalRequestId,
-        sendEmail: true,
-        emailSubject: `[Approval Needed] Stage move to ${target.name}: ${opp.name}`,
-        emailCtaLabel: "Review stage request",
-        emailDetails: [
-          { label: "Funnel", value: opp.name },
-          { label: "From Stage", value: from.name },
-          { label: "Target Stage", value: target.name },
-          { label: "Requested By", value: requesterName },
-          ...(input.reason?.trim() ? [{ label: "Reason", value: input.reason.trim() }] : []),
-        ],
-      })
-      if (outboxId) outboxIds.push(outboxId)
-    }
-    return { moved: false, approvalRequestId }
-  }, { deadlockRetries: 2 })
+  const { outboxIds, ...outcome } = await runInTenant(
+    ctx.tenantId,
+    (tx) => advanceStageInTx(tx, ctx, input),
+    { deadlockRetries: 2 }
+  )
   scheduleOutboxDrain(ctx.tenantId, outboxIds)
   return outcome
 }

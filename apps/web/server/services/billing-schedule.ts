@@ -314,7 +314,13 @@ export async function saveBillingSchedule(
   return saved.sort((a, b) => a.sortOrder - b.sortOrder)
 }
 
-export async function assertBillingScheduleForFunnel(tx: Tx, funnelId: string) {
+/**
+ * The 4a/Closed Won billing gate. `opts.quotationId` (Mark as Won below 4a,
+ * JIE-113) judges the schedule against that quotation as if it were Won: it is
+ * read instead of the primary quotation and its status is not checked, but it
+ * must still belong to the Funnel and not be deleted.
+ */
+export async function assertBillingScheduleForFunnel(tx: Tx, funnelId: string, opts?: { quotationId?: string }) {
   const [funnel] = await tx
     .select({
       id: funnels.id,
@@ -324,8 +330,9 @@ export async function assertBillingScheduleForFunnel(tx: Tx, funnelId: string) {
     .from(funnels)
     .where(and(eq(funnels.id, funnelId), isNull(funnels.deletedAt)))
     .for("update")
-  const quoteId = funnel?.primaryQuotationId
-  if (!quoteId) throw new Error("Select a primary quotation before advancing to 4a.")
+  const override = opts?.quotationId
+  const quoteId = override ?? funnel?.primaryQuotationId
+  if (!funnel || !quoteId) throw new Error("Select a primary quotation before advancing to 4a.")
 
   const [quote] = await tx
     .select({
@@ -337,7 +344,7 @@ export async function assertBillingScheduleForFunnel(tx: Tx, funnelId: string) {
     .from(quotations)
     .where(and(eq(quotations.id, quoteId), eq(quotations.funnelId, funnelId), isNull(quotations.deletedAt)))
     .for("update")
-  if (!quote || !isPrimaryEligibleStatus(quote.status)) {
+  if (!quote || (!override && !isPrimaryEligibleStatus(quote.status))) {
     throw new Error("An approved, sent, or accepted primary quotation is required.")
   }
 
