@@ -8,11 +8,23 @@ import type { ServerContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
 import { toDateString } from "@/lib/dates"
 
-const runtime = vi.hoisted(() => ({ run: vi.fn() }))
+const runtime = vi.hoisted(() => ({ run: vi.fn(), ctx: null as unknown as ServerContext }))
 vi.mock("@/db", () => ({ db: {}, runInTenant: runtime.run }))
-vi.mock("@/lib/modules.server", () => ({ getEntitledModuleMap: async () => ({ finance: false }) }))
+vi.mock("@/lib/modules.server", () => ({ getEntitledModuleMap: async () => ({ finance: false }), requireEntitledModule: vi.fn() }))
+vi.mock("@/lib/actions", () => ({
+  withTenant: async (_p: string, work: (tx: Tx, ctx: ServerContext) => unknown) => runtime.run(runtime.ctx.tenantId, (tx: Tx) => work(tx, runtime.ctx)),
+  requireContext: async () => runtime.ctx,
+}))
+vi.mock("@/lib/action-result", () => ({
+  runAction: async (fn: () => Promise<unknown>) => {
+    try { return { ok: true, data: await fn() } } catch (e) { return { ok: false, error: (e as Error).message } }
+  },
+}))
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
 
-import { applyQuotationWon, getWonPreflight, markQuotationWon, QUOTATION_WON, type MarkWonInput, type StoredFile } from "@/server/services/quotation-won"
+import { applyQuotationWon, getWonPreflight, markQuotationWon, pendingWonRequestFor, QUOTATION_WON, type MarkWonInput, type StoredFile } from "@/server/services/quotation-won"
+import { decideApproval } from "@/server/services/stage"
+import { sendQuotation, updateQuotation } from "@/app/(app)/quotations/actions"
 
 const url = process.env.TEST_DATABASE_ADMIN_URL
 
@@ -20,7 +32,7 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
   let dbHandle: IsolatedMigratedDb
   let pg: IsolatedMigratedDb["pg"]
   const tenant = randomUUID(), account = randomUUID(), parent = randomUUID(), pipeline = randomUUID()
-  const s0e = randomUUID(), s3 = randomUUID(), s4a = randomUUID(), sWon = randomUUID()
+  const s0e = randomUUID(), s3 = randomUUID(), s4a = randomUUID(), sWon = randomUUID(), sLost = randomUUID()
   const today = toDateString()
   let seq = 0
 
@@ -101,7 +113,8 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
       (${s0e},${tenant},${pipeline},'0E Start','0e','OPEN',0,'[]'::jsonb),
       (${s3},${tenant},${pipeline},'3B Propose','3b','OPEN',3,'[]'::jsonb),
       (${s4a},${tenant},${pipeline},'4A Commit','4a','OPEN',4,'[]'::jsonb),
-      (${sWon},${tenant},${pipeline},'Closed Won','won','WON',5,'[]'::jsonb)`
+      (${sWon},${tenant},${pipeline},'Closed Won','won','WON',5,'[]'::jsonb),
+      (${sLost},${tenant},${pipeline},'Closed Lost','lost','LOST',6,'[]'::jsonb)`
     runtime.run.mockImplementation(async (tenantId: string, work: (tx: Tx) => unknown) =>
       drizzle(pg).transaction(async (tx) => {
         await tx.execute(sql`select set_config('app.current_tenant', ${tenantId}, true)`)
@@ -322,4 +335,121 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
     expect((await quoteRow(quote)).status).toBe("sent")
     expect(await pg`select id from stage_approval_requests where funnel_id=${funnel}`).toHaveLength(0)
   })
+  // ── Won requests: approve / reject / cancel (Task 5) ──────────────────────
+  const decide = (ctx: ServerContext, requestId: string, decision: "approved" | "rejected" | "cancelled", note?: string) =>
+    decideApproval(ctx, { requestId, decision, note })
+  async function wonRequest(opts: Partial<FunnelOpts> = {}) {
+    const made = await makeFunnel({ stage: s3, ...opts })
+    const result = await mark(repCtx, input(made.quote, { projectCodeChoice: { mode: "new" } }))
+    expect(result.outcome).toBe("approval_requested")
+    return { ...made, requestId: result.approvalRequestId! }
+  }
+  const requestRow = async (id: string) => (await pg`select status::text, decision_note from stage_approval_requests where id=${id}`)[0]
+
+  it("manager approves a Won request: quotation Won and Funnel Closed Won together", async () => {
+    const { funnel, quote, requestId } = await wonRequest()
+    const outcome = await decide(mgrCtx, requestId, "approved")
+    expect(outcome.status).toBe("approved")
+    expect(await quoteRow(quote)).toMatchObject({ status: "won", is_primary: true })
+    expect((await quoteRow(quote)).accepted_at).toBeTruthy()
+    expect(await funnelRow(funnel)).toMatchObject({ status: "won", current_stage_id: sWon, primary_quotation_id: quote })
+    expect((await requestRow(requestId)).status).toBe("approved")
+    const history = await pg`select source::text, approval_request_id from funnel_stage_history where funnel_id=${funnel}`
+    expect(history).toEqual([{ source: "quote_won", approval_request_id: requestId }])
+    const audits = await wonAudits(quote)
+    expect(audits).toHaveLength(1)
+    const [attachment] = await pg`select id from attachments where attachable_type='quotation' and attachable_id=${quote}`
+    expect(audits[0].metadata).toMatchObject({ source: "approval", stageOutcome: "moved", previousStatus: "sent", attachmentId: attachment.id })
+  })
+
+  it("manager approves a Won request on an already Won quotation: only the Funnel moves (R9)", async () => {
+    const { funnel, quote, requestId } = await wonRequest({ quoteStatus: "won" })
+    expect((await decide(mgrCtx, requestId, "approved")).status).toBe("approved")
+    expect((await quoteRow(quote)).status).toBe("won")
+    expect(await funnelRow(funnel)).toMatchObject({ status: "won", current_stage_id: sWon })
+    expect((await wonAudits(quote))[0].metadata).toMatchObject({ funnelOnly: true, stageOutcome: "moved", source: "approval" })
+  })
+
+  it("manager rejects: nothing changes, proof file stays on the quotation", async () => {
+    const { funnel, quote, requestId } = await wonRequest()
+    const outcome = await decide(mgrCtx, requestId, "rejected", "Wrong PO")
+    expect(outcome.status).toBe("rejected")
+    expect(await quoteRow(quote)).toMatchObject({ status: "sent", accepted_at: null })
+    expect(await funnelRow(funnel)).toMatchObject({ status: "open", current_stage_id: s3 })
+    expect(await pg`select id from attachments where attachable_type='quotation' and attachable_id=${quote}`).toHaveLength(1)
+    expect(await wonAudits(quote)).toHaveLength(0)
+    expect(await pendingWonRequestForRun(quote)).toBeNull()
+  })
+
+  it("requester cancels: nothing changes", async () => {
+    const { funnel, quote, requestId } = await wonRequest()
+    expect((await decide(repCtx, requestId, "cancelled")).status).toBe("cancelled")
+    expect((await requestRow(requestId)).status).toBe("cancelled")
+    expect(await quoteRow(quote)).toMatchObject({ status: "sent", accepted_at: null })
+    expect(await funnelRow(funnel)).toMatchObject({ status: "open", current_stage_id: s3 })
+    expect(await wonAudits(quote)).toHaveLength(0)
+  })
+
+  it("approving a stale Won request closes it as obsolete and leaves the quotation", async () => {
+    // Review Focus 1: the Funnel was moved to Lost after the request.
+    const { funnel, quote, requestId } = await wonRequest()
+    await pg`update funnels set current_stage_id=${sLost}, status='lost' where id=${funnel}`
+    const outcome = await decide(mgrCtx, requestId, "approved")
+    expect(outcome.status).toBe("obsolete")
+    expect((await requestRow(requestId)).status).toBe("rejected")
+    expect(await quoteRow(quote)).toMatchObject({ status: "sent", accepted_at: null })
+    expect(await funnelRow(funnel)).toMatchObject({ status: "lost", current_stage_id: sLost })
+    expect(await wonAudits(quote)).toHaveLength(0)
+  })
+
+  it("approving a Won request whose quotation changed closes it as obsolete", async () => {
+    const note = "The quotation changed after the request; request closed."
+    // Rejected by the customer after the request.
+    const a = await wonRequest()
+    await pg`update quotations set status='rejected' where id=${a.quote}`
+    expect(await decide(mgrCtx, a.requestId, "approved")).toEqual({ status: "obsolete", message: note })
+    expect(await requestRow(a.requestId)).toEqual({ status: "rejected", decision_note: note })
+    expect(await funnelRow(a.funnel)).toMatchObject({ status: "open", current_stage_id: s3 })
+    // Voided (deleted) after the request.
+    const b = await wonRequest()
+    await pg`update quotations set status='void', deleted_at=now() where id=${b.quote}`
+    expect((await decide(mgrCtx, b.requestId, "approved")).status).toBe("obsolete")
+    // Another quotation on the Funnel became Won after the request.
+    const c = await wonRequest()
+    await addQuote(c.funnel, randomUUID(), `QM-${++seq}`, "won")
+    expect((await decide(mgrCtx, c.requestId, "approved")).status).toBe("obsolete")
+    expect((await quoteRow(c.quote)).status).toBe("sent")
+    expect((await funnelRow(c.funnel)).status).toBe("open")
+  })
+
+  it("a quotation with a pending Won request can't be edited or re-sent", async () => {
+    const { quote, requestId } = await wonRequest()
+    expect(await pendingWonRequestForRun(quote)).toEqual({ id: requestId })
+    runtime.ctx = saCtx
+    const edited = await updateQuotation(quote, {} as Parameters<typeof updateQuotation>[1])
+    expect(edited.ok).toBe(false)
+    expect(!edited.ok && edited.error).toContain("waiting for approval")
+    const sent = await sendQuotation(quote)
+    expect(!sent.ok && sent.error).toContain("waiting for approval")
+    // Once the request is cancelled the lock lifts.
+    await decide(repCtx, requestId, "cancelled")
+    expect(await pendingWonRequestForRun(quote)).toBeNull()
+  })
+
+  it("records a seeded milestone on the Won request's approval audit", async () => {
+    const { requestId } = await wonRequest({ milestone: null })
+    const [audit] = await pg`select metadata from audit_log where entity_id=${requestId} and action='approval.requested'`
+    expect(audit.metadata).toMatchObject({ seededMilestone: true })
+  })
+
+  it("preflight names the other quotation whose pending Won request will be replaced", async () => {
+    const { funnel, number } = await wonRequest()
+    const other = randomUUID()
+    await addQuote(funnel, other, `QM-${++seq}`, "sent")
+    const pre = await runtime.run(tenant, (tx: Tx) => getWonPreflight(tx, repCtx, { quotationId: other, acceptedOn: today, hasProof: true, noProofReason: null })) as Awaited<ReturnType<typeof getWonPreflight>>
+    expect(pre.checks.find((c) => c.code === "replace_pending")?.message).toBe(`The pending Won request for ${number} will be replaced.`)
+  })
+
+  const pendingWonRequestForRun = (quote: string) =>
+    runtime.run(tenant, (tx: Tx) => pendingWonRequestFor(tx, tenant, quote)) as ReturnType<typeof pendingWonRequestFor>
 })

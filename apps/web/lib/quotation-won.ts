@@ -22,6 +22,9 @@ export type WonRequestPayload = {
   previousStatus: QuotationStatus
 }
 
+/** Shown when a quotation with a pending Won request is edited or changes status. */
+export const PENDING_WON_LOCK_MESSAGE = "This quotation is Won — waiting for approval. Ask your manager to decide, or cancel the request first."
+
 /** Statuses Mark as Won may start from (draft, approved and expired are Sales Admin only). */
 export const WON_STARTABLE_STATUSES: readonly QuotationStatus[] = ["draft", "approved", "sent", "expired"]
 
@@ -92,6 +95,8 @@ export type WonCheckInput = {
     plannedAgainst?: string | null
   }
   pendingRequestStageName: string | null
+  /** Another quotation's pending Won request on this Funnel, which this Mark as Won replaces. */
+  pendingWonQuoteNumber?: string | null
   /** A Won request makes this quotation the Primary one at request time. */
   becomesPrimaryQuoteNumber?: string | null
   /** The Funnel products follow this other (Primary) quotation and don't add up to this one. */
@@ -181,6 +186,9 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
   }
   if (i.pendingRequestStageName) {
     add("info", "replace_pending", `The pending request to move this Funnel to ${i.pendingRequestStageName} will be replaced.`)
+  }
+  if (i.pendingWonQuoteNumber) {
+    add("info", "replace_pending", `The pending Won request for ${i.pendingWonQuoteNumber} will be replaced.`)
   }
   return checks
 }

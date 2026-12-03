@@ -2,6 +2,7 @@
 import { canEditQuotationAtStatus, isQuotationLapsed, lapsedQuotationBlocker, quotationEditBlockedMessage } from "@/lib/quotation-role-rules"
 import { updateQuotationLines } from "@/server/services/quotation-lines"
 import { reassignPrimaryAfterRemoval } from "@/server/services/quotation-primary"
+import { assertNoPendingWonRequest } from "@/server/services/quotation-won"
 import { isPrimaryEligibleStatus } from "@/lib/quotation-primary"
 
 import { activeProjectCodeFunnel } from "@/server/services/project-code-visibility"
@@ -989,6 +990,7 @@ export async function updateQuotation(
       .limit(1)
     if (!canAccessAnyQuotation(ctx) && !ownsOrManages(visible, opp?.ownerMemberId ?? null))
       throw new Error("FORBIDDEN: not permitted on this quotation")
+    await assertNoPendingWonRequest(tx, ctx.tenantId, id)
     const manageAny = ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY)
     if (!canEditQuotationAtStatus(existing.status, manageAny))
       throw new Error(quotationEditBlockedMessage(manageAny))
@@ -1428,6 +1430,7 @@ export async function submitQuotationForApproval(
       const quotation = await getLockedQuotation(tx, id)
       const ownerId = await assertQuotationAccess(tx, ctx, quotation)
       if (!ownerId) throw new Error("Assign an account owner before requesting quotation approval.")
+      await assertNoPendingWonRequest(tx, ctx.tenantId, id)
       // Sales Admin and Admin skip internal approval (JIE-114, decision 5).
       const route = ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY)
         ? { direct: true as const, approverMemberId: null }
@@ -1676,6 +1679,7 @@ async function returnQuotationToDraft(
     await withTenant(PERMISSIONS.QUOTATION_UPDATE, async (tx, ctx) => {
       const quotation = await getLockedQuotation(tx, id)
       await assertQuotationAccess(tx, ctx, quotation)
+      await assertNoPendingWonRequest(tx, ctx.tenantId, id)
       if (quotation.status !== expectedStatus) {
         throw new Error(expectedStatus === "pending_approval"
           ? "Only quotations pending approval can be recalled"
@@ -1781,6 +1785,7 @@ export async function sendQuotation(id: string): Promise<ActionResult<void>> {
       .limit(1)
     if (!canAccessAnyQuotation(ctx) && !ownsOrManages(visible, opp?.ownerMemberId ?? null))
       throw new Error("FORBIDDEN: not permitted on this quotation")
+    await assertNoPendingWonRequest(tx, ctx.tenantId, id)
     assertQuotationTransition(q.status, "sent")
     const sendLapsedBlocker = lapsedQuotationBlocker(q.validUntil, toDateString(), ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY), "sent")
     if (sendLapsedBlocker) throw new Error(sendLapsedBlocker)
@@ -1994,6 +1999,7 @@ export async function rejectCustomerQuotation(id: string): Promise<ActionResult<
       .limit(1)
     if (!canAccessAnyQuotation(ctx) && !ownsOrManages(visible, opp?.ownerMemberId ?? null))
       throw new Error("FORBIDDEN: not permitted on this quotation")
+    await assertNoPendingWonRequest(tx, ctx.tenantId, id)
     assertQuotationTransition(q.status, "rejected")
     await tx
       .update(quotations)

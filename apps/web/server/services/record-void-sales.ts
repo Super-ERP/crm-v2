@@ -6,6 +6,8 @@ import type { VoidTarget,VoidBlocker } from "@/lib/record-void"
 import { voidEntityCatalog,loadVoidRecord } from './record-void-registry'
 import { recomputeOpportunityTotal } from './opportunity-container'
 import { reassignPrimaryAfterRemoval } from './quotation-primary'
+import { pendingWonRequestFor } from './quotation-won'
+import { PENDING_WON_LOCK_MESSAGE } from '@/lib/quotation-won'
 
 
 /** Parents whose payment milestones are voided with them (JIE-115: milestones can't be voided on their own). */
@@ -49,6 +51,7 @@ export async function getSalesVoidImpact(tx:Tx,ctx:ServerContext,target:VoidTarg
   await references('intercompany relationships requiring reconciliation',sql`select id from intercompany_deal_parties where funnel_id=${id} union all select id from intercompany_deals where funnel_id=${id}`)
   effects.push('Parent Opportunity totals are recalculated; pending stage approvals are cancelled. Original stage and Won/Lost history remain.');break
  case 'quotation':
+  if(await pendingWonRequestFor(tx,tenant,id))blockers.push({code:'live_dependency',message:PENDING_WON_LOCK_MESSAGE})
   await references('projects',sql`select id from projects where tenant_id=${tenant} and quotation_id=${id} and deleted_at is null`)
   const [parent]=await tx.execute<{primary:string|null}>(sql`select primary_quotation_id as primary from funnels where tenant_id=${tenant} and id=${data.funnel_id}`)
   if(parent?.primary===id) {

@@ -24,6 +24,7 @@ import type { QuotationStatus } from "@/lib/quotation-transitions"
 import {
   evaluateWonChecks,
   isFunnelOnlyWon,
+  PENDING_WON_LOCK_MESSAGE,
   type WonCheck,
   type WonCheckInput,
   type WonRequestPayload,
@@ -235,6 +236,13 @@ async function loadWonContext(
       .where(and(eq(stageApprovalRequests.funnelId, funnel.id), eq(stageApprovalRequests.status, "pending"), ne(stageApprovalRequests.targetStageId, wonStage.id)))
       .limit(1)
     : []
+  // A pending Won request for another quotation is re-pointed (or closed by a direct move).
+  const [pendingWon] = closing
+    ? await tx.select({ quoteNumber: quotations.quoteNumber }).from(stageApprovalRequests)
+      .innerJoin(quotations, eq(quotations.id, stageApprovalRequests.wonQuotationId))
+      .where(and(eq(stageApprovalRequests.funnelId, funnel.id), eq(stageApprovalRequests.status, "pending"), ne(stageApprovalRequests.wonQuotationId, quote.id)))
+      .limit(1)
+    : []
 
   const checkInput: WonCheckInput = {
     status: quote.status as QuotationStatus,
@@ -258,6 +266,7 @@ async function loadWonContext(
       ? { count: plan.count, relinkable: plan.relinkSafe ? plan.toMove.length : 0, totalMatches: true }
       : { count: plan.count, relinkable: takesOver ? plan.toMove.length : 0, totalMatches, plannedAgainst },
     pendingRequestStageName: closing ? pending?.name ?? null : null,
+    pendingWonQuoteNumber: pendingWon?.quoteNumber ?? null,
     becomesPrimaryQuoteNumber: becomesPrimary ? quote.quoteNumber : null,
     productsFollowQuoteNumber,
   }
@@ -419,10 +428,10 @@ export async function markQuotationWon(tx: Tx, ctx: ServerContext, input: MarkWo
   if (won.becomesPrimary || funnel.primaryQuotationId === quote.id) {
     await relinkMilestones(tx, ctx, funnel.id, quote)
   }
-  await seedDefaultMilestone(tx, ctx, funnel.id, quote, acceptedOn)
+  const seededMilestone = await seedDefaultMilestone(tx, ctx, funnel.id, quote, acceptedOn)
   await cancelOtherPendingApprovalRequests(tx, ctx, funnel.id, won.wonStageId!)
   const requested = await advanceStageInTx(tx, ctx, {
-    funnelId: funnel.id, targetStageId: won.wonStageId!, projectCodeChoice, skipPpvvc: false, wonQuotationId: quote.id, wonRequest: payload,
+    funnelId: funnel.id, targetStageId: won.wonStageId!, projectCodeChoice, skipPpvvc: false, wonQuotationId: quote.id, wonRequest: payload, wonSeededMilestone: seededMilestone,
   })
   if (requested.moved) throw new Error("The Funnel moved without the expected approval. Try again.")
   await logActivity(tx, ctx, {
@@ -432,6 +441,19 @@ export async function markQuotationWon(tx: Tx, ctx: ServerContext, input: MarkWo
     subject: `Quotation ${quote.quoteNumber} marked as Won — waiting for approval`,
   })
   return { ...base, outcome: "approval_requested", approvalRequestId: requested.approvalRequestId, outboxIds: requested.outboxIds }
+}
+
+/** The pending Won request naming this quotation, if any. While it exists the quotation is locked from edits and status changes. */
+export async function pendingWonRequestFor(tx: Tx, tenantId: string, quotationId: string): Promise<{ id: string } | null> {
+  const [row] = await tx.select({ id: stageApprovalRequests.id }).from(stageApprovalRequests)
+    .where(and(eq(stageApprovalRequests.tenantId, tenantId), eq(stageApprovalRequests.wonQuotationId, quotationId), eq(stageApprovalRequests.status, "pending")))
+    .limit(1)
+  return row ?? null
+}
+
+/** Refuse an edit or status change while a Won request for the quotation waits for approval. */
+export async function assertNoPendingWonRequest(tx: Tx, tenantId: string, quotationId: string): Promise<void> {
+  if (await pendingWonRequestFor(tx, tenantId, quotationId)) throw new Error(PENDING_WON_LOCK_MESSAGE)
 }
 
 /** Applies the quotation side (status, Primary, relink/seed milestones, audit). Used by markQuotationWon and decideApproval. */

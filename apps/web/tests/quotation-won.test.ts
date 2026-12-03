@@ -109,6 +109,10 @@ describe("evaluateWonChecks", () => {
     expect(p?.level).toBe("info")
     expect(p?.message).toContain("4b")
   })
+  it("names the quotation whose pending Won request will be replaced", () => {
+    const p = find({ pendingWonQuoteNumber: "QM-1" }, "replace_pending")
+    expect(p).toEqual({ code: "replace_pending", level: "info", message: "The pending Won request for QM-1 will be replaced." })
+  })
   it("lets a Won quotation on an open Funnel close the Funnel without re-recording the Won", () => {
     const checks = evaluateWonChecks(base({ status: "won", hasProof: false, acceptedOn: "", validUntil: "2026-01-01" }))
     expect(hasWonBlocker(checks)).toBe(false)

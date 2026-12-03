@@ -10,6 +10,7 @@ import {
   stageApprovalRequests,
   funnels,
   pipelineStages,
+  quotations,
   member,
   user,
 } from "@/db/schema"
@@ -19,6 +20,7 @@ import { canAccessAttachable } from "@/lib/access-scope"
 import { runAction, type ActionResult } from "@/lib/action-result"
 import { APPROVAL_PAGE_SIZE, normalizeApprovalPage } from "@/lib/approval-pagination"
 import { decideApproval, type DecisionOutcome } from "@/server/services/stage"
+import type { WonRequestPayload } from "@/lib/quotation-won"
 
 export type ApprovalRow = ApprovalQueueMeta & {
   id: string
@@ -33,12 +35,15 @@ export type ApprovalRow = ApprovalQueueMeta & {
   decisionNote: string | null
   requestedAt: string
   decidedAt: string | null
+  /** A Won request (JIE-113): the quotation marked Won and its proof. */
+  won: { quotationId: string; quoteNumber: string | null; acceptedOn: string; attachmentId: string | null } | null
 }
 
 export type ApprovalPage = { rows: ApprovalRow[]; pageIndex: number; hasNextPage: boolean; total?: number }
 
 const fromStage = alias(pipelineStages, "from_stage")
 const targetStage = alias(pipelineStages, "target_stage")
+const wonQuote = alias(quotations, "won_quote")
 
 /** Shared row shape builder — joins opportunity, stages, requester, approver. */
 function buildApprovalQuery(tx: Parameters<Parameters<typeof runInTenant>[1]>[0], where: SQL | undefined) {
@@ -56,6 +61,9 @@ function buildApprovalQuery(tx: Parameters<Parameters<typeof runInTenant>[1]>[0]
       decisionNote: stageApprovalRequests.decisionNote,
       requestedAt: stageApprovalRequests.requestedAt,
       decidedAt: stageApprovalRequests.decidedAt,
+      wonQuotationId: stageApprovalRequests.wonQuotationId,
+      wonQuoteNumber: wonQuote.quoteNumber,
+      wonPayload: stageApprovalRequests.wonPayload,
     })
     .from(stageApprovalRequests)
     .innerJoin(
@@ -67,6 +75,7 @@ function buildApprovalQuery(tx: Parameters<Parameters<typeof runInTenant>[1]>[0]
       targetStage,
       eq(stageApprovalRequests.targetStageId, targetStage.id)
     )
+    .leftJoin(wonQuote, eq(stageApprovalRequests.wonQuotationId, wonQuote.id))
     .where(where)
     .orderBy(desc(stageApprovalRequests.requestedAt), desc(stageApprovalRequests.id))
 }
@@ -132,11 +141,13 @@ async function stageQueuePage(tx: Parameters<Parameters<typeof runInTenant>[1]>[
    ${stageApprovalRequests.approverMemberId} AS "approverMemberId", ${fromStage.name} AS "fromStageName", ${targetStage.name} AS "targetStageName",
    ${stageApprovalRequests.reason} AS reason, ${stageApprovalRequests.status} AS status, ${stageApprovalRequests.decisionNote} AS "decisionNote",
    ${stageApprovalRequests.requestedAt} AS "requestedAt", ${stageApprovalRequests.decidedAt} AS "decidedAt",
+   ${stageApprovalRequests.wonQuotationId} AS "wonQuotationId", ${wonQuote.quoteNumber} AS "wonQuoteNumber", ${stageApprovalRequests.wonPayload} AS "wonPayload",
    floor(extract(epoch from ${stageApprovalRequests.requestedAt})*1000000)::bigint::text AS "queueSortKey",
    concat_ws(' ',${funnels.name},${stageApprovalRequests.reason},(SELECT u.name FROM member m JOIN "user" u ON u.id=m.user_id WHERE m.id=${stageApprovalRequests.requesterMemberId} AND m.organization_id=current_setting('app.current_tenant',true))) AS "queueSearch"
  FROM ${stageApprovalRequests} JOIN ${funnels} ON ${funnels.id}=${stageApprovalRequests.funnelId}
  LEFT JOIN ${pipelineStages} AS from_stage ON ${fromStage.id}=${stageApprovalRequests.fromStageId}
  JOIN ${pipelineStages} AS target_stage ON ${targetStage.id}=${stageApprovalRequests.targetStageId}
+ LEFT JOIN ${quotations} AS won_quote ON ${wonQuote.id}=${stageApprovalRequests.wonQuotationId}
  WHERE ${where??sql`true`}`
  const raw=await tx.execute<RawRow & {queueTotal?:number}>(approvalQueueSql(source,'stage',queue))
  const rows=raw.filter(row=>row.id)
@@ -184,6 +195,9 @@ type RawRow = ApprovalQueueMeta & {
   decisionNote: string | null
   requestedAt: Date
   decidedAt: Date | null
+  wonQuotationId?: string | null
+  wonQuoteNumber?: string | null
+  wonPayload?: WonRequestPayload | null
 }
 
 function shape(r: RawRow, names: Map<string, string>): ApprovalRow {
@@ -201,6 +215,9 @@ function shape(r: RawRow, names: Map<string, string>): ApprovalRow {
     queueSortKey:r.queueSortKey,
     requestedAt: new Date(r.requestedAt).toISOString(),
     decidedAt: r.decidedAt ? new Date(r.decidedAt).toISOString() : null,
+    won: r.wonQuotationId && r.wonPayload
+      ? { quotationId: r.wonQuotationId, quoteNumber: r.wonQuoteNumber ?? null, acceptedOn: r.wonPayload.acceptedOn, attachmentId: r.wonPayload.attachmentId ?? null }
+      : null,
   }
 }
 

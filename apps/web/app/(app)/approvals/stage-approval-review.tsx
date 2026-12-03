@@ -1,6 +1,8 @@
 "use client"
 import * as React from "react"
+import Link from "next/link"
 import {useRouter} from "next/navigation"
+import {formatDate} from "@/lib/format"
 import {ChevronRight,Loader2} from "lucide-react"
 import {toast} from "sonner"
 import {showActionError} from "@/lib/show-action-error"
@@ -220,9 +222,32 @@ function CancelDialog({ row }: { row: ApprovalRow }) {
 }
 
 
+/** A Won request: the quotation it marks Won, the date accepted and the proof file. */
+function WonDetails({ won }: { won: NonNullable<ApprovalRow["won"]> }) {
+  return (
+    <ApprovalSection title="Won">
+      <p className="text-sm">
+        Won:{" "}
+        <Link href={`/quotations/${won.quotationId}`} className="font-medium underline-offset-4 hover:underline">
+          {won.quoteNumber ?? "Quotation"}
+        </Link>
+        , accepted {formatDate(won.acceptedOn)}
+      </p>
+      {won.attachmentId ? (
+        <a href={`/api/files/${won.attachmentId}`} download className="inline-flex min-h-10 items-center text-sm font-medium underline-offset-4 hover:underline">
+          Proof of Purchase
+        </a>
+      ) : (
+        <p className="text-sm text-muted-foreground">No Proof of Purchase attached.</p>
+      )}
+    </ApprovalSection>
+  )
+}
+
 export function StageApprovalReview({row,incoming}:{row:ApprovalRow;incoming:boolean}) {
  return <ApprovalReviewFrame kind="stage" title={row.opportunityName} subtitle={<StagePath row={row}/>} status={row.status} recordHref={`/funnel/${row.funnelId}`} recordLabel="View funnel" actions={row.status==='pending'?(incoming?<><DecisionDialog row={row} decision="rejected"/><DecisionDialog row={row} decision="approved"/></>:<CancelDialog row={row}/>):null}>
   {row.status==='pending'?<ApprovalSection title="What approval does"><p className="text-sm text-muted-foreground">Moves this Funnel to {row.targetStageName}. Rejection keeps it at its current stage.</p></ApprovalSection>:null}
+  {row.won?<WonDetails won={row.won}/>:null}
   <ApprovalSection title="Reason for request"><p className="whitespace-pre-wrap text-sm">{row.reason||'No reason provided.'}</p></ApprovalSection>
   <ApprovalRequestMetadata row={row} incoming={incoming}/>
   <Attachments requestId={row.id}/>

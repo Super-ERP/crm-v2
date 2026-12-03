@@ -3,7 +3,7 @@ import { requiresCommitSetup, type ProjectCodeChoice } from "@/lib/commit-stage"
 import { assertFunnelCodeAccess, assignFunnelProjectCode, assertCommitNature } from "./project-code-assignment"
 import { assertBillingScheduleForFunnel, saveBillingSchedule, type BillingScheduleInput } from "./billing-schedule"
 import { findManagerApprover, resolveApprovalRoute } from "./approval-routing"
-import { and, eq, inArray, isNull, or, sql } from "drizzle-orm"
+import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm"
 import { runInTenant, type Tx } from "@/db"
 import {
   funnels,
@@ -42,7 +42,8 @@ import { scheduleOutboxDrain } from "@/server/services/mailer"
 import { getEntitledModuleMap } from "@/lib/modules.server"
 import type { ServerContext } from "@/lib/server-context"
 import { normalizeCustomFieldValue } from "@/lib/input-validation"
-import type { WonRequestPayload } from "@/lib/quotation-won"
+import { WON_STARTABLE_STATUSES, type WonRequestPayload } from "@/lib/quotation-won"
+import type { QuotationStatus } from "@/lib/quotation-transitions"
 // Shared LOCAL YYYY-MM-DD formatter. Deriving `actualCloseDate` from this (a
 // local-calendar slice) instead of a raw UTC `toISOString().slice(0,10)` keeps
 // the date consistent with the `closedAt` timestamptz instead of rolling a day
@@ -104,12 +105,12 @@ async function createApprovalRequest(
   target: StageRow,
   approverMemberId: string,
   reason?: string,
-  won?: { quotationId?: string; payload?: WonRequestPayload }
+  won?: { quotationId?: string; payload?: WonRequestPayload; seededMilestone?: boolean }
 ): Promise<{ approvalRequestId: string; created: boolean }> {
   if (!ctx.memberId) throw new Error("No member context")
 
   const [existing] = await tx
-    .select({ id: stageApprovalRequests.id })
+    .select({ id: stageApprovalRequests.id, wonQuotationId: stageApprovalRequests.wonQuotationId, requesterMemberId: stageApprovalRequests.requesterMemberId })
     .from(stageApprovalRequests)
     .where(
       and(
@@ -123,13 +124,26 @@ async function createApprovalRequest(
     ...(won?.quotationId !== undefined ? { wonQuotationId: won.quotationId } : {}),
     ...(won?.payload !== undefined ? { wonPayload: won.payload } : {}),
   }
+  const wonMetadata = won?.quotationId
+    ? { wonQuotationId: won.quotationId, seededMilestone: !!won.seededMilestone }
+    : undefined
   if (existing) {
-    // A Mark as Won repeat refreshes the Won data on the pending request.
+    // A Mark as Won repeat refreshes the Won data on the pending request. The
+    // requester and approver stay; the change is audited because it may come
+    // from someone other than the requester or name another quotation.
     if (Object.keys(wonSet).length > 0) {
       await tx
         .update(stageApprovalRequests)
         .set(wonSet)
         .where(eq(stageApprovalRequests.id, existing.id))
+      await writeAudit(tx, ctx, {
+        action: "approval.won_updated",
+        entityType: "stage_approval_request",
+        entityId: existing.id,
+        before: { wonQuotationId: existing.wonQuotationId },
+        after: { wonQuotationId: won?.quotationId ?? existing.wonQuotationId },
+        metadata: { ...wonMetadata, requesterMemberId: existing.requesterMemberId },
+      })
     }
     return { approvalRequestId: existing.id, created: false }
   }
@@ -155,6 +169,7 @@ async function createApprovalRequest(
     entityType: "stage_approval_request",
     entityId: req.id,
     after: { funnelId: opp.id, targetStage: target.code },
+    ...(wonMetadata ? { metadata: wonMetadata } : {}),
   })
   return { approvalRequestId: req.id, created: true }
 }
@@ -428,10 +443,12 @@ export type AdvanceInput = {
   wonQuotationId?: string
   /** Stored on the approval request; applied by decideApproval. */
   wonRequest?: WonRequestPayload
+  /** Mark as Won seeded the default 100% milestone for this request (recorded in its audit). */
+  wonSeededMilestone?: boolean
 }
 
 /** The public stage-move input: never carries the Mark as Won fields. */
-export type StageAdvanceRequest = Omit<AdvanceInput, "source" | "wonQuotationId" | "wonRequest">
+export type StageAdvanceRequest = Omit<AdvanceInput, "source" | "wonQuotationId" | "wonRequest" | "wonSeededMilestone">
 
 /** Approvers with no superior act directly; everyone else routes to their reporting manager. */
 async function stageApprovalRoute(
@@ -654,7 +671,7 @@ export async function advanceStageInTx(
     target,
     route.approverMemberId,
     input.reason,
-    { quotationId: input.wonQuotationId, payload: input.wonRequest }
+    { quotationId: input.wonQuotationId, payload: input.wonRequest, seededMilestone: input.wonSeededMilestone }
   )
   if (created) {
     const requesterName = await lookupMemberName(tx, ctx.tenantId, ctx.memberId)
@@ -1000,6 +1017,42 @@ export async function decideApproval(
       return resolveApprovalAsObsolete(tx, ctx, req.id, note)
     }
 
+    // A Won request (JIE-113) also needs its quotation to still be startable
+    // (or already Won, ruling R9) with no other Won quotation on the Funnel.
+    // Valid Until is not re-checked: the date accepted was judged at request time.
+    const won = req.wonQuotationId && req.wonPayload
+      ? { quotationId: req.wonQuotationId, payload: req.wonPayload }
+      : null
+    if (won) {
+      // Funnel → quotation lock order, shared with Mark as Won.
+      const [quote] = await tx
+        .select({ status: quotations.status, funnelId: quotations.funnelId, deletedAt: quotations.deletedAt })
+        .from(quotations)
+        .where(and(eq(quotations.id, won.quotationId), eq(quotations.tenantId, ctx.tenantId)))
+        .limit(1)
+        .for("update")
+      const [otherWon] = await tx
+        .select({ id: quotations.id })
+        .from(quotations)
+        .where(and(
+          eq(quotations.tenantId, ctx.tenantId),
+          eq(quotations.funnelId, opp.id),
+          ne(quotations.id, won.quotationId),
+          isNull(quotations.deletedAt),
+          eq(quotations.status, "won")
+        ))
+        .limit(1)
+      const startable = !!quote && !quote.deletedAt && quote.funnelId === opp.id &&
+        (quote.status === "won" || WON_STARTABLE_STATUSES.includes(quote.status as QuotationStatus))
+      if (!startable || otherWon) {
+        const closeNote = "The quotation changed after the request; request closed."
+        const note = input.note?.trim()
+          ? `${input.note.trim()} — ${closeNote}`
+          : closeNote
+        return resolveApprovalAsObsolete(tx, ctx, req.id, note)
+      }
+    }
+
     const claimed = await tx
       .update(stageApprovalRequests)
       .set({
@@ -1017,7 +1070,25 @@ export async function decideApproval(
       .returning({ id: stageApprovalRequests.id })
     if (claimed.length === 0) throw new Error("Request already decided")
 
-    await applyStageMove(tx, ctx, opp, target, "approval", req.id, req.reason)
+    let moving = opp
+    if (won) {
+      // Loaded lazily: quotation-won imports this module.
+      const { applyQuotationWon } = await import("./quotation-won")
+      await applyQuotationWon(tx, ctx, won.quotationId, won.payload, { source: "approval", stageOutcome: "moved" })
+      // Primary, amount and products changed with the Won; move the fresh row.
+      const [fresh] = await tx.select().from(funnels).where(eq(funnels.id, opp.id)).limit(1)
+      moving = fresh ?? opp
+    }
+    await applyStageMove(
+      tx,
+      ctx,
+      moving,
+      target,
+      won ? "quote_won" : "approval",
+      req.id,
+      req.reason,
+      won?.quotationId
+    )
     await writeAudit(tx, ctx, {
       action: "approval.approved",
       entityType: "stage_approval_request",
