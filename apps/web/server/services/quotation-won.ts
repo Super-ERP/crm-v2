@@ -4,6 +4,7 @@ import type { Tx } from "@/db"
 import {
   accounts,
   attachments,
+  opportunityProducts,
   auditLog,
   funnels,
   paymentMilestones,
@@ -22,6 +23,7 @@ import { isQuotationLapsed } from "@/lib/quotation-role-rules"
 import type { QuotationStatus } from "@/lib/quotation-transitions"
 import {
   evaluateWonChecks,
+  isFunnelOnlyWon,
   type WonCheck,
   type WonCheckInput,
   type WonRequestPayload,
@@ -159,6 +161,12 @@ async function otherWonQuotation(tx: Tx, ctx: ServerContext, funnelId: string, q
   return other ?? null
 }
 
+/** The stored accepted_at as the Asia/Kuala_Lumpur calendar day it was recorded for. */
+function storedAcceptedOn(acceptedAt: Date | null): string {
+  if (!acceptedAt) return toDateString()
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kuala_Lumpur", year: "numeric", month: "2-digit", day: "2-digit" }).format(acceptedAt)
+}
+
 const otherWonMessage = (quoteNumber: string) => `${quoteNumber} is already Won for this Funnel. A VO or extra PO needs a new Funnel.`
 
 type WonContext = {
@@ -168,6 +176,8 @@ type WonContext = {
   wonStageId: string | null
   otherWon: { id: string; quoteNumber: string } | null
   outcome: WonPreflight["outcome"]
+  /** Won request only: the quotation becomes Primary (and takes the milestones) at request time. */
+  becomesPrimary: boolean
   checkInput: WonCheckInput
 }
 
@@ -196,9 +206,28 @@ async function loadWonContext(
   const missingStageFields = closing ? await missingStageEntryFields(tx, ctx, funnel, wonStage!.id) : []
 
   const plan = await milestonePlan(tx, ctx, funnel.id, quote)
-  // A Won request does not re-link (nothing changes until approval), so rows
-  // on another quotation fail the request-time billing gate.
-  const totalMatches = plan.relinkSafe && !(outcome === "approval" && plan.toMove.length > 0)
+  // A direct Won makes the quotation Primary and re-links the milestones. A
+  // Won request does so at request time too (ruling R8), but only when the
+  // quotation may be Primary; a Draft / Expired one leaves them where they
+  // are, so rows on another quotation fail the request-time billing gate.
+  const isPrimary = funnel.primaryQuotationId === quote.id
+  const becomesPrimary = outcome === "approval" && !isPrimary && isPrimaryEligibleStatus(quote.status)
+  const takesOver = outcome !== "approval" || isPrimary || becomesPrimary
+  const totalMatches = takesOver ? plan.relinkSafe : plan.relinkSafe && plan.toMove.length === 0
+  const quoteNumberOf = async (id: string | null) => {
+    if (!id) return null
+    const [row] = await tx.select({ quoteNumber: quotations.quoteNumber }).from(quotations).where(eq(quotations.id, id)).limit(1)
+    return row?.quoteNumber ?? null
+  }
+  const plannedAgainst = !takesOver && plan.toMove.length > 0 ? await quoteNumberOf(plan.toMove[0].quotationId) : null
+  let productsFollowQuoteNumber: string | null = null
+  if (!takesOver) {
+    const [products] = await tx.select({ n: sql<number>`count(*)::int`, total: sql<string>`coalesce(sum(${opportunityProducts.totalPrice}), 0)::text` })
+      .from(opportunityProducts).where(and(eq(opportunityProducts.tenantId, ctx.tenantId), eq(opportunityProducts.funnelId, funnel.id)))
+    if (products && products.n > 0 && cents(products.total) !== cents(quoteNet(quote))) {
+      productsFollowQuoteNumber = (await quoteNumberOf(funnel.primaryQuotationId)) ?? "the Primary quotation"
+    }
+  }
 
   const [pending] = wonStage
     ? await tx.select({ name: pipelineStages.name }).from(stageApprovalRequests)
@@ -227,10 +256,12 @@ async function loadWonContext(
     milestones: alreadyWon
       // No stage move, so the Closed Won billing gate does not run.
       ? { count: plan.count, relinkable: plan.relinkSafe ? plan.toMove.length : 0, totalMatches: true }
-      : { count: plan.count, relinkable: plan.toMove.length, totalMatches },
+      : { count: plan.count, relinkable: takesOver ? plan.toMove.length : 0, totalMatches, plannedAgainst },
     pendingRequestStageName: closing ? pending?.name ?? null : null,
+    becomesPrimaryQuoteNumber: becomesPrimary ? quote.quoteNumber : null,
+    productsFollowQuoteNumber,
   }
-  return { quote, funnel, stageName: current?.name ?? "", wonStageId: wonStage?.id ?? null, otherWon, outcome, checkInput }
+  return { quote, funnel, stageName: current?.name ?? "", wonStageId: wonStage?.id ?? null, otherWon, outcome, becomesPrimary, checkInput }
 }
 
 async function readQuoteAndFunnel(tx: Tx, ctx: ServerContext, quotationId: string, lock: boolean) {
@@ -313,7 +344,12 @@ export async function markQuotationWon(tx: Tx, ctx: ServerContext, input: MarkWo
     funnel.projectCode = await assignFunnelProjectCode(tx, ctx, funnel.id, input.projectCodeChoice)
   }
 
-  const won = await loadWonContext(tx, ctx, quote, funnel, { acceptedOn: input.acceptedOn, hasProof: !!input.proof, noProofReason })
+  // Already Won on an open Funnel (ruling R9): the Won is on record, so only
+  // the Funnel moves; the stored date is kept and no new proof is stored.
+  const funnelOnly = isFunnelOnlyWon(quote.status as QuotationStatus, funnel.status)
+  const acceptedOn = funnelOnly ? storedAcceptedOn(quote.acceptedAt) : input.acceptedOn
+  const proof = funnelOnly ? null : input.proof
+  const won = await loadWonContext(tx, ctx, quote, funnel, { acceptedOn, hasProof: !!proof, noProofReason })
   const blocker = evaluateWonChecks(won.checkInput).find(check => check.level === "blocker")
   if (blocker) throw new Error(blocker.message)
   if (won.outcome !== "already_won") {
@@ -324,26 +360,26 @@ export async function markQuotationWon(tx: Tx, ctx: ServerContext, input: MarkWo
   }
 
   let attachmentId: string | null = null
-  if (input.proof) {
+  if (proof) {
     const [row] = await tx.insert(attachments).values({
       tenantId: ctx.tenantId,
       attachableType: "quotation",
       attachableId: quote.id,
-      fileName: input.proof.fileName,
-      contentType: input.proof.contentType,
-      byteSize: input.proof.byteSize,
-      storageKey: input.proof.storageKey,
+      fileName: proof.fileName,
+      contentType: proof.contentType,
+      byteSize: proof.byteSize,
+      storageKey: proof.storageKey,
       uploadedByMemberId: ctx.memberId,
     }).returning({ id: attachments.id })
     attachmentId = row.id
   }
 
   const payload: WonRequestPayload = {
-    acceptedOn: input.acceptedOn,
+    acceptedOn,
     note,
     attachmentId,
-    noProofReason,
-    lapsed: isQuotationLapsed(quote.validUntil, won.checkInput.today),
+    noProofReason: funnelOnly ? null : noProofReason,
+    lapsed: !funnelOnly && isQuotationLapsed(quote.validUntil, won.checkInput.today),
     validUntil: quote.validUntil,
     previousStatus: quote.status as QuotationStatus,
   }
@@ -366,8 +402,24 @@ export async function markQuotationWon(tx: Tx, ctx: ServerContext, input: MarkWo
     return { ...base, outcome: "moved", outboxIds: advanced.outboxIds, needsReplan: applied.needsReplan }
   }
 
-  // Won request: the quotation and Funnel change together when it is approved.
-  await seedDefaultMilestone(tx, ctx, funnel.id, quote, input.acceptedOn)
+  // Won request: the quotation's status and the Funnel change together when
+  // it is approved. A quotation that may be Primary becomes Primary now and
+  // takes over the milestones, so Finance's forecast follows it (ruling R8).
+  if (won.becomesPrimary) {
+    await makePrimary(tx, ctx, funnel.id, quote.id)
+    await writeAudit(tx, ctx, {
+      action: "quotation.primary_set",
+      entityType: "quotation",
+      entityId: quote.id,
+      before: { primaryQuotationId: funnel.primaryQuotationId },
+      after: { primaryQuotationId: quote.id },
+      metadata: { source: "quotation_won_request" },
+    })
+  }
+  if (won.becomesPrimary || funnel.primaryQuotationId === quote.id) {
+    await relinkMilestones(tx, ctx, funnel.id, quote)
+  }
+  await seedDefaultMilestone(tx, ctx, funnel.id, quote, acceptedOn)
   await cancelOtherPendingApprovalRequests(tx, ctx, funnel.id, won.wonStageId!)
   const requested = await advanceStageInTx(tx, ctx, {
     funnelId: funnel.id, targetStageId: won.wonStageId!, projectCodeChoice, skipPpvvc: false, wonQuotationId: quote.id, wonRequest: payload,
@@ -392,16 +444,20 @@ export async function applyQuotationWon(
 ): Promise<{ relinkedMilestones: number; needsReplan: boolean; seededMilestone: boolean }> {
   const [q] = await tx.select().from(quotations).where(and(eq(quotations.id, quotationId), eq(quotations.tenantId, ctx.tenantId), isNull(quotations.deletedAt))).limit(1).for("update")
   if (!q) throw new Error("Quotation not found")
-  try {
-    // Savepoint: a unique violation must not abort the caller's transaction
-    // before it is turned into the friendly message.
-    await tx.transaction(async (sp) => {
-      await sp.update(quotations).set({ status: "won", acceptedAt: new Date(`${payload.acceptedOn}T00:00:00+08:00`), updatedAt: new Date() }).where(eq(quotations.id, q.id))
-    })
-  } catch (error) {
-    if (!findUniqueViolation(error)) throw error
-    const other = await otherWonQuotation(tx, ctx, q.funnelId, q.id)
-    throw new Error(otherWonMessage(other?.quoteNumber ?? "Another quotation"))
+  // Already Won (ruling R9): the status and date stay; only the rest is re-applied.
+  const funnelOnly = q.status === "won"
+  if (!funnelOnly) {
+    try {
+      // Savepoint: a unique violation must not abort the caller's transaction
+      // before it is turned into the friendly message.
+      await tx.transaction(async (sp) => {
+        await sp.update(quotations).set({ status: "won", acceptedAt: new Date(`${payload.acceptedOn}T00:00:00+08:00`), updatedAt: new Date() }).where(eq(quotations.id, q.id))
+      })
+    } catch (error) {
+      if (!findUniqueViolation(error)) throw error
+      const other = await otherWonQuotation(tx, ctx, q.funnelId, q.id)
+      throw new Error(otherWonMessage(other?.quoteNumber ?? "Another quotation"))
+    }
   }
   await makePrimary(tx, ctx, q.funnelId, q.id)
   const milestones = await relinkMilestones(tx, ctx, q.funnelId, q)
@@ -411,7 +467,9 @@ export async function applyQuotationWon(
     entityType: "opportunity",
     entityId: q.funnelId,
     type: "system",
-    subject: `Quotation ${q.quoteNumber} marked as Won (accepted ${payload.acceptedOn})`,
+    subject: funnelOnly
+      ? `Quotation ${q.quoteNumber} (already Won) closed the Funnel`
+      : `Quotation ${q.quoteNumber} marked as Won (accepted ${payload.acceptedOn})`,
   })
   await writeAudit(tx, ctx, {
     action: QUOTATION_WON,
@@ -429,6 +487,7 @@ export async function applyQuotationWon(
       noProofReason: payload.noProofReason,
       previousStatus: payload.previousStatus,
       stageOutcome: meta.stageOutcome,
+      funnelOnly,
       relinkedMilestones: milestones.relinked,
       needsReplan: milestones.needsReplan,
       seededMilestone,
@@ -452,6 +511,7 @@ export async function recordQuotationAcceptance(
   if (!note) throw new Error("Enter a note explaining why the quotation is Won.")
   if (note.length > 2000) throw new Error("Keep the note under 2,000 characters.")
   const { quote, funnel } = await readQuoteAndFunnel(tx, ctx, input.quotationId, true)
+  if (quote.status === "won") throw new Error("This quotation is already Won.")
   const won = await loadWonContext(tx, ctx, quote, funnel, { acceptedOn: input.acceptedOn, hasProof: true, noProofReason: null })
   const quotationOnly = { ...won.checkInput, manageAny: true, needsApproval: false, missingAccountCode: false, missingStageFields: [], milestones: { count: 1, relinkable: 0, totalMatches: true } }
   const blocker = evaluateWonChecks(quotationOnly).find(check => check.level === "blocker")

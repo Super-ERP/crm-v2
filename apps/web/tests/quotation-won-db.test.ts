@@ -247,6 +247,49 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
     expect((await pg`select status::text from stage_approval_requests where id=${result.approvalRequestId!}`)[0].status).toBe("pending")
   })
 
+  it("Won request on a sent, non-Primary quotation makes it Primary and takes over the milestones (R8)", async () => {
+    const { funnel, quote: qy } = await makeFunnel({ stage: s3 })
+    const qx = randomUUID(), xNumber = `QM-${++seq}`
+    await addQuote(funnel, qx, xNumber, "sent")
+    const pre = await runtime.run(tenant, (tx: Tx) => getWonPreflight(tx, repCtx, { quotationId: qx, acceptedOn: today, hasProof: true, noProofReason: null })) as Awaited<ReturnType<typeof getWonPreflight>>
+    expect(pre.outcome).toBe("approval")
+    expect(pre.checks.find((c) => c.code === "becomes_primary")?.message).toBe(`${xNumber} becomes the Primary quotation now.`)
+    expect(pre.checks.some((c) => c.level === "blocker")).toBe(false)
+    const result = await mark(repCtx, input(qx, { projectCodeChoice: { mode: "new" } }))
+    expect(result.outcome).toBe("approval_requested")
+    expect(await quoteRow(qx)).toMatchObject({ status: "sent", is_primary: true })
+    expect((await quoteRow(qy)).is_primary).toBe(false)
+    expect((await funnelRow(funnel)).primary_quotation_id).toBe(qx)
+    const rows = await pg`select quotation_id from payment_milestones where funnel_id=${funnel} and deleted_at is null`
+    expect(rows.map((r) => r.quotation_id)).toEqual([qx])
+  })
+
+  it("Won request on a Draft, non-Primary quotation names the quotation the milestones follow (R8)", async () => {
+    const { funnel, number: yNumber } = await makeFunnel({ stage: s3 })
+    const qx = randomUUID()
+    await addQuote(funnel, qx, `QM-${++seq}`, "draft")
+    await expect(mark(saCtx, input(qx, { proof: null, noProofReason: "Backfill", projectCodeChoice: { mode: "new" } })))
+      .rejects.toThrow(`Payment milestones are planned against ${yNumber}. Adjust the milestones first.`)
+    expect((await quoteRow(qx)).is_primary).toBe(false)
+  })
+
+  it("a Won quotation on a 4a Funnel: Mark as Won again closes the Funnel only (R9)", async () => {
+    const { funnel, quote } = await makeFunnel({ stage: s4a, code: `ACME-${randomUUID().slice(0, 6)}`, quoteStatus: "won" })
+    await pg`update quotations set accepted_at='2026-11-02T00:00:00+08:00' where id=${quote}`
+    const before = await quoteRow(quote)
+    const pre = await runtime.run(tenant, (tx: Tx) => getWonPreflight(tx, repCtx, { quotationId: quote, acceptedOn: "", hasProof: false, noProofReason: null })) as Awaited<ReturnType<typeof getWonPreflight>>
+    expect(pre.checks.map((c) => c.code)).toContain("funnel_only")
+    expect(pre.checks.some((c) => c.level === "blocker")).toBe(false)
+    const result = await mark(repCtx, input(quote, { acceptedOn: "", proof }))
+    expect(result.outcome).toBe("moved")
+    expect(await funnelRow(funnel)).toMatchObject({ status: "won", current_stage_id: sWon })
+    expect(await quoteRow(quote)).toEqual(before)
+    expect(await pg`select id from attachments where attachable_id=${quote}`).toHaveLength(0)
+    const [audit] = await wonAudits(quote)
+    expect(audit.metadata).toMatchObject({ funnelOnly: true, stageOutcome: "moved", previousStatus: "won", attachmentId: null })
+    expect(audit.after).toMatchObject({ acceptedOn: "2026-11-02" })
+  })
+
   it("salesperson without proof is refused", async () => {
     const { quote } = await makeFunnel({ stage: s4a, code: `ACME-${randomUUID().slice(0, 6)}` })
     await expect(mark(repCtx, input(quote, { proof: null, noProofReason: "Lost the PO" }))).rejects.toThrow("Proof of Purchase")

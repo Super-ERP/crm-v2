@@ -62,6 +62,7 @@ export type WonCheckCode =
   | "deleted" | "status" | "pending_approval" | "funnel_closed" | "lapsed" | "no_proof"
   | "other_won" | "funnel_already_won" | "needs_approval" | "nature" | "project_code" | "account_code"
   | "stage_fields" | "relink" | "billing_mismatch" | "seed_milestone" | "replace_pending" | "date"
+  | "becomes_primary" | "funnel_only"
 export type WonCheck = { code: WonCheckCode; level: "blocker" | "warning" | "info"; message: string }
 
 export type WonCheckInput = {
@@ -83,13 +84,30 @@ export type WonCheckInput = {
   missingAccountCode: boolean
   /** Labels of required stage fields that are empty. */
   missingStageFields: string[]
-  milestones: { count: number; relinkable: number; totalMatches: boolean }
+  milestones: {
+    count: number
+    relinkable: number
+    totalMatches: boolean
+    /** The rows are planned against this other quotation and can't follow this one yet (a Won request on a Draft / Expired, non-Primary quotation). */
+    plannedAgainst?: string | null
+  }
   pendingRequestStageName: string | null
+  /** A Won request makes this quotation the Primary one at request time. */
+  becomesPrimaryQuoteNumber?: string | null
+  /** The Funnel products follow this other (Primary) quotation and don't add up to this one. */
+  productsFollowQuoteNumber?: string | null
+}
+
+/** A Won quotation on an open Funnel: Mark as Won only closes the Funnel (idempotent on the quotation). */
+export function isFunnelOnlyWon(status: QuotationStatus, funnelStatus: string): boolean {
+  return status === "won" && funnelStatus === "open"
 }
 
 /** Whether the Mark as Won button should show at all. */
 export function canSeeMarkAsWon(status: QuotationStatus, funnelStatus: string, manageAny: boolean, lapsed: boolean): boolean {
   if (funnelStatus !== "open" && funnelStatus !== "won") return false
+  // Already Won on an open Funnel: Mark as Won again only closes the Funnel.
+  if (status === "won") return funnelStatus === "open"
   if (manageAny) return WON_STARTABLE_STATUSES.includes(status)
   return status === "sent" && !lapsed
 }
@@ -98,9 +116,12 @@ export function canSeeMarkAsWon(status: QuotationStatus, funnelStatus: string, m
 export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
   const checks: WonCheck[] = []
   const add = (level: WonCheck["level"], code: WonCheckCode, message: string) => checks.push({ code, level, message })
+  // Won already recorded (date, proof, validity); only the Funnel still has to close.
+  const funnelOnly = isFunnelOnlyWon(i.status, i.funnelStatus)
 
   if (i.deleted) add("blocker", "deleted", "This quotation has been deleted.")
-  if (i.status === "won") add("blocker", "status", "This quotation is already Won.")
+  if (funnelOnly) { /* no quotation-side checks */ }
+  else if (i.status === "won") add("blocker", "status", "This quotation is already Won.")
   else if (i.status === "pending_approval") add("blocker", "pending_approval", "This quotation is waiting for approval. Decide or recall the approval first.")
   else if (i.status === "rejected" || i.status === "void") add("blocker", "status", `A ${i.status} quotation can’t be marked as Won. Create a revision instead.`)
   else if (!i.manageAny && i.status !== "sent") add("blocker", "status", "Only a sent quotation can be marked as Won. Ask Sales Admin to mark this one.")
@@ -110,14 +131,14 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
     add("blocker", "funnel_closed", `This Funnel is ${i.funnelStatus === "lost" ? "Closed Lost" : "On Hold"}. Reopen the Funnel first.`)
   }
 
-  const dateError = acceptanceDateError(i.acceptedOn, i.today, i.quoteDate)
+  const dateError = funnelOnly ? null : acceptanceDateError(i.acceptedOn, i.today, i.quoteDate)
   if (dateError) add("blocker", "date", dateError)
 
-  const lapsed = isQuotationLapsed(i.validUntil, i.today)
-  const lapsedBlock = lapsedQuotationBlocker(i.validUntil, i.today, i.manageAny, "won")
+  const lapsed = !funnelOnly && isQuotationLapsed(i.validUntil, i.today)
+  const lapsedBlock = funnelOnly ? null : lapsedQuotationBlocker(i.validUntil, i.today, i.manageAny, "won")
   if (lapsedBlock) add("blocker", "lapsed", lapsedBlock)
 
-  if (!i.hasProof && !(i.manageAny && i.noProofReason?.trim())) {
+  if (!funnelOnly && !i.hasProof && !(i.manageAny && i.noProofReason?.trim())) {
     add("blocker", "no_proof", i.manageAny
       ? "Attach the Proof of Purchase, or tick “No proof” and give a reason."
       : "Attach the customer’s Proof of Purchase (PO, signed quotation or acceptance email).")
@@ -132,7 +153,12 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
     add("blocker", "stage_fields", `Fill in the required Funnel fields before Closed Won: ${i.missingStageFields.join(", ")}.`)
   }
   if (i.milestones.count > 0 && !i.milestones.totalMatches) {
-    add("blocker", "billing_mismatch", "The billing schedule total doesn’t match this quotation. Adjust the payment milestones so they add up.")
+    add("blocker", "billing_mismatch", i.milestones.plannedAgainst
+      ? `Payment milestones are planned against ${i.milestones.plannedAgainst}. Adjust the milestones first.`
+      : "The billing schedule total doesn’t match this quotation. Adjust the payment milestones so they add up.")
+  }
+  if (i.productsFollowQuoteNumber) {
+    add("blocker", "billing_mismatch", `The Funnel products follow ${i.productsFollowQuoteNumber} and don’t add up to this quotation. Adjust the Funnel products first.`)
   }
 
   if (lapsed && i.manageAny) {
@@ -142,7 +168,9 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
     add("warning", "needs_approval", "This skips stage 4a, so your manager must approve. The quotation becomes Won and the Funnel Closed Won together when approved.")
   }
 
+  if (funnelOnly) add("info", "funnel_only", "This quotation is already Won. Marking it again only moves the Funnel to Closed Won.")
   if (i.funnelStatus === "won") add("info", "funnel_already_won", "The Funnel is already Closed Won; only the quotation changes.")
+  if (i.becomesPrimaryQuoteNumber) add("info", "becomes_primary", `${i.becomesPrimaryQuoteNumber} becomes the Primary quotation now.`)
   if (i.missingNature) add("info", "nature", "Choose the Project Nature below. It is needed to close the Funnel.")
   if (i.missingProjectCode) add("info", "project_code", "Enter the Project Code below. It is needed to close the Funnel.")
   if (i.milestones.count > 0 && i.milestones.relinkable > 0 && i.milestones.totalMatches) {

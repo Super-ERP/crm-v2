@@ -82,7 +82,7 @@ describe("evaluateWonChecks", () => {
     expect(find({ status: "draft" }, "status")?.level).toBe("blocker")
     expect(hasWonBlocker(evaluateWonChecks(base({ status: "draft", manageAny: true })))).toBe(false)
     expect(find({ status: "pending_approval", manageAny: true }, "pending_approval")?.message).toContain("Decide or recall the approval first")
-    expect(find({ status: "won", manageAny: true }, "status")?.level).toBe("blocker")
+    expect(find({ status: "won", manageAny: true, funnelStatus: "won" }, "status")?.level).toBe("blocker")
     expect(find({ deleted: true }, "deleted")?.level).toBe("blocker")
   })
   it("warns when manager approval is needed", () => {
@@ -109,6 +109,20 @@ describe("evaluateWonChecks", () => {
     expect(p?.level).toBe("info")
     expect(p?.message).toContain("4b")
   })
+  it("lets a Won quotation on an open Funnel close the Funnel without re-recording the Won", () => {
+    const checks = evaluateWonChecks(base({ status: "won", hasProof: false, acceptedOn: "", validUntil: "2026-01-01" }))
+    expect(hasWonBlocker(checks)).toBe(false)
+    expect(checks.map((c) => c.code)).toEqual(["funnel_only"])
+    // Funnel-side requirements still apply.
+    expect(find({ status: "won", missingAccountCode: true }, "account_code")?.level).toBe("blocker")
+    expect(find({ status: "won", needsApproval: true }, "needs_approval")?.level).toBe("warning")
+  })
+  it("names the cause when a Won request can't take over the milestones or products", () => {
+    const m = find({ milestones: { count: 1, relinkable: 1, totalMatches: false, plannedAgainst: "QM-7" } }, "billing_mismatch")
+    expect(m).toMatchObject({ level: "blocker", message: "Payment milestones are planned against QM-7. Adjust the milestones first." })
+    expect(find({ productsFollowQuoteNumber: "QM-7" }, "billing_mismatch")?.message).toContain("Funnel products follow QM-7")
+    expect(find({ becomesPrimaryQuoteNumber: "QM-8" }, "becomes_primary")).toMatchObject({ level: "info", message: "QM-8 becomes the Primary quotation now." })
+  })
   it("rejects bad dates", () => {
     const c = find({ acceptedOn: "2026-12-04" }, "date")
     expect(c).toMatchObject({ level: "blocker", message: acceptanceDateError("2026-12-04", "2026-12-03", "2026-11-01") })
@@ -128,8 +142,14 @@ describe("canSeeMarkAsWon", () => {
   it("shows Sales Admin draft, approved, sent and expired", () => {
     for (const s of ["draft", "approved", "sent", "expired"] as const) expect(canSeeMarkAsWon(s, "open", true, true)).toBe(true)
   })
+  it("shows a Won quotation on an open Funnel to anyone, so the Funnel can close", () => {
+    expect(canSeeMarkAsWon("won", "open", false, true)).toBe(true)
+    expect(canSeeMarkAsWon("won", "open", true, false)).toBe(true)
+    expect(canSeeMarkAsWon("won", "won", true, false)).toBe(false)
+    expect(canSeeMarkAsWon("won", "won", false, false)).toBe(false)
+  })
   it("hides it for finished quotations and closed funnels", () => {
-    for (const s of ["won", "rejected", "void"] as const) expect(canSeeMarkAsWon(s, "open", true, false)).toBe(false)
+    for (const s of ["rejected", "void"] as const) expect(canSeeMarkAsWon(s, "open", true, false)).toBe(false)
     for (const f of ["lost", "on_hold"]) expect(canSeeMarkAsWon("sent", f, true, false)).toBe(false)
   })
 })
