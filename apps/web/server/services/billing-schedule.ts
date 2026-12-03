@@ -79,7 +79,7 @@ export async function saveBillingSchedule(
     )
     .for("update")
   if (!quote || !isPrimaryEligibleStatus(quote.status)) {
-    throw new Error("An approved, sent, or accepted quotation is required for the billing schedule.")
+    throw new Error("An approved, sent or Won quotation is required for the billing schedule.")
   }
 
   const targetCents = toCents(quoteNet(quote))
@@ -344,8 +344,9 @@ export async function assertBillingScheduleForFunnel(tx: Tx, funnelId: string, o
     .from(quotations)
     .where(and(eq(quotations.id, quoteId), eq(quotations.funnelId, funnelId), isNull(quotations.deletedAt)))
     .for("update")
+  if (!quote && override) throw new Error("This quotation does not belong to the Funnel.")
   if (!quote || (!override && !isPrimaryEligibleStatus(quote.status))) {
-    throw new Error("An approved, sent, or accepted primary quotation is required.")
+    throw new Error("An approved, sent or Won primary quotation is required.")
   }
 
   const rows = await tx
@@ -365,7 +366,9 @@ export async function assertBillingScheduleForFunnel(tx: Tx, funnelId: string, o
   )
   const historicalIds = new Set(historical.map(row => row.id))
   if (rows.some(row => row.quotationId !== quote.id && !historicalIds.has(row.id))) {
-    throw new Error("Open billing schedule rows must reference the current primary quotation.")
+    throw new Error(override
+      ? "Open billing schedule rows must reference this quotation. Adjust the payment milestones first."
+      : "Open billing schedule rows must reference the current primary quotation.")
   }
 
   const targetCents = toCents(quoteNet(quote))

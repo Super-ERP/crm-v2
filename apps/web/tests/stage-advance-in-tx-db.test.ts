@@ -143,10 +143,10 @@ describe.skipIf(!url)("stage advance inside a caller transaction (JIE-113)", () 
     // The quotation must belong to this Funnel and not be deleted.
     const other = await makeFunnel(s3, "draft", "won-mgr")
     await expect(db.transaction((tx) => assertBillingScheduleForFunnel(tx as unknown as Tx, funnel, { quotationId: other.quote })))
-      .rejects.toThrow("primary quotation is required")
+      .rejects.toThrow("This quotation does not belong to the Funnel.")
     await pg`update quotations set deleted_at=now() where id=${quote}`
     await expect(db.transaction((tx) => assertBillingScheduleForFunnel(tx as unknown as Tx, funnel, { quotationId: quote })))
-      .rejects.toThrow("primary quotation is required")
+      .rejects.toThrow("This quotation does not belong to the Funnel.")
     await pg`update quotations set deleted_at=null where id=${quote}`
     await pg`update funnels set primary_quotation_id=${quote} where id=${funnel}`
 

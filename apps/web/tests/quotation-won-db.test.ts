@@ -1,0 +1,282 @@
+import { randomUUID } from "node:crypto"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { sql } from "drizzle-orm"
+import { drizzle } from "drizzle-orm/postgres-js"
+import { createIsolatedMigratedDb, type IsolatedMigratedDb } from "./_helpers/pg-test"
+import type { Tx } from "@/db"
+import type { ServerContext } from "@/lib/server-context"
+import { PERMISSIONS } from "@/lib/permissions"
+import { toDateString } from "@/lib/dates"
+
+const runtime = vi.hoisted(() => ({ run: vi.fn() }))
+vi.mock("@/db", () => ({ db: {}, runInTenant: runtime.run }))
+vi.mock("@/lib/modules.server", () => ({ getEntitledModuleMap: async () => ({ finance: false }) }))
+
+import { applyQuotationWon, getWonPreflight, markQuotationWon, QUOTATION_WON, type MarkWonInput, type StoredFile } from "@/server/services/quotation-won"
+
+const url = process.env.TEST_DATABASE_ADMIN_URL
+
+describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
+  let dbHandle: IsolatedMigratedDb
+  let pg: IsolatedMigratedDb["pg"]
+  const tenant = randomUUID(), account = randomUUID(), parent = randomUUID(), pipeline = randomUUID()
+  const s0e = randomUUID(), s3 = randomUUID(), s4a = randomUUID(), sWon = randomUUID()
+  const today = toDateString()
+  let seq = 0
+
+  // Salesperson: reports to the manager, no stage-approval right, no Sales Admin powers.
+  const repCtx = {
+    tenantId: tenant, memberId: "won-rep", userId: "won-rep", isSuperadmin: false,
+    can: (key: string) => key !== PERMISSIONS.STAGE_ADVANCE_APPROVE && key !== PERMISSIONS.QUOTATION_MANAGE_ANY,
+  } as unknown as ServerContext
+  // Top manager: approves stages and has no superior, so moves directly.
+  const mgrCtx = {
+    tenantId: tenant, memberId: "won-mgr", userId: "won-mgr", isSuperadmin: false, can: () => true,
+  } as unknown as ServerContext
+  // Sales Admin: manage_any, but no stage-approval right (reports to the manager).
+  const saCtx = {
+    tenantId: tenant, memberId: "won-sa", userId: "won-sa", isSuperadmin: false,
+    can: (key: string) => key !== PERMISSIONS.STAGE_ADVANCE_APPROVE,
+  } as unknown as ServerContext
+
+  const proof: StoredFile = { fileName: "po.pdf", contentType: "application/pdf", byteSize: 12, storageKey: "won/po.pdf" }
+
+  type FunnelOpts = {
+    stage: string
+    quoteStatus?: string
+    nature?: boolean
+    code?: string | null
+    milestone?: number | null
+    primary?: boolean
+    funnelStatus?: string
+  }
+  async function makeFunnel(o: FunnelOpts) {
+    const funnel = randomUUID(), quote = randomUUID()
+    const number = `QM-${++seq}`
+    await pg`insert into funnels(id,tenant_id,opportunity_id,name,account_id,pipeline_id,current_stage_id,owner_member_id,currency,product_type_code,project_natures,project_code,status)
+      values(${funnel},${tenant},${parent},${`Deal ${number}`},${account},${pipeline},${o.stage},'won-rep','MYR',
+        ${o.nature === false ? null : "L"},${o.nature === false ? null : `["L"]`}::jsonb,${o.code ?? null},${o.funnelStatus ?? "open"})`
+    await addQuote(funnel, quote, number, o.quoteStatus ?? "sent")
+    if (o.primary !== false) await pg`update funnels set primary_quotation_id=${quote} where id=${funnel}`
+    if (o.primary !== false) await pg`update quotations set is_primary=true where id=${quote}`
+    const amount = o.milestone === undefined ? 100 : o.milestone
+    if (amount !== null) {
+      await pg`insert into payment_milestones(tenant_id,funnel_id,quotation_id,title,amount,expected_invoice_month,expected_invoice_year,sort_order)
+        values(${tenant},${funnel},${quote},'Full',${amount},'January',2027,0)`
+    }
+    return { funnel, quote, number }
+  }
+  async function addQuote(funnel: string, quote: string, number: string, status: string) {
+    await pg`insert into quotations(id,tenant_id,funnel_id,quote_number,status,subtotal,tax_total,total,currency,quote_date)
+      values(${quote},${tenant},${funnel},${number},${status},100,8,108,'MYR',${today})`
+  }
+  const input = (quotationId: string, extra: Partial<MarkWonInput> = {}): MarkWonInput => ({
+    quotationId, acceptedOn: today, note: "Customer PO", proof, noProofReason: null, source: "manual", ...extra,
+  })
+  const mark = (ctx: ServerContext, i: MarkWonInput) => runtime.run(tenant, (tx: Tx) => markQuotationWon(tx, ctx, i)) as ReturnType<typeof markQuotationWon>
+  const quoteRow = async (id: string) => (await pg`select status::text, is_primary, accepted_at from quotations where id=${id}`)[0]
+  const funnelRow = async (id: string) => (await pg`select status::text, current_stage_id, project_code, product_type_code, primary_quotation_id from funnels where id=${id}`)[0]
+  const wonAudits = async (quote: string) => pg`select metadata, before, after from audit_log where entity_id=${quote} and action=${QUOTATION_WON}`
+
+  beforeAll(async () => {
+    dbHandle = await createIsolatedMigratedDb("quotation_won", { max: 4 }); pg = dbHandle.pg
+    await pg`insert into organization(id,name,slug) values(${tenant},'Won test',${tenant})`
+    await pg`insert into "user"(id,name,email) values('won-rep','Rep','won-rep@example.invalid'),('won-mgr','Manager','won-mgr@example.invalid'),('won-sa','Sales Admin','won-sa@example.invalid')`
+    await pg`insert into member(id,organization_id,user_id) values('won-rep',${tenant},'won-rep'),('won-mgr',${tenant},'won-mgr'),('won-sa',${tenant},'won-sa')`
+    const mgrRole = randomUUID(), repRole = randomUUID()
+    await pg`insert into roles(id,tenant_id,name) values(${mgrRole},${tenant},'Sales Manager'),(${repRole},${tenant},'Salesperson')`
+    await pg`insert into permissions(key,description) values(${PERMISSIONS.STAGE_ADVANCE_APPROVE},'Approve stages') on conflict(key) do nothing`
+    await pg`insert into role_permissions(tenant_id,role_id,permission_id) select ${tenant},${mgrRole},id from permissions where key=${PERMISSIONS.STAGE_ADVANCE_APPROVE}`
+    await pg`insert into member_roles(tenant_id,member_id,role_id) values(${tenant},'won-mgr',${mgrRole}),(${tenant},'won-rep',${repRole}),(${tenant},'won-sa',${repRole})`
+    await pg`insert into membership_profiles(tenant_id,member_id,manager_member_id,role_id,status) values
+      (${tenant},'won-rep','won-mgr',${repRole},'active'),(${tenant},'won-mgr',null,${mgrRole},'active'),(${tenant},'won-sa','won-mgr',${repRole},'active')`
+    await pg`insert into tenant_settings(organization_id,entity_code,product_types) values(${tenant},'QM','[{"code":"L","name":"License"}]')`
+    await pg`insert into accounts(id,tenant_id,name,code,owner_member_id) values(${account},${tenant},'Customer','ACME','won-rep')`
+    await pg`insert into opportunities(id,tenant_id,account_id,owner_member_id,opportunity_year,opportunity_number,code,name) values(${parent},${tenant},${account},'won-rep',2026,1,'QMOPP-1','QMOPP-1')`
+    const contact = randomUUID()
+    await pg`insert into persons(id,tenant_id,account_id,first_name,owner_member_id) values(${contact},${tenant},${account},'Contact','won-rep')`
+    await pg`update opportunities set owner_contact_id=${contact} where id=${parent}`
+    await pg`insert into pipelines(id,tenant_id,name) values(${pipeline},${tenant},'Sales')`
+    await pg`insert into pipeline_stages(id,tenant_id,pipeline_id,name,code,kind,sort_order,required_fields) values
+      (${s0e},${tenant},${pipeline},'0E Start','0e','OPEN',0,'[]'::jsonb),
+      (${s3},${tenant},${pipeline},'3B Propose','3b','OPEN',3,'[]'::jsonb),
+      (${s4a},${tenant},${pipeline},'4A Commit','4a','OPEN',4,'[]'::jsonb),
+      (${sWon},${tenant},${pipeline},'Closed Won','won','WON',5,'[]'::jsonb)`
+    runtime.run.mockImplementation(async (tenantId: string, work: (tx: Tx) => unknown) =>
+      drizzle(pg).transaction(async (tx) => {
+        await tx.execute(sql`select set_config('app.current_tenant', ${tenantId}, true)`)
+        return work(tx as unknown as Tx)
+      })
+    )
+  }, 60000)
+  afterAll(() => dbHandle?.cleanup())
+
+  it("salesperson at 4a: quotation Won + Primary, Funnel Closed Won, one audit row", async () => {
+    const { funnel, quote } = await makeFunnel({ stage: s4a, code: `ACME-${randomUUID().slice(0, 6)}` })
+    const result = await mark(repCtx, input(quote))
+    expect(result).toMatchObject({ funnelId: funnel, outcome: "moved" })
+    expect(await quoteRow(quote)).toMatchObject({ status: "won", is_primary: true })
+    expect(await funnelRow(funnel)).toMatchObject({ status: "won", current_stage_id: sWon, primary_quotation_id: quote })
+    const history = await pg`select source::text from funnel_stage_history where funnel_id=${funnel}`
+    expect(history.map((h) => h.source)).toEqual(["quote_won"])
+    const audits = await wonAudits(quote)
+    expect(audits).toHaveLength(1)
+    const [attachment] = await pg`select id from attachments where attachable_type='quotation' and attachable_id=${quote}`
+    expect(audits[0].metadata).toMatchObject({ stageOutcome: "moved", previousStatus: "sent", attachmentId: attachment.id, noProofReason: null })
+    // The Funnel already held its code: no project-code audit for an unchanged code (ruling R4).
+    expect(await pg`select id from audit_log where entity_id=${funnel} and action='funnel.project_code_changed'`).toHaveLength(0)
+  })
+
+  it("salesperson below 4a: creates a Won request and leaves the quotation unchanged", async () => {
+    const { funnel, quote } = await makeFunnel({ stage: s3 })
+    const result = await mark(repCtx, input(quote, { projectCodeChoice: { mode: "new" } }))
+    expect(result.outcome).toBe("approval_requested")
+    expect(result.approvalRequestId).toBeTruthy()
+    expect(await quoteRow(quote)).toMatchObject({ status: "sent", accepted_at: null })
+    expect(await funnelRow(funnel)).toMatchObject({ status: "open", current_stage_id: s3 })
+    const [attachment] = await pg`select id from attachments where attachable_type='quotation' and attachable_id=${quote}`
+    expect(attachment).toBeTruthy()
+    const [req] = await pg`select won_quotation_id, won_payload, target_stage_id from stage_approval_requests where id=${result.approvalRequestId!}`
+    expect(req).toMatchObject({ won_quotation_id: quote, target_stage_id: sWon })
+    expect(req.won_payload).toMatchObject({ acceptedOn: today, attachmentId: attachment.id, previousStatus: "sent", note: "Customer PO" })
+    expect(await wonAudits(quote)).toHaveLength(0)
+  })
+
+  it("fills Project Nature and generates the Project Code inline", async () => {
+    const { funnel, quote } = await makeFunnel({ stage: s3, nature: false })
+    const before = await runtime.run(tenant, (tx: Tx) => getWonPreflight(tx, mgrCtx, { quotationId: quote, acceptedOn: today, hasProof: true, noProofReason: null })) as Awaited<ReturnType<typeof getWonPreflight>>
+    expect(before.ask).toEqual({ nature: true, projectCode: true })
+    expect(before.outcome).toBe("move")
+    const result = await mark(mgrCtx, input(quote, { projectNatureCode: "L", projectCodeChoice: { mode: "new" } }))
+    expect(result.outcome).toBe("moved")
+    const row = await funnelRow(funnel)
+    expect(row.product_type_code).toBe("L")
+    expect(row.project_code).toBeTruthy()
+    expect(row).toMatchObject({ status: "won", current_stage_id: sWon })
+    expect(await pg`select id from audit_log where entity_id=${funnel} and action='funnel.project_code_changed'`).toHaveLength(1)
+  })
+
+  it("refuses a mismatched billing schedule", async () => {
+    const { funnel, quote } = await makeFunnel({ stage: s4a, code: `ACME-${randomUUID().slice(0, 6)}`, milestone: 90 })
+    await expect(mark(repCtx, input(quote))).rejects.toThrow("billing schedule total doesn’t match")
+    expect((await quoteRow(quote)).status).toBe("sent")
+    expect((await funnelRow(funnel)).current_stage_id).toBe(s4a)
+    expect(await pg`select id from attachments where attachable_id=${quote}`).toHaveLength(0)
+  })
+
+  it("seeds a 100% milestone when none exist", async () => {
+    const { funnel, quote } = await makeFunnel({ stage: s4a, code: `ACME-${randomUUID().slice(0, 6)}`, milestone: null })
+    expect((await mark(repCtx, input(quote))).outcome).toBe("moved")
+    const rows = await pg`select amount::text, quotation_id from payment_milestones where funnel_id=${funnel} and deleted_at is null`
+    expect(rows).toEqual([{ amount: "100.00", quotation_id: quote }])
+  })
+
+  it("already Closed Won funnel: only the quotation changes", async () => {
+    const { funnel, quote } = await makeFunnel({ stage: sWon, funnelStatus: "won", code: `ACME-${randomUUID().slice(0, 6)}` })
+    const result = await mark(repCtx, input(quote))
+    expect(result.outcome).toBe("already_won")
+    expect((await quoteRow(quote)).status).toBe("won")
+    expect(await funnelRow(funnel)).toMatchObject({ status: "won", current_stage_id: sWon })
+    expect(await pg`select id from funnel_stage_history where funnel_id=${funnel}`).toHaveLength(0)
+    expect((await wonAudits(quote))[0].metadata).toMatchObject({ stageOutcome: "already_won" })
+  })
+
+  it("Sales Admin backfills a Draft below 4a without stage approval rights", async () => {
+    const { funnel, quote } = await makeFunnel({ stage: s3, quoteStatus: "draft", primary: false, milestone: null })
+    const result = await mark(saCtx, input(quote, {
+      proof: null, noProofReason: "Backfill batch: old deals", source: "backfill", projectCodeChoice: { mode: "new" },
+    }))
+    expect(result.outcome).toBe("approval_requested")
+    expect((await quoteRow(quote)).status).toBe("draft")
+    expect((await funnelRow(funnel)).current_stage_id).toBe(s3)
+    // Ruling R2: the default 100% milestone is seeded before the request.
+    const rows = await pg`select amount::text, quotation_id from payment_milestones where funnel_id=${funnel} and deleted_at is null`
+    expect(rows).toEqual([{ amount: "100.00", quotation_id: quote }])
+    const [req] = await pg`select won_payload from stage_approval_requests where id=${result.approvalRequestId!}`
+    expect(req.won_payload).toMatchObject({ previousStatus: "draft", noProofReason: "Backfill batch: old deals", attachmentId: null })
+  })
+
+  it("second concurrent Mark as Won on the same Funnel gets the friendly blocker", async () => {
+    const { funnel, quote, number } = await makeFunnel({ stage: s4a, code: `ACME-${randomUUID().slice(0, 6)}` })
+    const second = randomUUID()
+    await addQuote(funnel, second, `QM-${++seq}`, "sent")
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    let firstDone = false
+    const first = runtime.run(tenant, async (tx: Tx) => {
+      const out = await markQuotationWon(tx, mgrCtx, input(quote))
+      await gate
+      return out
+    }).then((out: unknown) => { firstDone = true; return out })
+    // Let the first transaction take the Funnel lock and write.
+    await new Promise((r) => setTimeout(r, 300))
+    const secondRun = mark(mgrCtx, input(second))
+    const secondSettled = secondRun.then(() => "resolved", (e: Error) => e.message)
+    await new Promise((r) => setTimeout(r, 300))
+    expect(firstDone).toBe(false)
+    release()
+    await expect(first).resolves.toMatchObject({ outcome: "moved" })
+    const message = await secondSettled
+    expect(message).toContain(`${number} is already Won for this Funnel`)
+    expect((await quoteRow(second)).status).toBe("sent")
+  })
+
+  it("a unique violation on quotations_won_uq becomes the friendly blocker and keeps the transaction usable", async () => {
+    const { funnel, number } = await makeFunnel({ stage: sWon, funnelStatus: "won", quoteStatus: "won" })
+    const second = randomUUID()
+    await addQuote(funnel, second, `QM-${++seq}`, "sent")
+    const after = await runtime.run(tenant, async (tx: Tx) => {
+      // Bypasses the checks, so only the index can stop the second Won.
+      await expect(applyQuotationWon(tx, mgrCtx, second, {
+        acceptedOn: today, note: "", attachmentId: null, noProofReason: "x", lapsed: false, validUntil: null, previousStatus: "sent",
+      }, { source: "manual", stageOutcome: "already_won" })).rejects.toThrow(`${number} is already Won for this Funnel`)
+      return (await tx.execute<{ status: string }>(sql`select status::text from quotations where id=${second}`))[0].status
+    })
+    expect(after).toBe("sent")
+  })
+
+  it("a Won request replaces a pending request to another stage", async () => {
+    const { funnel, quote } = await makeFunnel({ stage: s3 })
+    const [old] = await pg`insert into stage_approval_requests(tenant_id,funnel_id,requester_member_id,from_stage_id,target_stage_id,reason,status,approver_member_id)
+      values(${tenant},${funnel},'won-rep',${s3},${s4a},'Commit','pending','won-mgr') returning id`
+    const pre = await runtime.run(tenant, (tx: Tx) => getWonPreflight(tx, repCtx, { quotationId: quote, acceptedOn: today, hasProof: true, noProofReason: null })) as Awaited<ReturnType<typeof getWonPreflight>>
+    expect(pre.checks.find((c) => c.code === "replace_pending")?.message).toContain("4A Commit")
+    const result = await mark(repCtx, input(quote, { projectCodeChoice: { mode: "new" } }))
+    expect(result.outcome).toBe("approval_requested")
+    expect((await pg`select status::text from stage_approval_requests where id=${old.id}`)[0].status).toBe("cancelled")
+    expect((await pg`select status::text from stage_approval_requests where id=${result.approvalRequestId!}`)[0].status).toBe("pending")
+  })
+
+  it("salesperson without proof is refused", async () => {
+    const { quote } = await makeFunnel({ stage: s4a, code: `ACME-${randomUUID().slice(0, 6)}` })
+    await expect(mark(repCtx, input(quote, { proof: null, noProofReason: "Lost the PO" }))).rejects.toThrow("Proof of Purchase")
+    expect((await quoteRow(quote)).status).toBe("sent")
+  })
+
+  it("Sales Admin without proof records noProofReason in the audit", async () => {
+    const { quote } = await makeFunnel({ stage: s4a, code: `ACME-${randomUUID().slice(0, 6)}` })
+    const result = await mark(saCtx, input(quote, { proof: null, noProofReason: "Verbal acceptance by phone" }))
+    expect(result.outcome).toBe("moved")
+    const [audit] = await wonAudits(quote)
+    expect(audit.metadata).toMatchObject({ noProofReason: "Verbal acceptance by phone", attachmentId: null, stageOutcome: "moved" })
+  })
+
+  it("needs stage.advance to move or request the Funnel", async () => {
+    const { quote } = await makeFunnel({ stage: s4a, code: `ACME-${randomUUID().slice(0, 6)}` })
+    const noAdvance = { ...repCtx, can: (key: string) => repCtx.can(key) && key !== PERMISSIONS.STAGE_ADVANCE } as ServerContext
+    await expect(mark(noAdvance, input(quote))).rejects.toThrow("FORBIDDEN: missing stage.advance")
+  })
+
+  it("getWonPreflight reports the checks and writes nothing", async () => {
+    const { funnel, quote } = await makeFunnel({ stage: s3 })
+    const other = randomUUID()
+    await addQuote(funnel, other, "QM-OTHER", "won")
+    const pre = await runtime.run(tenant, (tx: Tx) => getWonPreflight(tx, repCtx, { quotationId: quote, acceptedOn: today, hasProof: false, noProofReason: null })) as Awaited<ReturnType<typeof getWonPreflight>>
+    expect(pre.outcome).toBe("approval")
+    expect(pre.otherWon).toEqual({ id: other, quoteNumber: "QM-OTHER" })
+    expect(pre.checks.map((c) => c.code)).toEqual(expect.arrayContaining(["no_proof", "other_won", "needs_approval", "project_code"]))
+    expect(pre.funnel).toMatchObject({ id: funnel, stageName: "3B Propose", status: "open" })
+    expect((await quoteRow(quote)).status).toBe("sent")
+    expect(await pg`select id from stage_approval_requests where funnel_id=${funnel}`).toHaveLength(0)
+  })
+})

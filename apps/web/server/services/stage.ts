@@ -163,7 +163,8 @@ async function cancelPendingApprovalRequests(
   tx: Tx,
   ctx: ServerContext,
   funnelId: string,
-  reason = "funnel moved back"
+  reason = "funnel moved back",
+  exceptTargetStageId?: string
 ): Promise<void> {
   const pending = await tx
     .select({ id: stageApprovalRequests.id })
@@ -171,7 +172,8 @@ async function cancelPendingApprovalRequests(
     .where(
       and(
         eq(stageApprovalRequests.funnelId, funnelId),
-        eq(stageApprovalRequests.status, "pending")
+        eq(stageApprovalRequests.status, "pending"),
+        exceptTargetStageId ? sql`${stageApprovalRequests.targetStageId} <> ${exceptTargetStageId}` : undefined
       )
     )
     .for("update")
@@ -460,6 +462,50 @@ export async function wouldNeedStageApproval(
   const target = allStages.find((s) => s.id === targetStageId)
   if (!target) throw new Error("Stage not found")
   return !(await stageApprovalRoute(tx, ctx, from, target, allStages)).direct
+}
+
+/**
+ * Labels of the entry fields a forward move to `targetStageId` would still
+ * miss: the same gate advanceStageInTx applies (PPVVC is skipped for Closed
+ * Won). Read-only; used by the Mark as Won checks.
+ */
+export async function missingStageEntryFields(
+  tx: Tx,
+  ctx: ServerContext,
+  opp: OppRow,
+  targetStageId: string
+): Promise<string[]> {
+  const allStages = await tx
+    .select()
+    .from(pipelineStages)
+    .where(eq(pipelineStages.pipelineId, opp.pipelineId))
+  const from = allStages.find((s) => s.id === opp.currentStageId)
+  const target = allStages.find((s) => s.id === targetStageId)
+  if (!from || !target || target.sortOrder <= from.sortOrder || isRollbackTransition(from, target)) return []
+  const [container] = await tx
+    .select()
+    .from(opportunities)
+    .where(and(eq(opportunities.id, opp.opportunityId), isNull(opportunities.deletedAt)))
+    .limit(1)
+  if (!container) return []
+  const [settings] = await tx
+    .select({ customFunnelFields: tenantSettings.customFunnelFields })
+    .from(tenantSettings)
+    .where(eq(tenantSettings.organizationId, ctx.tenantId))
+    .limit(1)
+  const defs = settings?.customFunnelFields ?? []
+  const gate = buildStageGate(stageGateState(opp, container), (opp.customFields ?? {}) as Record<string, unknown>, defs)
+  return missingFromKeys(requiredKeysForTransition(allStages, from, target, defs), gate).map((m) => m.label)
+}
+
+/** Cancel pending requests on the Funnel that target a different stage (a Won request replaces them). */
+export async function cancelOtherPendingApprovalRequests(
+  tx: Tx,
+  ctx: ServerContext,
+  funnelId: string,
+  keepTargetStageId: string
+): Promise<void> {
+  await cancelPendingApprovalRequests(tx, ctx, funnelId, "Funnel was marked as Won", keepTargetStageId)
 }
 
 /**

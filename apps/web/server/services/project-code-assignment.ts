@@ -62,7 +62,8 @@ export async function assignFunnelProjectCode(tx:Tx,ctx:ServerContext,funnelId:s
   // Compatibility fallback is assigned only once. A later child can intentionally
   // choose another code without rewriting its siblings or historical documents.
   await tx.update(opportunities).set({projectCode:code,updatedAt:new Date()}).where(and(eq(opportunities.id,funnel.opportunityId),eq(opportunities.tenantId,ctx.tenantId),isNull(opportunities.projectCode)))
-  await writeAudit(tx,ctx,{action:'funnel.project_code_changed',entityType:'opportunity',entityId:funnel.id,before:{projectCode:funnel.projectCode},after:{projectCode:code,mode:choice.mode}})
+  // Re-confirming the code a Funnel already holds (4a → Closed Won) is not a change.
+  if(code!==funnel.projectCode) await writeAudit(tx,ctx,{action:'funnel.project_code_changed',entityType:'opportunity',entityId:funnel.id,before:{projectCode:funnel.projectCode},after:{projectCode:code,mode:choice.mode}})
   return code
 }
 export async function assertCommitNature(tx:Tx,ctx:ServerContext,funnel:typeof funnels.$inferSelect) {

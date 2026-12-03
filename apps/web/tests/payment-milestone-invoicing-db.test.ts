@@ -63,7 +63,7 @@ describe.skipIf(!databaseUrl)("payment milestone invoicing policy", () => {
         expect(await milestoneStatusForFunnel(tx, "commit")).toBe("pending_invoicing")
         expect(await milestoneStatusForFunnel(tx, "closed")).toBe("pending_invoicing")
         for (const id of ["early", "draft", "missing", null]) {
-          await expect(milestoneStatusForFunnel(tx, id)).rejects.toThrow("accepted quotation")
+          await expect(milestoneStatusForFunnel(tx, id)).rejects.toThrow("Won quotation")
         }
         const visible = await milestoneReadScope(tx, ctx)
         const rows = await tx.select({ id: schema.paymentMilestones.id }).from(schema.paymentMilestones).where(visible)

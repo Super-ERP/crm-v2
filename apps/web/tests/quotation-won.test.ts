@@ -1,26 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { acceptanceDateError, backfillAcceptanceDate, canSeeMarkAsWon, classifyBackfill, evaluateWonChecks, hasWonBlocker, recordAcceptanceBlocker, type WonCheckInput } from "@/lib/quotation-won"
+import { acceptanceDateError, backfillAcceptanceDate, canSeeMarkAsWon, classifyBackfill, evaluateWonChecks, hasWonBlocker, type WonCheckInput } from "@/lib/quotation-won"
 import { lapsedQuotationBlocker } from "@/lib/quotation-role-rules"
-
-const recordBase = { deleted: false, funnelStatus: "won", otherAcceptedQuoteNumber: null }
-
-describe("recordAcceptanceBlocker", () => {
-  it("allows draft, approved, sent and expired quotations on open or won funnels", () => {
-    for (const status of ["draft", "approved", "sent", "expired"] as const) {
-      expect(recordAcceptanceBlocker({ ...recordBase, status })).toBeNull()
-      expect(recordAcceptanceBlocker({ ...recordBase, status, funnelStatus: "open" })).toBeNull()
-    }
-  })
-  it("blocks terminal, pending and already-accepted quotations", () => {
-    for (const status of ["won", "pending_approval", "rejected", "void"] as const) expect(recordAcceptanceBlocker({ ...recordBase, status })).not.toBeNull()
-  })
-  it("blocks lost or parked funnels, deleted quotations and a second accepted quotation", () => {
-    expect(recordAcceptanceBlocker({ ...recordBase, status: "sent", funnelStatus: "lost" })).toMatch(/open or Closed Won/)
-    expect(recordAcceptanceBlocker({ ...recordBase, status: "sent", funnelStatus: "on_hold" })).toMatch(/open or Closed Won/)
-    expect(recordAcceptanceBlocker({ ...recordBase, status: "sent", deleted: true })).toMatch(/deleted/)
-    expect(recordAcceptanceBlocker({ ...recordBase, status: "sent", otherAcceptedQuoteNumber: "Q1-1" })).toMatch(/Q1-1/)
-  })
-})
 
 describe("acceptanceDateError", () => {
   it("accepts dates between the quotation date and today, ignoring validity", () => {

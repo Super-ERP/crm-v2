@@ -12,7 +12,7 @@ import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_LABEL } from "@/lib/attachment-lim
 import { toDateString } from "@/lib/dates"
 import { backfillAcceptanceDate, classifyBackfill, type BackfillAction } from "@/lib/quotation-won"
 import type { QuotationStatus } from "@/lib/quotation-transitions"
-import { recordQuotationAcceptance, switchToAcceptedPrimary, undoQuotationAcceptance } from "@/server/services/quotation-acceptance"
+import { markQuotationWon, recordQuotationAcceptance, switchToWonPrimary, undoQuotationAcceptance } from "@/server/services/quotation-won"
 
 function revalidateQuotation(quotationId: string, funnelId: string) {
   revalidatePath("/quotations")
@@ -121,12 +121,15 @@ export async function runAcceptanceBackfill(funnelIds: string[], note: string): 
       for (const row of rows) {
         if (row.action === "skip") { result.skipped.push({ funnelName: row.funnelName, reason: row.reason }); continue }
         if (row.action === "switch_primary") {
-          const switched = await switchToAcceptedPrimary(tx, ctx, row.funnelId, batchId, note)
+          const switched = await switchToWonPrimary(tx, ctx, row.funnelId, batchId, note)
           result.switched++
           if (switched.needsReplan) result.needsReplan.push(row.funnelName)
           continue
         }
-        const accepted = await recordQuotationAcceptance(tx, ctx, { quotationId: row.quotationId!, acceptedOn: row.acceptedOn, note, source: "backfill", batchId })
+        const accepted = await markQuotationWon(tx, ctx, {
+          quotationId: row.quotationId!, acceptedOn: row.acceptedOn, note, proof: null,
+          noProofReason: note.trim().slice(0, 500), source: "backfill", batchId,
+        })
         result.accepted++
         if (accepted.needsReplan) result.needsReplan.push(row.funnelName)
       }
