@@ -164,12 +164,17 @@ export function MarkWonDialog({
 
   async function onCreateRevision() {
     setBusy(true)
-    const res = await createQuotationRevision(quotationId)
-    setBusy(false)
-    if (!res.ok) return showActionError(res)
-    setOpen(false)
-    toast.success("Revision created")
-    router.push(`/quotations/${res.data.id}`)
+    try {
+      const res = await createQuotationRevision(quotationId)
+      if (!res.ok) return showActionError(res)
+      setOpen(false)
+      toast.success("Revision created")
+      router.push(`/quotations/${res.data.id}`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not create the revision.")
+    } finally {
+      setBusy(false)
+    }
   }
 
   const funnelOnly = preflight?.quotation.status === "won"
@@ -178,7 +183,8 @@ export function MarkWonDialog({
   const codeMissing = askCode && (!codeChoice || (codeChoice.mode !== "new" && !codeChoice.code.trim()))
   const reasonTooLong = usingNoProof && noProofReason.trim().length > NO_PROOF_REASON_MAX
   const blocked = !preflight || hasWonBlocker(preflight.checks)
-  const canSubmit = !busy && !checking && !blocked && !(askNature && !nature) && !codeMissing && !reasonTooLong && !fileError
+  // A failed re-check leaves the earlier checks on screen; they must not enable submit.
+  const canSubmit = !busy && !checking && !preflightError && !blocked && !(askNature && !nature) && !codeMissing && !reasonTooLong && !fileError
 
   async function submit() {
     if (!preflight) return
