@@ -307,6 +307,7 @@ export type OpportunityDetail = {
     total: string
     currency: string
     isPrimary: boolean
+    validUntil: string | null
     deletedAt: Date | null
   }[]
   history: {
@@ -426,6 +427,7 @@ export async function funnelsGet(
       netValue: sql<string>`${quotations.subtotal} - ${quotations.discountTotal}`,
       currency: quotations.currency,
       isPrimary: quotations.isPrimary,
+      validUntil: quotations.validUntil,
       deletedAt: quotations.deletedAt,
     })
     .from(quotations)

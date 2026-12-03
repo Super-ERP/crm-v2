@@ -216,3 +216,24 @@ export function wonSuccessTitle(quoteNumber: string, outcome: "moved" | "approva
   if (outcome === "already_won") return `${quoteNumber} is Won · the Funnel was already Closed Won`
   return `${quoteNumber} is Won · Funnel moved to Closed Won`
 }
+
+/**
+ * Where a move to a Closed Won stage must go. A Funnel with a Primary quotation
+ * that isn't Won closes through Mark as Won ("mark_won"); a Primary that is
+ * already Won, a Funnel with no Primary, or no quotations at all keeps the
+ * plain stage move (the billing gate already requires a Primary at 4A/Won).
+ */
+export function closedWonRoute(input: {
+  targetKind: string
+  primaryQuotationStatus: QuotationStatus | null
+  hasQuotations: boolean
+}): "mark_won" | "stage_move" | "already_won" {
+  if (input.targetKind !== "WON") return "stage_move"
+  if (input.primaryQuotationStatus === null) return "stage_move"
+  return input.primaryQuotationStatus === "won" ? "already_won" : "mark_won"
+}
+
+/** Server error when a plain stage move to Closed Won is attempted past a live Primary quotation. */
+export function wonStageMoveBlockedMessage(quoteNumber: string): string {
+  return `Use Mark as Won on ${quoteNumber} to close this Funnel.`
+}

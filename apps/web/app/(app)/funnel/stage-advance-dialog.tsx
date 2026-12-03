@@ -20,6 +20,11 @@ import {
 } from "@/lib/stage-gate"
 
 import { Button } from "@/components/ui/button"
+import { canSeeMarkAsWon, closedWonRoute } from "@/lib/quotation-won"
+import { isQuotationLapsed } from "@/lib/quotation-role-rules"
+import { toDateString } from "@/lib/dates"
+import type { QuotationStatus } from "@/lib/quotation-transitions"
+import { MarkWonDialog } from "@/app/(app)/quotations/mark-won-dialog"
 import { StatusCallout } from "@/components/status-callout"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -78,6 +83,21 @@ type Stage = {
   requiredFields: string[]
 }
 
+/** The Funnel's Primary quotation and what the viewer may do with it (JIE-113). */
+export type StageWonQuotation = {
+  id: string
+  quoteNumber: string
+  status: QuotationStatus
+  validUntil: string | null
+  /** The viewer holds `quotation.accept`. */
+  canMarkWon: boolean
+  /** `quotation.manage_any`. */
+  manageAny: boolean
+  canCreateRevision: boolean
+  canCreateProject: boolean
+  projectNatures: { code: string; name: string }[]
+}
+
 export function StageAdvanceDialog({
   funnelId,
   currentStageId,
@@ -90,6 +110,7 @@ export function StageAdvanceDialog({
   opportunityId,
   opportunityName,
   skipPpvvc = false,
+  wonQuotation,
 }: {
   funnelId: string
   currentStageId: string
@@ -115,6 +136,8 @@ export function StageAdvanceDialog({
   ppvvc?: PpvvcPatch | null
   canEditPpvvc?: boolean
   skipPpvvc?: boolean
+  /** Primary quotation of this Funnel; Closed Won then goes through Mark as Won. Omitted by the board, where the server refuses the plain move. */
+  wonQuotation?: StageWonQuotation | null
 }) {
   const router = useRouter()
   const contentRef = React.useRef<HTMLDivElement>(null)
@@ -172,6 +195,15 @@ export function StageAdvanceDialog({
   },[open,commitRequired,funnelId])
   const targetId = target?.id
   const targetKind = target?.kind
+  const wonRoute = closedWonRoute({
+    targetKind: targetKind ?? "",
+    primaryQuotationStatus: wonQuotation?.status ?? null,
+    hasQuotations: !!wonQuotation,
+  })
+  const wonRedirect = wonRoute === "mark_won" && !!wonQuotation
+  const canMarkWonHere =
+    wonRedirect && !!wonQuotation && wonQuotation.canMarkWon &&
+    canSeeMarkAsWon(wonQuotation.status, "open", wonQuotation.manageAny, isQuotationLapsed(wonQuotation.validUntil, toDateString()))
 
   // Advancing to a stage checks every earlier stage, including the current one.
   const requiredStages = targetId
@@ -374,6 +406,20 @@ export function StageAdvanceDialog({
               ) : null}
             </div>
 
+            {wonRedirect && wonQuotation ? (
+              <StatusCallout tone="info" className="p-3">
+                <p className="font-medium">Close this Funnel with Mark as Won</p>
+                <p className="mt-1 text-sm">
+                  {canMarkWonHere
+                    ? `${wonQuotation.quoteNumber} is this Funnel’s Primary quotation. Closed Won is done by marking it as Won, which checks the quotation and moves the Funnel together.`
+                    : wonQuotation.canMarkWon
+                      ? `${wonQuotation.quoteNumber} is this Funnel’s Primary quotation, but it can’t be marked as Won by you right now (it may have passed its Valid Until date or isn’t in a state you can win). Open the quotation, or ask Sales Admin.`
+                      : `${wonQuotation.quoteNumber} is this Funnel’s Primary quotation. You don’t have permission to mark it as Won, so this Funnel can’t be closed by a plain stage move. Ask someone who can.`}
+                </p>
+                <Link href={`/quotations/${wonQuotation.id}`} className="mt-1 inline-block text-xs font-medium underline">Open {wonQuotation.quoteNumber} ↗</Link>
+              </StatusCallout>
+            ) : null}
+
             {commitRequired ? <section className="grid gap-5" aria-label="Commit billing requirements">
               <section className="grid gap-3 rounded-lg border p-4" aria-labelledby="commit-code-title">
                 <h3 id="commit-code-title" className="text-sm font-semibold">Project Code <span className="text-destructive">*</span></h3>
@@ -389,7 +435,7 @@ export function StageAdvanceDialog({
               </section>
             </section> : null}
 
-            {!rollback && target && missing.length > 0 ? (
+            {!wonRedirect && !rollback && target && missing.length > 0 ? (
               <StatusCallout tone="warning" className="p-3">
                 <p className="font-medium">Complete earlier-stage fields first</p>
                 <ul className="mt-2 grid gap-1.5">
@@ -430,7 +476,7 @@ export function StageAdvanceDialog({
               </StatusCallout>
             ) : null}
 
-            {showReason ? (
+            {showReason && !wonRedirect ? (
               <div className="grid gap-2">
                 <Label htmlFor="advance-reason">
                   {isTerminal && target
@@ -473,6 +519,18 @@ export function StageAdvanceDialog({
               >
                 Cancel
               </Button>
+              {wonRedirect && wonQuotation ? (
+                canMarkWonHere ? (
+                  <MarkWonDialog
+                    quotationId={wonQuotation.id}
+                    quoteNumber={wonQuotation.quoteNumber}
+                    manageAny={wonQuotation.manageAny}
+                    canCreateRevision={wonQuotation.canCreateRevision}
+                    canCreateProject={wonQuotation.canCreateProject}
+                    projectNatures={wonQuotation.projectNatures}
+                  />
+                ) : null
+              ) : (
               <Button
                 type="button"
                 onClick={onSubmit}
@@ -480,6 +538,7 @@ export function StageAdvanceDialog({
               >
                 {needsApproval ? "Request approval" : rollback ? "Move back" : commitRequired ? `Advance to ${target?.code}` : "Advance"}
               </Button>
+              )}
             </DialogFooter>
           </div>
         )}

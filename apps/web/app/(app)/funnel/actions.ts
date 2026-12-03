@@ -84,6 +84,7 @@ import {
 import { normalizeRecordListQuery } from "@/lib/record-list-query"
 import type { ServerTableQuery } from "@/lib/table-pagination"
 import type { QuotationStatus } from "@/lib/quotation-transitions"
+import { closedWonRoute, wonStageMoveBlockedMessage } from "@/lib/quotation-won"
 
 export type PartyInput = {
   partnerEntityId: string
@@ -379,6 +380,7 @@ export type OpportunityDetail = {
     total: string
     currency: string
     isPrimary: boolean
+    validUntil: string | null
     deletedAt: Date | null
   }[]
   history: {
@@ -1363,7 +1365,7 @@ export async function advanceStageAction(input: {
   await runInTenant(ctx.tenantId, async (tx) => {
     const visible = await visibleMemberIds(tx, ctx)
     const [opp] = await tx
-      .select({ ownerMemberId: funnels.ownerMemberId })
+      .select({ ownerMemberId: funnels.ownerMemberId, primaryQuotationId: funnels.primaryQuotationId })
       .from(funnels)
       .where(
         and(
@@ -1375,6 +1377,20 @@ export async function advanceStageAction(input: {
     if (!opp) throw new Error("Funnel not found")
     if (!canManageAllRecords(ctx) && !ownsOrManages(visible, opp.ownerMemberId))
       throw new Error("FORBIDDEN: not permitted on this Funnel")
+    // JIE-113: closing a Funnel that has a live Primary quotation goes through
+    // Mark as Won (same checks; the quotation and the Funnel move together).
+    if (opp.primaryQuotationId) {
+      const [target] = await tx.select({ kind: pipelineStages.kind }).from(pipelineStages).where(eq(pipelineStages.id, input.targetStageId)).limit(1)
+      if (target?.kind === "WON") {
+        const [primary] = await tx
+          .select({ quoteNumber: quotations.quoteNumber, status: quotations.status })
+          .from(quotations)
+          .where(and(eq(quotations.id, opp.primaryQuotationId), eq(quotations.funnelId, input.funnelId), isNull(quotations.deletedAt)))
+          .limit(1)
+        if (primary && closedWonRoute({ targetKind: "WON", primaryQuotationStatus: primary.status, hasQuotations: true }) === "mark_won")
+          throw new Error(wonStageMoveBlockedMessage(primary.quoteNumber))
+      }
+    }
   })
   const result = await requestStageAdvance(ctx, input)
   revalidatePath("/funnel")

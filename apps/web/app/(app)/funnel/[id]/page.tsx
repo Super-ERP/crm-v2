@@ -304,6 +304,21 @@ export default async function OpportunityDetailPage({
                 opportunityName={container?.name}
                 ppvvc={container}
                 canEditPpvvc={canUpdate}
+                wonQuotation={
+                  primaryQuotation
+                    ? {
+                        id: primaryQuotation.id,
+                        quoteNumber: primaryQuotation.quoteNumber,
+                        status: primaryQuotation.status,
+                        validUntil: primaryQuotation.validUntil,
+                        canMarkWon: ctx.can(PERMISSIONS.QUOTATION_ACCEPT),
+                        manageAny: ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY),
+                        canCreateRevision: ctx.can(PERMISSIONS.QUOTATION_CREATE),
+                        canCreateProject: modules.projects && ctx.can(PERMISSIONS.PROJECT_CREATE),
+                        projectNatures,
+                      }
+                    : null
+                }
               />
             )}
         </div>
