@@ -1,4 +1,5 @@
 import type { QuotationDocument } from "../../actions"
+import { formatQuantity } from "@/lib/quotation-quantity"
 import type { QuotationTemplateSpec } from "@/lib/quotation-template-registry"
 import { ensureCustomerAddress, ensureNotes, renderQuotationTemplate } from "@/lib/quotation-template-renderer"
 import { lineSubaccountLabel } from "@/lib/quotation-subaccount-label"
@@ -86,7 +87,7 @@ function templateContext(doc: QuotationDocument) {
       return {
         sku: line.sku ?? "",
         description: subLabel ? `[${subLabel}]\n${line.description}` : line.description,
-        quantity: line.quantity,
+        quantity: formatQuantity(line.quantity),
         uom: line.uom ?? "",
         unitPrice: formatQuotationMoney(line.unitPrice),
         lineSubtotal: formatQuotationMoney(line.lineSubtotal),

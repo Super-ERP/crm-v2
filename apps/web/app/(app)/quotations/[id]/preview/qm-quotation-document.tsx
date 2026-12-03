@@ -1,4 +1,5 @@
 import type { QuotationDocument } from "../../actions"
+import { formatQuantity } from "@/lib/quotation-quantity"
 import { QuotationDescription } from "@/components/quotation-description-view"
 import { lineSubaccountLabel } from "@/lib/quotation-subaccount-label"
 
@@ -199,7 +200,7 @@ export function QmQuotationDocument({ doc, template = "qm" }: { doc: QuotationDo
                       {subject ? <div className="qm-subject-label">Subject: {subject}</div> : null}
                       <QuotationDescription value={qmDescription} className="qm-line-description" />
                     </td>
-                    <td className="qm-number">{Number(line.quantity).toFixed(2)}</td>
+                    <td className="qm-number">{formatQuantity(line.quantity)}</td>
                     <td className="qm-uom">{line.uom ?? ""}</td>
                     <td className="qm-money">{lineMoney(line.unitPrice)}</td>
                     {hasLineDiscounts ? <td className="qm-money">{lineMoney(-Number(line.discountAmount || 0))}</td> : null}

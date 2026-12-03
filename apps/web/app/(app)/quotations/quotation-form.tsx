@@ -1,5 +1,6 @@
 "use client"
 import { StatusCallout } from "@/components/status-callout"
+import { formatQuantity } from "@/lib/quotation-quantity"
 import { canEditQuotationAtStatus, isQuotationLapsed } from "@/lib/quotation-role-rules"
 import { LineMoveButtons } from "@/components/line-move-buttons"
 import { useRecordTab } from "@/hooks/use-record-tab"
@@ -293,7 +294,7 @@ export function QuotationForm({
               projectNatureCode: l.projectNatureCode ?? "",
               uom: l.uom ?? "",
               description: l.description,
-              quantity: l.quantity,
+              quantity: formatQuantity(l.quantity),
               unitPrice: l.unitPrice,
               discountAmount: l.discountAmount,
             }))
@@ -490,7 +491,7 @@ export function QuotationForm({
       }))
     : lines.map((l) => ({
         description: l.description,
-        quantity: l.quantity,
+        quantity: formatQuantity(l.quantity),
         uom: l.uom ?? "",
         unitPrice: l.unitPrice,
         discount: l.discountAmount,
@@ -1666,7 +1667,7 @@ export function QuotationForm({
                           {l.uom || "—"}
                         </td>
                         <td className="py-2 pr-2 text-right tabular-nums">
-                          {l.quantity}
+                          {formatQuantity(l.quantity)}
                         </td>
                         <td className="py-2 pr-2 text-right tabular-nums">
                           {formatMoney(l.unitPrice, quotation.currency)}
