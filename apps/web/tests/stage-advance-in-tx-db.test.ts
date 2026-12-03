@@ -14,7 +14,7 @@ vi.mock("@/server/audit", () => ({ writeAudit: vi.fn() }))
 vi.mock("@/server/services/activity", () => ({ logActivity: vi.fn() }))
 vi.mock("@/lib/modules.server", () => ({ getEntitledModuleMap: async () => ({ finance: false }) }))
 
-import { advanceStageInTx, requestStageAdvance, wouldNeedStageApproval } from "@/server/services/stage"
+import { advanceStageInTx, requestStageAdvance, wouldNeedStageApproval, type AdvanceInput } from "@/server/services/stage"
 import { assertBillingScheduleForFunnel } from "@/server/services/billing-schedule"
 
 const url = process.env.TEST_DATABASE_ADMIN_URL
@@ -49,6 +49,11 @@ describe.skipIf(!url)("stage advance inside a caller transaction (JIE-113)", () 
       values(${tenant},${funnel},${quote},'Full',100,'January',2027,0)`
     return { funnel, quote }
   }
+  const inTx = (ctx: ServerContext, input: AdvanceInput) =>
+    runtime.run(tenant, async (tx: Tx) => {
+      const { outboxIds: _outboxIds, ...outcome } = await advanceStageInTx(tx, ctx, input)
+      return outcome
+    }) as Promise<{ moved: boolean; approvalRequestId?: string }>
   const stageOf = async (funnel: string) => (await pg`select current_stage_id from funnels where id=${funnel}`)[0].current_stage_id
 
   beforeAll(async () => {
@@ -101,7 +106,7 @@ describe.skipIf(!url)("stage advance inside a caller transaction (JIE-113)", () 
 
   it("stores the Won payload on the approval request when approval is needed", async () => {
     const { funnel, quote } = await makeFunnel(s3, "sent")
-    const first = await requestStageAdvance(repCtx, {
+    const first = await inTx(repCtx, {
       funnelId: funnel, targetStageId: sWon, projectCodeChoice: { mode: "new" },
       source: "quote_won", wonQuotationId: quote, wonRequest: payload("2026-11-30"),
     })
@@ -115,7 +120,7 @@ describe.skipIf(!url)("stage advance inside a caller transaction (JIE-113)", () 
 
     // Re-asking for the same stage reuses the pending request and refreshes the Won data.
     const [{ project_code: code }] = await pg`select project_code from funnels where id=${funnel}`
-    const again = await requestStageAdvance(repCtx, {
+    const again = await inTx(repCtx, {
       funnelId: funnel, targetStageId: sWon, projectCodeChoice: { mode: "existing", code },
       source: "quote_won", wonQuotationId: quote, wonRequest: payload("2026-12-01"),
     })
@@ -148,11 +153,37 @@ describe.skipIf(!url)("stage advance inside a caller transaction (JIE-113)", () 
     // Through the advance itself: a direct mover takes a Draft-primary Funnel to Closed Won.
     await expect(requestStageAdvance(mgrCtx, { funnelId: funnel, targetStageId: sWon, projectCodeChoice: { mode: "new" } }))
       .rejects.toThrow("primary quotation is required")
-    expect(await requestStageAdvance(mgrCtx, {
+    expect(await inTx(mgrCtx, {
       funnelId: funnel, targetStageId: sWon, projectCodeChoice: { mode: "new" }, source: "quote_won", wonQuotationId: quote,
     })).toEqual({ moved: true })
     expect(await stageOf(funnel)).toBe(sWon)
     expect((await pg`select source from funnel_stage_history where funnel_id=${funnel}`)[0].source).toBe("quote_won")
+  })
+
+  it("requestStageAdvance ignores Won fields injected at runtime", async () => {
+    const injected = (quote: string) => ({ source: "quote_won", wonQuotationId: quote, wonRequest: payload("2026-11-30") })
+    // A Draft primary still fails the primary-eligible check for a direct mover.
+    const draft = await makeFunnel(s3, "draft", "won-mgr")
+    await expect(requestStageAdvance(mgrCtx, {
+      funnelId: draft.funnel, targetStageId: sWon, projectCodeChoice: { mode: "new" }, ...injected(draft.quote),
+    } as never)).rejects.toThrow("primary quotation is required")
+    expect(await stageOf(draft.funnel)).toBe(s3)
+
+    // An approval request created that way carries no Won data.
+    const sent = await makeFunnel(s3, "sent")
+    const queued = await requestStageAdvance(repCtx, {
+      funnelId: sent.funnel, targetStageId: sWon, projectCodeChoice: { mode: "new" }, ...injected(sent.quote),
+    } as never)
+    expect(queued.moved).toBe(false)
+    const [req] = await pg`select won_quotation_id,won_payload from stage_approval_requests where id=${queued.approvalRequestId!}`
+    expect(req).toEqual({ won_quotation_id: null, won_payload: null })
+
+    // A direct move records a manual source, not quote_won.
+    const direct = await makeFunnel(s3, "sent", "won-mgr")
+    expect(await requestStageAdvance(mgrCtx, {
+      funnelId: direct.funnel, targetStageId: sWon, projectCodeChoice: { mode: "new" }, ...injected(direct.quote),
+    } as never)).toEqual({ moved: true })
+    expect((await pg`select source from funnel_stage_history where funnel_id=${direct.funnel}`)[0].source).toBe("manual")
   })
 
   it("wouldNeedStageApproval makes the same route decision as the advance", async () => {

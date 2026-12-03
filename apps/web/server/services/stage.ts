@@ -428,6 +428,9 @@ export type AdvanceInput = {
   wonRequest?: WonRequestPayload
 }
 
+/** The public stage-move input: never carries the Mark as Won fields. */
+export type StageAdvanceRequest = Omit<AdvanceInput, "source" | "wonQuotationId" | "wonRequest">
+
 /** Approvers with no superior act directly; everyone else routes to their reporting manager. */
 async function stageApprovalRoute(
   tx: Tx,
@@ -642,12 +645,24 @@ export async function advanceStageInTx(
  */
 export async function requestStageAdvance(
   ctx: ServerContext,
-  input: AdvanceInput
+  input: StageAdvanceRequest
 ): Promise<AdvanceOutcome> {
   if (!ctx.can(PERMISSIONS.STAGE_ADVANCE)) throw new Error("FORBIDDEN: missing stage.advance")
+  // Server-action input is not runtime-typed: copy only the public fields so a
+  // crafted request cannot set the Won-only fields (Mark as Won calls
+  // advanceStageInTx directly).
+  const safeInput: StageAdvanceRequest = {
+    funnelId: input.funnelId,
+    targetStageId: input.targetStageId,
+    reason: input.reason,
+    customFields: input.customFields,
+    skipPpvvc: input.skipPpvvc,
+    projectCodeChoice: input.projectCodeChoice,
+    billingSchedule: input.billingSchedule,
+  }
   const { outboxIds, ...outcome } = await runInTenant(
     ctx.tenantId,
-    (tx) => advanceStageInTx(tx, ctx, input),
+    (tx) => advanceStageInTx(tx, ctx, safeInput),
     { deadlockRetries: 2 }
   )
   scheduleOutboxDrain(ctx.tenantId, outboxIds)
