@@ -260,7 +260,7 @@ it("renders customer Attention independently from Bill To even without a saved s
 })
 
 
-it.each(["approved", "sent", "accepted"] as const)(
+it.each(["approved", "sent", "won"] as const)(
   "sets an %s quotation primary when currency matches without altering its status",
   async status => {
     mocks.canManageAllRecords.mockReturnValue(true)
@@ -268,7 +268,7 @@ it.each(["approved", "sent", "accepted"] as const)(
       [{ id: "quote-2", funnelId: "funnel-1", status, currency: "MYR" }],
       [{ ownerMemberId: "member-1", primaryQuotationId: "quote-1", currency: "MYR", status: "open" }],
       [{ id: "quote-2" }],
-      ...(status === "accepted" ? [] : [[]]),
+      ...(status === "won" ? [] : [[]]),
     ])
     mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1", can: () => false }))
     expect(await setPrimaryQuotation("quote-2")).toMatchObject({ ok: true, data: { previousPrimaryId: "quote-1" } })

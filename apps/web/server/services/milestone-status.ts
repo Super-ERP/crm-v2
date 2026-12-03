@@ -23,7 +23,7 @@ export async function milestoneContextForFunnel(
     })
     .from(funnels)
     .innerJoin(pipelineStages, eq(funnels.currentStageId, pipelineStages.id))
-    .leftJoin(quotations, and(eq(quotations.funnelId, funnels.id), eq(quotations.tenantId, funnels.tenantId), eq(quotations.status, "accepted"), isNull(quotations.deletedAt)))
+    .leftJoin(quotations, and(eq(quotations.funnelId, funnels.id), eq(quotations.tenantId, funnels.tenantId), eq(quotations.status, "won"), isNull(quotations.deletedAt)))
     .where(and(eq(funnels.id, funnelId), isNull(funnels.deletedAt)))
     .limit(1)
     .for("update", { of: funnels })

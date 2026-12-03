@@ -130,7 +130,7 @@ describe.skipIf(!url)("JIE-19 clone funnel under same opportunity in PostgreSQL"
     await pg`UPDATE persons SET deleted_at = now() WHERE id = ${deletedContactId}`
 
     await pg`INSERT INTO quotations(id, tenant_id, funnel_id, quote_number, series_key, version, is_primary, status, currency, subtotal, discount_total, total)
-      VALUES (${sourceQuoteId}, ${tenant}, ${sourceFunnelId}, 'Q-CLONE-1', 'SCL', 1, true, 'accepted', 'MYR', 5000, 0, 5000)`
+      VALUES (${sourceQuoteId}, ${tenant}, ${sourceFunnelId}, 'Q-CLONE-1', 'SCL', 1, true, 'won', 'MYR', 5000, 0, 5000)`
     await pg`INSERT INTO opportunity_products(tenant_id, funnel_id, description, quantity, unit_price, discount, total_price)
       VALUES (${tenant}, ${sourceFunnelId}, 'License pack', 1, 5000, 0, 5000)`
     await pg`INSERT INTO payment_milestones(tenant_id, funnel_id, quotation_id, title, amount, expected_invoice_month, expected_invoice_year)

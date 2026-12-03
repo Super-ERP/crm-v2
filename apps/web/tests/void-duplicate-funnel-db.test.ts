@@ -95,7 +95,7 @@ integration("void duplicate PostgreSQL boundary", () => {
     await dbSql`insert into pipeline_stages(id,tenant_id,kind) values (${stage},${tenant},'WON')`
     await dbSql`insert into opportunities(id,tenant_id,total_estimated_funnel_amount) values (${parent},${tenant},200)`
     for (const id of [source,retained]) await dbSql`insert into funnels(id,tenant_id,name,account_id,currency,opportunity_id,owner_member_id,status,current_stage_id,estimated_amount) values (${id},${tenant},${id===source?'Duplicate':'Correct deal'},${customer},'MYR',${parent},'manager','won',${stage},100)`
-    await dbSql`insert into quotations(id,tenant_id,funnel_id,status,is_primary) values (${quote},${tenant},${source},'accepted',true)`
+    await dbSql`insert into quotations(id,tenant_id,funnel_id,status,is_primary) values (${quote},${tenant},${source},'won',true)`
     await dbSql`insert into payment_milestones(id,tenant_id,funnel_id,quotation_id,status) values (${milestone},${tenant},${source},${quote},'pending_invoicing')`
     await dbSql`insert into stage_approval_requests(id,tenant_id,funnel_id,status) values (${randomUUID()},${tenant},${source},'pending')`
     mocks.audit.mockImplementation(async (tx: Tx, context: ServerContext, entry: {action:string;after:unknown}) => tx.execute(query`insert into audit_log values (${context.tenantId},${entry.action},${JSON.stringify(entry.after)}::jsonb)`))
@@ -107,7 +107,7 @@ integration("void duplicate PostgreSQL boundary", () => {
     expect(await visibleMilestones()).toHaveLength(1)
     expect(await run()).toMatchObject({ retainedFunnelId: retained, archivedQuotationCount: 1 })
     expect((await dbSql`select id from funnels where deleted_at is null`).map(row=>row.id)).toEqual([retained])
-    expect((await dbSql`select status,deleted_at,is_primary from quotations where id=${quote}`)[0]).toMatchObject({status:"accepted",is_primary:false,deleted_at:expect.anything()})
+    expect((await dbSql`select status,deleted_at,is_primary from quotations where id=${quote}`)[0]).toMatchObject({status:"won",is_primary:false,deleted_at:expect.anything()})
     expect((await dbSql`select * from payment_milestones where id=${milestone}`)[0].status).toBe("pending_invoicing")
     expect(await visibleMilestones()).toHaveLength(0)
     expect(await dbSql`select id from quotations where deleted_at is null`).toHaveLength(0)

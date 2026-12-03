@@ -855,6 +855,13 @@
 			"when": 1795046408000,
 			"tag": "0121_quotation_manage_any",
 			"breakpoints": true
+		},
+		{
+			"idx": 122,
+			"version": "7",
+			"when": 1795132808000,
+			"tag": "0122_quotation_won",
+			"breakpoints": true
 		}
 	]
 }

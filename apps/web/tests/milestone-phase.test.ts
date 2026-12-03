@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { milestonePhase } from "@/lib/payment-milestone-lifecycle"
 
-const base = { status: "pending_invoicing", stageCode: "4a", stageKind: "OPEN", funnelStatus: "open", quotationStatus: "accepted" }
+const base = { status: "pending_invoicing", stageCode: "4a", stageKind: "OPEN", funnelStatus: "open", quotationStatus: "won" }
 
 describe("payment milestone billing stage (JIE-115)", () => {
   it("is Planned at 4a until the quotation is won", () => {

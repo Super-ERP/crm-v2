@@ -7,7 +7,7 @@ describe("quotation role rules (JIE-114)", () => {
     expect(canEditQuotationAtStatus("sent", false)).toBe(false)
     expect(canEditQuotationAtStatus("approved", false)).toBe(false)
     for (const status of ["draft", "approved", "sent"]) expect(canEditQuotationAtStatus(status, true)).toBe(true)
-    for (const status of ["pending_approval", "accepted", "void", "rejected"]) expect(canEditQuotationAtStatus(status, true)).toBe(false)
+    for (const status of ["pending_approval", "won", "void", "rejected"]) expect(canEditQuotationAtStatus(status, true)).toBe(false)
   })
   it("treats a quotation as lapsed only after its Valid Until day", () => {
     expect(isQuotationLapsed("2026-12-01", "2026-12-02")).toBe(true)

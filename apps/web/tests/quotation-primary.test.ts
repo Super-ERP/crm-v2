@@ -6,9 +6,9 @@ import {
 } from "@/lib/quotation-primary"
 
 it("allows only approved, sent, or accepted non-primary live quotations matching funnel rules", () => {
-  expect(PRIMARY_ELIGIBLE_STATUSES).toEqual(["approved", "sent", "accepted"])
+  expect(PRIMARY_ELIGIBLE_STATUSES).toEqual(["approved", "sent", "won"])
 
-  for (const status of ["approved", "sent", "accepted"] as const) {
+  for (const status of ["approved", "sent", "won"] as const) {
     expect(isPrimaryEligibleStatus(status)).toBe(true)
     expect(
       canSetQuotationPrimary(

@@ -11,7 +11,7 @@ describe("recordAcceptanceBlocker", () => {
     }
   })
   it("blocks terminal, pending and already-accepted quotations", () => {
-    for (const status of ["accepted", "pending_approval", "rejected", "void"] as const) expect(recordAcceptanceBlocker({ ...base, status })).not.toBeNull()
+    for (const status of ["won", "pending_approval", "rejected", "void"] as const) expect(recordAcceptanceBlocker({ ...base, status })).not.toBeNull()
   })
   it("blocks lost or parked funnels, deleted quotations and a second accepted quotation", () => {
     expect(recordAcceptanceBlocker({ ...base, status: "sent", funnelStatus: "lost" })).toMatch(/open or Closed Won/)

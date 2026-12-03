@@ -3,7 +3,7 @@ export const QUOTATION_STATUSES = [
   "pending_approval",
   "approved",
   "sent",
-  "accepted",
+  "won",
   "rejected",
   "expired",
   "void",
@@ -36,14 +36,14 @@ export function assertQuotationTransition(
     (from === "draft" && to === "pending_approval") ||
     (from === "pending_approval" && (to === "approved" || to === "draft")) ||
     (from === "approved" && (to === "sent" || to === "draft")) ||
-    (from === "sent" && (to === "accepted" || to === "rejected"))
+    (from === "sent" && (to === "won" || to === "rejected"))
 
   if (allowed) return
 
   if (from === "draft" && to === "sent") {
     throw new Error("Quotation must be approved before it can be sent")
   }
-  if (to === "accepted") {
+  if (to === "won") {
     throw new Error("Only sent quotations can be accepted")
   }
   if (to === "rejected") {

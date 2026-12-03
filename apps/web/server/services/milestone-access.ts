@@ -16,7 +16,7 @@ export async function milestoneReadScope(tx: Tx, ctx: ServerContext, includeInvo
     exists (
       select 1 from funnels mf
       join pipeline_stages ms on ms.id = mf.current_stage_id and ms.tenant_id = mf.tenant_id
-      left join quotations mq on mq.funnel_id = mf.id and mq.tenant_id = mf.tenant_id and mq.status = 'accepted' and mq.deleted_at is null
+      left join quotations mq on mq.funnel_id = mf.id and mq.tenant_id = mf.tenant_id and mq.status = 'won' and mq.deleted_at is null
       where mf.id = coalesce(${paymentMilestones.funnelId}, (
         select mp.funnel_id from projects mp where mp.id = ${paymentMilestones.projectId} and mp.tenant_id = ${paymentMilestones.tenantId}
       )) and mf.tenant_id = ${paymentMilestones.tenantId} and ${funnelOwner}
@@ -25,9 +25,9 @@ export async function milestoneReadScope(tx: Tx, ctx: ServerContext, includeInvo
         and ${paymentMilestones.expectedInvoiceMonth} is not null and ${paymentMilestones.expectedInvoiceYear} is not null
         and exists(select 1 from quotations prepared where prepared.id = mf.primary_quotation_id
           and prepared.id = ${paymentMilestones.quotationId} and prepared.tenant_id = mf.tenant_id
-          and prepared.deleted_at is null and prepared.status in ('approved', 'sent', 'accepted'))
+          and prepared.deleted_at is null and prepared.status in ('approved', 'sent', 'won'))
       ) or (
-        mf.deleted_at is null and mf.status in ('open', 'won') and mq.status = 'accepted'
+        mf.deleted_at is null and mf.status in ('open', 'won') and mq.status = 'won'
         and (ms.kind = 'WON' or (ms.kind = 'OPEN' and ms.code = '4a'))
       ))
     ) or (${includeInvoicedHistory} and ${paymentMilestones.funnelId} is null and ${paymentMilestones.status} = 'invoiced' and exists (

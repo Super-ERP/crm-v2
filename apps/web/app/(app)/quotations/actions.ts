@@ -1909,7 +1909,7 @@ export async function acceptQuotation(
           eq(quotations.funnelId, q.funnelId),
           ne(quotations.id, id),
           isNull(quotations.deletedAt),
-          eq(quotations.status, "accepted")
+          eq(quotations.status, "won")
         )
       )
       .limit(1)
@@ -1920,7 +1920,7 @@ export async function acceptQuotation(
 
     await tx
       .update(quotations)
-      .set({ status: "accepted", acceptedAt: new Date(), updatedAt: new Date() })
+      .set({ status: "won", acceptedAt: new Date(), updatedAt: new Date() })
       .where(eq(quotations.id, id))
 
     // This quotation becomes the opportunity's primary; clear siblings.

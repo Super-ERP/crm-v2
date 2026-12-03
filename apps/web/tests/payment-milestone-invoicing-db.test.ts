@@ -31,7 +31,7 @@ describe.skipIf(!databaseUrl)("payment milestone invoicing policy", () => {
         CREATE TABLE payment_milestones (id text PRIMARY KEY, tenant_id text, funnel_id text, project_id text,
           status payment_milestone_status NOT NULL DEFAULT 'planned', invoice_number text, amount numeric);
         INSERT INTO pipeline_stages VALUES ('early','t','3b','OPEN'), ('commit','t','4a','OPEN'), ('closed','t','won','WON');
-        INSERT INTO quotations (id,tenant_id,status,funnel_id) VALUES ('early-quote','t','accepted','early'), ('commit-quote','t','accepted','commit'), ('closed-quote','t','accepted','closed'), ('peer-quote','t','accepted','peer'), ('draft','t','draft','draft');
+        INSERT INTO quotations (id,tenant_id,status,funnel_id) VALUES ('early-quote','t','won','early'), ('commit-quote','t','won','commit'), ('closed-quote','t','won','closed'), ('peer-quote','t','won','peer'), ('draft','t','draft','draft');
         INSERT INTO funnels VALUES
           ('early','t','sales','early','accepted','open',null),
           ('commit','t','sales','commit','accepted','open',null),

@@ -56,7 +56,7 @@ export const opportunityStatus = pgEnum("opportunity_status", [
 export const stageChangeSource = pgEnum("stage_change_source", [
   "manual",
   "approval",
-  "quote_accept",
+  "quote_won",
   "reopen",
 ])
 

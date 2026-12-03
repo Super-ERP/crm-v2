@@ -1,8 +1,8 @@
 /** Primary quotation eligibility: only approved, sent, or accepted quotes can be primary. */
-export const PRIMARY_ELIGIBLE_STATUSES = ["approved", "sent", "accepted"] as const
+export const PRIMARY_ELIGIBLE_STATUSES = ["approved", "sent", "won"] as const
 
 export function isPrimaryEligibleStatus(status: string | null | undefined): boolean {
-  return status === "approved" || status === "sent" || status === "accepted"
+  return status === "approved" || status === "sent" || status === "won"
 }
 
 export function canSetQuotationPrimary(

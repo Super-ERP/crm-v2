@@ -250,7 +250,7 @@ describe.skipIf(!url)("quotation subaccounts, JIE-18 numbering & family attribut
 
     // Primary quote + move to Won marks parent + subA + subB as isCustomer = true
     await pg`UPDATE funnels SET primary_quotation_id = ${qId}, project_code = '26-QM-HQ-L-001', expected_invoice_month = 'December', expected_invoice_year = 2026, award_date = '2026-11-30', purchase_order_number = 'PO-1', amount = 100.00 WHERE id = ${funnelId}`
-    await pg`UPDATE quotations SET status = 'accepted' WHERE id = ${qId}`
+    await pg`UPDATE quotations SET status = 'won' WHERE id = ${qId}`
 
     await requestStageAdvance(ctx, {
       funnelId,

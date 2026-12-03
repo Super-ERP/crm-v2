@@ -25,7 +25,7 @@ function revalidateQuotation(quotationId: string, funnelId: string) {
 export async function recordQuotationAcceptanceAction(formData: FormData): Promise<ActionResult<{ relinkedMilestones: number; needsReplan: boolean }>> {
   return runAction(async () => {
     const ctx = await requireContext()
-    assertCan(ctx, PERMISSIONS.QUOTATION_RECORD_ACCEPTANCE)
+    assertCan(ctx, PERMISSIONS.QUOTATION_MANAGE_ANY)
     const quotationId = String(formData.get("quotationId") ?? "")
     const acceptedOn = String(formData.get("acceptedOn") ?? "")
     const note = String(formData.get("note") ?? "")
@@ -37,7 +37,7 @@ export async function recordQuotationAcceptanceAction(formData: FormData): Promi
       const stored = await storage.put(ctx.tenantId, file.name, Buffer.from(await file.arrayBuffer()))
       attachment = { fileName: file.name, contentType: file.type || "application/octet-stream", byteSize: stored.size, storageKey: stored.key }
     }
-    const result = await withTenant(PERMISSIONS.QUOTATION_RECORD_ACCEPTANCE, (tx, ctx) =>
+    const result = await withTenant(PERMISSIONS.QUOTATION_MANAGE_ANY, (tx, ctx) =>
       recordQuotationAcceptance(tx, ctx, { quotationId, acceptedOn, note, source: "manual", attachment }))
     revalidateQuotation(quotationId, result.funnelId)
     return { relinkedMilestones: result.relinkedMilestones, needsReplan: result.needsReplan }
@@ -74,12 +74,12 @@ async function loadBackfillRows(tx: Parameters<Parameters<typeof withTenant>[1]>
     select f.id funnel_id, f.name funnel_name, f.project_code,
       coalesce(f.actual_close_date::text, to_char(f.closed_at at time zone 'Asia/Kuala_Lumpur', 'YYYY-MM-DD')) close_date,
       q.id quotation_id, q.quote_number, q.status::text quote_status, q.quote_date::text quote_date,
-      (select a.id from quotations a where a.funnel_id = f.id and a.tenant_id = f.tenant_id and a.status = 'accepted' and a.deleted_at is null and a.id <> coalesce(q.id, '00000000-0000-0000-0000-000000000000'::uuid) limit 1) accepted_other
+      (select a.id from quotations a where a.funnel_id = f.id and a.tenant_id = f.tenant_id and a.status = 'won' and a.deleted_at is null and a.id <> coalesce(q.id, '00000000-0000-0000-0000-000000000000'::uuid) limit 1) accepted_other
     from funnels f
     join pipeline_stages s on s.id = f.current_stage_id
     left join quotations q on q.id = f.primary_quotation_id and q.deleted_at is null
     where f.tenant_id = ${tenantId} and f.deleted_at is null and s.kind = 'WON'
-      and coalesce(q.status::text, '') <> 'accepted'
+      and coalesce(q.status::text, '') <> 'won'
     order by f.name`)
   return rows.map(row => {
     const verdict = classifyBackfill({ primaryStatus: row.quote_status as QuotationStatus | null, acceptedOtherId: row.accepted_other })

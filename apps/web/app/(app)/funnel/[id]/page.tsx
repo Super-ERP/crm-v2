@@ -187,7 +187,7 @@ export default async function OpportunityDetailPage({
   const canAdvance = ctx.can(PERMISSIONS.STAGE_ADVANCE)
   const canCreateQuote = ctx.can(PERMISSIONS.QUOTATION_CREATE)
   const canManageMilestones = ctx.can(PERMISSIONS.PAYMENT_MILESTONE_MANAGE)
-  const acceptedQuotation = detail.quotations.find((q) => q.status === "accepted" && !q.deletedAt)
+  const acceptedQuotation = detail.quotations.find((q) => q.status === "won" && !q.deletedAt)
   const primaryQuotation = detail.quotations.find(
     (q) => q.id === opp.primaryQuotationId && !q.deletedAt
   ) ?? null

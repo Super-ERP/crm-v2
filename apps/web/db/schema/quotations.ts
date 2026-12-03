@@ -29,7 +29,7 @@ export const quotationStatus = pgEnum("quotation_status", [
   "pending_approval",
   "approved",
   "sent",
-  "accepted",
+  "won",
   "rejected",
   "expired",
   "void",
@@ -141,9 +141,9 @@ export const quotations = pgTable(
     // DB-level backstops for the app-side guards in acceptQuotation /
     // setPrimaryQuotation: at most ONE live accepted and ONE live primary
     // quotation per funnel, even under concurrent requests.
-    uniqueIndex("quotations_accepted_uq")
+    uniqueIndex("quotations_won_uq")
       .on(t.funnelId)
-      .where(sql`${t.status} = 'accepted' AND ${t.deletedAt} IS NULL`),
+      .where(sql`${t.status} = 'won' AND ${t.deletedAt} IS NULL`),
     uniqueIndex("quotations_primary_uq")
       .on(t.funnelId)
       .where(sql`${t.isPrimary} AND ${t.deletedAt} IS NULL`),

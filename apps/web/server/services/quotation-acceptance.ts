@@ -72,14 +72,14 @@ export async function recordQuotationAcceptance(tx: Tx, ctx: ServerContext, inpu
   if (!q) throw new Error("Quotation not found")
   const [funnel] = await tx.select({ id: funnels.id, status: funnels.status, deletedAt: funnels.deletedAt }).from(funnels).where(and(eq(funnels.id, q.funnelId), eq(funnels.tenantId, ctx.tenantId))).limit(1)
   if (!funnel || funnel.deletedAt) throw new Error("Funnel not found")
-  const [other] = await tx.select({ quoteNumber: quotations.quoteNumber }).from(quotations).where(and(eq(quotations.funnelId, q.funnelId), ne(quotations.id, q.id), isNull(quotations.deletedAt), eq(quotations.status, "accepted"))).limit(1)
+  const [other] = await tx.select({ quoteNumber: quotations.quoteNumber }).from(quotations).where(and(eq(quotations.funnelId, q.funnelId), ne(quotations.id, q.id), isNull(quotations.deletedAt), eq(quotations.status, "won"))).limit(1)
   const blocker = recordAcceptanceBlocker({ status: q.status as QuotationStatus, deleted: !!q.deletedAt, funnelStatus: funnel.status, otherAcceptedQuoteNumber: other?.quoteNumber ?? null })
   if (blocker) throw new Error(blocker)
   const dateError = acceptanceDateError(input.acceptedOn, toDateString(), q.quoteDate)
   if (dateError) throw new Error(dateError)
 
   const lapsed = !!q.validUntil && input.acceptedOn > q.validUntil
-  await tx.update(quotations).set({ status: "accepted", acceptedAt: new Date(`${input.acceptedOn}T00:00:00+08:00`), updatedAt: new Date() }).where(eq(quotations.id, q.id))
+  await tx.update(quotations).set({ status: "won", acceptedAt: new Date(`${input.acceptedOn}T00:00:00+08:00`), updatedAt: new Date() }).where(eq(quotations.id, q.id))
   await makePrimary(tx, ctx, q.funnelId, q.id)
   const milestones = await relinkMilestones(tx, ctx, q.funnelId, q)
 
@@ -100,7 +100,7 @@ export async function recordQuotationAcceptance(tx: Tx, ctx: ServerContext, inpu
     entityType: "quotation",
     entityId: q.id,
     before: { status: q.status, isPrimary: q.isPrimary, acceptedAt: q.acceptedAt },
-    after: { status: "accepted", acceptedOn: input.acceptedOn, funnelId: q.funnelId, amount: quoteNet(q) },
+    after: { status: "won", acceptedOn: input.acceptedOn, funnelId: q.funnelId, amount: quoteNet(q) },
     metadata: { note, source: input.source, batchId: input.batchId ?? null, lapsed, validUntil: q.validUntil, attachmentId, relinkedMilestones: milestones.relinked, needsReplan: milestones.needsReplan },
   })
   return { funnelId: q.funnelId, quoteNumber: q.quoteNumber, relinkedMilestones: milestones.relinked, needsReplan: milestones.needsReplan }
@@ -109,7 +109,7 @@ export async function recordQuotationAcceptance(tx: Tx, ctx: ServerContext, inpu
 /** Backfill helper: an accepted quotation exists but is not primary. */
 export async function switchToAcceptedPrimary(tx: Tx, ctx: ServerContext, funnelId: string, batchId: string, note: string) {
   await tx.execute(sql`select id from funnels where tenant_id=${ctx.tenantId} and id=${funnelId} for update`)
-  const [accepted] = await tx.select().from(quotations).where(and(eq(quotations.tenantId, ctx.tenantId), eq(quotations.funnelId, funnelId), eq(quotations.status, "accepted"), isNull(quotations.deletedAt))).limit(1).for("update")
+  const [accepted] = await tx.select().from(quotations).where(and(eq(quotations.tenantId, ctx.tenantId), eq(quotations.funnelId, funnelId), eq(quotations.status, "won"), isNull(quotations.deletedAt))).limit(1).for("update")
   if (!accepted) throw new Error("No accepted quotation on this Funnel")
   const [funnel] = await tx.select({ primaryQuotationId: funnels.primaryQuotationId }).from(funnels).where(eq(funnels.id, funnelId)).limit(1)
   await makePrimary(tx, ctx, funnelId, accepted.id)
@@ -136,12 +136,12 @@ export async function undoQuotationAcceptance(tx: Tx, ctx: ServerContext, input:
   await tx.execute(sql`select id from funnels where tenant_id=${ctx.tenantId} and id=(select funnel_id from quotations where id=${input.quotationId} and tenant_id=${ctx.tenantId}) for update`)
   const [q] = await tx.select().from(quotations).where(and(eq(quotations.id, input.quotationId), eq(quotations.tenantId, ctx.tenantId), isNull(quotations.deletedAt))).limit(1).for("update")
   if (!q) throw new Error("Quotation not found")
-  if (q.status !== "accepted") throw new Error("Only an accepted quotation can have its acceptance undone.")
+  if (q.status !== "won") throw new Error("Only an accepted quotation can have its acceptance undone.")
   const locked = await tx.execute(sql`select 1 from payment_milestones m where m.quotation_id = ${q.id} and m.tenant_id = ${ctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id)) limit 1`)
   if (locked.length) throw new Error("A payment milestone on this quotation has been invoiced, so its acceptance can’t be undone.")
   const [recorded] = await tx.select({ before: auditLog.before }).from(auditLog).where(and(eq(auditLog.tenantId, ctx.tenantId), eq(auditLog.entityType, "quotation"), eq(auditLog.entityId, q.id), eq(auditLog.action, ACCEPTANCE_RECORDED))).orderBy(desc(auditLog.createdAt)).limit(1)
   const previous = (recorded?.before as { status?: QuotationStatus } | null)?.status
-  const restored: QuotationStatus = previous && previous !== "accepted" ? previous : "sent"
+  const restored: QuotationStatus = previous && previous !== "won" ? previous : "sent"
   const clearedPrimary = q.isPrimary && !isPrimaryEligibleStatus(restored)
   await tx
     .update(quotations)
@@ -160,7 +160,7 @@ export async function undoQuotationAcceptance(tx: Tx, ctx: ServerContext, input:
     action: ACCEPTANCE_UNDONE,
     entityType: "quotation",
     entityId: q.id,
-    before: { status: "accepted", acceptedAt: q.acceptedAt },
+    before: { status: "won", acceptedAt: q.acceptedAt },
     after: { status: restored },
     metadata: { reason },
   })

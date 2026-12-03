@@ -17,7 +17,7 @@ export function recordAcceptanceBlocker(input: {
   otherAcceptedQuoteNumber: string | null
 }): string | null {
   if (input.deleted) return "This quotation has been deleted."
-  if (input.status === "accepted") return "This quotation is already accepted."
+  if (input.status === "won") return "This quotation is already accepted."
   if (input.status === "pending_approval") return "This quotation is waiting for approval. Decide or recall the approval first."
   if (input.status === "rejected" || input.status === "void") return `A ${input.status} quotation can’t be accepted. Create a revision instead.`
   if (!RECORDABLE_STATUSES.includes(input.status)) return "This quotation can’t be accepted."
@@ -50,7 +50,7 @@ export function classifyBackfill(input: {
   primaryStatus: QuotationStatus | null
   acceptedOtherId: string | null
 }): { action: BackfillAction; reason: string } {
-  if (input.primaryStatus === "accepted") return { action: "skip", reason: "Already accepted" }
+  if (input.primaryStatus === "won") return { action: "skip", reason: "Already accepted" }
   if (input.acceptedOtherId) return { action: "switch_primary", reason: "An accepted quotation exists; make it primary" }
   if (!input.primaryStatus) return { action: "skip", reason: "No primary quotation — review first" }
   if (input.primaryStatus === "sent" || input.primaryStatus === "approved" || input.primaryStatus === "expired") return { action: "accept", reason: "Record acceptance" }

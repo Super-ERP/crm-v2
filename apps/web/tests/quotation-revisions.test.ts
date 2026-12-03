@@ -97,7 +97,7 @@ const source = {
   funnelId: "funnel-1",
   quoteNumber: "Q10001-2",
   version: 2,
-  status: "accepted",
+  status: "won",
   deletedAt: null,
   isPrimary: true,
   currency: "MYR",
@@ -239,7 +239,7 @@ describe("quotation revisions", () => {
     return fixture
   }
 
-  it.each(["draft", "pending_approval", "approved", "accepted"])(
+  it.each(["draft", "pending_approval", "approved", "won"])(
     "duplicates a live %s quotation in the same funnel with a clean Draft",
     async (status) => {
       mocks.ownsOrManages.mockReturnValue(true)
@@ -265,7 +265,7 @@ describe("quotation revisions", () => {
     expect(mocks.nextQuoteNumber).not.toHaveBeenCalled()
   })
 
-  it.each(["sent", "accepted", "rejected", "expired", "void"] as const)(
+  it.each(["sent", "won", "rejected", "expired", "void"] as const)(
     "allows a live %s source",
     async (status) => {
       const fixture = configureRevision({ status })
@@ -277,7 +277,7 @@ describe("quotation revisions", () => {
     }
   )
 
-  it.each(["pending_approval", "approved", "sent", "accepted", "rejected", "expired", "void"] as const)(
+  it.each(["pending_approval", "approved", "sent", "won", "rejected", "expired", "void"] as const)(
     "allows soft-deleted non-Draft %s history",
     async (status) => {
       configureRevision({ status, deletedAt: new Date("2026-08-18T00:00:00Z") })

@@ -82,7 +82,6 @@ describe.skipIf(!url)("JIE-24 & JIE-25 funnel products, approved-only primary & 
       "quotation.update",
       "quotation.approve",
       "quotation.send",
-      "quotation.record_acceptance",
       "quotation.acceptance_undo",
       "opportunity.view",
       "opportunity.update",
@@ -306,7 +305,10 @@ describe.skipIf(!url)("JIE-24 & JIE-25 funnel products, approved-only primary & 
       acceptForm.set("quotationId", quoteId)
       acceptForm.set("acceptedOn", toDateString())
       acceptForm.set("note", "PO received")
+      // Task 1 interim: recording acceptance is gated on quotation.manage_any until Mark as Won lands.
+      runtime.ctx = { ...mgrCtx, can: () => true } as unknown as ServerContext
       expect((await recordQuotationAcceptanceAction(acceptForm)).ok).toBe(true)
+      runtime.ctx = mgrCtx
       expect(
         (await undoQuotationAcceptanceAction(quoteId, "Wrong date")).ok
       ).toBe(true)

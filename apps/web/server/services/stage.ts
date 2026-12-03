@@ -245,7 +245,7 @@ async function applyStageMove(
   ctx: ServerContext,
   opp: OppRow,
   toStage: StageRow,
-  source: "manual" | "approval" | "quote_accept",
+  source: "manual" | "approval" | "quote_won",
   approvalRequestId?: string | null,
   reason?: string | null
 ): Promise<void> {

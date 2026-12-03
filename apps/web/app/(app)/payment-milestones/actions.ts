@@ -62,7 +62,7 @@ export type PaymentMilestoneListItem = PaymentMilestoneRow & {
 /** Mirrors milestonePhase(): ready once its quotation is won and the Funnel is at 4a or Closed Won. */
 const milestonePhaseSql = sql<MilestonePhase>`case
   when ${paymentMilestones.status} = 'invoiced' then 'invoiced'
-  when ${quotations.status} = 'accepted' and ${funnels.status} in ('open', 'won')
+  when ${quotations.status} = 'won' and ${funnels.status} in ('open', 'won')
     and (${pipelineStages.kind} = 'WON' or (${pipelineStages.kind} = 'OPEN' and ${pipelineStages.code} = '4a')) then 'ready'
   else 'planned' end`
 

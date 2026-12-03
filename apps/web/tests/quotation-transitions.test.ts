@@ -40,9 +40,9 @@ describe("quotation approval state machine", () => {
   })
 
   it("allows customer decisions only from Sent", () => {
-    expect(() => assertQuotationTransition("sent", "accepted")).not.toThrow()
+    expect(() => assertQuotationTransition("sent", "won")).not.toThrow()
     expect(() => assertQuotationTransition("sent", "rejected")).not.toThrow()
-    expect(() => assertQuotationTransition("approved", "accepted")).toThrow(
+    expect(() => assertQuotationTransition("approved", "won")).toThrow(
       "Only sent quotations can be accepted"
     )
     expect(() => assertQuotationTransition("draft", "rejected")).toThrow(

@@ -215,7 +215,7 @@ export function QuotationForm({
   const isPendingApproval = quotation.status === "pending_approval"
   const isApproved = quotation.status === "approved"
   const isSent = quotation.status === "sent"
-  const isAccepted = quotation.status === "accepted"
+  const isAccepted = quotation.status === "won"
   // A draft is only editable when the user also holds the update permission.
   const [editing, setEditing] = React.useState(false)
   const isEditableStatus = canEditQuotationAtStatus(quotation.status, !!perms.canManageAny)

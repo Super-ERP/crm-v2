@@ -356,7 +356,7 @@ describe("quotation approval actions", () => {
     expect(wonFixture.updates[0]).toMatchObject({ status: "draft" })
 
     const acceptedFixture = txWithSelects([
-      [{ id: "quote-1", funnelId: "funnel-1", status: "accepted" }],
+      [{ id: "quote-1", funnelId: "funnel-1", status: "won" }],
       [{ ownerMemberId: "rep", status: "won" }],
     ])
     currentTx = acceptedFixture.tx
@@ -522,7 +522,7 @@ describe("quotation approval actions", () => {
       ok: true,
       data: { funnelId: "funnel-1", accountId: "account-1" },
     })
-    expect(lapsedFixture.updates[0]).toMatchObject({ status: "accepted" })
+    expect(lapsedFixture.updates[0]).toMatchObject({ status: "won" })
 
     const duplicateFixture = txWithSelects([
       [{

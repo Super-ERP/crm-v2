@@ -43,7 +43,7 @@ const group=(...children:unknown[])=>({kind:'group',id:randomUUID(),logic:'and',
    await client`insert into pipelines(id,tenant_id,name) values(${pipeline},'entity','Sales')`
    await client`insert into pipeline_stages(id,tenant_id,pipeline_id,name,code,kind) values(${stage},'entity',${pipeline},'Commit','4a','OPEN')`
    for(const [id,account,owner] of [[funnelA,accountA,'rep'],[funnelB,accountB,'rep'],[hiddenFunnel,accountB,'other']])await client`insert into funnels(id,tenant_id,name,account_id,opportunity_id,owner_member_id,current_stage_id,pipeline_id,status,currency) values(${id},'entity','Funnel',${account},${opp},${owner},${stage},${pipeline},'open','MYR')`
-   for(const [id,funnel,currency] of [[quoteA,funnelA,'MYR'],[quoteB,funnelB,'MYR'],[quoteUSD,funnelA,'USD']])await client`insert into quotations(id,tenant_id,quote_number,funnel_id,status,currency,total) values(${id},'entity','Quote',${funnel},'accepted',${currency},100)`
+   for(const [id,funnel,currency] of [[quoteA,funnelA,'MYR'],[quoteB,funnelB,'MYR'],[quoteUSD,funnelA,'USD']])await client`insert into quotations(id,tenant_id,quote_number,funnel_id,status,currency,total) values(${id},'entity','Quote',${funnel},'won',${currency},100)`
    for(const [funnel,quote,status,date,amount,tenant] of [
     [funnelA,quoteA,'pending_invoicing','2025-01-01',10,'entity'],[funnelA,quoteA,'invoiced','2026-01-01',20,'entity'],[funnelA,quoteUSD,'invoiced','2027-01-01',50,'entity'],
     [funnelB,quoteB,'pending_invoicing','2026-02-01',30,'entity'],[hiddenFunnel,quoteB,'invoiced','2026-01-01',9999,'entity'],[funnelB,quoteB,'invoiced','2026-01-01',8888,'other'],

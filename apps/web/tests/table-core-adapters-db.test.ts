@@ -74,7 +74,7 @@ const url=process.env.TEST_DATABASE_ADMIN_URL
     ()=>listSalesOrderPage({...input,filterTree:tree('submittedByName','Representative')}),
    ]
    for(const run of operational){const result=await run();expect(result.total).toBe(0);expect(result.rows).toHaveLength(0)}
-   await client`update quotations set status='accepted' where id=${quote}`
+   await client`update quotations set status='won' where id=${quote}`
    const milestone=randomUUID()
    await client`insert into payment_milestones (id,tenant_id,funnel_id,quotation_id,title,amount,status) values (${milestone},'qm',${funnel},${quote},'Eligible deposit',50,'pending_invoicing')`
    const stagePage=await listPaymentMilestonePage({...input,sorting:[{id:'funnelStageName',desc:false}],filterTree:tree('funnelStageName',['4A','Closed Won'],'any-of')})
