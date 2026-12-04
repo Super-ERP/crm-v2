@@ -11,14 +11,15 @@ Funnel Product List total  =  Primary quotation net (excl. tax)  =  sum of payme
 
 - Only Approved, Sent or Won quotations can be Primary.
 - Milestones carry the Primary quotation's ID and move with it when the Primary changes.
-- A milestone may pick a Product List item and a subaccount (optional). Per-product totals are not checked.
+- When the Funnel has a Product List, every milestone picks a product, and each product's milestones add up exactly to that product's total. A product can be split across several milestones. Invoiced milestones can still have their product picked; everything else on them stays locked.
 - The checks run when someone saves the Product List, saves a payment plan, switches Primary or marks a quotation Won. Existing rows that break them are not touched until someone edits them, and then the save is blocked.
 
 ## What production looks like today
 
 | Check | Funnels | Blocks after release? | Fixed by |
 |---|---:|---|---|
-| Product List total ≠ Primary net | **518** of 605 | **Yes**, on any payment plan or Product List save | Step 2 (re-sync) |
+| Product List total ≠ Primary net | **518** of 605 | **Yes**, on any payment plan or Product List save | Step 2 (rebuild) |
+| Milestones with no product | 788 (all) | **Yes**, under the per-product rule | Step 2 (link) |
 | Expected invoice month stored as "Mar", "Aug"… | ~840 milestones | Editor shows the month blank; save fails until re-picked | Step 1 (migration) |
 | Expected invoice month blank | 6 pending milestones | Save fails until set | Step 4 (owner list) |
 | Primary is Draft/Rejected on an open Funnel below 4a | 24 | No. Migration 0118 clears the Primary and the Funnel amount | Automatic (0118), tell sales |
@@ -34,22 +35,19 @@ Why 518 Product Lists don't match: production's quote sync copied each line's **
 
 ### Before the release window
 
-1. **Migration 0125: normalise month names.** Add to `feat/p1-cycle1`:
-   ```sql
-   UPDATE payment_milestones SET expected_invoice_month = CASE expected_invoice_month
-     WHEN 'Jan' THEN 'January' WHEN 'Feb' THEN 'February' WHEN 'Mar' THEN 'March'
-     WHEN 'Apr' THEN 'April' WHEN 'May' THEN 'May' WHEN 'Jun' THEN 'June'
-     WHEN 'Jul' THEN 'July' WHEN 'Aug' THEN 'August' WHEN 'Sep' THEN 'September'
-     WHEN 'Oct' THEN 'October' WHEN 'Nov' THEN 'November' WHEN 'Dec' THEN 'December'
-     ELSE expected_invoice_month END
-   WHERE expected_invoice_month IN ('Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec');
-   ```
-   Check that reports and exports that read the month accept the full name. The extract script and any `to_date(... 'Mon')` parsing need checking.
+1. **Migration 0125: normalise month names.** Built (`db/migrations/0125_full_month_names.sql`). It rewrites "Mar" → "March" and so on, and skips voided milestones, which are read-only. Check that reports and exports that read the month accept the full name.
 
-2. **One-time script `db/resync-funnel-products.ts`.** For every live Funnel with a Primary quotation, run Cycle 1's `syncFunnelProductsFromQuote` inside `withBusinessMutation(() => runInTenant(...))`. Include closed Funnels, because the payment plan check also runs on Won Funnels.
-   - Dry-run mode prints, per Funnel, the old and new totals and row counts, then rolls back.
-   - Done when every Funnel with a Primary has Product List total = Primary net.
-   - It also fills the new `quotation_id` / `quotation_line_item_id` links on the Product List (added by 0118), and the 8 Funnels whose Product List is empty.
+2. **One-time script `db/rebuild-products-and-link-milestones.ts`.** Built. For every live Funnel:
+   - **Source quotation:** the Won quotation on a Won Funnel; otherwise the Primary. A Draft or Rejected Primary is still used, flagged `ineligible-primary`.
+   - **Product List:** rebuilt from the source with `syncFunnelProductsFromQuote` (net of tax, rows kept in place where the product matches).
+   - **Milestone links,** in order:
+     - `single`: the deal has one product;
+     - `line`: the milestone is already tied to that quotation line;
+     - `salesforce`: Salesforce milestone → Payment Forecast → Opportunity Product → that quotation's line.
+   - Anything else goes to `review.csv`.
+   - Writes `linked.csv`, `review.csv`, `product-mismatch.csv` and `funnel-notes.csv`, plus one `audit_log` row per Funnel (`product_list.rebuilt`).
+   - Dry run by default; `--apply` commits. Safe to run twice.
+   - Command: `tsx --conditions=react-server db/rebuild-products-and-link-milestones.ts --sf-dir "<Salesforce Full Data>" --out <dir> [--apply]`
 
 3. **Re-point pending milestones to the Primary** (needs your approval per case):
    - Bursa DQ: 8 pending milestones (RM 157,000) are on Q10614-1 (Approved), but the Primary is Q10286-4 (Won). Already on the replan list. The owner picks the right quotation first.
@@ -62,7 +60,23 @@ Why 518 Product Lists don't match: production's quote sync copied each line's **
    - The 6 milestones with no month
    - Acme, Initech, Stark: test data, decided under JIE-126
 
-5. **Rehearse on a restore of the latest production backup** (`crm_rehearsal`, port 5492): migrate to 0125, run the step 2 dry run and then apply, run the verification queries below. Then open ESMBHD, TM Renewal and a re-synced Funnel's Edit payment plan in the app and save without changes.
+5. **Rehearsal: done 4 Dec 2026** on a fresh copy of production (`crm_mig`, port 5492). Restore, migrate 0117–0125, dry run, apply: under 20 seconds in total. The dry run and the apply gave identical counts.
+
+   | Result | Count |
+   |---|---:|
+   | Product List ≠ Primary net | **0** (was 518) |
+   | Abbreviated months left | **0** |
+   | Quotations still "accepted" | **0** |
+   | Milestones linked to a product | **711 of 788** (329 single, 31 line, 351 Salesforce) |
+   | Review: invoiced, deal has no quotation or no lines | 61 (old Won deals; nothing to save) |
+   | Review: needs a product picked by hand | 16 (13 pending: Bursa DQ ×8, BIR 26 PGM, 4 demo; 3 invoiced) |
+   | Deals where a product's milestones ≠ its total | 35 (5 are sen-level rounding) |
+
+   Saving the payment plan unchanged works for ESMBHD and for AKPK AMS (linked via Salesforce). It's blocked, for reasons already on the owner list, for:
+   - BIR 26 PGM: a milestone with no month;
+   - Bursa DQ: its milestones point to Q10614-1, not the Primary.
+
+   Reports: `/tmp/claude-1000/p1/rebuild-final/`.
 
 ### In the release window (13–16 Dec)
 
@@ -73,10 +87,10 @@ Why 518 Product Lists don't match: production's quote sync copied each line's **
    - 0120 updates account flags.
    - 0122 renames Accepted to Won.
    - 0125 normalises the months.
-8. Run step 2 as a dry run, compare it with the rehearsal, then apply it.
+8. Run step 2 as a dry run from this machine through an SSH tunnel (as the acceptance backfill was), compare its counts with the rehearsal, then run it with `--apply`.
 9. Apply the approved step 3 cases.
 10. Run the verification queries. Back up again (`crm-after-cycle1-<ts>.dump`).
-11. Ms Choo sends the team notice. It covers:
+11. Ms Choo sends the team notice and the owner lists (`review.csv`, `product-mismatch.csv`). The notice covers:
     - "Return to Draft" on Closed Won deals;
     - "Set as Primary" is now manual;
     - Product List;
@@ -107,15 +121,16 @@ Expected non-zero (known, owner-fixed): pending milestones not on the Primary (u
 
 Restore `crm-before-cycle1-<ts>.dump` and redeploy v1.2.216. The re-sync only rewrites Product List rows, which production v1.2.216 regenerates from the quotation on its next save anyway.
 
+## Confirmed
+
+- NTT DATA is Reseller + Client (confirmed 4 Dec 2026).
+
 ## Other release checks
 
 - **Public API:** quotation status changes from `accepted` to `won`. One API key is active (last used 6 Oct 2026). Confirm with its owner that nothing filters on `accepted`.
 - **Deploy bundle:** `deploy/client/compose.yaml` and `.env.example` gain the email settings, so a new signed client bundle is needed. Email stays off (`EMAIL_ENABLED=false`) until SMTP or Resend is configured.
-- **Payment plan rule:** production's per-quotation-line check is replaced by the Funnel-total rule. The 65 existing line links stay.
+- **Payment plan rule:** production's per-quotation-line check is replaced by the per-product rule (each product's milestones equal its total) plus the Funnel-total rule. Existing quotation-line links stay.
 
 ## Not in this migration
 
-- Requiring each milestone to pick a product, or checking per-product totals.
-- Linking the 714 milestones imported from Salesforce to products or quotation lines.
-
-Both are follow-up work after release, if the business wants per-product tracking.
+- Fixing the 35 deals whose product milestones don't add up, and the 16 milestones that need a product picked by hand. Owners do this in the app after release; their plans can't be saved until they do.
