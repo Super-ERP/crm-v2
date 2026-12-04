@@ -156,3 +156,22 @@ describe("billingRowsFromProducts", () => {
     ])
   })
 })
+
+describe("per-product allocation against the stored plan", () => {
+  const products = [
+    { id: "y1", description: "Year 1", totalPrice: "184238.75" },
+    { id: "y2", description: "Year 2", totalPrice: "231988.18" },
+  ]
+  const ms = (title: string, amount: string, opportunityProductId: string, expectedInvoiceMonth = "March") =>
+    ({ title, amount, opportunityProductId, expectedInvoiceMonth, expectedInvoiceYear: 2026 })
+  const stored = [ms("Y1", "184238.73", "y1"), ms("Y2", "231988.20", "y2")]
+
+  it("lets a month-only edit through when products were already off by sen", () => {
+    expect(() => validateProductAllocation([ms("Y1", "184238.73", "y1", "April"), ms("Y2", "231988.20", "y2")], products, stored)).not.toThrow()
+  })
+
+  it("still blocks a save that changes an off product to another wrong total", () => {
+    expect(() => validateProductAllocation([ms("Y1", "184238.73", "y1"), ms("Y2", "231988.10", "y2")], products, stored))
+      .toThrow("Year 2: milestones total RM 231,988.10, must equal the product total RM 231,988.18 excluding tax.")
+  })
+})

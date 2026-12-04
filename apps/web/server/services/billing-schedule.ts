@@ -244,7 +244,11 @@ export async function saveBillingSchedule(
   }
 
   await assertProductSumMatchesQuote(tx, funnel.tenantId, funnel.id, targetCents)
-  validateProductAllocation(input.rows, await loadFunnelProductTotals(tx, funnel.tenantId, funnel.id))
+  validateProductAllocation(
+    input.rows,
+    await loadFunnelProductTotals(tx, funnel.tenantId, funnel.id),
+    existing.map(row => ({ amount: row.amount, opportunityProductId: row.opportunityProductId }))
+  )
 
   const removed = existing
     .map(row => row.id)
@@ -398,5 +402,8 @@ export async function assertBillingScheduleForFunnel(tx: Tx, funnelId: string, o
   await assertProductSumMatchesQuote(tx, funnel!.tenantId, funnelId, targetCents, override
     ? "The Funnel Product List total must equal this quotation’s net amount. Adjust the Funnel products first."
     : undefined)
-  validateProductAllocation(rows, await loadFunnelProductTotals(tx, funnel!.tenantId, funnelId))
+  // Invoiced history is frozen and may carry imported drift; the per-product gate applies to fresh plans.
+  if (historicalIds.size === 0) {
+    validateProductAllocation(rows, await loadFunnelProductTotals(tx, funnel!.tenantId, funnelId))
+  }
 }

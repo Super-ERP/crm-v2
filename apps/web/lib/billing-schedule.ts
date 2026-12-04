@@ -223,10 +223,15 @@ export function summarizeMilestonesByProduct(
   }))
 }
 
-/** Every milestone picks a product; each product's milestones equal its total. No-op without products. */
+/**
+ * Every milestone picks a product; each product's milestones equal its total. No-op without products.
+ * With `stored` (the plan before this save), a product already off by the same amount is left alone:
+ * invoiced amounts are frozen, so historical mismatches can't block unrelated edits.
+ */
 export function validateProductAllocation(
   rows: readonly Pick<BillingScheduleInput, "title" | "amount" | "opportunityProductId">[],
-  products: readonly ProductTotal[]
+  products: readonly ProductTotal[],
+  stored?: readonly Pick<BillingScheduleInput, "amount" | "opportunityProductId">[]
 ): void {
   if (!products.length) return
   const ids = new Set(products.map(product => product.id))
@@ -235,8 +240,9 @@ export function validateProductAllocation(
       throw new Error(`Pick a product for milestone "${row.title.trim()}".`)
     }
   }
+  const before = stored ? new Map(summarizeMilestonesByProduct(stored, products).map(item => [item.productId, item.milestoneCents])) : null
   for (const item of summarizeMilestonesByProduct(rows, products)) {
-    if (item.milestoneCents !== item.productCents) {
+    if (item.milestoneCents !== item.productCents && before?.get(item.productId) !== item.milestoneCents) {
       throw new Error(
         `${item.description}: milestones total ${formatRinggit(item.milestoneCents)}, must equal the product total ${formatRinggit(item.productCents)} excluding tax.`
       )

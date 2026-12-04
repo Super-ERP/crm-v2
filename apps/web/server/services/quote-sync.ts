@@ -116,6 +116,20 @@ export async function syncFunnelProductsFromQuote(
   }
 
   const retainedIds = new Set<string>()
+  // Pass 1 claims rows by exact quotation line; pass 2 reuses an unclaimed row for the
+  // same product and description, so milestone links survive a revision.
+  const rowForLine = new Map<string, string>()
+  const claimed = new Set<string>()
+  for (const line of lines) {
+    const id = existingByLineId.get(line.id)
+    if (id && !claimed.has(id)) { rowForLine.set(line.id, id); claimed.add(id) }
+  }
+  for (const line of lines) {
+    if (rowForLine.has(line.id)) continue
+    const key = `${line.productId ?? ""}|${line.description.trim()}`
+    const row = existingRows.find(r => !claimed.has(r.id) && `${r.productId ?? ""}|${(r.description ?? "").trim()}` === key)
+    if (row) { rowForLine.set(line.id, row.id); claimed.add(row.id) }
+  }
   const inserts: ReturnType<typeof projectQuoteProduct>[] = []
 
   for (let i = 0; i < lines.length; i++) {
@@ -140,11 +154,7 @@ export async function syncFunnelProductsFromQuote(
       tenantId,
       funnelId
     )
-    // Same line first; otherwise reuse an unused row for the same product so milestone links survive a revision.
-    const productKey = `${line.productId ?? ""}|${line.description.trim()}`
-    const existingId =
-      existingByLineId.get(line.id) ??
-      existingRows.find(row => !retainedIds.has(row.id) && `${row.productId ?? ""}|${(row.description ?? "").trim()}` === productKey)?.id
+    const existingId = rowForLine.get(line.id)
     if (existingId) {
       retainedIds.add(existingId)
       await tx

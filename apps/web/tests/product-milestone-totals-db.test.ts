@@ -143,6 +143,22 @@ describe.skipIf(!url)("per-product milestone totals in PostgreSQL", () => {
     await expect(inTx(tx => assertBillingScheduleForFunnel(tx, funnelId))).rejects.toThrow("Training: milestones total RM 20,000.00")
   })
 
+  it("keeps a deal with invoiced sen-level product drift editable and past the gates", async () => {
+    const { funnelId, quoteId, productIds: [training, ps] } = await deal()
+    const [inv] = await pg`INSERT INTO payment_milestones(tenant_id, funnel_id, quotation_id, opportunity_product_id, title, amount, status, expected_invoice_month, expected_invoice_year)
+      VALUES (${tenant}, ${funnelId}, ${quoteId}, ${training}, 'Training', 10000.02, 'invoiced', 'March', 2026) RETURNING id`
+    const [open] = await pg`INSERT INTO payment_milestones(tenant_id, funnel_id, quotation_id, opportunity_product_id, title, amount, expected_invoice_month, expected_invoice_year)
+      VALUES (${tenant}, ${funnelId}, ${quoteId}, ${ps}, 'PS', 99999.98, 'March', 2027) RETURNING id`
+    const saved = await inTx(tx => saveBillingSchedule(tx, { funnelId, rows: [
+      row("Training", "10000.02", training, inv.id), { ...row("PS", "99999.98", ps, open.id), expectedInvoiceMonth: "June" },
+    ] }))
+    expect(saved.find(r => r.id === open.id)).toMatchObject({ expectedInvoiceMonth: "June" })
+    await expect(inTx(tx => assertBillingScheduleForFunnel(tx, funnelId))).resolves.toBeUndefined()
+    await expect(inTx(tx => saveBillingSchedule(tx, { funnelId, rows: [
+      row("Training", "10000.02", training, inv.id), row("PS", "89999.98", ps, open.id), row("Extra", "10000.00", training),
+    ] }))).rejects.toThrow("Training: milestones total RM 20,000.02")
+  })
+
   it("createFunnelMilestone requires a product and rejects exceeding it", async () => {
     const { funnelId, quoteId, productIds: [training] } = await deal()
     await pg`UPDATE quotations SET status = 'won' WHERE id = ${quoteId}`

@@ -89,6 +89,41 @@ describe.skipIf(!url)("Product List rows across quotation revisions", () => {
     expect(link.n).toBe(2)
   })
 
+  it("keeps one Product List row per line when a same-product line is added above an existing one", async () => {
+    const funnelId = await funnel()
+    const q1 = await quote(funnelId, 1, [{ productId: psProduct, description: "Support", amount: 1000 }])
+    await sync(funnelId, q1)
+    const [line1] = await pg`SELECT id FROM quotation_line_items WHERE quotation_id = ${q1}`
+    await pg`UPDATE quotation_line_items SET sort_order = 1 WHERE id = ${line1.id}`
+    await pg`INSERT INTO quotation_line_items(tenant_id, quotation_id, product_id, description, quantity, unit_price, line_subtotal, line_total, sort_order)
+      VALUES (${tenant}, ${q1}, ${psProduct}, 'Support', 1, 500, 500, 500, 0)`
+    await pg`UPDATE quotations SET subtotal = 1500, total = 1500 WHERE id = ${q1}`
+    await sync(funnelId, q1)
+    const rows = await productRows(funnelId)
+    expect(rows).toHaveLength(2)
+    expect(rows.map(r => r.total_price).sort()).toEqual(["1000.00", "500.00"])
+  })
+
+  it("drops a product even when a voided milestone still points at it", async () => {
+    const funnelId = await funnel()
+    const q1 = await quote(funnelId, 1, [
+      { productId: trainingProduct, description: "Training", amount: 10000 },
+      { productId: psProduct, description: "PS", amount: 100000 },
+    ])
+    await sync(funnelId, q1)
+    const [training] = await productRows(funnelId)
+    const [voided] = await pg`INSERT INTO payment_milestones(tenant_id, funnel_id, quotation_id, opportunity_product_id, title, amount, expected_invoice_month, expected_invoice_year)
+      VALUES (${tenant}, ${funnelId}, ${q1}, ${training.id}, 'Old training', 10000, 'March', 2027) RETURNING id`
+    await pg`INSERT INTO record_void_requests(tenant_id, entity_type, entity_id, status, reason, impact, requester_member_id)
+      VALUES (${tenant}, 'payment_milestone', ${voided.id}, 'approved', 'test', '{}'::jsonb, 'rep')`
+    const q2 = await quote(funnelId, 2, [{ productId: psProduct, description: "PS", amount: 110000 }])
+    await sync(funnelId, q2)
+    expect(await productRows(funnelId)).toHaveLength(1)
+    const [after] = await pg`SELECT opportunity_product_id, title FROM payment_milestones WHERE id = ${voided.id}`
+    expect(after).toMatchObject({ opportunity_product_id: null, title: "Old training" })
+    await expect(pg`UPDATE payment_milestones SET title = 'changed' WHERE id = ${voided.id}`).rejects.toThrow("Voided records are read-only")
+  })
+
   it("drops the product row when the revision removes that product", async () => {
     const funnelId = await funnel()
     const q1 = await quote(funnelId, 1, [
