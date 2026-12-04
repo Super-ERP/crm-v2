@@ -61,7 +61,7 @@ Why 518 Product Lists don't match: production's quote sync copied each line's **
    - The 6 milestones with no month
    - Acme, Initech, Stark: test data, decided under JIE-126
 
-5. **Rehearsal: done 4 Dec 2026** on a fresh copy of production (`crm_mig`, port 5492). Restore, migrate 0117–0125, dry run, apply: under 20 seconds in total. The dry run and the apply gave identical counts.
+5. **Rehearsal: done 4 Dec 2026** on a fresh copy of production (`crm_mig`, port 5492). Restore, migrate 0117–0126, dry run, apply: under 20 seconds in total. The dry run and the apply gave identical counts.
 
    | Result | Count |
    |---|---:|
@@ -82,12 +82,13 @@ Why 518 Product Lists don't match: production's quote sync copied each line's **
 ### In the release window (13–16 Dec)
 
 6. Back up production (`~/crm-backups/crm-before-cycle1-<ts>.dump`).
-7. Deploy Cycle 1. Migrations 0117–0125 run automatically:
+7. Deploy Cycle 1. Migrations 0117–0126 run automatically:
    - 0117 fills milestone subaccounts.
    - 0118 clears the 24 Draft Primaries below 4a.
    - 0120 updates account flags.
    - 0122 renames Accepted to Won.
    - 0125 normalises the months.
+   - 0126 lets a voided milestone lose its product link when a quotation revision drops that product.
 8. Run step 2 as a dry run from this machine through an SSH tunnel (as the acceptance backfill was), compare its counts with the rehearsal, then run it with `--apply`.
 9. Apply the approved step 3 cases.
 10. Run the verification queries. Back up again (`crm-after-cycle1-<ts>.dump`).
