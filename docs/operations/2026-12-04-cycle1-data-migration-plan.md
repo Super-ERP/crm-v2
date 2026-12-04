@@ -107,6 +107,12 @@ Expected non-zero (known, owner-fixed): pending milestones not on the Primary (u
 
 Restore `crm-before-cycle1-<ts>.dump` and redeploy v1.2.216. The re-sync only rewrites Product List rows, which production v1.2.216 regenerates from the quotation on its next save anyway.
 
+## Other release checks
+
+- **Public API:** quotation status changes from `accepted` to `won`. One API key is active (last used 6 Oct 2026). Confirm with its owner that nothing filters on `accepted`.
+- **Deploy bundle:** `deploy/client/compose.yaml` and `.env.example` gain the email settings, so a new signed client bundle is needed. Email stays off (`EMAIL_ENABLED=false`) until SMTP or Resend is configured.
+- **Payment plan rule:** production's per-quotation-line check is replaced by the Funnel-total rule. The 65 existing line links stay.
+
 ## Not in this migration
 
 - Requiring each milestone to pick a product, or checking per-product totals.
