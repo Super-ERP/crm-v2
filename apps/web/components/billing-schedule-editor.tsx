@@ -17,6 +17,8 @@ import {
   percentFromAmount,
   milestonePresetRows,
   summarizeMilestonesByAccount,
+  summarizeMilestonesByProduct,
+  formatRinggit,
   type BillingScheduleInput,
   type MilestonePreset,
 } from "@/lib/billing-schedule"
@@ -192,7 +194,7 @@ export function BillingScheduleEditor({
             <TableRow>
               <TableHead>#</TableHead>
               <TableHead className="sticky left-0 z-10 bg-card">Milestone</TableHead>
-              {hasProducts ? <TableHead>Funnel product (optional)</TableHead> : null}
+              {hasProducts ? <TableHead>Product</TableHead> : null}
               {showQuotationLines ? <TableHead>Quotation item</TableHead> : null}
               {hasAccounts ? <TableHead>Subaccount</TableHead> : null}
               <TableHead>Expected invoice</TableHead>
@@ -265,11 +267,11 @@ export function BillingScheduleEditor({
                       <TableCell>
                         {readOnly ? (
                           <span className="text-muted-foreground">
-                            {products.find(p => p.id === row.opportunityProductId)?.description || "Flexible / Whole deal"}
+                            {products.find(p => p.id === row.opportunityProductId)?.description || "No product"}
                           </span>
                         ) : (
                           <Select
-                            disabled={rowLocked}
+                            disabled={disabled || dateOnly}
                             value={row.opportunityProductId || NONE_OPTION}
                             onValueChange={value => {
                               const nextProductId = value === NONE_OPTION ? null : value
@@ -280,13 +282,12 @@ export function BillingScheduleEditor({
                               })
                             }}
                           >
-                            <SelectTrigger width="full" aria-label={`Billing row ${index + 1} funnel product`}>
+                            <SelectTrigger width="full" aria-label={`Billing row ${index + 1} product`} aria-invalid={!row.opportunityProductId}>
                               <SelectValue>
-                                {products.find(p => p.id === row.opportunityProductId)?.description || "Whole deal (flexible)"}
+                                {products.find(p => p.id === row.opportunityProductId)?.description || "Pick a product"}
                               </SelectValue>
                             </SelectTrigger>
                             <SelectContent alignItemWithTrigger={false}>
-                              <SelectItem value={NONE_OPTION}>Whole deal (flexible)</SelectItem>
                               {products.map((prod, i) => (
                                 <SelectItem key={prod.id} value={prod.id}>
                                   <span className="whitespace-normal">{i + 1}. {prod.description}</span>
@@ -645,6 +646,30 @@ export function BillingScheduleEditor({
           <PlusIcon />
           Add milestone
         </Button>
+      ) : null}
+
+      {hasProducts ? (
+        <div className="rounded-md border bg-muted/20 px-3 py-2 text-xs">
+          <div className="mb-1 font-medium text-muted-foreground">Per-Product Balance (excl. tax)</div>
+          <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
+            {summarizeMilestonesByProduct(rows, products).map(item => {
+              const off = item.milestoneCents !== item.productCents
+              return (
+                <div
+                  key={item.productId}
+                  data-product-balance={item.productId}
+                  aria-invalid={off}
+                  className={`flex items-center justify-between gap-2 rounded border bg-background px-2 py-1 tabular-nums${off ? " border-destructive text-destructive" : ""}`}
+                >
+                  <span className="truncate font-medium">{item.description}</span>
+                  <span className={off ? undefined : "text-muted-foreground"}>
+                    {formatRinggit(item.milestoneCents)} / {formatRinggit(item.productCents)}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+        </div>
       ) : null}
 
       {subaccountBalances.length > 1 || (subaccountBalances.length === 1 && hasAccounts) ? (

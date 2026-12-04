@@ -141,3 +141,18 @@ describe("per-product allocation", () => {
     expect(formatRinggit(5)).toBe("RM 0.05")
   })
 })
+
+import { billingRowsFromProducts } from "@/lib/billing-schedule"
+
+describe("billingRowsFromProducts", () => {
+  it("seeds one row per non-zero product with its total and link", () => {
+    expect(billingRowsFromProducts([
+      { id: "t", description: "Training", totalPrice: "10000", accountId: "sub" },
+      { id: "f", description: "Free", totalPrice: "0.00" },
+      { id: "p", description: "PS", totalPrice: "100000.5" },
+    ])).toEqual([
+      { title: "Training", amount: "10000.00", opportunityProductId: "t", accountId: "sub", expectedInvoiceMonth: "", expectedInvoiceYear: 0 },
+      { title: "PS", amount: "100000.50", opportunityProductId: "p", accountId: null, expectedInvoiceMonth: "", expectedInvoiceYear: 0 },
+    ])
+  })
+})

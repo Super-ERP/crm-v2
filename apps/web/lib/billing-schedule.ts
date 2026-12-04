@@ -253,3 +253,19 @@ export function exceedsProductTotal(
   const product = products.find(item => item.id === productId)
   return !!product && otherCents + newCents > moneyCents(product.totalPrice)
 }
+
+/** Starter plan with a Product List: one row per non-zero product, linked to it. */
+export function billingRowsFromProducts(
+  products: readonly { id: string; description: string; totalPrice: string; accountId?: string | null }[]
+): BillingScheduleInput[] {
+  return products
+    .filter(product => moneyCents(product.totalPrice) > 0)
+    .map(product => ({
+      title: product.description,
+      amount: (moneyCents(product.totalPrice) / 100).toFixed(2),
+      opportunityProductId: product.id,
+      accountId: product.accountId ?? null,
+      expectedInvoiceMonth: "",
+      expectedInvoiceYear: 0,
+    }))
+}
