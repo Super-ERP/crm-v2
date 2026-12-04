@@ -72,3 +72,72 @@ describe("flexible milestone % helpers, presets, and subaccount summary", () => 
     ])
   })
 })
+
+import {
+  summarizeMilestonesByProduct,
+  validateProductAllocation,
+  exceedsProductTotal,
+  formatRinggit,
+} from "@/lib/billing-schedule"
+
+describe("per-product allocation", () => {
+  const products = [
+    { id: "training", description: "Training", totalPrice: "10000.00" },
+    { id: "ps", description: "PS", totalPrice: "100000.00" },
+  ]
+  const ms = (title: string, amount: string, opportunityProductId: string | null) => ({
+    title, amount, expectedInvoiceMonth: "March", expectedInvoiceYear: 2027, opportunityProductId,
+  })
+
+  it("passes when Training 10,000 = 1 row and PS 100,000 = 30k+40k+30k", () => {
+    expect(() => validateProductAllocation([
+      ms("Training", "10000.00", "training"),
+      ms("PS 1", "30000.00", "ps"), ms("PS 2", "40000.00", "ps"), ms("PS 3", "30000.00", "ps"),
+    ], products)).not.toThrow()
+  })
+
+  it("rejects a row without a product", () => {
+    expect(() => validateProductAllocation([ms("Deposit", "10000.00", null), ms("PS", "100000.00", "ps")], products))
+      .toThrow('Pick a product for milestone "Deposit".')
+  })
+
+  it("rejects PS at 90,000", () => {
+    expect(() => validateProductAllocation([ms("Training", "10000.00", "training"), ms("PS", "90000.00", "ps")], products))
+      .toThrow("PS: milestones total RM 90,000.00, must equal the product total RM 100,000.00 excluding tax.")
+  })
+
+  it("does nothing when the Funnel has no products", () => {
+    expect(() => validateProductAllocation([ms("Deposit", "5.00", null)], [])).not.toThrow()
+  })
+
+  it("ignores zero-total products with no milestones", () => {
+    expect(() => validateProductAllocation([ms("PS", "100000.00", "ps")], [
+      { id: "free", description: "Free licence", totalPrice: "0.00" },
+      { id: "ps", description: "PS", totalPrice: "100000.00" },
+    ])).not.toThrow()
+  })
+
+  it("sums in cents without float drift", () => {
+    expect(() => validateProductAllocation(
+      [ms("a", "33.33", "x"), ms("b", "33.33", "x"), ms("c", "33.34", "x")],
+      [{ id: "x", description: "X", totalPrice: "100.00" }],
+    )).not.toThrow()
+  })
+
+  it("summarizeMilestonesByProduct returns milestone and product cents per product", () => {
+    expect(summarizeMilestonesByProduct([ms("PS 1", "30000.00", "ps"), ms("Loose", "5.00", null)], products)).toEqual([
+      { productId: "training", description: "Training", productCents: 1_000_000, milestoneCents: 0 },
+      { productId: "ps", description: "PS", productCents: 10_000_000, milestoneCents: 3_000_000 },
+    ])
+  })
+
+  it("exceedsProductTotal is true only above the product total", () => {
+    expect(exceedsProductTotal(products, "ps", 6_000_000, 4_000_000)).toBe(false)
+    expect(exceedsProductTotal(products, "ps", 6_000_000, 4_000_001)).toBe(true)
+  })
+
+  it("formats ringgit with separators", () => {
+    expect(formatRinggit(9_000_000)).toBe("RM 90,000.00")
+    expect(formatRinggit(5)).toBe("RM 0.05")
+  })
+})

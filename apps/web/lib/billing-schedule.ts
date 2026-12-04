@@ -197,3 +197,59 @@ export function summarizeMilestonesByAccount(
     deltaCents: b.milestoneCents - b.productCents,
   }))
 }
+
+export type ProductTotal = { id: string; description: string; totalPrice: string }
+
+const moneyCents = (value: string | null | undefined) => Math.round(Number(value || 0) * 100)
+
+export function formatRinggit(cents: number): string {
+  const sign = cents < 0 ? "-" : ""
+  const abs = Math.abs(cents)
+  const whole = Math.floor(abs / 100).toLocaleString("en-US")
+  return `${sign}RM ${whole}.${String(abs % 100).padStart(2, "0")}`
+}
+
+export function summarizeMilestonesByProduct(
+  rows: readonly Pick<BillingScheduleInput, "amount" | "opportunityProductId">[],
+  products: readonly ProductTotal[]
+): { productId: string; description: string; productCents: number; milestoneCents: number }[] {
+  return products.map(product => ({
+    productId: product.id,
+    description: product.description,
+    productCents: moneyCents(product.totalPrice),
+    milestoneCents: rows
+      .filter(row => row.opportunityProductId === product.id)
+      .reduce((sum, row) => sum + moneyCents(row.amount), 0),
+  }))
+}
+
+/** Every milestone picks a product; each product's milestones equal its total. No-op without products. */
+export function validateProductAllocation(
+  rows: readonly Pick<BillingScheduleInput, "title" | "amount" | "opportunityProductId">[],
+  products: readonly ProductTotal[]
+): void {
+  if (!products.length) return
+  const ids = new Set(products.map(product => product.id))
+  for (const row of rows) {
+    if (!row.opportunityProductId || !ids.has(row.opportunityProductId)) {
+      throw new Error(`Pick a product for milestone "${row.title.trim()}".`)
+    }
+  }
+  for (const item of summarizeMilestonesByProduct(rows, products)) {
+    if (item.milestoneCents !== item.productCents) {
+      throw new Error(
+        `${item.description}: milestones total ${formatRinggit(item.milestoneCents)}, must equal the product total ${formatRinggit(item.productCents)} excluding tax.`
+      )
+    }
+  }
+}
+
+export function exceedsProductTotal(
+  products: readonly ProductTotal[],
+  productId: string,
+  otherCents: number,
+  newCents: number
+): boolean {
+  const product = products.find(item => item.id === productId)
+  return !!product && otherCents + newCents > moneyCents(product.totalPrice)
+}
