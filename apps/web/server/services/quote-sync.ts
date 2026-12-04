@@ -72,6 +72,8 @@ export async function syncFunnelProductsFromQuote(
     .select({
       id: opportunityProducts.id,
       quotationLineItemId: opportunityProducts.quotationLineItemId,
+      productId: opportunityProducts.productId,
+      description: opportunityProducts.description,
     })
     .from(opportunityProducts)
     .where(
@@ -138,7 +140,11 @@ export async function syncFunnelProductsFromQuote(
       tenantId,
       funnelId
     )
-    const existingId = existingByLineId.get(line.id)
+    // Same line first; otherwise reuse an unused row for the same product so milestone links survive a revision.
+    const productKey = `${line.productId ?? ""}|${line.description.trim()}`
+    const existingId =
+      existingByLineId.get(line.id) ??
+      existingRows.find(row => !retainedIds.has(row.id) && `${row.productId ?? ""}|${(row.description ?? "").trim()}` === productKey)?.id
     if (existingId) {
       retainedIds.add(existingId)
       await tx
