@@ -15,18 +15,23 @@ const row = (id: string, title: string, amount: string, opportunityProductId: st
 const render = (rows: ReturnType<typeof row>[]) =>
   renderToStaticMarkup(createElement(BillingScheduleEditor, { rows, onChange: () => {}, products, currency: "MYR", targetNet: "110000.00" }))
 
-describe("payment plan editor per-product balance", () => {
-  it('shows a Per-Product Balance row "PS RM 90,000.00 / RM 100,000.00" marked as off', () => {
+describe("payment plan editor optional product link", () => {
+  it('shows "PS RM 90,000.00 / RM 100,000.00" as a guide, not an error', () => {
     const html = render([row("m1", "Training", "20000.00", "training"), row("m2", "PS", "90000.00", "ps")])
     expect(html).toContain("Per-Product Balance (excl. tax)")
-    expect(html).toMatch(/data-product-balance="ps"[^>]*aria-invalid="true"/)
     expect(html).toContain("RM 90,000.00 / RM 100,000.00")
+    const ps = html.match(/<div[^>]*data-product-balance="ps"[^>]*>/)?.[0] ?? ""
+    expect(ps).not.toBe("")
+    expect(ps).not.toContain("aria-invalid")
+    expect(ps).not.toContain("destructive")
   })
 
-  it('has no "Whole deal" option when the Funnel has products', () => {
+  it('offers "Whole deal (flexible)" and does not flag a row without a product', () => {
     const html = render([row("m1", "Deposit", "110000.00", null)])
-    expect(html).not.toContain("Whole deal")
-    expect(html).toContain("Pick a product")
+    expect(html).toContain("Whole deal (flexible)")
+    expect(html).not.toContain("Pick a product")
+    const trigger = html.match(/<button[^>]*aria-label="Billing row 1 product"[^>]*>/)?.[0] ?? ""
+    expect(trigger).not.toMatch(/aria-invalid="true"/)
   })
 
   it("locked rows keep an editable product picker while other fields stay read-only", () => {

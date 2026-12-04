@@ -142,13 +142,12 @@ describe.skipIf(!url)("JIE-22 flexible milestones, per-row lock & 3-way equality
       )
     ).rejects.toThrow("does not belong to this Funnel")
 
-    // 3. Save flexible milestones with NO quotationLineItemId; each picks a product, products balance
+    // 3. Save flexible milestones with NO quotationLineItemId + optional product & subaccount
     const saved = await db.transaction(async (tx) => {
       runtime.tx = tx as unknown as Tx
       const res = await saveFunnelBillingScheduleAction(funnelId, [
         { title: "Deposit (30%)", amount: "300.00", opportunityProductId: prodAId, accountId: subAId, expectedInvoiceMonth: "January", expectedInvoiceYear: 2027 },
-        { title: "Go-live (30%)", amount: "300.00", opportunityProductId: prodAId, accountId: parentId, expectedInvoiceMonth: "March", expectedInvoiceYear: 2027 },
-        { title: "Services", amount: "400.00", opportunityProductId: prodBId, accountId: parentId, expectedInvoiceMonth: "March", expectedInvoiceYear: 2027 },
+        { title: "Go-live (70%)", amount: "700.00", opportunityProductId: null, accountId: parentId, expectedInvoiceMonth: "March", expectedInvoiceYear: 2027 },
       ])
       expect(res.ok).toBe(true)
       await assertBillingScheduleForFunnel(tx as unknown as Tx, funnelId)
@@ -158,7 +157,7 @@ describe.skipIf(!url)("JIE-22 flexible milestones, per-row lock & 3-way equality
         .where(and(eq(paymentMilestones.funnelId, funnelId), isNull(paymentMilestones.deletedAt)))
         .orderBy(asc(paymentMilestones.sortOrder))
     })
-    expect(saved).toHaveLength(3)
+    expect(saved).toHaveLength(2)
     expect(saved[0]).toMatchObject({ opportunityProductId: prodAId, accountId: subAId, quotationLineItemId: null })
     const [m1, m2] = saved
 

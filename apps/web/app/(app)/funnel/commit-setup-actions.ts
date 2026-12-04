@@ -11,7 +11,7 @@ import { revalidatePath } from 'next/cache'
 import { quoteNet } from '@/server/services/value'
 import { listFunnelProducts } from '@/server/services/funnel-products'
 import { getAccountFamily } from '@/server/services/account-family'
-import { quotationItemAllocations, billingRowsFromQuotationItems, billingRowsFromProducts, milestonePresetRows, type BillingScheduleInput } from '@/lib/billing-schedule'
+import { quotationItemAllocations, billingRowsFromQuotationItems, milestonePresetRows, type BillingScheduleInput } from '@/lib/billing-schedule'
 
 export async function getCommitSetup(funnelId:string) {
  return withTenant(PERMISSIONS.STAGE_ADVANCE,async(tx,ctx)=> {
@@ -31,9 +31,7 @@ export async function getCommitSetup(funnelId:string) {
   const lines=quote ? await tx.select({id:quotationLineItems.id,description:quotationLineItems.description,lineSubtotal:quotationLineItems.lineSubtotal}).from(quotationLineItems).where(eq(quotationLineItems.quotationId,quote.id)).orderBy(asc(quotationLineItems.sortOrder)) : []
   const items=quote ? quotationItemAllocations(lines,String(quoteNet(quote))) : []
   const starterRows = quote
-    ? funnelProducts.some(p => Number(p.totalPrice) > 0)
-      ? billingRowsFromProducts(funnelProducts.map(p => ({ id: p.id, description: p.description ?? "Product", totalPrice: String(p.totalPrice ?? "0"), accountId: p.accountId })))
-      : items.length
+    ? items.length
       ? billingRowsFromQuotationItems(items)
       : milestonePresetRows(String(quoteNet(quote)), "100")
     : []

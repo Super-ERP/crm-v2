@@ -73,55 +73,15 @@ describe("flexible milestone % helpers, presets, and subaccount summary", () => 
   })
 })
 
-import {
-  summarizeMilestonesByProduct,
-  validateProductAllocation,
-  exceedsProductTotal,
-  formatRinggit,
-} from "@/lib/billing-schedule"
+import { summarizeMilestonesByProduct, formatRinggit } from "@/lib/billing-schedule"
 
-describe("per-product allocation", () => {
+describe("per-product balance (information only)", () => {
   const products = [
     { id: "training", description: "Training", totalPrice: "10000.00" },
     { id: "ps", description: "PS", totalPrice: "100000.00" },
   ]
   const ms = (title: string, amount: string, opportunityProductId: string | null) => ({
     title, amount, expectedInvoiceMonth: "March", expectedInvoiceYear: 2027, opportunityProductId,
-  })
-
-  it("passes when Training 10,000 = 1 row and PS 100,000 = 30k+40k+30k", () => {
-    expect(() => validateProductAllocation([
-      ms("Training", "10000.00", "training"),
-      ms("PS 1", "30000.00", "ps"), ms("PS 2", "40000.00", "ps"), ms("PS 3", "30000.00", "ps"),
-    ], products)).not.toThrow()
-  })
-
-  it("rejects a row without a product", () => {
-    expect(() => validateProductAllocation([ms("Deposit", "10000.00", null), ms("PS", "100000.00", "ps")], products))
-      .toThrow('Pick a product for milestone "Deposit".')
-  })
-
-  it("rejects PS at 90,000", () => {
-    expect(() => validateProductAllocation([ms("Training", "10000.00", "training"), ms("PS", "90000.00", "ps")], products))
-      .toThrow("PS: milestones total RM 90,000.00, must equal the product total RM 100,000.00 excluding tax.")
-  })
-
-  it("does nothing when the Funnel has no products", () => {
-    expect(() => validateProductAllocation([ms("Deposit", "5.00", null)], [])).not.toThrow()
-  })
-
-  it("ignores zero-total products with no milestones", () => {
-    expect(() => validateProductAllocation([ms("PS", "100000.00", "ps")], [
-      { id: "free", description: "Free licence", totalPrice: "0.00" },
-      { id: "ps", description: "PS", totalPrice: "100000.00" },
-    ])).not.toThrow()
-  })
-
-  it("sums in cents without float drift", () => {
-    expect(() => validateProductAllocation(
-      [ms("a", "33.33", "x"), ms("b", "33.33", "x"), ms("c", "33.34", "x")],
-      [{ id: "x", description: "X", totalPrice: "100.00" }],
-    )).not.toThrow()
   })
 
   it("summarizeMilestonesByProduct returns milestone and product cents per product", () => {
@@ -131,47 +91,8 @@ describe("per-product allocation", () => {
     ])
   })
 
-  it("exceedsProductTotal is true only above the product total", () => {
-    expect(exceedsProductTotal(products, "ps", 6_000_000, 4_000_000)).toBe(false)
-    expect(exceedsProductTotal(products, "ps", 6_000_000, 4_000_001)).toBe(true)
-  })
-
   it("formats ringgit with separators", () => {
     expect(formatRinggit(9_000_000)).toBe("RM 90,000.00")
     expect(formatRinggit(5)).toBe("RM 0.05")
-  })
-})
-
-import { billingRowsFromProducts } from "@/lib/billing-schedule"
-
-describe("billingRowsFromProducts", () => {
-  it("seeds one row per non-zero product with its total and link", () => {
-    expect(billingRowsFromProducts([
-      { id: "t", description: "Training", totalPrice: "10000", accountId: "sub" },
-      { id: "f", description: "Free", totalPrice: "0.00" },
-      { id: "p", description: "PS", totalPrice: "100000.5" },
-    ])).toEqual([
-      { title: "Training", amount: "10000.00", opportunityProductId: "t", accountId: "sub", expectedInvoiceMonth: "", expectedInvoiceYear: 0 },
-      { title: "PS", amount: "100000.50", opportunityProductId: "p", accountId: null, expectedInvoiceMonth: "", expectedInvoiceYear: 0 },
-    ])
-  })
-})
-
-describe("per-product allocation against the stored plan", () => {
-  const products = [
-    { id: "y1", description: "Year 1", totalPrice: "184238.75" },
-    { id: "y2", description: "Year 2", totalPrice: "231988.18" },
-  ]
-  const ms = (title: string, amount: string, opportunityProductId: string, expectedInvoiceMonth = "March") =>
-    ({ title, amount, opportunityProductId, expectedInvoiceMonth, expectedInvoiceYear: 2026 })
-  const stored = [ms("Y1", "184238.73", "y1"), ms("Y2", "231988.20", "y2")]
-
-  it("lets a month-only edit through when products were already off by sen", () => {
-    expect(() => validateProductAllocation([ms("Y1", "184238.73", "y1", "April"), ms("Y2", "231988.20", "y2")], products, stored)).not.toThrow()
-  })
-
-  it("still blocks a save that changes an off product to another wrong total", () => {
-    expect(() => validateProductAllocation([ms("Y1", "184238.73", "y1"), ms("Y2", "231988.10", "y2")], products, stored))
-      .toThrow("Year 2: milestones total RM 231,988.10, must equal the product total RM 231,988.18 excluding tax.")
   })
 })

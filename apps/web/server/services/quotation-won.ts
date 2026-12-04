@@ -139,11 +139,11 @@ export async function seedDefaultMilestone(tx: Tx, ctx: ServerContext, funnelId:
   const net = quoteNet(quote)
   if (cents(net) <= 0) return false
   const [year, month] = acceptedOn.split("-").map(Number)
-  // With a Product List, seed one milestone per product so each product's total is met.
-  const products = (await loadFunnelProductTotals(tx, ctx.tenantId, funnelId)).filter(p => cents(p.totalPrice) > 0)
-  const rows: BillingScheduleInput[] = products.length
-    ? products.map(p => ({ title: p.description, amount: p.totalPrice, opportunityProductId: p.id, expectedInvoiceMonth: BILLING_MONTHS[month - 1], expectedInvoiceYear: year }))
-    : milestonePresetRows(net, "100", BILLING_MONTHS[month - 1], year)
+  // One milestone for the whole deal; a single-product deal links it to that product.
+  const products = await loadFunnelProductTotals(tx, ctx.tenantId, funnelId)
+  const onlyProductId = products.length === 1 ? products[0].id : null
+  const rows: BillingScheduleInput[] = milestonePresetRows(net, "100", BILLING_MONTHS[month - 1], year)
+    .map(row => ({ ...row, opportunityProductId: onlyProductId }))
   validateBillingSchedule(rows)
   await tx.insert(paymentMilestones).values(rows.map((row, index) => ({
     tenantId: ctx.tenantId,

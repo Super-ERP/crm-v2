@@ -194,7 +194,7 @@ export function BillingScheduleEditor({
             <TableRow>
               <TableHead>#</TableHead>
               <TableHead className="sticky left-0 z-10 bg-card">Milestone</TableHead>
-              {hasProducts ? <TableHead>Product</TableHead> : null}
+              {hasProducts ? <TableHead>Product (optional)</TableHead> : null}
               {showQuotationLines ? <TableHead>Quotation item</TableHead> : null}
               {hasAccounts ? <TableHead>Subaccount</TableHead> : null}
               <TableHead>Expected invoice</TableHead>
@@ -267,7 +267,7 @@ export function BillingScheduleEditor({
                       <TableCell>
                         {readOnly ? (
                           <span className="text-muted-foreground">
-                            {products.find(p => p.id === row.opportunityProductId)?.description || "No product"}
+                            {products.find(p => p.id === row.opportunityProductId)?.description || "Whole deal (flexible)"}
                           </span>
                         ) : (
                           <Select
@@ -282,12 +282,13 @@ export function BillingScheduleEditor({
                               })
                             }}
                           >
-                            <SelectTrigger width="full" aria-label={`Billing row ${index + 1} product`} aria-invalid={!row.opportunityProductId}>
+                            <SelectTrigger width="full" aria-label={`Billing row ${index + 1} product`}>
                               <SelectValue>
-                                {products.find(p => p.id === row.opportunityProductId)?.description || "Pick a product"}
+                                {products.find(p => p.id === row.opportunityProductId)?.description || "Whole deal (flexible)"}
                               </SelectValue>
                             </SelectTrigger>
                             <SelectContent alignItemWithTrigger={false}>
+                              <SelectItem value={NONE_OPTION}>Whole deal (flexible)</SelectItem>
                               {products.map((prod, i) => (
                                 <SelectItem key={prod.id} value={prod.id}>
                                   <span className="whitespace-normal">{i + 1}. {prod.description}</span>
@@ -658,11 +659,11 @@ export function BillingScheduleEditor({
                 <div
                   key={item.productId}
                   data-product-balance={item.productId}
-                  aria-invalid={off}
-                  className={`flex items-center justify-between gap-2 rounded border bg-background px-2 py-1 tabular-nums${off ? " border-destructive text-destructive" : ""}`}
+                  data-balanced={!off}
+                  className="flex items-center justify-between gap-2 rounded border bg-background px-2 py-1 tabular-nums"
                 >
                   <span className="truncate font-medium">{item.description}</span>
-                  <span className={off ? undefined : "text-muted-foreground"}>
+                  <span className={off ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}>
                     {formatRinggit(item.milestoneCents)} / {formatRinggit(item.productCents)}
                   </span>
                 </div>

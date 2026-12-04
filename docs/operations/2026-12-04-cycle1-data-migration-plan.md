@@ -11,7 +11,8 @@ Funnel Product List total  =  Primary quotation net (excl. tax)  =  sum of payme
 
 - Only Approved, Sent or Won quotations can be Primary.
 - Milestones carry the Primary quotation's ID and move with it when the Primary changes.
-- When the Funnel has a Product List, every milestone picks a product, and each product's milestones add up exactly to that product's total. A product can be split across several milestones. Invoiced milestones can still have their product picked; everything else on them stays locked.
+- Linking a milestone to a product is optional (decided 4 Dec 2026). A product can be split across several milestones. The payment plan shows a per-product balance as a guide only; it never blocks a save, 4a or Won. Only the Funnel-total rule is enforced. Invoiced milestones can still have their product picked; everything else on them stays locked.
+- A newly Won deal gets one milestone for the whole deal. If the deal has exactly one product, that milestone is linked to it.
 - The checks run when someone saves the Product List, saves a payment plan, switches Primary or marks a quotation Won. Existing rows that break them are not touched until someone edits them, and then the save is blocked.
 
 ## What production looks like today
@@ -19,7 +20,7 @@ Funnel Product List total  =  Primary quotation net (excl. tax)  =  sum of payme
 | Check | Funnels | Blocks after release? | Fixed by |
 |---|---:|---|---|
 | Product List total ≠ Primary net | **518** of 605 | **Yes**, on any payment plan or Product List save | Step 2 (rebuild) |
-| Milestones with no product | 788 (all) | **Yes**, under the per-product rule | Step 2 (link) |
+| Milestones with no product | 788 (all) | No (the link is optional), but linking makes the per-product guide useful | Step 2 (link) |
 | Expected invoice month stored as "Mar", "Aug"… | ~840 milestones | Editor shows the month blank; save fails until re-picked | Step 1 (migration) |
 | Expected invoice month blank | 6 pending milestones | Save fails until set | Step 4 (owner list) |
 | Primary is Draft/Rejected on an open Funnel below 4a | 24 | No. Migration 0118 clears the Primary and the Funnel amount | Automatic (0118), tell sales |
@@ -129,7 +130,7 @@ Restore `crm-before-cycle1-<ts>.dump` and redeploy v1.2.216. The re-sync only re
 
 - **Public API:** quotation status changes from `accepted` to `won`. One API key is active (last used 6 Oct 2026). Confirm with its owner that nothing filters on `accepted`.
 - **Deploy bundle:** `deploy/client/compose.yaml` and `.env.example` gain the email settings, so a new signed client bundle is needed. Email stays off (`EMAIL_ENABLED=false`) until SMTP or Resend is configured.
-- **Payment plan rule:** production's per-quotation-line check is replaced by the per-product rule (each product's milestones equal its total) plus the Funnel-total rule. Existing quotation-line links stay.
+- **Payment plan rule:** production's per-quotation-line check is replaced by the Funnel-total rule, with an optional product link and a per-product guide that does not block. Existing quotation-line links stay.
 
 ## Not in this migration
 

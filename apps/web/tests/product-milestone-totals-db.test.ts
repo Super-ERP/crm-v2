@@ -23,7 +23,7 @@ import { seedDefaultMilestone } from "@/server/services/quotation-won"
 
 const url = process.env.TEST_DATABASE_ADMIN_URL
 
-describe.skipIf(!url)("per-product milestone totals in PostgreSQL", () => {
+describe.skipIf(!url)("optional milestone product links in PostgreSQL", () => {
   let admin: ReturnType<typeof postgres>
   let pg: ReturnType<typeof postgres>
   let dbName: string
@@ -99,18 +99,26 @@ describe.skipIf(!url)("per-product milestone totals in PostgreSQL", () => {
     await admin?.end()
   })
 
-  it("saveBillingSchedule rejects a plan whose PS milestones total 90,000", async () => {
+  it("saveBillingSchedule accepts products that don't balance when the deal total matches", async () => {
     const { funnelId, productIds: [training, ps] } = await deal()
-    await expect(inTx(tx => saveBillingSchedule(tx, { funnelId, rows: [
+    const saved = await inTx(tx => saveBillingSchedule(tx, { funnelId, rows: [
       row("Training", "20000.00", training), row("PS", "90000.00", ps),
-    ] }))).rejects.toThrow("Training: milestones total RM 20,000.00, must equal the product total RM 10,000.00 excluding tax.")
+    ] }))
+    expect(saved).toHaveLength(2)
   })
 
-  it("saveBillingSchedule rejects a row with no product when the Funnel has products", async () => {
+  it("saveBillingSchedule accepts a milestone with no product", async () => {
     const { funnelId, productIds: [, ps] } = await deal()
-    await expect(inTx(tx => saveBillingSchedule(tx, { funnelId, rows: [
+    const saved = await inTx(tx => saveBillingSchedule(tx, { funnelId, rows: [
       row("Deposit", "10000.00", null), row("PS", "100000.00", ps),
-    ] }))).rejects.toThrow('Pick a product for milestone "Deposit".')
+    ] }))
+    expect(saved.map(r => r.opportunityProductId)).toEqual([null, ps])
+  })
+
+  it("saveBillingSchedule still requires the deal total", async () => {
+    const { funnelId, productIds: [training] } = await deal()
+    await expect(inTx(tx => saveBillingSchedule(tx, { funnelId, rows: [row("Training", "10000.00", training)] })))
+      .rejects.toThrow()
   })
 
   it("saveBillingSchedule accepts PS split into three", async () => {
@@ -135,49 +143,37 @@ describe.skipIf(!url)("per-product milestone totals in PostgreSQL", () => {
     ] }))).rejects.toThrow("Milestones with finance history only allow invoice month and year updates.")
   })
 
-  it("assertBillingScheduleForFunnel blocks 4a / Won when a product is off", async () => {
-    const { funnelId, quoteId, productIds: [training, ps] } = await deal()
+  it("assertBillingScheduleForFunnel passes 4a / Won when products are off but the deal total matches", async () => {
+    const { funnelId, quoteId, productIds: [training] } = await deal()
     await pg`INSERT INTO payment_milestones(tenant_id, funnel_id, quotation_id, opportunity_product_id, title, amount, expected_invoice_month, expected_invoice_year) VALUES
       (${tenant}, ${funnelId}, ${quoteId}, ${training}, 'Training', 20000, 'March', 2027),
-      (${tenant}, ${funnelId}, ${quoteId}, ${ps}, 'PS', 90000, 'March', 2027)`
-    await expect(inTx(tx => assertBillingScheduleForFunnel(tx, funnelId))).rejects.toThrow("Training: milestones total RM 20,000.00")
-  })
-
-  it("keeps a deal with invoiced sen-level product drift editable and past the gates", async () => {
-    const { funnelId, quoteId, productIds: [training, ps] } = await deal()
-    const [inv] = await pg`INSERT INTO payment_milestones(tenant_id, funnel_id, quotation_id, opportunity_product_id, title, amount, status, expected_invoice_month, expected_invoice_year)
-      VALUES (${tenant}, ${funnelId}, ${quoteId}, ${training}, 'Training', 10000.02, 'invoiced', 'March', 2026) RETURNING id`
-    const [open] = await pg`INSERT INTO payment_milestones(tenant_id, funnel_id, quotation_id, opportunity_product_id, title, amount, expected_invoice_month, expected_invoice_year)
-      VALUES (${tenant}, ${funnelId}, ${quoteId}, ${ps}, 'PS', 99999.98, 'March', 2027) RETURNING id`
-    const saved = await inTx(tx => saveBillingSchedule(tx, { funnelId, rows: [
-      row("Training", "10000.02", training, inv.id), { ...row("PS", "99999.98", ps, open.id), expectedInvoiceMonth: "June" },
-    ] }))
-    expect(saved.find(r => r.id === open.id)).toMatchObject({ expectedInvoiceMonth: "June" })
+      (${tenant}, ${funnelId}, ${quoteId}, null, 'Balance', 90000, 'March', 2027)`
     await expect(inTx(tx => assertBillingScheduleForFunnel(tx, funnelId))).resolves.toBeUndefined()
-    await expect(inTx(tx => saveBillingSchedule(tx, { funnelId, rows: [
-      row("Training", "10000.02", training, inv.id), row("PS", "89999.98", ps, open.id), row("Extra", "10000.00", training),
-    ] }))).rejects.toThrow("Training: milestones total RM 20,000.02")
   })
 
-  it("createFunnelMilestone requires a product and rejects exceeding it", async () => {
+  it("createFunnelMilestone accepts a milestone with no product and above a product's total", async () => {
     const { funnelId, quoteId, productIds: [training] } = await deal()
     await pg`UPDATE quotations SET status = 'won' WHERE id = ${quoteId}`
-    const missing = await inTx(() => createFunnelMilestone({ funnelId, title: "Loose", amount: "5000.00", expectedInvoiceMonth: "March", expectedInvoiceYear: 2027 }))
-    expect(missing).toMatchObject({ ok: false, error: expect.stringContaining('Pick a product for milestone "Loose".') })
-    const over = await inTx(() => createFunnelMilestone({ funnelId, title: "Too much", amount: "10000.01", opportunityProductId: training, expectedInvoiceMonth: "March", expectedInvoiceYear: 2027 }))
-    expect(over).toMatchObject({ ok: false, error: expect.stringContaining("Milestones for Training would exceed its product total.") })
-    const ok = await inTx(() => createFunnelMilestone({ funnelId, title: "Training", amount: "10000.00", opportunityProductId: training, expectedInvoiceMonth: "March", expectedInvoiceYear: 2027 }))
-    expect(ok).toEqual(expect.objectContaining({ ok: true }))
+    const loose = await inTx(() => createFunnelMilestone({ funnelId, title: "Loose", amount: "5000.00", expectedInvoiceMonth: "March", expectedInvoiceYear: 2027 }))
+    expect(loose).toEqual(expect.objectContaining({ ok: true }))
+    const over = await inTx(() => createFunnelMilestone({ funnelId, title: "Training", amount: "20000.00", opportunityProductId: training, expectedInvoiceMonth: "March", expectedInvoiceYear: 2027 }))
+    expect(over).toEqual(expect.objectContaining({ ok: true }))
   })
 
-  it("seeds one milestone per product", async () => {
-    const { funnelId, quoteId, productIds: [training, ps] } = await deal()
+  it("seeds one whole-deal milestone with no product when the deal has several products", async () => {
+    const { funnelId, quoteId } = await deal()
     const seeded = await inTx(tx => seedDefaultMilestone(tx, ctx, funnelId, { id: quoteId, subtotal: "110000", discountTotal: "0" }, "2026-12-04"))
     expect(seeded).toBe(true)
-    const rows = await pg`SELECT title, amount, opportunity_product_id, expected_invoice_month FROM payment_milestones WHERE funnel_id = ${funnelId} ORDER BY sort_order`
-    expect(rows.map(r => [r.title, r.amount, r.opportunity_product_id, r.expected_invoice_month])).toEqual([
-      ["Training", "10000.00", training, "December"],
-      ["PS", "100000.00", ps, "December"],
-    ])
+    const rows = await pg`SELECT amount, opportunity_product_id, expected_invoice_month FROM payment_milestones WHERE funnel_id = ${funnelId}`
+    expect(rows.map(r => [r.amount, r.opportunity_product_id, r.expected_invoice_month])).toEqual([["110000.00", null, "December"]])
+  })
+
+  it("links the seeded milestone when the deal has exactly one product", async () => {
+    const { funnelId, quoteId, productIds: [only] } = await deal([{ description: "PS\nDuration: 20 days", total: "100000" }])
+    await inTx(tx => seedDefaultMilestone(tx, ctx, funnelId, { id: quoteId, subtotal: "100000", discountTotal: "0" }, "2026-12-04"))
+    const rows = await pg`SELECT title, amount, opportunity_product_id FROM payment_milestones WHERE funnel_id = ${funnelId}`
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ amount: "100000.00", opportunity_product_id: only })
+    expect(rows[0].title).not.toContain("Duration")
   })
 })
