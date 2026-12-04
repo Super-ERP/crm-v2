@@ -876,6 +876,13 @@
 			"when": 1795132810000,
 			"tag": "0124_sales_admin_won_undo",
 			"breakpoints": true
+		},
+		{
+			"idx": 125,
+			"version": "7",
+			"when": 1795219210000,
+			"tag": "0125_full_month_names",
+			"breakpoints": true
 		}
 	]
 }
