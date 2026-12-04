@@ -1,7 +1,8 @@
 "use server"
 
 import { MILESTONE_PHASES, type MilestonePhase } from "@/lib/payment-milestone-lifecycle"
-import { BILLING_MONTHS, validateBillingSchedule } from "@/lib/billing-schedule"
+import { BILLING_MONTHS, validateBillingSchedule, exceedsProductTotal } from "@/lib/billing-schedule"
+import { loadFunnelProductTotals } from "@/server/services/billing-schedule"
 import { lockRecordVoidGraph } from "@/server/services/record-void-lock"
 import {relatedQueryRegistry,relationshipSortColumns} from "@/server/services/table-controls/relationships"
 
@@ -288,6 +289,31 @@ async function funnelAllocatedTotal(
   return Number(row?.total ?? 0)
 }
 
+/** With a Product List, a milestone must pick a product and its product's milestones may not exceed the product total. */
+async function assertMilestoneProduct(
+  tx: Tx,
+  tenantId: string,
+  funnelId: string,
+  input: { title: string; amount: string; productId: string | null; excludeId?: string }
+) {
+  const products = await loadFunnelProductTotals(tx, tenantId, funnelId)
+  if (!products.length) return
+  if (!input.productId) throw new Error(`Pick a product for milestone "${input.title.trim()}".`)
+  const [row] = await tx
+    .select({ total: sql<string>`coalesce(sum(${paymentMilestones.amount}), 0)::text` })
+    .from(paymentMilestones)
+    .where(and(
+      isNull(paymentMilestones.deletedAt),
+      eq(paymentMilestones.funnelId, funnelId),
+      eq(paymentMilestones.opportunityProductId, input.productId),
+      ...(input.excludeId ? [ne(paymentMilestones.id, input.excludeId)] : [])
+    ))
+  if (exceedsProductTotal(products, input.productId, cents(Number(row?.total ?? 0)), cents(Number(input.amount)))) {
+    const product = products.find(p => p.id === input.productId)
+    throw new Error(`Milestones for ${product?.description ?? "this product"} would exceed its product total.`)
+  }
+}
+
 export async function createFunnelMilestone(
   input: FunnelMilestoneCreateInput
 ): Promise<ActionResult<{ id: string }>> {
@@ -341,6 +367,11 @@ export async function createFunnelMilestone(
         }
         const title = input.title.trim()
         if (!title) throw new Error("Title is required")
+        await assertMilestoneProduct(tx, ctx.tenantId, input.funnelId, {
+          title,
+          amount: input.amount != null && input.amount !== "" ? input.amount : "0",
+          productId: input.opportunityProductId ?? null,
+        })
 
         const milestoneContext = await milestoneContextForFunnel(tx, input.funnelId)
         const netValue = milestoneContext.value
@@ -485,7 +516,10 @@ export async function updateFunnelMilestone(
         const rewriting = Object.keys(input).some(key => key !== "status")
         if (rewriting) {
           const linked = await tx.execute(sql`select 1 from finance_docs where milestone_id = ${id} and tenant_id = ${ctx.tenantId} limit 1`)
-          if ((existing.status === "invoiced" || linked.length) && !isForecastOnlyMilestoneUpdate(input)) throw new Error("Milestones with finance history only allow expected invoice month/year corrections.")
+          // The product link is classification, so locked rows may change it alongside the forecast period.
+          const { opportunityProductId: _productLink, ...financeFields } = input
+          void _productLink
+          if ((existing.status === "invoiced" || linked.length) && Object.keys(financeFields).length > 0 && !isForecastOnlyMilestoneUpdate(financeFields)) throw new Error("Milestones with finance history only allow expected invoice month/year corrections.")
         }
         // Milestones are split by exact amount; an untouched amount is preserved.
         const nextAmount =
@@ -523,6 +557,14 @@ export async function updateFunnelMilestone(
         }
         if (nextStatus === "invoiced" && existing.status !== "invoiced") {
           await milestoneStatusForFunnel(tx, existing.funnelId)
+        }
+        if (input.amount !== undefined || input.opportunityProductId !== undefined) {
+          await assertMilestoneProduct(tx, ctx.tenantId, existing.funnelId, {
+            title: input.title?.trim() || existing.title,
+            amount: nextAmount,
+            productId: input.opportunityProductId !== undefined ? input.opportunityProductId || null : existing.opportunityProductId,
+            excludeId: id,
+          })
         }
         const nextTitle =
           input.title === undefined

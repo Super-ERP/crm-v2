@@ -1,5 +1,5 @@
 import "server-only"
-import { and, eq, inArray, isNull, sql } from "drizzle-orm"
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm"
 import type { Tx } from "@/db"
 import {
   funnels,
@@ -11,7 +11,12 @@ import {
 import { isPrimaryEligibleStatus } from "@/lib/quotation-primary"
 import { getAccountFamily, isAccountInFamily } from "./account-family"
 import { quoteNet } from "./value"
-import { validateBillingSchedule, type BillingScheduleInput } from "@/lib/billing-schedule"
+import {
+  validateBillingSchedule,
+  validateProductAllocation,
+  type BillingScheduleInput,
+  type ProductTotal,
+} from "@/lib/billing-schedule"
 export type { BillingScheduleInput } from "@/lib/billing-schedule"
 
 function toCents(amount: string | number | null | undefined): number {
@@ -35,6 +40,16 @@ async function assertProductSumMatchesQuote(
       throw new Error(message)
     }
   }
+}
+
+/** The Funnel's Product List with totals, in display order. */
+export async function loadFunnelProductTotals(tx: Tx, tenantId: string, funnelId: string): Promise<ProductTotal[]> {
+  const rows = await tx
+    .select({ id: opportunityProducts.id, description: opportunityProducts.description, totalPrice: opportunityProducts.totalPrice })
+    .from(opportunityProducts)
+    .where(and(eq(opportunityProducts.tenantId, tenantId), eq(opportunityProducts.funnelId, funnelId)))
+    .orderBy(asc(opportunityProducts.sortOrder), asc(opportunityProducts.id))
+  return rows.map(row => ({ id: row.id, description: row.description?.trim() || "Product", totalPrice: row.totalPrice ?? "0" }))
 }
 
 /** Caller authorizes the Funnel and supplies its existing tenant transaction. */
@@ -157,9 +172,6 @@ export async function saveBillingSchedule(
     const lineItemChanged =
       submitted.quotationLineItemId !== undefined &&
       (submitted.quotationLineItemId ?? null) !== original.quotationLineItemId
-    const oppProductChanged =
-      submitted.opportunityProductId !== undefined &&
-      (submitted.opportunityProductId ?? null) !== original.opportunityProductId
     const accountChanged =
       submitted.accountId !== undefined &&
       (submitted.accountId ?? null) !== original.accountId
@@ -168,7 +180,6 @@ export async function saveBillingSchedule(
       descriptionChanged ||
       dueDateChanged ||
       lineItemChanged ||
-      oppProductChanged ||
       accountChanged ||
       submitted.title !== original.title ||
       toCents(submitted.amount) !== toCents(original.amount)
@@ -200,8 +211,9 @@ export async function saveBillingSchedule(
     }
   }
 
+  // The product link is classification, not finance data, so locked rows may set it too.
   const requestedProductIds = [
-    ...new Set(unlockedRows.flatMap(row => (row.opportunityProductId ? [row.opportunityProductId] : []))),
+    ...new Set(input.rows.flatMap(row => (row.opportunityProductId ? [row.opportunityProductId] : []))),
   ]
   if (requestedProductIds.length > 0) {
     const prods = await tx
@@ -232,6 +244,7 @@ export async function saveBillingSchedule(
   }
 
   await assertProductSumMatchesQuote(tx, funnel.tenantId, funnel.id, targetCents)
+  validateProductAllocation(input.rows, await loadFunnelProductTotals(tx, funnel.tenantId, funnel.id))
 
   const removed = existing
     .map(row => row.id)
@@ -267,6 +280,7 @@ export async function saveBillingSchedule(
         .set({
           expectedInvoiceMonth: row.expectedInvoiceMonth,
           expectedInvoiceYear: row.expectedInvoiceYear,
+          ...(row.opportunityProductId !== undefined ? { opportunityProductId: row.opportunityProductId ?? null } : {}),
           sortOrder: index,
           updatedAt: new Date(),
         })
@@ -384,4 +398,5 @@ export async function assertBillingScheduleForFunnel(tx: Tx, funnelId: string, o
   await assertProductSumMatchesQuote(tx, funnel!.tenantId, funnelId, targetCents, override
     ? "The Funnel Product List total must equal this quotation’s net amount. Adjust the Funnel products first."
     : undefined)
+  validateProductAllocation(rows, await loadFunnelProductTotals(tx, funnel!.tenantId, funnelId))
 }

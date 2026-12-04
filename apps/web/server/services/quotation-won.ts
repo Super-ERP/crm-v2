@@ -17,7 +17,8 @@ import {
 import type { ServerContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
 import { toDateString } from "@/lib/dates"
-import { BILLING_MONTHS, milestonePresetRows, validateBillingSchedule } from "@/lib/billing-schedule"
+import { BILLING_MONTHS, milestonePresetRows, validateBillingSchedule, type BillingScheduleInput } from "@/lib/billing-schedule"
+import { loadFunnelProductTotals } from "./billing-schedule"
 import type { ProjectCodeChoice } from "@/lib/commit-stage"
 import { isPrimaryEligibleStatus } from "@/lib/quotation-primary"
 import { isQuotationLapsed } from "@/lib/quotation-role-rules"
@@ -132,18 +133,23 @@ async function relinkMilestones(tx: Tx, ctx: ServerContext, funnelId: string, qu
  * saveBillingSchedule because a Won request may name a quotation that is not
  * (or cannot yet be) the primary one.
  */
-async function seedDefaultMilestone(tx: Tx, ctx: ServerContext, funnelId: string, quote: { id: string; subtotal: string | null; discountTotal: string | null }, acceptedOn: string): Promise<boolean> {
+export async function seedDefaultMilestone(tx: Tx, ctx: ServerContext, funnelId: string, quote: { id: string; subtotal: string | null; discountTotal: string | null }, acceptedOn: string): Promise<boolean> {
   const [existing] = await tx.select({ id: paymentMilestones.id }).from(paymentMilestones).where(and(eq(paymentMilestones.tenantId, ctx.tenantId), eq(paymentMilestones.funnelId, funnelId), isNull(paymentMilestones.deletedAt))).limit(1)
   if (existing) return false
   const net = quoteNet(quote)
   if (cents(net) <= 0) return false
   const [year, month] = acceptedOn.split("-").map(Number)
-  const rows = milestonePresetRows(net, "100", BILLING_MONTHS[month - 1], year)
+  // With a Product List, seed one milestone per product so each product's total is met.
+  const products = (await loadFunnelProductTotals(tx, ctx.tenantId, funnelId)).filter(p => cents(p.totalPrice) > 0)
+  const rows: BillingScheduleInput[] = products.length
+    ? products.map(p => ({ title: p.description, amount: p.totalPrice, opportunityProductId: p.id, expectedInvoiceMonth: BILLING_MONTHS[month - 1], expectedInvoiceYear: year }))
+    : milestonePresetRows(net, "100", BILLING_MONTHS[month - 1], year)
   validateBillingSchedule(rows)
   await tx.insert(paymentMilestones).values(rows.map((row, index) => ({
     tenantId: ctx.tenantId,
     funnelId,
     quotationId: quote.id,
+    opportunityProductId: row.opportunityProductId ?? null,
     title: row.title,
     amount: row.amount,
     expectedInvoiceMonth: row.expectedInvoiceMonth,

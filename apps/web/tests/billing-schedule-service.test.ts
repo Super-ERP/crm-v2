@@ -35,6 +35,7 @@ function database({
       const query = {
         from: () => query,
         where: () => query,
+        orderBy: () => query,
         for: async () => result,
         then: (resolve: (value: unknown) => unknown) => Promise.resolve(result).then(resolve),
       }
