@@ -79,9 +79,27 @@ Why 518 Product Lists don't match: production's quote sync copied each line's **
 
    Reports: `/tmp/claude-1000/p1/rebuild-final/`.
 
+### Staging rehearsal on a copy of production (before the release window)
+
+Decided 5 Dec 2026: rehearse the full release on a staging server whose database is a fresh copy of production. This overrides the "synthetic data only" rule in `permanent-staging-rollout.md` for this rehearsal, so staging must be treated with the same care as production.
+
+Needs from Din (company IT), requested 5 Dec 2026, wanted by Wed 9 Dec:
+- an internal staging hostname (e.g. `crm-staging.quandatics.com`) with DNS and an HTTPS route on the company gateway to the staging app on Internal-Ops-DB (proposed loopback port 18093), reachable only from the office network or VPN;
+- the staging URL added as a sign-in redirect URL on the Microsoft sign-in app registration (or a separate staging app registration).
+
+Setup (on Internal-Ops-DB, project `crm-review-staging`, database container already running):
+- S1. Separate auth secret, database credentials and deployment enrollment from production. `APP_URL` and `BETTER_AUTH_URL` = the staging URL.
+- S2. Email off: `EMAIL_ENABLED=false`, no SMTP or Resend credentials. No offsite backup target. Staging must never message customers or staff.
+- S3. Deploy v1.2.216 (what production runs), restore a fresh production dump into the staging database, then delete all login sessions in it.
+- S4. Rehearse the release exactly as below: steps 6–10 against staging, with timings. Compare counts with the 4 Dec rehearsal.
+- S5. Click-through on staging with Ms Choo: payment plan, Won flow, Return to Draft, Product List, a few JIE-131 deals.
+- S6. Repeat S3–S4 on Sat 12 Dec with a new dump so the release-day counts are current. Refresh the JIE-131 lists from that run.
+
+Staff accounts are copied with the data, so staff can sign in to staging with their normal credentials. Only share the URL with the people testing.
+
 ### In the release window (13–16 Dec)
 
-6. Back up production (`~/crm-backups/crm-before-cycle1-<ts>.dump`).
+6. Freeze: Ms Choo tells the team the CRM is unavailable for about 30 minutes (agreed time, outside working hours). Then back up production (`~/crm-backups/crm-before-cycle1-<ts>.dump`).
 7. Deploy Cycle 1. Migrations 0117–0126 run automatically:
    - 0117 fills milestone subaccounts.
    - 0118 clears the 24 Draft Primaries below 4a.
@@ -92,7 +110,7 @@ Why 518 Product Lists don't match: production's quote sync copied each line's **
 8. Run step 2 as a dry run from this machine through an SSH tunnel (as the acceptance backfill was), compare its counts with the rehearsal, then run it with `--apply`.
 9. Apply the approved step 3 cases.
 10. Run the verification queries. Back up again (`crm-after-cycle1-<ts>.dump`).
-11. Ms Choo sends the team notice and the owner lists (`review.csv`, `product-mismatch.csv`). The notice covers:
+11. Ms Choo sends the team notice and the owner lists. Generate the lists from the real `--apply` output of step 8 (`review.csv`, `product-mismatch.csv`), not from a rehearsal: one list per salesperson of their deals that still need fixing. The notice covers:
     - "Return to Draft" on Closed Won deals;
     - "Set as Primary" is now manual;
     - Product List;
@@ -121,7 +139,7 @@ Expected non-zero (known, owner-fixed): pending milestones not on the Primary (u
 
 ## Rollback
 
-Restore `crm-before-cycle1-<ts>.dump` and redeploy v1.2.216. The re-sync only rewrites Product List rows, which production v1.2.216 regenerates from the quotation on its next save anyway.
+Restore `crm-before-cycle1-<ts>.dump` and redeploy v1.2.216. Anything entered after that backup is lost, which is why step 6 freezes the CRM first. The re-sync only rewrites Product List rows, which production v1.2.216 regenerates from the quotation on its next save anyway.
 
 ## Confirmed
 
