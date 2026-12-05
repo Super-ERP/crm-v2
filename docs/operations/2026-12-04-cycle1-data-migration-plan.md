@@ -59,7 +59,7 @@ Why 518 Product Lists don't match: production's quote sync copied each line's **
    - TM Renewal: −RM 1.6M
    - UMB Coaching, Zurich Training, KPKT Tableau, Serba Wangi (Primary net RM 576,399 vs plan RM 448,399), Kobelco, Sandisk, SICPA
    - The 6 milestones with no month
-   - Acme, Initech, Stark: test data, decided under JIE-126
+   - Acme, Initech, Stark: Demo Entity deals, kept for demos and training (decided 5 Dec 2026, JIE-142)
 
 5. **Rehearsal: done 4 Dec 2026** on a fresh copy of production (`crm_mig`, port 5492). Restore, migrate 0117–0126, dry run, apply: under 20 seconds in total. The dry run and the apply gave identical counts.
 
@@ -78,6 +78,28 @@ Why 518 Product Lists don't match: production's quote sync copied each line's **
    - Bursa DQ: its milestones point to Q10614-1, not the Primary.
 
    Reports: `/tmp/claude-1000/p1/rebuild-final/`.
+
+5a. **One-time script `db/cycle1-release-data-steps.ts`.** Built 5 Dec 2026 for the decisions of that day. Logic in `server/services/cycle1-release-data.ts`, tests in `tests/cycle1-release-data-db.test.ts`.
+   - **JIE-141, close dates:** every live Won deal with no close date gets close date = award date. The close timestamp is set to midnight Kuala Lumpur time on that date, as if the deal had been won in the CRM that day. Won deals with no award date are not touched and are listed as `owner fills close date`.
+   - **JIE-142, test accounts (Demo Entity only):** Cyberdyne Systems and Hooli Ventures are removed (soft delete). Before that, any account under them becomes standalone (Acme Corporation, which holds the demo deals, was under Cyberdyne), and their contacts (Miles Dyson, Gavin Belson) are removed. The script stops without changing anything if either account has deals, quotations, milestones or other live records.
+   - Writes `close-dates.csv` and `test-accounts.csv`, plus an `audit_log` row per change (`funnel.close_date_backfilled`, `account.parent_removed`, `person.test_data_removed`, `account.test_data_removed`).
+   - Dry run by default; `--apply` commits. Safe to run twice: the second run finds nothing to change and reports the accounts as `not found`.
+   - Command: `tsx --conditions=react-server db/cycle1-release-data-steps.ts --out <dir> [--apply]`
+   - **Rehearsed 5 Dec 2026** on a copy of `crm_mig`: 311 close dates set, 15 Won deals left for their owners, Acme made standalone, 2 contacts and 2 accounts removed. Under 2 seconds. A second run changed nothing. Reports: `/tmp/claude-1000/p1/release-steps/`.
+
+### Decided 5 Dec 2026 (data problems on the production copy, one Linear ticket each)
+
+| Problem | Decision | Ticket |
+|---|---|---|
+| 311 Won deals with no close date but an award date | Close date = award date, in the release (step 9a) | JIE-141 |
+| 15 Won deals with neither | Owners fill the close date (in the step 11 owner lists) | JIE-141 |
+| Test accounts Cyberdyne Systems and Hooli Ventures | Removed in the release (step 9a); Demo Entity and its demo deals stay | JIE-142 |
+| 4 fully invoiced deals off by RM 0.01–1.00 | Left as is (known issue) | JIE-140 |
+| 51 project codes shared by several deals | Fine as they are | JIE-139 |
+| 572 invoiced milestones with no invoice document, old finance records | Ignored until the finance module is turned on | JIE-131 |
+| 154 overdue milestones, 131 open deals past close date, 100 expired quotations | Owners clean up; the Cycle 2 emails skip items older than a cut-off date | JIE-133 |
+| 12 milestones of RM 0.00 | **Not decided:** Ms Choo first | JIE-138 |
+| 10 wrong-total deals, 5 deals on an older quotation, 2 missing months, 4 Won deals with no project code | Owners fix in the app | JIE-135, 136, 137, 139 |
 
 ### Staging rehearsal on a copy of production (before the release window)
 
@@ -109,13 +131,15 @@ Staff accounts are copied with the data, so staff can sign in to staging with th
    - 0126 lets a voided milestone lose its product link when a quotation revision drops that product.
 8. Run step 2 as a dry run from this machine through an SSH tunnel (as the acceptance backfill was), compare its counts with the rehearsal, then run it with `--apply`.
 9. Apply the approved step 3 cases.
+9a. Run `db/cycle1-release-data-steps.ts` (step 5a) as a dry run, compare its counts with the staging run, then run it with `--apply`. Keep its two CSVs with the backups.
 10. Run the verification queries. Back up again (`crm-after-cycle1-<ts>.dump`).
 11. Ms Choo sends the team notice and the owner lists. Generate the lists from the real `--apply` output of step 8 (`review.csv`, `product-mismatch.csv`), not from a rehearsal: one list per salesperson of their deals that still need fixing. The notice covers:
     - "Return to Draft" on Closed Won deals;
     - "Set as Primary" is now manual;
     - Product List;
     - the 24 Funnels whose Primary was cleared;
-    - the owner list from step 4.
+    - the owner list from step 4;
+    - the Won deals with no close date (`close-dates.csv` rows marked `owner fills close date`).
 
 ## Verification queries (all should return 0)
 
@@ -133,9 +157,16 @@ select count(*) from payment_milestones where deleted_at is null
 
 -- Accepted left behind after the rename (should error or return 0)
 select count(*) from quotations where status::text = 'accepted';
+
+-- Won deals with an award date but no close date (step 9a)
+select count(*) from funnels where deleted_at is null and status = 'won'
+  and actual_close_date is null and award_date is not null;
+
+-- Test accounts still live (step 9a)
+select count(*) from accounts where deleted_at is null and name in ('Cyberdyne Systems', 'Hooli Ventures');
 ```
 
-Expected non-zero (known, owner-fixed): pending milestones not on the Primary (until step 3), and plans not adding up to the Primary (step 4).
+Expected non-zero (known, owner-fixed): pending milestones not on the Primary (until step 3), plans not adding up to the Primary (step 4), and Won deals with no award date and no close date (15 on 4 Dec).
 
 ## Rollback
 
@@ -153,4 +184,5 @@ Restore `crm-before-cycle1-<ts>.dump` and redeploy v1.2.216. Anything entered af
 
 ## Not in this migration
 
-- Fixing the 35 deals whose product milestones don't add up, and the 16 milestones that need a product picked by hand. Owners do this in the app after release; their plans can't be saved until they do.
+- Fixing the 35 deals whose product milestones don't add up, and the 16 milestones that need a product picked by hand. Owners can do this in the app after release if they want the per-product guide to balance; since the product link became optional (4 Dec), it doesn't block a save.
+- The cut-off for old items in the Cycle 2 emails (JIE-133). That ships with Cycle 2.
