@@ -83,7 +83,7 @@ Why 518 Product Lists don't match: production's quote sync copied each line's **
 
 Decided 5 Dec 2026: rehearse the full release on a staging server whose database is a fresh copy of production. This overrides the "synthetic data only" rule in `permanent-staging-rollout.md` for this rehearsal, so staging must be treated with the same care as production.
 
-Needs from Din (company IT), requested 5 Dec 2026, wanted by Wed 9 Dec:
+Needs from Din (company IT), to request now, wanted by Wed 9 Dec:
 - an internal staging hostname (e.g. `crm-staging.quandatics.com`) with DNS and an HTTPS route on the company gateway to the staging app on Internal-Ops-DB (proposed loopback port 18093), reachable only from the office network or VPN;
 - the staging URL added as a sign-in redirect URL on the Microsoft sign-in app registration (or a separate staging app registration).
 
