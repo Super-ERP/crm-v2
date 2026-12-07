@@ -103,25 +103,13 @@ Why 518 Product Lists don't match: production's quote sync copied each line's **
 
 ### Staging rehearsal on a copy of production (before the release window)
 
-Decided 5 Dec 2026: rehearse the full release on a staging server whose database is a fresh copy of production. This overrides the "synthetic data only" rule in `permanent-staging-rollout.md` for this rehearsal, so staging must be treated with the same care as production.
+Staging is `staging-app.quandatics.com`. Its setup, data rule, refresh script and the standing release process are in [crm-environments.md](crm-environments.md). This section covers only what is specific to Cycle 1.
 
-Hostname: **`staging-app.quandatics.com`** (decided 7 Dec 2026).
-
-Runs as Docker Compose on Internal-Ops-DB, like production, not PM2: the rehearsal must use the exact images production runs, and the migrator only ships as an image.
-
-Needs from Din (company IT), wanted by Wed 9 Dec:
-- DNS for `staging-app.quandatics.com` and an HTTPS route to **`http://10.1.10.26:18093`** (the staging gateway; production's is `:8081`). The `*.quandatics.com` certificate covers the name. Office network or VPN only: staging holds a copy of production data.
-- Redirect URL `https://staging-app.quandatics.com/api/auth/oauth2/callback/microsoft-entra-id` added to the Microsoft app registration production uses (decided 7 Dec: staging reuses production's registration).
-
-Setup (folder `~/crm-staging-app`, Compose project `crm-staging-app`, script `~/crm-staging-app/provision.sh`):
-- S1. Done 7 Dec 2026. Own database, volumes, auth secret, database passwords and agent secret, generated on the server. `APP_URL` and `BETTER_AUTH_URL` = `https://staging-app.quandatics.com`. Database port `127.0.0.1:15440`. **Still needed:** a staging deployment in the control plane (Quandatics client, environment Staging) and its install token; until then the app refuses to start (no deployment ID).
-- S2. Done. Production's release has no email settings and staging gets none; no GitHub issues token; the backup service is not started. Staging can't message customers or staff.
-- S3. Done 7 Dec 2026 with v1.2.216 images (same digests as production) and a production dump from 04:59 UTC (12 MB, 8 entities, 813 funnels). Login sessions deleted; production's licence record removed so staging's own applies. Uploaded files were not copied, so attachments open as missing on staging.
-- S4. Rehearse the release exactly as below: steps 6–10 against staging, with timings. Compare counts with the 4 Dec rehearsal.
-- S5. Click-through on staging with Ms Choo: payment plan, Won flow, Return to Draft, Product List, a few JIE-131 deals.
-- S6. Repeat S3–S4 on Sat 12 Dec with a new dump (drop the `crm-staging-app_pgdata` volume, rerun the dump/restore part of `provision.sh`) so the release-day counts are current. Refresh the JIE-131 lists from that run.
-
-Staff accounts are copied with the data, so staff can sign in to staging with their normal credentials. Only share the URL with the people testing.
+- S1. Done 7 Dec 2026. Staging was loaded with a production copy (8 entities, 814 funnels, uploads included) on v1.2.216, the version production runs. It is waiting on its staging licence and on Din's DNS, route and redirect URL (see crm-environments.md, "One-time setup").
+- S2. Refresh staging, then deploy the Cycle 1 release to it.
+- S3. Rehearse the release exactly as below: steps 6–10 and 9a against staging, with timings. Compare the counts with the 4 Dec rehearsal.
+- S4. Click-through on staging with Ms Choo: payment plan, Won flow, Return to Draft, Product List, a few JIE-131 deals.
+- S5. Sat 12 Dec: refresh again and repeat S2–S3, so the release-day counts are current. Refresh the JIE-131 lists from that run.
 
 ### In the release window (13–16 Dec)
 
