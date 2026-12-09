@@ -21,19 +21,12 @@ import {
 function access(mode: "active" | "read_only"): DeploymentAccess {
   return {
     mode,
-    reason: mode === "active" ? "Lease is active" : "Subscription is suspended",
+    reason: mode === "active" ? "Service is active" : "Workspace is read-only",
+    maintenanceMessage: null,
     writeAllowed: mode === "active",
     seatLimit: 10,
     moduleIds: [],
-    leaseExpiresAt: null,
-    graceUntil: null,
-    recoveryDeadline: null,
-    contractStartsAt: null,
-    contractEndsAt: null,
     revision: 1,
-    configurationVersion: "config-1",
-    subscriptionStatus: mode === "active" ? "active" : "suspended",
-    planId: "growth",
   }
 }
 
@@ -105,7 +98,7 @@ describe("Better Auth commercial POST boundary", () => {
     await expect(response.json()).resolves.toEqual({
       error: {
         code: "LICENSE_READ_ONLY",
-        message: "This deployment is read-only. Renew or repair its signed entitlement before making business changes.",
+        message: "This workspace is currently in read-only mode. Contact your administrator before making changes.",
       },
     })
     expect(betterAuth).not.toHaveBeenCalled()

@@ -52,12 +52,14 @@ export function computeQuotation(opts: {
 
   // Net (ex-tax) base of each line, before the header discount. In tax-inclusive
   // mode the entered price already contains tax, so divide it out.
-  const netBases = opts.lines.map((l) => {
+  const afterDiscs = opts.lines.map((l) => {
     const gross = num(l.quantity) * num(l.unitPrice)
     // Absolute per-line discount, clamped so a line never goes negative.
-    const afterDisc = Math.max(0, gross - num(l.discountAmount))
-    return taxInclusive ? afterDisc / (1 + rate) : afterDisc
+    return Math.max(0, gross - num(l.discountAmount))
   })
+  const netBases = afterDiscs.map((afterDisc) =>
+    taxInclusive ? afterDisc / (1 + rate) : afterDisc
+  )
 
   const subtotalRaw = netBases.reduce((s, b) => s + b, 0)
   const subtotal = round2(subtotalRaw)
@@ -67,14 +69,29 @@ export function computeQuotation(opts: {
     Math.min(Math.max(num(opts.headerDiscount), 0), subtotal)
   )
   const taxableBase = round2(subtotal - discountTotal)
-  const taxTotal = round2(taxableBase * rate)
-  const total = round2(taxableBase + taxTotal)
+  const grossInclusiveTotal = round2(afterDiscs.reduce((s, a) => s + a, 0))
+  const exactInclusiveGross = taxInclusive && discountTotal === 0
+  const total = exactInclusiveGross
+    ? grossInclusiveTotal
+    : round2(taxableBase + round2(taxableBase * rate))
+  const taxTotal = exactInclusiveGross
+    ? round2(total - taxableBase)
+    : round2(taxableBase * rate)
 
   // Pro-rata factor mapping each line's pre-discount net onto the post-discount
   // taxable base (1 when there is no header discount).
   const factor = subtotalRaw > 0 ? (subtotalRaw - discountTotal) / subtotalRaw : 0
 
-  const lines: LineComputed[] = netBases.map((base) => {
+  const lines: LineComputed[] = netBases.map((base, i) => {
+    if (exactInclusiveGross) {
+      const lineSubtotal = round2(base)
+      const lineTotal = round2(afterDiscs[i])
+      return {
+        lineSubtotal,
+        lineTax: round2(lineTotal - lineSubtotal),
+        lineTotal,
+      }
+    }
     const netAfter = base * factor
     const lineTax = round2(netAfter * rate)
     return {
@@ -84,16 +101,40 @@ export function computeQuotation(opts: {
     }
   })
 
-  // Absorb rounding drift on the last line so the per-line sums reconcile
-  // exactly to the header subtotal / taxTotal / total.
+  // Absorb rounding drift on the last positive-value line so the per-line sums reconcile
+  // to the header without putting a negative delta onto a trailing RM 0.00 FOC line.
   if (lines.length > 0) {
-    const last = lines[lines.length - 1]
-    const sumSub = round2(lines.reduce((s, l) => s + l.lineSubtotal, 0))
-    const sumTax = round2(lines.reduce((s, l) => s + l.lineTax, 0))
-    const sumTot = round2(lines.reduce((s, l) => s + l.lineTotal, 0))
-    last.lineSubtotal = round2(last.lineSubtotal + (subtotal - sumSub))
-    last.lineTax = round2(last.lineTax + (taxTotal - sumTax))
-    last.lineTotal = round2(last.lineTotal + (total - sumTot))
+    let absorbIndex = -1
+    for (let i = netBases.length - 1; i >= 0; i--) {
+      if (netBases[i] > 0) {
+        absorbIndex = i
+        break
+      }
+    }
+    if (absorbIndex >= 0) {
+      const sumSub = round2(lines.reduce((s, l) => s + l.lineSubtotal, 0))
+      const sumTax = round2(lines.reduce((s, l) => s + l.lineTax, 0))
+      const sumTot = round2(lines.reduce((s, l) => s + l.lineTotal, 0))
+      const deltaSub = round2(subtotal - sumSub)
+      const deltaTax = round2(taxTotal - sumTax)
+      const deltaTot = round2(total - sumTot)
+      const target = lines[absorbIndex]
+      const fitsTarget =
+        round2(target.lineSubtotal + deltaSub) >= 0 &&
+        round2(target.lineTax + deltaTax) >= 0 &&
+        round2(target.lineTotal + deltaTot) >= 0
+      if (!fitsTarget) {
+        let largest = absorbIndex
+        for (let i = 0; i < netBases.length; i++) {
+          if (netBases[i] > netBases[largest]) largest = i
+        }
+        absorbIndex = largest
+      }
+      const chosen = lines[absorbIndex]
+      chosen.lineSubtotal = round2(chosen.lineSubtotal + deltaSub)
+      chosen.lineTax = round2(chosen.lineTax + deltaTax)
+      chosen.lineTotal = round2(chosen.lineTotal + deltaTot)
+    }
   }
 
   // Sanity check: the same grand total must reconcile in both tax modes.

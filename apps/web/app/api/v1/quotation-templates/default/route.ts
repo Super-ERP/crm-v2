@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { corsHeaders, preflight } from "@/lib/api-cors"
-import { enforceApiRateLimit } from "@/lib/api-rate-limit"
-import { getApiContext, withApiTenant } from "@/lib/api-auth"
+import { withApiTenant } from "@/lib/api-auth"
+import { authenticateV1Request } from "@/lib/api-v1-auth"
 import { PERMISSIONS } from "@/lib/permissions"
 import {
   getQuotationTemplateByCodeForUpdate,
@@ -25,10 +25,9 @@ function withPayload(data: unknown, req: Request) {
 }
 
 export async function GET(req: Request) {
-  const ctx = await getApiContext(req)
-  if (!ctx) return err("unauthorized", "Missing or invalid API key", 401, req)
-  const limited = enforceApiRateLimit(req, ctx)
-  if (limited) return limited
+  const authResult = await authenticateV1Request(req)
+  if (!authResult.ok) return authResult.response
+  const { ctx } = authResult
 
   try {
     const quotationTemplateCode = await withApiTenant(ctx, PERMISSIONS.TENANT_SETTINGS, (tx) =>
@@ -45,10 +44,9 @@ export async function GET(req: Request) {
 }
 
 export async function PATCH(req: Request) {
-  const ctx = await getApiContext(req)
-  if (!ctx) return err("unauthorized", "Missing or invalid API key", 401, req)
-  const limited = enforceApiRateLimit(req, ctx)
-  if (limited) return limited
+  const authResult = await authenticateV1Request(req)
+  if (!authResult.ok) return authResult.response
+  const { ctx } = authResult
 
   const body = await req.json().catch(() => null)
   const parsed = quotationTemplateDefaultInputSchema.safeParse(body)

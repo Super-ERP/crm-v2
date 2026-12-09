@@ -6,15 +6,20 @@ import { Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
 /** Never infer a deal from reader ordering, even for an Account's empty related lists. */
-export function FunnelCreateAction({ funnels, accountId, kind }: {
+export function FunnelCreateAction({ funnels, accountId, kind, billToAccountId }: {
   funnels: Array<{funnelId: string; name: string}>
   accountId: string
   kind: "project" | "quotation"
+  billToAccountId?: string
 }) {
   const id = useId()
   const [selected, setSelected] = useState("")
   const funnel = funnels.find(row => row.funnelId === selected)
-  const href = funnel ? kind === "project" ? `/projects?new=1&funnelId=${funnel.funnelId}&accountId=${accountId}` : `/quotations/new?funnelId=${funnel.funnelId}` : null
+  const href = funnel
+    ? kind === "project"
+      ? `/projects?new=1&funnelId=${funnel.funnelId}&accountId=${accountId}`
+      : `/quotations/new?funnelId=${funnel.funnelId}${billToAccountId ? `&billToAccountId=${billToAccountId}` : ""}`
+    : null
   return <div className="flex flex-wrap items-end gap-2 text-left">
     <div className="grid min-w-0 max-w-full gap-1 text-xs">
       <label htmlFor={id}>Choose Funnel for new {kind}</label>

@@ -27,7 +27,7 @@ export type DeploymentSeatResult = {
   reason: string
   occupiedUsers: number
   reservedInvitations: number
-  seatLimit: number
+  seatLimit: number | null
   overage: boolean
   accessMode?: string
 }
@@ -37,14 +37,14 @@ type DecisionRow = {
   reason: string
   occupied_user_count: number | string
   reserved_invitation_count: number | string
-  seat_limit: number
+  seat_limit: number | null
   overage: boolean
 }
 
 type UsageRow = {
   occupied_user_count: number | string
   reserved_invitation_count: number | string
-  seat_limit: number
+  seat_limit: number | null
   access_mode: string
   write_allowed: boolean
   overage: boolean
@@ -81,7 +81,7 @@ function assertAllowed(result: DeploymentSeatResult): void {
   if (result.reason === "platform_master_existing_only") {
     throw new Error("The platform master cannot be granted new standing tenant membership.")
   }
-  throw new Error("A write-enabled deployment entitlement is required to change seats.")
+  throw new Error("Changes to team seats are blocked while the workspace is in read-only or maintenance mode.")
 }
 
 async function lockUsage(tx: Tx, now: Date): Promise<DeploymentSeatResult> {
@@ -326,6 +326,23 @@ export async function reconcileExpiredReservations(now = new Date()): Promise<{
   reservedInvitations: number
 }> {
   await assertMembershipWriteAllowed()
+  return runReconcileExpiredReservations(now)
+}
+
+export async function reconcileExpiredReservationsAsPlatformAdmin(now = new Date()): Promise<{
+  expiredCount: number
+  occupiedUsers: number
+  reservedInvitations: number
+}> {
+  await assertWriteAllowed({ operation: "platform_admin" })
+  return runReconcileExpiredReservations(now)
+}
+
+async function runReconcileExpiredReservations(now = new Date()): Promise<{
+  expiredCount: number
+  occupiedUsers: number
+  reservedInvitations: number
+}> {
   const rows = await db.execute(sql`
     select * from reconcile_expired_deployment_seat_reservations(
       ${now.toISOString()}::timestamp with time zone

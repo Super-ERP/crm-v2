@@ -37,8 +37,7 @@ const NON_RLS_ALLOWLIST = new Set([
  */
 const SECURITY_DEFINER_ONLY_TABLES = new Set([
   "deployment_bootstrap_state",
-  "deployment_control_state",
-  "deployment_entitlement_history",
+  "deployment_settings",
   "deployment_runtime_metadata",
   "deployment_seat_reservations",
   "deployment_seat_state",

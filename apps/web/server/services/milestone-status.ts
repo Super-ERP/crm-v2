@@ -10,7 +10,7 @@ export async function milestoneContextForFunnel(
   tx: Tx,
   funnelId: string | null | undefined
 ) {
-  if (!funnelId) throw new Error("Payment milestones require an accepted quotation and a funnel at 4a or Closed Won.")
+  if (!funnelId) throw new Error("Payment milestones require a Won quotation and a funnel at 4a or Closed Won.")
   const [funnel] = await tx
     .select({
       stageCode: pipelineStages.code,
@@ -23,12 +23,12 @@ export async function milestoneContextForFunnel(
     })
     .from(funnels)
     .innerJoin(pipelineStages, eq(funnels.currentStageId, pipelineStages.id))
-    .leftJoin(quotations, and(eq(quotations.funnelId, funnels.id), eq(quotations.tenantId, funnels.tenantId), eq(quotations.status, "accepted"), isNull(quotations.deletedAt)))
+    .leftJoin(quotations, and(eq(quotations.funnelId, funnels.id), eq(quotations.tenantId, funnels.tenantId), eq(quotations.status, "won"), isNull(quotations.deletedAt)))
     .where(and(eq(funnels.id, funnelId), isNull(funnels.deletedAt)))
     .limit(1)
     .for("update", { of: funnels })
   if (!funnel || !funnel.quotationId || !isPaymentMilestoneEligible(funnel)) {
-    throw new Error("Payment milestones require an accepted quotation and a funnel at 4a or Closed Won.")
+    throw new Error("Payment milestones require a Won quotation and a funnel at 4a or Closed Won.")
   }
   return {
     status: "pending_invoicing" as const,

@@ -73,16 +73,14 @@ integration("deployment seat PostgreSQL boundary", () => {
     await admin`delete from organization where id like ${`${prefix}%`}`
     await admin`update deployment_seat_state set last_reconciled_at = '1970-01-01' where singleton = 1`
     await admin`
-      update deployment_control_state set
-        deployment_id = '11111111-1111-4111-8111-111111111111',
-        current_revision = 1,
-        canonical_envelope = '{}', canonical_payload = '{}', envelope_digest = repeat('a', 64),
-        key_id = 'test-key', signature = 'test-signature',
-        issued_at = '2026-08-11T00:00:00Z', lease_expires_at = '2026-08-12T00:00:00Z',
-        contract_starts_at = '2026-08-01T00:00:00Z', contract_ends_at = '2027-08-01T00:00:00Z',
-        grace_until = '2026-08-19T00:00:00Z', subscription_status = 'active',
-        seat_limit = 1, module_ids = '{}', greatest_trusted_at = '2026-08-11T00:00:00Z',
-        accepted_at = '2026-08-11T00:00:00Z'
+      update deployment_settings set
+        service_mode = 'active',
+        maintenance_message = null,
+        seat_limit = 1,
+        module_ids = '{}',
+        revision = 1,
+        updated_by = null,
+        updated_at = '2026-08-11T00:00:00Z'
       where singleton = 1
     `
     await admin`
@@ -98,6 +96,17 @@ integration("deployment seat PostgreSQL boundary", () => {
       await admin`delete from pending_invites where email like ${`${prefix}%`}`
       await admin`delete from "user" where id like ${`${prefix}%`}`
       await admin`delete from organization where id like ${`${prefix}%`}`
+      await admin`
+        update deployment_settings set
+          service_mode = 'active',
+          maintenance_message = null,
+          seat_limit = null,
+          module_ids = ARRAY['advancedRoles', 'documentation']::text[],
+          revision = 1,
+          updated_by = null,
+          updated_at = now()
+        where singleton = 1
+      `
       await Promise.all([admin.end(), app.end()])
     }
   })
@@ -136,7 +145,7 @@ integration("deployment seat PostgreSQL boundary", () => {
   })
 
   it("rejects a general invitation mutation with null actor identity", async () => {
-    await admin`update deployment_control_state set seat_limit = 5 where singleton = 1`
+    await admin`update deployment_settings set seat_limit = 5 where singleton = 1`
     await expect(app`select * from reserve_deployment_invitation(
       '00000000-0000-4000-8000-000000000101'::uuid, ${`${prefix}org`},
       ${`${prefix}null-actor@example.com`}, null, 0, null, null, null,
@@ -145,7 +154,7 @@ integration("deployment seat PostgreSQL boundary", () => {
   })
 
   it("allows verified non-support superadmins without a membership but rejects other null-member actors", async () => {
-    await admin`update deployment_control_state set seat_limit = 5 where singleton = 1`
+    await admin`update deployment_settings set seat_limit = 5 where singleton = 1`
     const superadminId = defaultActor.userId
     const ordinaryId = `${prefix}ordinary-actor`
     await admin`insert into "user" (
@@ -177,7 +186,7 @@ integration("deployment seat PostgreSQL boundary", () => {
   })
 
   it("rejects a general membership activation by an active non-admin actor", async () => {
-    await admin`update deployment_control_state set seat_limit = 5 where singleton = 1`
+    await admin`update deployment_settings set seat_limit = 5 where singleton = 1`
     const actor = await createActor(`${prefix}org`, "rep", "Rep")
     const targetUserId = `${prefix}unauthorized-target`
     await admin`insert into "user" (id, name, email, email_verified, created_at, updated_at)
@@ -189,7 +198,7 @@ integration("deployment seat PostgreSQL boundary", () => {
   })
 
   it("rejects mismatched cross-tenant actor user and member identities", async () => {
-    await admin`update deployment_control_state set seat_limit = 5 where singleton = 1`
+    await admin`update deployment_settings set seat_limit = 5 where singleton = 1`
     const actor = await createActor(`${prefix}org`, "owner")
     await admin`insert into organization (id, name, slug, created_at)
       values (${`${prefix}actor-other-org`}, 'Other', ${`${prefix}actor-other-org`}, now())`
@@ -208,7 +217,7 @@ integration("deployment seat PostgreSQL boundary", () => {
     const memberId = `${prefix}signin-member`
     const invitationId = crypto.randomUUID()
     const roleId = crypto.randomUUID()
-    await admin`update deployment_control_state set seat_limit = 5 where singleton = 1`
+    await admin`update deployment_settings set seat_limit = 5 where singleton = 1`
     await admin`INSERT INTO roles (id, tenant_id, name, is_system, default_tier_level) VALUES (${roleId}, ${tenantId}, 'Owner', true, 1000)`
     const createUser = () => admin`INSERT INTO "user" (id, name, email, email_verified) VALUES (${userId}, 'Invited user', ${email}, true)`
     if (existingLogin) await createUser()
@@ -235,7 +244,7 @@ integration("deployment seat PostgreSQL boundary", () => {
   })
 
   it("limits self-service consumption to the live invite's exact user email", async () => {
-    await admin`update deployment_control_state set seat_limit = 5 where singleton = 1`
+    await admin`update deployment_settings set seat_limit = 5 where singleton = 1`
     const invitationId = "00000000-0000-4000-8000-000000000103"
     const invitedUserId = `${prefix}consume-invited`
     const otherUserId = `${prefix}consume-other`
@@ -262,7 +271,7 @@ integration("deployment seat PostgreSQL boundary", () => {
     const email = `${prefix}dedupe@example.com`
     const first = "00000000-0000-4000-8000-000000000011"
     const second = "00000000-0000-4000-8000-000000000012"
-    await admin`update deployment_control_state set seat_limit = 2 where singleton = 1`
+    await admin`update deployment_settings set seat_limit = 2 where singleton = 1`
     await admin`insert into organization (id, name, slug, created_at)
       values (${`${prefix}dedupe-org`}, 'Dedupe', ${`${prefix}dedupe-org`}, now())`
     const dedupeActor = await createActor(`${prefix}dedupe-org`, "dedupe", "Admin")
@@ -310,37 +319,41 @@ integration("deployment seat PostgreSQL boundary", () => {
     expect(Number(decision.reserved_invitation_count)).toBe(0)
   })
 
-  it("permits active and grace writes but denies read-only and missing bundles", async () => {
+  it("permits active writes and null unlimited seats while denying read_only and maintenance modes", async () => {
     const decide = async (id: string, suffix: string) => reserve(
       `${prefix}org`, id, `${prefix}${suffix}@example.com`, "2026-08-11T12:00:00Z",
     )
     const activeId = "00000000-0000-4000-8000-000000000041"
-    const graceId = "00000000-0000-4000-8000-000000000042"
+    const unlimitedA = "00000000-0000-4000-8000-000000000042"
+    const unlimitedB = "00000000-0000-4000-8000-000000000045"
     const readOnlyId = "00000000-0000-4000-8000-000000000043"
-    const unknownId = "00000000-0000-4000-8000-000000000044"
+    const maintenanceId = "00000000-0000-4000-8000-000000000044"
+
     const active = await decide(activeId, "active")
     expect(active.allowed).toBe(true)
     await revoke(`${prefix}org`, activeId, "2026-08-11T12:00:00Z")
 
-    await admin`update deployment_control_state set lease_expires_at = '2026-08-11T01:00:00Z' where singleton = 1`
-    const grace = await decide(graceId, "grace")
-    expect(grace.allowed).toBe(true)
-    await revoke(`${prefix}org`, graceId, "2026-08-11T12:00:00Z")
+    await admin`update deployment_settings set seat_limit = null where singleton = 1`
+    const resA = await decide(unlimitedA, "unlimited-a")
+    expect(resA.allowed).toBe(true)
+    expect(resA.seat_limit).toBeNull()
+    expect(resA.overage).toBe(false)
+    const resB = await decide(unlimitedB, "unlimited-b")
+    expect(resB.allowed).toBe(true)
+    expect(resB.seat_limit).toBeNull()
+    expect(resB.overage).toBe(false)
+    await revoke(`${prefix}org`, unlimitedA, "2026-08-11T12:00:00Z")
+    await revoke(`${prefix}org`, unlimitedB, "2026-08-11T12:00:00Z")
 
-    await admin`update deployment_control_state set subscription_status = 'suspended' where singleton = 1`
+    await admin`update deployment_settings set service_mode = 'read_only' where singleton = 1`
     const readOnly = await decide(readOnlyId, "read-only")
     expect(readOnly.allowed).toBe(false)
     expect(readOnly.reason).toBe("read_only")
 
-    await admin`update deployment_control_state set
-      deployment_id = null, current_revision = 0, canonical_envelope = null, canonical_payload = null,
-      envelope_digest = null, key_id = null, signature = null, issued_at = null, lease_expires_at = null,
-      contract_starts_at = null, contract_ends_at = null, grace_until = null, subscription_status = null,
-      seat_limit = null, module_ids = null, greatest_trusted_at = null, accepted_at = null
-      where singleton = 1`
-    const unknown = await decide(unknownId, "unknown")
-    expect(unknown.allowed).toBe(false)
-    expect(unknown.reason).toBe("unknown")
+    await admin`update deployment_settings set service_mode = 'maintenance' where singleton = 1`
+    const maint = await decide(maintenanceId, "maintenance")
+    expect(maint.allowed).toBe(false)
+    expect(maint.reason).toBe("maintenance")
   })
 
   it("retains an existing overage, denies new occupancy, and denies reactivation at the exact ceiling", async () => {
@@ -413,7 +426,7 @@ integration("deployment seat PostgreSQL boundary", () => {
     const configuredUserId = `${prefix}configured-bootstrap-user`
     const otherUserId = `${prefix}other-bootstrap-user`
     const configuredEmail = `${prefix}configured-bootstrap@example.com`
-    await admin`update deployment_control_state set seat_limit = 5 where singleton = 1`
+    await admin`update deployment_settings set seat_limit = 5 where singleton = 1`
     await admin`update deployment_bootstrap_state set configured_owner_email = ${configuredEmail} where singleton = 1`
     await admin`insert into roles (id, tenant_id, name, is_system, default_tier_level, created_at, updated_at)
       values (${ownerRoleId}::uuid, ${`${prefix}org`}, 'Owner', true, 100, now(), now())`
@@ -532,7 +545,7 @@ integration("deployment seat PostgreSQL boundary", () => {
   it("audits and removes pending state already marked expired by an unrelated mutation", async () => {
     const expiredId = "00000000-0000-4000-8000-000000000032"
     const unrelatedId = "00000000-0000-4000-8000-000000000033"
-    await admin`update deployment_control_state set seat_limit = 2 where singleton = 1`
+    await admin`update deployment_settings set seat_limit = 2 where singleton = 1`
     expect((await reserve(
       `${prefix}org`, expiredId, `${prefix}inline-expiry@example.com`, "2026-08-09", "2026-08-10",
     )).allowed).toBe(true)

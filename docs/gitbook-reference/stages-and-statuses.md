@@ -31,7 +31,7 @@ These are the standard stage labels. Your organization can customize labels and 
 | `2c` — Proposal | Work is progressing toward a proposal. | Keep scope and commercial assumptions current. |
 | `3b` — Negotiation | The proposal is being negotiated. | Review the quote and buyer's decision process. |
 | `4a` — Commit | The pursuit is near commitment. | The deal is still open until its outcome is recorded. |
-| Closed Won | The deal is won. | Terminal: stage changes are no longer allowed. Milestones are configured explicitly after customer acceptance at 4a or Won; recording Won does not create or change their status. |
+| Closed Won | The deal is won. | Terminal: stage changes are no longer allowed. Marking the quotation as Won moves the Funnel here (below 4a, your manager approves first). If the Funnel has no payment milestones, Mark as Won creates a single 100% Planned milestone for the month accepted; adjust it in Payment milestones. A backfill of old Closed Won deals creates none. Existing milestones are re-linked to the Won quotation, never re-created, and their status does not change. |
 | Closed Lost | The deal is lost. | Terminal: stage changes are no longer allowed. Record close remarks. |
 | KIV — Keep In View | The pursuit is parked for later follow-up. | Record the reason. Reopening to an open stage counts as moving back, so it needs manager approval; a queued approval applies only while the original transition is current. |
 
@@ -46,8 +46,8 @@ The approval rule is fixed rather than set per stage. Moving back to an earlier 
 | Draft | The proposal is being prepared. | Edit and submit for approval, or approve directly with the matching permission and no superior. |
 | Pending Approval | It is awaiting the eligible reporting manager's decision. | Read-only. Rejection with a reason or an authorized Recall to Draft returns it to Draft. |
 | Approved | It has approval to be sent. | Send with permission, or return to Draft and obtain approval again after edits. |
-| Sent | Sending to the customer has been recorded. | Record customer acceptance/rejection, or create a separate revision where permitted. |
-| Accepted | Customer acceptance has been recorded. | Acceptance does not close the funnel as Won. |
+| Sent | Sending to the customer has been recorded. | **Mark as Won** or record customer rejection, or create a separate revision where permitted. |
+| Won | The customer bought and the Funnel is Closed Won. Proof of Purchase is attached unless Sales Admin or Admin recorded a reason for having none; Won quotations from before Mark as Won (legacy or backfilled) may have no proof. | Read-only. Sales Admin and Admin can use **Undo Won** with a reason. Below 4a the quotation shows **Won — waiting for approval** and is locked until the manager decides. |
 | Rejected | The customer rejected the sent quotation. | Distinct from an approval rejection, which returns a quote to Draft. |
 | Expired | The quotation is treated as lapsed. | Review validity and create a revision where permitted. |
 | Void | The quotation is recorded as void. | Retain the history and use an eligible revision for new terms where permitted. |
@@ -60,16 +60,16 @@ See [Quotations and revisions](https://jienweng.gitbook.io/q-app/docs/sales/05-q
 
 | Status | Meaning | How it changes |
 | --- | --- | --- |
-| Pending invoicing | An agreed milestone awaiting invoicing. | Created explicitly after quotation acceptance at stage 4a or Closed Won. An authorized user can mark it Invoiced. |
+| Pending invoicing | An agreed milestone awaiting invoicing. | Created once the quotation is Won, at stage 4a or Closed Won, either explicitly or as the single 100% milestone Mark as Won creates when the Funnel has none. An authorized user can mark it Invoiced. |
 | Invoiced | Billing has been recorded for this milestone. | Forward-only; it cannot return to Pending invoicing. |
 
-Closing Won does not create a schedule or change milestone status. Moving below 4a, to Lost or KIV hides the active schedule and blocks new invoicing. Historical invoiced milestones remain accessible under the usual record scope. See [Managing milestones](https://jienweng.gitbook.io/q-app/docs/sales/06-payment-milestones#managing-milestones).
+Closing Won does not change milestone status. Mark as Won creates a single 100% Planned milestone only when the Funnel has no milestones at all (not for a backfill or a Funnel that was already Closed Won). Moving below 4a, to Lost or KIV hides the active schedule and blocks new invoicing. Historical invoiced milestones remain accessible under the usual record scope. See [Managing milestones](https://jienweng.gitbook.io/q-app/docs/sales/06-payment-milestones#managing-milestones).
 
 ## Decisions that are separate
 
 * **Lead-conversion approval** authorizes creating the saved account/contact and requested sales pursuit; pending approval creates no linked records.
 * **Quotation approval** authorizes sending the proposal.
-* **Customer acceptance** records the customer's response to the quotation.
+* **Mark as Won** records the customer's purchase on the quotation and, in the same step, moves the Funnel to Closed Won (or asks the manager to approve both when the Funnel is below 4a).
 * **Closed Won** records the outcome of the funnel deal.
 * **Invoiced** records milestone billing status after billing; it does not issue an invoice or record payment received.
 

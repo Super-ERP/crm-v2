@@ -63,7 +63,7 @@ export async function listQuotationApprovals(tab: "incoming" | "mine", page: unk
           AND a.entity_id = q.id::text AND a.action = 'quotation.submitted_for_approval' AND a.outcome = 'success'
         ORDER BY a.created_at DESC, a.id DESC LIMIT 1
       ) submission ON true
-      LEFT JOIN LATERAL (${managerApproverQuery(sql`CASE WHEN submission.created_at IS NULL THEN f.owner_member_id ELSE submission.actor_member_id END`, PERMISSIONS.QUOTATION_APPROVE)}) current_approver ON true
+      LEFT JOIN LATERAL (${managerApproverQuery(sql`COALESCE(submission.actor_member_id, f.owner_member_id)`, PERMISSIONS.QUOTATION_APPROVE)}) current_approver ON true
       LEFT JOIN LATERAL (
         SELECT a.created_at FROM audit_log a
         WHERE a.tenant_id = q.tenant_id AND a.entity_type = 'quotation' AND a.entity_id = q.id::text

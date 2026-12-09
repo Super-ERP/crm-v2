@@ -11,6 +11,7 @@ import { recordFilterRelated, recordSort } from "@/server/services/table-control
 
 import { activeProjectCodeFunnel } from "@/server/services/project-code-visibility"
 import { resolveDeliveryCode, validateDeliverySource, reusableDeliveryProject } from "@/lib/project-delivery-code"
+import { getAccountFamily } from "@/server/services/account-family"
 import { milestoneReadScope } from "@/server/services/milestone-access"
 import { milestoneStatusForFunnel } from "@/server/services/milestone-status"
 
@@ -187,9 +188,10 @@ export async function getProject(id: string): Promise<ProjectDetail | null> {
       .limit(1)
     if (!row) return null
     if (!ownsOrManages(visible, row.project.ownerMemberId)) return null
+    const family = await getAccountFamily(tx, ctx.tenantId, row.project.accountId)
     return {
       relatedFunnels: await tx.select({ id: funnels.id, name: funnels.name }).from(funnels)
-        .where(and(isNull(funnels.deletedAt), eq(funnels.accountId, row.project.accountId),
+        .where(and(isNull(funnels.deletedAt), inArray(funnels.accountId, family?.allAccountIds ?? [row.project.accountId]),
           ownerScope(funnels.ownerMemberId, visible),
           or(row.project.funnelId ? eq(funnels.id, row.project.funnelId) : undefined, eq(funnels.projectCode, row.project.projectCode))))
         .orderBy(asc(funnels.name)),
@@ -239,10 +241,22 @@ export async function createProject(
       if (input.funnelId && !source) throw new Error("Source funnel not found")
       if (source && !ownsOrManages(visible, source.ownerMemberId)) throw new Error("FORBIDDEN: source funnel")
       if (source && !source.projectCodeActive) throw new Error("Source funnel must be at Commit (4A) or Closed Won before assigning a project code")
+      let cachedFamilyIds: string[] | null | undefined
+      const allowedFamilyAccounts = async () => {
+        if (cachedFamilyIds === undefined) {
+          cachedFamilyIds = (await getAccountFamily(tx, ctx.tenantId, input.accountId))?.allAccountIds ?? null
+        }
+        return cachedFamilyIds ?? undefined
+      }
       const [quote] = input.quotationId ? await tx.select({ funnelId: quotations.funnelId }).from(quotations)
         .where(and(eq(quotations.id, input.quotationId), isNull(quotations.deletedAt))).limit(1) : []
       if (input.quotationId && !quote) throw new Error("Selected quotation not found")
-      validateDeliverySource(input.accountId, source ?? null, quote ?? null)
+      validateDeliverySource(
+        input.accountId,
+        source ?? null,
+        quote ?? null,
+        source && source.accountId !== input.accountId ? await allowedFamilyAccounts() : undefined
+      )
 
       // An intercompany-delivery project must reference a deal actually
       // assigned to THIS tenant as handling partner (the two-sided RLS lets
@@ -272,7 +286,12 @@ export async function createProject(
         if (existingProjects.some((project) => project.projectCode !== source.projectCode)) throw new Error("Project code conflict: the source funnel already has a delivery project with a different code")
         const existing = existingProjects[0]
         if (existing) {
-          reusableDeliveryProject(existing, input.accountId, ownsOrManages(visible, existing.ownerMemberId))
+          reusableDeliveryProject(
+            existing,
+            input.accountId,
+            ownsOrManages(visible, existing.ownerMemberId),
+            existing.accountId !== input.accountId ? await allowedFamilyAccounts() : undefined
+          )
           if (input.intercompanyDealId && existing.intercompanyDealId !== input.intercompanyDealId) throw new Error("Project code conflict: different intercompany deal")
           return { id: existing.id, projectCode: existing.projectCode }
         }
@@ -281,7 +300,12 @@ export async function createProject(
         const [existing] = await tx.select().from(projects)
           .where(and(eq(projects.tenantId, ctx.tenantId), eq(projects.funnelId, source.id), isNull(projects.deletedAt))).limit(1)
         if (existing) {
-          reusableDeliveryProject(existing, input.accountId, ownsOrManages(visible, existing.ownerMemberId))
+          reusableDeliveryProject(
+            existing,
+            input.accountId,
+            ownsOrManages(visible, existing.ownerMemberId),
+            existing.accountId !== input.accountId ? await allowedFamilyAccounts() : undefined
+          )
           await resolveDeliveryCode(existing.projectCode, input.codeNature === "manual" ? input.projectCode : undefined, async () => "")
           if (input.intercompanyDealId && existing.intercompanyDealId !== input.intercompanyDealId) throw new Error("Project code conflict: different intercompany deal")
           await tx.update(funnels).set({ projectCode: existing.projectCode, updatedAt: new Date() })
@@ -456,7 +480,11 @@ export async function updateProject(
     const [quote] = quotationId ? await tx.select({ funnelId: quotations.funnelId }).from(quotations)
       .where(and(eq(quotations.id, quotationId), isNull(quotations.deletedAt))).limit(1) : []
     if (quotationId && !quote) throw new Error("Selected quotation not found")
-    validateDeliverySource(nextAccountId, source ?? null, quote ?? null)
+    const family =
+      source && source.accountId !== nextAccountId
+        ? await getAccountFamily(tx, ctx.tenantId, nextAccountId)
+        : null
+    validateDeliverySource(nextAccountId, source ?? null, quote ?? null, family?.allAccountIds)
     if (source?.projectCode && source.projectCode !== before.projectCode) throw new Error("Project code must match the source funnel code")
     if (source) {
       const [linkedProject] = await tx.select({ id: projects.id }).from(projects)
@@ -995,7 +1023,7 @@ export async function updateMilestone(
 
       if(input.expectedInvoiceMonth!==undefined || input.expectedInvoiceYear!==undefined) validateBillingSchedule([{title:input.title??existing.title,amount:nextAmount,expectedInvoiceMonth:input.expectedInvoiceMonth??existing.expectedInvoiceMonth??'',expectedInvoiceYear:input.expectedInvoiceYear??existing.expectedInvoiceYear??0}])
       if(input.amount!==undefined && cents(Number(nextAmount))!==cents(Number(existing.amount))) {
-        const linked=await tx.execute(sql`select 1 from finance_docs where milestone_id=${id} and tenant_id=${ctx.tenantId} limit 1`)
+        const linked=await tx.execute(sql`select 1 from finance_docs where milestone_id=${id} and tenant_id=${ctx.tenantId} and status<>'cancelled' limit 1`)
         if(existing.status==='invoiced' || linked.length) throw new Error('Amounts with invoice history cannot be changed.')
       }
       // Reconciliation: block edits that push the milestone total over the

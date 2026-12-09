@@ -99,7 +99,7 @@ The benefit of an investment compared with its cost. In qualification, record th
 
 ### Quotation
 
-The proposal containing the customer-facing scope, items, prices, tax, and terms. Approval authorizes sending the proposal; customer acceptance records the customer's decision. Each new quotation claims a new number such as **Q-0123**; when the Attention contact belongs to another account, such as a reseller, that account's code is appended (**Q-0123-ACME**). Revisions add a suffix (**Q-0123-R1**). See [Quotations and revisions](https://jienweng.gitbook.io/q-app/docs/sales/05-quotations-and-revisions).
+The proposal containing the customer-facing scope, items, prices, tax, and terms. Approval authorizes sending the proposal; **Mark as Won** records that the customer bought. Each new quotation claims a new number such as **Q-0123**; when the Attention contact belongs to another account, such as a reseller, that account's code is appended (**Q-0123-ACME**). Revisions add a suffix (**Q-0123-R1**). See [Quotations and revisions](https://jienweng.gitbook.io/q-app/docs/sales/05-quotations-and-revisions).
 
 ### Line item
 
@@ -127,7 +127,7 @@ The currency used for an amount. **MYR**, **USD**, and **SGD** are examples of t
 
 ### Payment milestone
 
-A planned billing event, such as a deposit or delivery payment. Its status is **Pending invoicing** or **Invoiced**. Explicit setup requires customer acceptance of the quotation and a funnel at stage 4a or Closed Won. It is a planning record and does not issue an invoice or receipt. See [Payment milestones](https://jienweng.gitbook.io/q-app/docs/sales/06-payment-milestones).
+A planned billing event, such as a deposit or delivery payment. Its status is **Pending invoicing** or **Invoiced**. Explicit setup requires a Won quotation and a funnel at stage 4a or Closed Won. It is a planning record and does not issue an invoice or receipt. See [Payment milestones](https://jienweng.gitbook.io/q-app/docs/sales/06-payment-milestones).
 
 ## Commercial terms
 

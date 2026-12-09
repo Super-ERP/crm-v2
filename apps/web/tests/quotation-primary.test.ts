@@ -1,15 +1,60 @@
-import { describe, expect, it } from "vitest"
-import { canSetQuotationPrimary } from "@/lib/quotation-primary"
+import { expect, it } from "vitest"
+import {
+  canSetQuotationPrimary,
+  isPrimaryEligibleStatus,
+  PRIMARY_ELIGIBLE_STATUSES,
+} from "@/lib/quotation-primary"
 
-describe("primary quotation selection", () => {
-  it.each(["draft", "pending_approval", "approved", "sent", "accepted", "rejected", "expired", "void"])("allows non-primary %s quotations without changing status", status => {
-    const quotation = { status, isPrimary: false, deletedAt: null }
-    expect(canSetQuotationPrimary(quotation, true)).toBe(true)
-    expect(quotation.status).toBe(status)
-  })
-  it("preserves permission, archive and already-primary guards", () => {
-    expect(canSetQuotationPrimary({isPrimary:false,deletedAt:null},false)).toBe(false)
-    expect(canSetQuotationPrimary({isPrimary:false,deletedAt:new Date()},true)).toBe(false)
-    expect(canSetQuotationPrimary({isPrimary:true,deletedAt:null},true)).toBe(false)
-  })
+it("allows only approved, sent, or accepted non-primary live quotations matching funnel rules", () => {
+  expect(PRIMARY_ELIGIBLE_STATUSES).toEqual(["approved", "sent", "won"])
+
+  for (const status of ["approved", "sent", "won"] as const) {
+    expect(isPrimaryEligibleStatus(status)).toBe(true)
+    expect(
+      canSetQuotationPrimary(
+        { isPrimary: false, status, deletedAt: null, currency: "MYR" },
+        true,
+        { funnelCurrency: "MYR", funnelStatus: "open" }
+      )
+    ).toBe(true)
+  }
+
+  for (const status of ["draft", "pending_approval", "rejected", "expired", "void"] as const) {
+    expect(isPrimaryEligibleStatus(status)).toBe(false)
+    expect(
+      canSetQuotationPrimary(
+        { isPrimary: false, status, deletedAt: null, currency: "MYR" },
+        true,
+        { funnelCurrency: "MYR", funnelStatus: "open" }
+      )
+    ).toBe(false)
+  }
+
+  expect(canSetQuotationPrimary({ isPrimary: false, status: "approved", deletedAt: null }, false)).toBe(false)
+  expect(canSetQuotationPrimary({ isPrimary: false, status: "approved", deletedAt: new Date() }, true)).toBe(false)
+  expect(canSetQuotationPrimary({ isPrimary: true, status: "approved", deletedAt: null }, true)).toBe(false)
+  expect(
+    canSetQuotationPrimary(
+      { isPrimary: false, status: "approved", deletedAt: null, currency: "USD" },
+      true,
+      { funnelCurrency: "MYR" }
+    )
+  ).toBe(false)
+  expect(
+    canSetQuotationPrimary(
+      { isPrimary: false, status: "approved", deletedAt: null, currency: "MYR" },
+      true,
+      { funnelCurrency: "MYR", funnelStatus: "lost" }
+    )
+  ).toBe(false)
+})
+
+it("keeps primary switchable on a Closed Won Funnel (decision 4)", () => {
+  expect(
+    canSetQuotationPrimary(
+      { isPrimary: false, status: "approved", deletedAt: null, currency: "MYR" },
+      true,
+      { funnelCurrency: "MYR", funnelStatus: "won" }
+    )
+  ).toBe(true)
 })

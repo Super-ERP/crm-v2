@@ -24,17 +24,11 @@ const milestone: MilestoneItemBase = {
 }
 
 describe("explicit milestone setup", () => {
-  it("requests reviewed void instead of deleting, independently of project edit permission", () => {
+  it("offers no delete or void on a milestone (JIE-115: void the Funnel or quotation instead)", () => {
     const html = render([milestone], false)
-    expect(html).toContain('data-void-type="payment_milestone"')
-    expect(html).toContain('data-void-id="payment"')
-    expect(html).toContain("Void")
+    expect(html).not.toContain('data-void-type="payment_milestone"')
     expect(html).not.toContain("Delete")
     expect(html).not.toContain("Move milestone")
-  })
-  it("hides void without the milestone request permission", () => {
-    access.permissions = new Set(["payment_milestone.view"])
-    expect(render([milestone])).not.toContain("Void")
   })
   it("offers setup without creating a default milestone", () => {
     const html = render([])

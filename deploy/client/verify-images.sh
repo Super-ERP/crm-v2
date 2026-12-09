@@ -9,7 +9,6 @@ OIDC_ISSUER=https://token.actions.githubusercontent.com
 WEB_REPOSITORY=ghcr.io/super-erp/crm-web
 MIGRATOR_REPOSITORY=ghcr.io/super-erp/crm-migrator
 BACKUP_REPOSITORY=ghcr.io/super-erp/crm-backup
-AGENT_REPOSITORY=ghcr.io/super-erp/crm-deployment-agent
 
 fail() {
   echo "verify-images: $*" >&2
@@ -21,7 +20,7 @@ validate_release_tag() {
     fail "RELEASE_TAG must be an immutable release tag such as v1.2.3"
 }
 
-validate_vendor_image() {
+validate_release_image() {
   variable_name=$1
   image_reference=$2
   exact_repository=$3
@@ -39,13 +38,11 @@ validate_vendor_image() {
 [ -n "${WEB_IMAGE:-}" ] || fail "WEB_IMAGE is required"
 [ -n "${MIGRATOR_IMAGE:-}" ] || fail "MIGRATOR_IMAGE is required"
 [ -n "${BACKUP_IMAGE:-}" ] || fail "BACKUP_IMAGE is required"
-[ -n "${AGENT_IMAGE:-}" ] || fail "AGENT_IMAGE is required"
 
 validate_release_tag "$RELEASE_TAG"
-validate_vendor_image WEB_IMAGE "$WEB_IMAGE" "$WEB_REPOSITORY"
-validate_vendor_image MIGRATOR_IMAGE "$MIGRATOR_IMAGE" "$MIGRATOR_REPOSITORY"
-validate_vendor_image BACKUP_IMAGE "$BACKUP_IMAGE" "$BACKUP_REPOSITORY"
-validate_vendor_image AGENT_IMAGE "$AGENT_IMAGE" "$AGENT_REPOSITORY"
+validate_release_image WEB_IMAGE "$WEB_IMAGE" "$WEB_REPOSITORY"
+validate_release_image MIGRATOR_IMAGE "$MIGRATOR_IMAGE" "$MIGRATOR_REPOSITORY"
+validate_release_image BACKUP_IMAGE "$BACKUP_IMAGE" "$BACKUP_REPOSITORY"
 
 if ! command -v cosign >/dev/null 2>&1; then
   fail "cosign is required but not installed; use the pinned, checksum-verified installation in https://github.com/Super-ERP/docs/blob/main/archive/operations/deploy-client-README.md"
@@ -54,7 +51,7 @@ fi
 certificate_identity_tags="https://github.com/$SIGNING_REPOSITORY/.github/workflows/$SIGNING_WORKFLOW@refs/tags/$RELEASE_TAG"
 certificate_identity_head="https://github.com/$SIGNING_REPOSITORY/.github/workflows/$SIGNING_WORKFLOW@refs/heads/main"
 
-for image_reference in "$WEB_IMAGE" "$MIGRATOR_IMAGE" "$BACKUP_IMAGE" "$AGENT_IMAGE"; do
+for image_reference in "$WEB_IMAGE" "$MIGRATOR_IMAGE" "$BACKUP_IMAGE"; do
   # Accept only the exact tagged workflow or its main-branch identity.
   if ! cosign verify \
     --certificate-identity "$certificate_identity_tags" \
@@ -68,4 +65,4 @@ for image_reference in "$WEB_IMAGE" "$MIGRATOR_IMAGE" "$BACKUP_IMAGE" "$AGENT_IM
   fi
 done
 
-echo "verified vendor image signatures for $RELEASE_TAG"
+echo "verified image signatures for $RELEASE_TAG"

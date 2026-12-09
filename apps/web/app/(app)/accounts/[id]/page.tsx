@@ -1,4 +1,5 @@
 
+import { accountKindLabel, isPureResellerAccount } from "@/lib/account-kind"
 import Link from "next/link"
 import { listRelatedProjectCodes } from "@/app/(app)/_shared/project-code-actions"
 import { ProjectCodePanel } from "@/app/(app)/_shared/project-code-panel"
@@ -65,7 +66,6 @@ export default async function AccountDetailPage({
     pipelines,
     ownerName,
   } = data
-  const isReseller = account.accountType === "reseller"
 
   const [
     activity,
@@ -81,9 +81,9 @@ export default async function AccountDetailPage({
     listAccountQuotations(id),
   ])
 
-  // "New funnel" in the Funnels tab (account preset). The form's lookup data
-  // is only fetched when the user can actually create one.
-  const canCreateFunnel = ctx.can(PERMISSIONS.OPPORTUNITY_CREATE)
+  // "New funnel" in the Funnels tab (account preset). Pure Reseller accounts
+  // cannot own Opportunities/Funnels, so hide the shortcut on those pages.
+  const canCreateFunnel = ctx.can(PERMISSIONS.OPPORTUNITY_CREATE) && !isPureResellerAccount(account)
   let newFunnelButton: React.ReactNode
   if (canCreateFunnel) {
     const [accounts, persons, members, funnelDefs] =
@@ -93,9 +93,12 @@ export default async function AccountDetailPage({
         listMembers(),
         listFunnelsWithStages(),
       ])
+    const parentAccountOption = parent ? accounts.find((a) => a.id === parent.id) : undefined
+    const presetAccountId =
+      parentAccountOption && !isPureResellerAccount(parentAccountOption) ? parentAccountOption.id : account.id
     newFunnelButton = (
       <OpportunityForm
-        presetAccountId={account.id}
+        presetAccountId={presetAccountId}
         accounts={accounts}
         persons={persons}
         members={members}
@@ -123,7 +126,7 @@ export default async function AccountDetailPage({
       editKey: "accountType",
       value: (
         <Badge variant="outline">
-          {isReseller ? "Reseller" : "Client"}
+          {accountKindLabel(account)}
         </Badge>
       ),
     },
@@ -194,6 +197,7 @@ export default async function AccountDetailPage({
     code: account.code,
     parentAccountId: account.parentAccountId,
     accountType: account.accountType,
+    isCustomer: account.isCustomer,
     endUserAccountId: account.endUserAccountId,
     ownerMemberId: account.ownerMemberId,
     industry: account.industry,

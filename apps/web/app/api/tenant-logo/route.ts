@@ -1,7 +1,8 @@
+import { NextResponse } from "next/server"
 import { eq } from "drizzle-orm"
 import { runInTenant } from "@/db"
 import { tenantSettings } from "@/db/schema"
-import { getServerContext } from "@/lib/server-context"
+import { getServerContext, MaintenanceModeError } from "@/lib/server-context"
 import { storage } from "@/lib/storage"
 
 /**
@@ -11,7 +12,18 @@ import { storage } from "@/lib/storage"
  * valid session with an active tenant.
  */
 export async function GET() {
-  const ctx = await getServerContext()
+  let ctx: Awaited<ReturnType<typeof getServerContext>>
+  try {
+    ctx = await getServerContext()
+  } catch (error) {
+    if (error instanceof MaintenanceModeError) {
+      return NextResponse.json(
+        { error: { code: "SERVICE_MAINTENANCE", message: error.message } },
+        { status: 503 }
+      )
+    }
+    throw error
+  }
   if (!ctx || !ctx.tenantId) {
     return new Response("Forbidden", { status: 403 })
   }

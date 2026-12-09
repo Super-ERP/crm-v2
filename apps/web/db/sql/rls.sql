@@ -40,7 +40,8 @@ DECLARE
     'lead_companies', 'opportunity_products', 'contracts',
     'contract_years', 'pending_invites', 'finance_docs',
     'platform_subscription_invoices', 'platform_subscription_collection_milestones',
-    'funnel_creation_requests', 'funnel_void_requests', 'record_void_requests'
+    'funnel_creation_requests', 'funnel_void_requests', 'record_void_requests',
+    'notifications', 'email_outbox'
   ];
 BEGIN
   FOREACH t IN ARRAY tenant_tables LOOP
@@ -146,19 +147,16 @@ CREATE POLICY tenant_isolation ON saved_views
   WITH CHECK (organization_id = current_setting('app.current_tenant', true));
 GRANT SELECT, INSERT, UPDATE ON api_keys TO crm_app;
 
--- Deployment entitlement state is global, not tenant-owned. The app role has
--- no direct table access: narrowly-scoped SECURITY DEFINER functions serialize
--- verified applies, record bounded rejection metadata, and expose one safe row.
-ALTER TABLE deployment_control_state ENABLE ROW LEVEL SECURITY;
-ALTER TABLE deployment_control_state FORCE ROW LEVEL SECURITY;
-ALTER TABLE deployment_entitlement_history ENABLE ROW LEVEL SECURITY;
-ALTER TABLE deployment_entitlement_history FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON deployment_control_state FROM crm_app;
-REVOKE ALL ON deployment_entitlement_history FROM crm_app;
-REVOKE ALL ON SEQUENCE deployment_entitlement_history_id_seq FROM crm_app;
-GRANT EXECUTE ON FUNCTION record_deployment_entitlement_rejection(text, text, bigint, timestamp with time zone) TO crm_app;
-GRANT EXECUTE ON FUNCTION apply_verified_deployment_entitlement(text, text, bigint, text, text, text, text, text, timestamp with time zone, timestamp with time zone, timestamp with time zone, timestamp with time zone, timestamp with time zone, public.deployment_subscription_status, integer, text[], timestamp with time zone) TO crm_app;
-GRANT EXECUTE ON FUNCTION read_deployment_entitlement_state(timestamp with time zone) TO crm_app;
+-- Deployment settings are global, not tenant-owned. The app role has no
+-- direct table access: narrowly-scoped SECURITY DEFINER functions expose safe
+-- reads and enforce Platform Master authorization on updates.
+ALTER TABLE deployment_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE deployment_settings FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON deployment_settings FROM crm_app;
+GRANT EXECUTE ON FUNCTION read_deployment_settings() TO crm_app;
+GRANT EXECUTE ON FUNCTION update_deployment_settings(text, text, text, integer, text[], bigint) TO crm_app;
+GRANT EXECUTE ON FUNCTION read_platform_system_metadata(text) TO crm_app;
+GRANT EXECUTE ON FUNCTION revoke_platform_invitation(text, text, uuid, timestamp with time zone) TO crm_app;
 
 -- Deployment seat reservations are global and contain normalized identities.
 -- Only the fixed-shape aggregate may cross the application-role boundary.

@@ -8,11 +8,15 @@ import {
   integer,
   boolean,
   index,
+  foreignKey,
 } from "drizzle-orm/pg-core"
+import { sql } from "drizzle-orm"
 import { organization } from "./auth"
+import { accounts } from "./crm"
 import { projects } from "./projects"
 import { funnels } from "./pipeline"
 import { quotations, quotationLineItems } from "./quotations"
+import { opportunityProducts } from "./deferred-objects"
 import { timestamps, softDelete } from "./_helpers"
 
 export const paymentMilestoneStatus = pgEnum("payment_milestone_status", [
@@ -46,6 +50,12 @@ export const paymentMilestones = pgTable(
   }),
   /** Funnel this milestone belongs to (Salesforce Payment_Milestone.Funnels__c). */
   funnelId: uuid("funnel_id").references(() => funnels.id, { onDelete: "cascade" }),
+  /** Client account / subaccount this milestone bills against. */
+  accountId: uuid("account_id"),
+  /** Funnel product list item this milestone optionally references. */
+  opportunityProductId: uuid("opportunity_product_id").references(() => opportunityProducts.id, {
+    onDelete: "set null",
+  }),
   /** The quotation this milestone bills against (the project's value source). */
   quotationId: uuid("quotation_id").references(() => quotations.id, {
     onDelete: "set null",
@@ -81,5 +91,16 @@ export const paymentMilestones = pgTable(
     index("payment_milestones_quotation_line_idx").on(t.quotationLineItemId),
     index("payment_milestones_project_idx").on(t.projectId),
     index("payment_milestones_funnel_idx").on(t.tenantId, t.funnelId),
+    foreignKey({
+      columns: [t.tenantId, t.accountId],
+      foreignColumns: [accounts.tenantId, accounts.id],
+      name: "payment_milestones_tenant_account_fk",
+    }).onDelete("restrict"),
+    index("payment_milestones_account_idx")
+      .on(t.tenantId, t.accountId)
+      .where(sql`${t.accountId} IS NOT NULL`),
+    index("payment_milestones_opportunity_product_idx")
+      .on(t.opportunityProductId)
+      .where(sql`${t.opportunityProductId} IS NOT NULL`),
   ]
 )

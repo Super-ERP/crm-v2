@@ -36,7 +36,7 @@ describe("attachment upload limits and modal error recovery", () => {
 
   it("guards all FormData upload components with size checks and try/catch/finally cleanup so modals cannot hang", async () => {
     const dialogSrc = await readFile(
-      fileURLToPath(new URL("../app/(app)/quotations/record-acceptance-dialog.tsx", import.meta.url)),
+      fileURLToPath(new URL("../app/(app)/quotations/mark-won-dialog.tsx", import.meta.url)),
       "utf8"
     )
     const attachmentSrc = await readFile(
@@ -65,5 +65,17 @@ describe("attachment upload limits and modal error recovery", () => {
     expect(docsSrc).toContain("finally {\n      setBusy(false)\n    }")
     expect(resubmitSrc).toContain("finally {\n      setSubmitting(false)\n    }")
     expect(submitSrc).toContain("finally {\n      setSubmitting(false)\n    }")
+  })
+
+  it("Mark as Won: a failed re-check disables submit and Create revision always resets busy", async () => {
+    const src = await readFile(
+      fileURLToPath(new URL("../app/(app)/quotations/mark-won-dialog.tsx", import.meta.url)),
+      "utf8"
+    )
+    // Stale checks from an earlier successful preflight must not enable submit.
+    expect(src).toMatch(/const canSubmit = [^\n]*!preflightError/)
+    const start = src.indexOf("async function onCreateRevision")
+    const revision = src.slice(start, src.indexOf("\n  }\n", start))
+    expect(revision).toMatch(/try \{[\s\S]*\} finally \{\s*setBusy\(false\)\s*\}/)
   })
 })

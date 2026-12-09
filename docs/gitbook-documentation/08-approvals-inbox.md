@@ -134,7 +134,7 @@ flowchart TD
 
 ## Follow up after a decision
 
-* **Quotation approved:** verify the quotation is Approved. Sending and customer acceptance are separate actions.
+* **Quotation approved:** verify the quotation is Approved. Sending and Mark as Won are separate actions.
 * **Lead conversion approved:** open the lead and verify its Converted status and linked records.
 * **Stage request approved:** open the Funnel and verify the resulting stage. An obsolete request does not move the stage.
 * **Rejected:** review the decision note, resolve the issue, and submit a new request if needed.
@@ -178,7 +178,7 @@ There is no delegated or proxy-approval button. The eligible reviewer must act w
 
 ## Related document rules
 
-See [Documents, actions, and approval](https://jienweng.gitbook.io/q-app/reference/documents-and-actions) for the difference between stage approval, quotation approval, customer acceptance, and supporting attachments.
+See [Documents, actions, and approval](https://jienweng.gitbook.io/q-app/reference/documents-and-actions) for the difference between stage approval, quotation approval, Mark as Won, and supporting attachments.
 
 ## Continue
 

@@ -2,11 +2,11 @@
  *  (which may only export async functions). */
 import { ROLE_TEMPLATES } from "@/lib/permissions"
 
-/** Assignable auto-join roles (never Owner — that's for the workspace creator).
+/** Assignable auto-join roles (never Owner or Admin — reserved for explicit invites).
  *  Lives here (not in the "use server" actions file, which may only export
  *  async functions) so both the server action and the client card can import it. */
 export const AUTO_JOIN_ROLES = ROLE_TEMPLATES.filter(
-  (r) => r.name !== "Owner"
+  (r) => r.name !== "Owner" && r.name !== "Admin"
 ).map((r) => r.name)
 
 export const STAGE_CODES = [

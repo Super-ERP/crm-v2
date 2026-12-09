@@ -1,8 +1,16 @@
 import { redirect } from "next/navigation"
-import { getServerContext } from "@/lib/server-context"
+import { getServerContext, MaintenanceModeError } from "@/lib/server-context"
 
 export default async function Home() {
-  const ctx = await getServerContext()
+  let ctx: Awaited<ReturnType<typeof getServerContext>>
+  try {
+    ctx = await getServerContext()
+  } catch (error) {
+    if (error instanceof MaintenanceModeError) {
+      redirect("/maintenance")
+    }
+    throw error
+  }
   if (!ctx) redirect("/sign-in")
   redirect("/dashboard")
 }

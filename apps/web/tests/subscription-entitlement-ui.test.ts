@@ -1,29 +1,27 @@
-import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it, vi } from "vitest"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
+import { describe, expect, it } from "vitest"
 
-vi.mock("next/navigation", () => ({
-  useRouter: vi.fn(() => ({ refresh: vi.fn() })),
-}))
-
-vi.mock("sonner", () => ({ toast: { success: vi.fn() } }))
-
-import SubscriptionSettingsPage from "@/app/(app)/settings/subscription/page"
-
-describe("client subscription entitlement UI", () => {
-  it("renders vendor-managed read-only subscription notice", async () => {
-    const html = renderToStaticMarkup(await SubscriptionSettingsPage())
-
-    expect(html).toContain("Commercial access is managed by your vendor")
-    expect(html).toContain("Contact your Quandatics operator")
-    expect(html).not.toContain("Issue invoice")
-    expect(html).not.toMatch(/<input|<button/i)
-    expect(html).not.toMatch(/signature|private key|public key|keyId/i)
+describe("workspace access & sidebar Platform Admin surface", () => {
+  it("renders local Workspace Access summary without vendor-entitlement copy", () => {
+    const page = readFileSync(
+      resolve(process.cwd(), "app/(app)/settings/subscription/page.tsx"),
+      "utf8"
+    )
+    expect(page).toContain('SiteHeader title="Workspace Access"')
+    expect(page).toContain('if (ctx.isSuperadmin) redirect("/admin")')
+    expect(page).not.toContain("Quandatics operator")
+    expect(page).not.toContain("vendor-issued")
   })
 
-  it("does not expose subscription editor controls", async () => {
-    const html = renderToStaticMarkup(await SubscriptionSettingsPage())
-
-    expect(html).not.toContain("Recovery deadline")
-    expect(html).not.toMatch(/Seats granted|Monthly price|Subscription is suspended/i)
+  it("links Platform Master directly to /admin from the sidebar without removed modals", () => {
+    const sidebar = readFileSync(
+      resolve(process.cwd(), "components/app-sidebar.tsx"),
+      "utf8"
+    )
+    expect(sidebar).toContain('title: "Platform Admin", url: "/admin"')
+    expect(sidebar).toContain("superadminOnly: true")
+    expect(sidebar).not.toContain("OperatorAlertsDialog")
+    expect(sidebar).not.toContain("ManageOrganizationsDialog")
   })
 })

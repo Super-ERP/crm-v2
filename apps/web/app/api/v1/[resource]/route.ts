@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server"
-import { getApiContext, withApiTenant } from "@/lib/api-auth"
+import { withApiTenant } from "@/lib/api-auth"
+import { authenticateV1Request } from "@/lib/api-v1-auth"
 import { API_RESOURCES } from "@/lib/api-readers"
 import { corsHeaders, preflight } from "@/lib/api-cors"
-import { enforceApiRateLimit } from "@/lib/api-rate-limit"
 import { ModuleAccessDeniedError } from "@/lib/modules.server"
 import { withApiResourceEntitlement } from "@/lib/api-module-guard"
 
@@ -21,10 +21,9 @@ export async function GET(
 ) {
   // Authenticate first, so an unauthenticated caller can't enumerate which
   // resource names are valid via the 404-vs-401 difference.
-  const ctx = await getApiContext(req)
-  if (!ctx) return err("unauthorized", "Missing or invalid API key", 401, req)
-  const limited = enforceApiRateLimit(req, ctx)
-  if (limited) return limited
+  const authResult = await authenticateV1Request(req)
+  if (!authResult.ok) return authResult.response
+  const { ctx } = authResult
 
   const { resource } = await params
   const def = API_RESOURCES[resource]
@@ -49,7 +48,7 @@ export async function GET(
     )
   } catch (e) {
     if (e instanceof ModuleAccessDeniedError) {
-      return err("module_unavailable", "This resource is not licensed", 403, req)
+      return err("module_unavailable", "This module is not enabled for this workspace", 403, req)
     }
     if (e instanceof Error && e.message.startsWith("FORBIDDEN")) {
       return err(

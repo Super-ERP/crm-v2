@@ -64,10 +64,16 @@ async function main() {
   // safe "still at default" signal to backfill against. If a future change
   // to these defaults needs to reach existing tenants, add a targeted
   // UPDATE ... WHERE <column> = <old literal default> here.
+  // Local development keeps the seeded Demo Entity usable on first seed. In
+  // production its initial status stays suspended unless SEED_SAMPLE_DATA
+  // explicitly enables it on creation; subsequent toggles live in /admin.
+  const demoActive = process.env.NODE_ENV !== "production" || process.env.SEED_SAMPLE_DATA === "true"
+
   await db
     .insert(tenantSettings)
     .values({
       organizationId: TENANT_ID,
+      status: demoActive ? "active" : "suspended",
       allowPasswordLogin: true,
       entityCode: "DEMO",
       defaultCurrency: DEMO_CURRENCY,
@@ -109,17 +115,8 @@ async function main() {
     })
     .onConflictDoNothing()
 
-  // Local development keeps the seeded Demo Entity usable by default. In
-  // production it stays suspended unless SEED_SAMPLE_DATA explicitly enables
-  // the demo tenant. Reconciled on every seed so the production opt-in remains
-  // the single toggle for exposing demo data.
-  // NB: suspending locks out anyone whose ONLY entity is the demo — only turn
-  // it off once you have another entity to work in.
-  const demoActive = process.env.NODE_ENV !== "production" || process.env.SEED_SAMPLE_DATA === "true"
-  await db
-    .update(tenantSettings)
-    .set({ status: demoActive ? "active" : "suspended" })
-    .where(eq(tenantSettings.organizationId, TENANT_ID))
+  // Initial status was set at creation via onConflictDoNothing() above so
+  // subsequent toggles made in Platform Admin persist across re-deployments.
 
   // 3. roles
   for (const rt of ROLE_TEMPLATES) {

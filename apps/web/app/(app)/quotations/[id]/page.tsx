@@ -5,10 +5,11 @@ import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
 import { getEntitledModuleMap } from "@/lib/modules.server"
 import { QuotationBillingSchedule } from "@/components/quotation-billing-schedule"
-import { tenantSettings, paymentMilestones } from "@/db/schema"
+import { tenantSettings, paymentMilestones, funnels, quotations } from "@/db/schema"
 import { listTaxOptions, listProjectNatures, listProductOptions } from "@/lib/lookups"
 import { PageBody } from "@/components/page-header"
 import { listEntityAttachments } from "@/app/(app)/_shared/attachment-actions"
+import { listOpportunityProducts } from "@/app/(app)/funnel/actions"
 import {
   getQuotation,
   canApproveQuotation,
@@ -18,6 +19,7 @@ import {
   getQuotationFormMeta,
 } from "../actions"
 import { QuotationForm } from "../quotation-form"
+import { pendingWonRequestFor } from "@/server/services/quotation-won"
 
 async function getTaxInclusive(): Promise<boolean> {
   return withTenant(PERMISSIONS.QUOTATION_VIEW, async (tx, ctx) => {
@@ -77,16 +79,106 @@ export default async function QuotationDetailPage({
     canCreateProject:
       modules.projects && ctx.can(PERMISSIONS.PROJECT_CREATE),
     canCreateRevision: ctx.can(PERMISSIONS.QUOTATION_CREATE),
-    canRecordAcceptance: ctx.can(PERMISSIONS.QUOTATION_RECORD_ACCEPTANCE),
-    canUndoAcceptance: ctx.can(PERMISSIONS.QUOTATION_ACCEPTANCE_UNDO),
+    canMarkWon: ctx.can(PERMISSIONS.QUOTATION_ACCEPT),
+    canUndoWon: ctx.can(PERMISSIONS.QUOTATION_ACCEPTANCE_UNDO),
+    canManageAny: ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY),
   }
 
-  const schedule = ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW) ? await withTenant(PERMISSIONS.PAYMENT_MILESTONE_VIEW, tx => tx.select().from(paymentMilestones).where(and(eq(paymentMilestones.quotationId, id), isNull(paymentMilestones.deletedAt))).orderBy(asc(paymentMilestones.sortOrder),asc(paymentMilestones.id))) : null
+  const [funnelMeta, schedule] = await Promise.all([
+    withTenant(PERMISSIONS.QUOTATION_VIEW, async (tx, tctx) => {
+      const [funnel] = await tx
+        .select({
+          currency: funnels.currency,
+          status: funnels.status,
+          primaryQuotationId: funnels.primaryQuotationId,
+          dealScopeMode: funnels.dealScopeMode,
+        })
+        .from(funnels)
+        .where(
+          and(
+            eq(funnels.id, detail.quotation.funnelId),
+            eq(funnels.tenantId, tctx.tenantId),
+            isNull(funnels.deletedAt)
+          )
+        )
+        .limit(1)
+      const funnelQuotes = await tx
+        .select({
+          id: quotations.id,
+          quoteNumber: quotations.quoteNumber,
+          status: quotations.status,
+          isPrimary: quotations.isPrimary,
+          realisationKind: quotations.realisationKind,
+        })
+        .from(quotations)
+        .where(
+          and(
+            eq(quotations.tenantId, tctx.tenantId),
+            eq(quotations.funnelId, detail.quotation.funnelId),
+            isNull(quotations.deletedAt)
+          )
+        )
+        .orderBy(asc(quotations.createdAt))
+      return {
+        funnelCurrency: funnel?.currency ?? null,
+        funnelStatus: funnel?.status ?? null,
+        dealScopeMode: ((funnel?.dealScopeMode ?? "synced") as "synced" | "independent"),
+        funnelQuotes,
+        hasExistingPrimary: !!funnel?.primaryQuotationId && funnel.primaryQuotationId !== id,
+        pendingWonRequest: !!(await pendingWonRequestFor(tx, tctx.tenantId, id)),
+      }
+    }),
+    ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW)
+      ? withTenant(PERMISSIONS.PAYMENT_MILESTONE_VIEW, (tx) =>
+          tx
+            .select()
+            .from(paymentMilestones)
+            .where(
+              and(
+                detail.quotation.isPrimary
+                  ? eq(paymentMilestones.funnelId, detail.quotation.funnelId)
+                  : eq(paymentMilestones.quotationId, id),
+                isNull(paymentMilestones.deletedAt)
+              )
+            )
+            .orderBy(asc(paymentMilestones.sortOrder), asc(paymentMilestones.id))
+        )
+      : Promise.resolve(null),
+  ])
 
-  const scheduleLocked = schedule?.some(row => row.status === "invoiced") || (schedule?.length ? await withTenant(PERMISSIONS.PAYMENT_MILESTONE_VIEW, async tx => {
-    const linked = await tx.execute(sql`select 1 from finance_docs d join payment_milestones m on m.id = d.milestone_id and m.tenant_id = d.tenant_id where m.quotation_id = ${id} and m.deleted_at is null limit 1`)
-    return linked.length > 0
-  }) : false)
+  const [lockedMilestoneIds, funnelProducts] = await Promise.all([
+    schedule?.length
+      ? withTenant(PERMISSIONS.PAYMENT_MILESTONE_VIEW, async (tx, tctx) => {
+          const locked = await tx.execute<{ id: string }>(
+            detail.quotation.isPrimary
+              ? sql`select m.id from payment_milestones m where m.funnel_id = ${detail.quotation.funnelId} and m.tenant_id = ${tctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))`
+              : sql`select m.id from payment_milestones m where m.quotation_id = ${id} and m.tenant_id = ${tctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))`
+          )
+          return locked.map((r) => r.id)
+        })
+      : Promise.resolve<string[]>([]),
+    ctx.can(PERMISSIONS.OPPORTUNITY_VIEW)
+      ? listOpportunityProducts(detail.quotation.funnelId)
+      : Promise.resolve([]),
+  ])
+  const lockedMilestoneSet = new Set(lockedMilestoneIds)
+  const lineIdSet = new Set(detail.lines.map((line) => line.id))
+
+  const dealScopeTotal =
+    funnelProducts.length > 0
+      ? (
+          funnelProducts.reduce(
+            (sum, p) => sum + Math.round(Number(p.totalPrice ?? 0) * 100),
+            0
+          ) / 100
+        ).toFixed(2)
+      : null
+  const billingNetValue =
+    funnelMeta.dealScopeMode === "independent" &&
+    dealScopeTotal !== null &&
+    detail.quotation.isPrimary
+      ? dealScopeTotal
+      : String(Number(detail.quotation.subtotal) - Number(detail.quotation.discountTotal))
 
   return (
     <>
@@ -100,6 +192,8 @@ export default async function QuotationDetailPage({
           projectNatures={projectNatures}
           products={products}
           contacts={formMeta.contacts}
+          initialBillToAccounts={formMeta.billToAccounts}
+          initialAccountFamily={formMeta.accountFamily}
           project={
             project ? { id: project.id, projectCode: project.projectCode } : null
           }
@@ -109,7 +203,54 @@ export default async function QuotationDetailPage({
             ownedHere: true,
           }))}
           billingScheduleCount={schedule?.length ?? 0}
-          billingSchedule={schedule ? <QuotationBillingSchedule quotationId={id} currency={detail.quotation.currency} netValue={String(Number(detail.quotation.subtotal) - Number(detail.quotation.discountTotal))} dateOnly={scheduleLocked} initial={schedule.map(row => ({ id: row.id, title: row.title, amount: row.amount, description: row.description, dueDate: row.dueDate, status: row.status, quotationLineItemId: row.quotationLineItemId, expectedInvoiceMonth: row.expectedInvoiceMonth ?? "", expectedInvoiceYear: row.expectedInvoiceYear ?? 0 }))} lines={detail.lines} canManage={detail.quotation.isPrimary && ctx.can(PERMISSIONS.PAYMENT_MILESTONE_MANAGE)} /> : null}
+          funnelCurrency={funnelMeta.funnelCurrency}
+          funnelStatus={funnelMeta.funnelStatus}
+          hasExistingPrimary={funnelMeta.hasExistingPrimary}
+          pendingWonRequest={funnelMeta.pendingWonRequest}
+          billingSchedule={
+            schedule ? (
+              <QuotationBillingSchedule
+                funnelId={detail.quotation.funnelId}
+                quotationId={id}
+                currency={detail.quotation.currency}
+                netValue={billingNetValue}
+                dealScopeMode={funnelMeta.dealScopeMode}
+                quotations={funnelMeta.funnelQuotes}
+                lockedIds={lockedMilestoneIds}
+                products={funnelProducts.map((p) => ({
+                  id: p.id,
+                  description: p.description,
+                  accountId: p.accountId,
+                  totalPrice: p.totalPrice,
+                }))}
+                accounts={formMeta.accountFamily.map((m) => ({
+                  id: m.id,
+                  name: m.name,
+                  label: m.code ? `${m.name} (${m.code})` : m.name,
+                }))}
+                initial={schedule.map((row) => ({
+                  id: row.id,
+                  title: row.title,
+                  amount: row.amount,
+                  description: row.description,
+                  dueDate: row.dueDate,
+                  status: row.status,
+                  quotationId: row.quotationId,
+                  quotationLineItemId:
+                    lockedMilestoneSet.has(row.id) ||
+                    (row.quotationLineItemId && lineIdSet.has(row.quotationLineItemId))
+                      ? row.quotationLineItemId
+                      : null,
+                  opportunityProductId: row.opportunityProductId,
+                  accountId: row.accountId,
+                  expectedInvoiceMonth: row.expectedInvoiceMonth ?? "",
+                  expectedInvoiceYear: row.expectedInvoiceYear ?? 0,
+                }))}
+                lines={detail.lines}
+                canManage={detail.quotation.isPrimary && ctx.can(PERMISSIONS.PAYMENT_MILESTONE_MANAGE)}
+              />
+            ) : null
+          }
           perms={perms}
         />
 

@@ -1,5 +1,7 @@
+import { NextResponse } from "next/server"
 import { getQuotationDocument } from "@/app/(app)/quotations/actions"
 import { ConcurrencyLimitError, createConcurrencyLimiter } from "@/lib/concurrency-limiter"
+import { MaintenanceModeError } from "@/lib/server-context"
 
 function resolveMaxConcurrent(): number {
   const parsed = Number(process.env.GOTENBERG_MAX_CONCURRENT || "3")
@@ -23,7 +25,18 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params
-  const document = await getQuotationDocument(id)
+  let document: Awaited<ReturnType<typeof getQuotationDocument>>
+  try {
+    document = await getQuotationDocument(id)
+  } catch (error) {
+    if (error instanceof MaintenanceModeError) {
+      return NextResponse.json(
+        { error: { code: "SERVICE_MAINTENANCE", message: error.message } },
+        { status: 503 }
+      )
+    }
+    throw error
+  }
   if (!document) {
     return Response.json({ error: "Quotation not found" }, { status: 404 })
   }

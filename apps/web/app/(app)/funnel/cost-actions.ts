@@ -14,6 +14,7 @@ import {
   ownsOrManages,
   canManageAllRecords,
 } from "@/lib/access-scope"
+import { manageableMemberIds } from "@/lib/write-scope"
 import { dealCosts, funnels } from "@/db/schema"
 
 export type DealCostRow = typeof dealCosts.$inferSelect
@@ -57,8 +58,8 @@ async function assertOppAccess(
     .limit(1)
   const [opp] = await (lock ? query.for("update") : query)
   if (!opp) throw new Error("Funnel not found")
-  const visible = await visibleMemberIds(tx, ctx)
-  if (!canManageAllRecords(ctx) && !ownsOrManages(visible, opp.ownerMemberId))
+  const scope = lock ? await manageableMemberIds(tx, ctx) : await visibleMemberIds(tx, ctx)
+  if (!canManageAllRecords(ctx) && !ownsOrManages(scope, opp.ownerMemberId))
     throw new Error("FORBIDDEN: not permitted on this funnel")
 }
 

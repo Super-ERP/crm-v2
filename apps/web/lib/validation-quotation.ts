@@ -16,6 +16,8 @@ export const quotationLineSchema = z.object({
   lineId: z.string().uuid().optional(),
   /** Optional link to a catalog product the line was created from. */
   productId: z.string().optional(),
+  /** Optional subaccount/account attribution for this specific line item. */
+  accountId: z.string().optional(),
   /** Optional project-nature code this line bills under (per-nature split). */
   projectNatureCode: z.string().optional(),
   /** Unit of measure (filled from the product, editable). */

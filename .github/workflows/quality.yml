@@ -39,7 +39,6 @@ jobs:
     timeout-minutes: 5
     outputs:
       erp: ${{ steps.scope.outputs.erp }}
-      vendor: ${{ steps.scope.outputs.vendor }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -88,13 +87,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
         with:
-          filter: "--filter web... --filter @crm/deployment-agent..."
-      - run: pnpm --filter @crm/control-protocol run build
-      - run: pnpm --filter @crm/control-protocol typecheck
-      - run: pnpm --filter @crm/control-protocol test
-      - run: pnpm --filter @crm/control-protocol run test:runtime
-      - run: pnpm --filter @crm/deployment-agent typecheck
-      - run: pnpm --filter @crm/deployment-agent test
+          filter: "--filter web..."
       - name: Migrate PostgreSQL enforcement test database
         run: pnpm --filter web run db:migrate
         env:
@@ -125,11 +118,10 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: apps/web/.next/cache
-          key: ${{ runner.os }}-web-cache-${{ hashFiles('pnpm-lock.yaml', 'apps/web/next.config.ts', 'apps/web/eslint.config.mjs', 'apps/web/tsconfig.json') }}-${{ hashFiles('apps/web/app/**', 'apps/web/components/**', 'apps/web/hooks/**', 'apps/web/lib/**', 'apps/web/server/**', 'packages/control-protocol/src/**') }}
+          key: ${{ runner.os }}-web-cache-${{ hashFiles('pnpm-lock.yaml', 'apps/web/next.config.ts', 'apps/web/eslint.config.mjs', 'apps/web/tsconfig.json') }}-${{ hashFiles('apps/web/app/**', 'apps/web/components/**', 'apps/web/hooks/**', 'apps/web/lib/**', 'apps/web/server/**') }}
           restore-keys: |
             ${{ runner.os }}-web-cache-${{ hashFiles('pnpm-lock.yaml', 'apps/web/next.config.ts', 'apps/web/eslint.config.mjs', 'apps/web/tsconfig.json') }}-
             ${{ runner.os }}-web-cache-
-      - run: pnpm --filter @crm/control-protocol run build
       - name: Lint web (cached)
         run: pnpm --filter web exec eslint --max-warnings=0 --cache --cache-location .next/cache/.eslintcache
       - name: Typecheck web (incremental)
@@ -158,33 +150,6 @@ jobs:
             sudo apt-get install -y --no-install-recommends -qq poppler-utils
           fi
           pnpm test:quotation-pagination
-
-  vendor:
-    needs: scope
-    if: needs.scope.outputs.vendor == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          persist-credentials: false
-      - uses: ./.github/actions/setup-workspace
-        with:
-          # The control-plane protocol test imports the deployment agent's client.
-          filter: "--filter control-plane... --filter @crm/deployment-agent..."
-      - run: pnpm --filter @crm/control-protocol run build
-      - run: pnpm --filter @crm/control-protocol typecheck
-      - run: pnpm --filter @crm/control-protocol test
-      - run: pnpm --filter @crm/control-protocol run test:runtime
-      - name: Verify vendor service
-        run: |
-          pnpm --filter control-plane exec wrangler types --env-interface CloudflareBindings
-          pnpm --filter control-plane exec wrangler d1 migrations apply CONTROL_DB --local --persist-to=/tmp/control-plane-migration-check
-          pnpm --filter control-plane exec tsc --noEmit
-          pnpm --filter control-plane exec node --test tests-node/*.test.mjs
-          pnpm --filter control-plane exec vitest run
-          pnpm --filter control-plane exec wrangler deploy --dry-run --env=""
 
   workflows:
     runs-on: ubuntu-24.04

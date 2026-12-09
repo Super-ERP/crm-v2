@@ -11,7 +11,7 @@ import { DataTable, SortableHeader } from "@/components/data-table"
 import { StatusBadge } from "@/components/status-badge"
 import { formatMoney } from "@/lib/format"
 import { listPaymentMilestonePage, type PaymentMilestoneListItem } from "./actions"
-import { MILESTONE_STATUS_OPTIONS } from "@/lib/status-meta"
+import { MILESTONE_PHASE_OPTIONS } from "@/lib/payment-milestone-lifecycle"
 
 export function PaymentMilestonesTable({
   initialPage,
@@ -62,9 +62,9 @@ export function PaymentMilestonesTable({
       { accessorKey: "expectedInvoiceMonth", header: "Expected invoice month" },
       { accessorKey: "expectedInvoiceYear", header: "Expected invoice year" },
       {
-        accessorKey: "status",
+        accessorKey: "phase",
         header: "Status",
-        cell: ({ row }) => <StatusBadge status={row.original.status} />,
+        cell: ({ row }) => <StatusBadge status={row.original.phase} label={MILESTONE_PHASE_OPTIONS.find(option => option.value === row.original.phase)?.label} />,
       },
       {
         accessorKey: "funnelName",
@@ -90,9 +90,9 @@ export function PaymentMilestonesTable({
       tableId="payment-milestones"
       filters={[{
         type: "enum",
-        columnId: "status",
+        columnId: "phase",
         title: "Status",
-        options: MILESTONE_STATUS_OPTIONS,
+        options: MILESTONE_PHASE_OPTIONS,
       }]}
       searchColumn="title"
       searchPlaceholder="Search payment milestones…"

@@ -118,9 +118,9 @@ See [Quotations](../05-quotations-and-revisions.md) and [Approvals inbox](../08-
 </details>
 
 <details>
-<summary>Does accepting a quotation close the funnel as Won?</summary>
+<summary>Does marking a quotation as Won close the funnel?</summary>
 
-Accepting the quotation records customer acceptance. It does not automatically change the funnel stage. Record the funnel's outcome separately, following its stage requirements.
+Yes. **Mark as Won** records the Proof of Purchase and moves the Funnel to Closed Won in the same step. Below 4a it sends a Won request to your manager and both change when it is approved.
 
 See [Opportunities & sales funnel](../04-opportunities-and-funnel.md).
 
@@ -131,7 +131,7 @@ See [Opportunities & sales funnel](../04-opportunities-and-funnel.md).
 <details>
 <summary>When does a payment milestone become available?</summary>
 
-Configure milestones explicitly after the quotation is customer Accepted and the funnel is at 4a or Closed Won. New milestones start Pending invoicing; **Mark invoiced** records billing. Closing the funnel Won does not change milestone status or create a schedule.
+Configure milestones explicitly once the quotation is Won and the funnel is at 4a or Closed Won. New milestones start Pending invoicing; **Mark invoiced** records billing. Closing the funnel Won does not change milestone status or create a schedule.
 
 See [Milestone statuses](../06-payment-milestones.md#milestone-statuses).
 
@@ -147,9 +147,9 @@ See [Payment milestones](../06-payment-milestones.md).
 </details>
 
 <details>
-<summary>Can an Accepted quotation be replaced by its revision?</summary>
+<summary>Can a Won quotation be replaced by its revision?</summary>
 
-You can prepare a separate Draft revision, but the original stays Accepted. The server blocks accepting another quotation in the same Funnel while the original remains Accepted. There is no supersede/cancel-acceptance action, and an Accepted quotation cannot be returned to Draft or deleted. Sending or accepting a quotation is also blocked once the Funnel is Won. Contact support to review the case.
+You can prepare a separate Draft revision, but the original stays Won and only one quotation per Funnel can be Won. Sales Admin or Admin can use **Undo Won** (reason required) first; it is blocked while a Project is linked or a milestone is invoiced. A variation order or extra PO needs a new Funnel with the same Opportunity and Project Code.
 
 </details>
 
@@ -242,7 +242,7 @@ Cross-entity quotation import is not currently available. **Duplicate quotation*
 <details>
 <summary>Will deleting a quotation free its number for reuse?</summary>
 
-No. Issued numbers remain reserved, including deleted Drafts. Each new or duplicated quotation claims a new number (for example **Q-0123**); a revision keeps its source number and adds the next suffix after the highest revision ever issued (**Q-0123-R1**, **Q-0123-R2**). Recall and Return to Draft keep the existing number. Accepted quotations cannot be deleted; other deletions still require permission and pass reference checks.
+No. Issued numbers remain reserved, including deleted Drafts. Each new or duplicated quotation claims a new number (for example **Q-0123**); a revision keeps its source number and adds the next suffix after the highest revision ever issued (**Q-0123-R1**, **Q-0123-R2**). Recall and Return to Draft keep the existing number. Won quotations cannot be deleted; other deletions still require permission and pass reference checks.
 
 See [Numbering examples](../05-quotations-and-revisions.md#delete-quotations-and-preserve-numbering).
 

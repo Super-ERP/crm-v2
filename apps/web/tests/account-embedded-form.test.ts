@@ -17,7 +17,7 @@ describe("embedded account editor", () => {
     }))
     for (const label of ["Name", "Type", "Account owner", "Currency", "Website", "Office phone", "Cancel", "Save changes"]) expect(html).toContain(label)
     expect(html).toContain("Sample account")
-    expect(html).toContain("Client (end user)")
+    expect(html).toContain("Prospect")
     expect(html).not.toContain('role="dialog"')
     expect(html).toContain('type="submit"')
     expect(html).toMatch(/<button[^>]*disabled[^>]*>Save changes<\/button>/)

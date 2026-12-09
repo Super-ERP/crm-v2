@@ -4,7 +4,7 @@ import { db } from "@/db"
 import { operatorAlerts } from "@/db/schema"
 import { organization } from "@/db/schema"
 import type { ServerContext } from "@/lib/server-context"
-import { requireContext } from "@/lib/actions"
+import { getServerContext } from "@/lib/server-context"
 export type { AlertSeverity, OperatorAlertRow } from "./operator-alerts-types"
 import type { AlertSeverity, OperatorAlertRow } from "./operator-alerts-types"
 
@@ -99,7 +99,8 @@ export async function listOperatorAlerts(options?: {
   unresolvedOnly?: boolean
   limit?: number
 }): Promise<OperatorAlertRow[]> {
-  const ctx = await requireContext()
+  const ctx = await getServerContext()
+  if (!ctx) throw new Error("UNAUTHENTICATED")
   if (!ctx.isSuperadmin) throw new Error("Only the platform master can view operator alerts.")
 
   const limit = options?.limit ?? 50
@@ -129,8 +130,10 @@ export async function listOperatorAlerts(options?: {
 export async function resolveOperatorAlerts(
   ids: string[],
 ): Promise<void> {
-  const ctx = await requireContext()
+  const ctx = await getServerContext()
+  if (!ctx) throw new Error("UNAUTHENTICATED")
   if (!ctx.isSuperadmin) throw new Error("Only the platform master can resolve operator alerts.")
+  if (ids.length === 0) return
 
   await db
     .update(operatorAlerts)

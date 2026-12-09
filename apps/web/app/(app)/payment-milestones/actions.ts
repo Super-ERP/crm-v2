@@ -1,5 +1,6 @@
 "use server"
 
+import { MILESTONE_PHASES, type MilestonePhase } from "@/lib/payment-milestone-lifecycle"
 import { BILLING_MONTHS, validateBillingSchedule } from "@/lib/billing-schedule"
 import { lockRecordVoidGraph } from "@/server/services/record-void-lock"
 import {relatedQueryRegistry,relationshipSortColumns} from "@/server/services/table-controls/relationships"
@@ -11,6 +12,7 @@ import { recordFilterRelated, recordSort } from "@/server/services/table-control
 
 import { milestoneReadScope } from "@/server/services/milestone-access"
 import { milestoneStatusForFunnel, milestoneContextForFunnel } from "@/server/services/milestone-status"
+import { getAccountFamily, isAccountInFamily } from "@/server/services/account-family"
 
 import { and, asc, desc, eq, getTableColumns, ilike, inArray, isNull, ne, or, sql } from "drizzle-orm"
 import { normalizeRecordListQuery } from "@/lib/record-list-query"
@@ -25,8 +27,10 @@ import {
   funnels,
   quotations,
   quotationLineItems,
+  opportunityProducts,
   products,
   opportunities,
+  pipelineStages,
 } from "@/db/schema"
 import { runAction, type ActionResult } from "@/lib/action-result"
 import { validateMilestoneDetails,isForecastOnlyMilestoneUpdate } from "@/lib/billing-schedule"
@@ -35,11 +39,13 @@ import {
   ownsOrManages,
   canManageAllRecords,
 } from "@/lib/access-scope"
+import { manageableMemberIds } from "@/lib/write-scope"
 import { logActivity } from "@/server/services/activity"
 import { writeAudit } from "@/server/audit"
 import { opportunityNetValue } from "@/server/services/value"
 import { milestoneName } from "@/lib/so-milestones"
 import {
+  canRevertInvoicedMilestone,
   canTransitionPaymentMilestone,
   type PaymentMilestoneStatus,
 } from "@/lib/payment-milestone-lifecycle"
@@ -51,7 +57,16 @@ export type PaymentMilestoneListItem = PaymentMilestoneRow & {
   currency: string | null
   funnelName: string | null
   quoteNumber: string | null
+  /** Planned / Ready to invoice / Invoiced (JIE-115), derived from the quotation and Funnel. */
+  phase: MilestonePhase
 }
+
+/** Mirrors milestonePhase(): ready once its quotation is won and the Funnel is at 4a or Closed Won. */
+const milestonePhaseSql = sql<MilestonePhase>`case
+  when ${paymentMilestones.status} = 'invoiced' then 'invoiced'
+  when ${quotations.status} = 'won' and ${funnels.status} in ('open', 'won')
+    and (${pipelineStages.kind} = 'WON' or (${pipelineStages.kind} = 'OPEN' and ${pipelineStages.code} = '4a')) then 'ready'
+  else 'planned' end`
 
 /** A single milestone plus its resolved funnel name + quote number. */
 export type PaymentMilestoneDetail = PaymentMilestoneRow & {
@@ -59,6 +74,10 @@ export type PaymentMilestoneDetail = PaymentMilestoneRow & {
   currency: string | null
   funnelName: string | null
   quoteNumber: string | null
+  accountName?: string | null
+  funnelProductDescription?: string | null
+  funnelProducts?: { id: string; description: string; totalPrice: string }[]
+  accountFamily?: { id: string; name: string; label?: string }[]
 }
 
 const milestoneCurrency = sql<string|null>`coalesce(${quotations.currency},${funnels.currency},(select projects.currency from projects where projects.id=${paymentMilestones.projectId} and projects.tenant_id=${paymentMilestones.tenantId}))`
@@ -105,16 +124,17 @@ async function resolveMilestoneProduct(
 export async function listPaymentMilestonePage(input: ServerTableQuery): Promise<{ rows: PaymentMilestoneListItem[]; total: number }> {
   return withTenant(PERMISSIONS.PAYMENT_MILESTONE_VIEW, async (tx, ctx) => {
     const { limit, offset, query } = normalizeRecordListQuery(input,
-      ["title", "amount", "quoteNumber", "status", "funnelName"], ["status"],getTableFields("payment-milestones"))
+      ["title", "amount", "quoteNumber", "status", "phase", "funnelName"], ["status", "phase"],getTableFields("payment-milestones"))
     const search = query.search ? `%${query.search.replace(/[\\%_]/g, "\\$&")}%` : null
     const statuses = query.selections.status?.filter((value): value is (typeof paymentMilestoneStatus.enumValues)[number] => paymentMilestoneStatus.enumValues.includes(value as (typeof paymentMilestoneStatus.enumValues)[number]))
     const relatedFields=await relatedQueryRegistry(tx,ctx,"payment-milestones",query.filterTree,query.sorting)
-  const tableFieldColumns = {title:paymentMilestones.title,amount:paymentMilestones.amount,quoteNumber:quotations.quoteNumber,expectedInvoiceMonth:paymentMilestones.expectedInvoiceMonth,expectedInvoiceYear:paymentMilestones.expectedInvoiceYear,status:paymentMilestones.status,funnelName:funnels.name}
+  const tableFieldColumns = {title:paymentMilestones.title,amount:paymentMilestones.amount,quoteNumber:quotations.quoteNumber,expectedInvoiceMonth:paymentMilestones.expectedInvoiceMonth,expectedInvoiceYear:paymentMilestones.expectedInvoiceYear,status:paymentMilestones.status,phase:milestonePhaseSql,funnelName:funnels.name}
     const where = and(recordFilterRelated("payment-milestones",query.filterTree,tableFieldColumns,relatedFields,{currency:milestoneCurrency}),
       await milestoneReadScope(tx, ctx),
       search ? or(ilike(paymentMilestones.title, search), ilike(funnels.name, search), ilike(quotations.quoteNumber, search)) : undefined,
-      statuses?.length ? inArray(paymentMilestones.status, statuses) : undefined)
-    const sortColumns = { ...relationshipSortColumns(relatedFields), ...tableFieldColumns,  title: paymentMilestones.title, amount: paymentMilestones.amount, quoteNumber: quotations.quoteNumber, status: paymentMilestones.status, funnelName: funnels.name }
+      statuses?.length ? inArray(paymentMilestones.status, statuses) : undefined,
+      query.selections.phase?.length ? inArray(milestonePhaseSql, query.selections.phase.filter(value => (MILESTONE_PHASES as readonly string[]).includes(value))) : undefined)
+    const sortColumns = { ...relationshipSortColumns(relatedFields), ...tableFieldColumns,  title: paymentMilestones.title, amount: paymentMilestones.amount, quoteNumber: quotations.quoteNumber, status: paymentMilestones.status, phase: milestonePhaseSql, funnelName: funnels.name }
     const sortColumn = query.sort?.id ? sortColumns[query.sort.id as keyof typeof sortColumns] : undefined
     const ordering = sortColumn ? query.sort?.desc ? desc(sortColumn) : asc(sortColumn) : desc(paymentMilestones.createdAt)
     const [rows, totalRows] = await Promise.all([tx
@@ -123,15 +143,18 @@ export async function listPaymentMilestonePage(input: ServerTableQuery): Promise
         currency: milestoneCurrency,
         funnelName: funnels.name,
         quoteNumber: quotations.quoteNumber,
+        phase: milestonePhaseSql,
       })
       .from(paymentMilestones)
       .leftJoin(funnels, eq(paymentMilestones.funnelId, funnels.id))
+      .leftJoin(pipelineStages, eq(funnels.currentStageId, pipelineStages.id))
       .leftJoin(quotations, eq(paymentMilestones.quotationId, quotations.id))
       .where(where)
       .orderBy(...recordSort(query.sorting,sortColumns,ordering, "payment-milestones"), desc(paymentMilestones.id))
       .limit(limit).offset(offset),
       tx.select({ count: sql<number>`count(*)::int` }).from(paymentMilestones)
         .leftJoin(funnels, eq(paymentMilestones.funnelId, funnels.id))
+        .leftJoin(pipelineStages, eq(funnels.currentStageId, pipelineStages.id))
         .leftJoin(quotations, eq(paymentMilestones.quotationId, quotations.id)).where(where),
     ])
     return { rows: await enrichTableRows(tx, "payment-milestones", rows.map((r) => ({
@@ -139,6 +162,7 @@ export async function listPaymentMilestonePage(input: ServerTableQuery): Promise
       currency:r.currency,
       funnelName: r.funnelName,
       quoteNumber: r.quoteNumber,
+      phase: r.phase,
     })), ctx.tenantId), total: totalRows[0]?.count ?? 0 }
   })
 }
@@ -178,7 +202,7 @@ export async function getPaymentMilestone(
     const [row] = await tx
       .select({
         m: paymentMilestones,
-        hasFinanceHistory: sql<boolean>`exists(select 1 from finance_docs d where d.milestone_id=${paymentMilestones.id} and d.tenant_id=${ctx.tenantId})`,
+        hasFinanceHistory: sql<boolean>`exists(select 1 from finance_docs d where d.milestone_id=${paymentMilestones.id} and d.tenant_id=${ctx.tenantId} and d.status<>'cancelled')`,
         currency: milestoneCurrency,
         funnelName: funnels.name,
         quoteNumber: quotations.quoteNumber,
@@ -215,6 +239,8 @@ export type FunnelMilestoneCreateInput = {
   expectedInvoiceMonth?: string | null
   expectedInvoiceYear?: number | null
   quotationLineItemId?: string | null
+  opportunityProductId?: string | null
+  accountId?: string | null
 }
 
 export type FunnelMilestoneUpdateInput = {
@@ -226,6 +252,8 @@ export type FunnelMilestoneUpdateInput = {
   expectedInvoiceMonth?: string | null
   expectedInvoiceYear?: number | null
   quotationLineItemId?: string | null
+  opportunityProductId?: string | null
+  accountId?: string | null
   status?: string
 }
 
@@ -275,6 +303,7 @@ export async function createFunnelMilestone(
         const [funnel] = await tx
           .select({
             ownerMemberId: funnels.ownerMemberId,
+            accountId: funnels.accountId,
             primaryQuotationId: funnels.primaryQuotationId,
             projectCode: opportunities.projectCode,
           })
@@ -284,7 +313,7 @@ export async function createFunnelMilestone(
           .limit(1)
           .for("update", { of: funnels })
         if (!funnel) throw new Error("Funnel not found")
-        const visible = await visibleMemberIds(tx, ctx)
+        const visible = await manageableMemberIds(tx, ctx)
         if (
           !canManageAllRecords(ctx) &&
           !ownsOrManages(visible, funnel.ownerMemberId)
@@ -292,9 +321,25 @@ export async function createFunnelMilestone(
           throw new Error("FORBIDDEN: not permitted on this Funnel")
         }
 
-        if (funnel.primaryQuotationId) {
-          const [item]=await tx.select({id:quotationLineItems.id}).from(quotationLineItems).where(eq(quotationLineItems.quotationId,funnel.primaryQuotationId)).limit(1)
-          if(item) throw new Error("Create milestones from the quotation payment plan so every row has a quotation item.")
+        if (input.opportunityProductId) {
+          const [prod] = await tx
+            .select({ id: opportunityProducts.id })
+            .from(opportunityProducts)
+            .where(
+              and(
+                eq(opportunityProducts.tenantId, ctx.tenantId),
+                eq(opportunityProducts.funnelId, input.funnelId),
+                eq(opportunityProducts.id, input.opportunityProductId)
+              )
+            )
+            .limit(1)
+          if (!prod) throw new Error("Selected funnel product does not belong to this Funnel.")
+        }
+        if (input.accountId) {
+          const family = await getAccountFamily(tx, ctx.tenantId, funnel.accountId)
+          if (!isAccountInFamily(family, input.accountId)) {
+            throw new Error("Selected milestone subaccount does not belong to this customer's account family.")
+          }
         }
         const title = input.title.trim()
         if (!title) throw new Error("Title is required")
@@ -336,6 +381,9 @@ export async function createFunnelMilestone(
             tenantId: ctx.tenantId,
             funnelId: input.funnelId,
             quotationId: milestoneContext.quotationId,
+            quotationLineItemId: input.quotationLineItemId || null,
+            opportunityProductId: input.opportunityProductId || null,
+            accountId: input.accountId || null,
             status,
             title,
             name: milestoneName(funnel.projectCode, title),
@@ -390,14 +438,14 @@ export async function updateFunnelMilestone(
         // Lock the funnel row so concurrent milestone writes serialize against
         // the reconciliation check below (same guard as createFunnelMilestone).
         const [funnel] = await tx
-          .select({ ownerMemberId: funnels.ownerMemberId })
+          .select({ ownerMemberId: funnels.ownerMemberId, accountId: funnels.accountId })
           .from(funnels)
           .where(and(isNull(funnels.deletedAt), eq(funnels.id, existing.funnelId)))
           .limit(1)
           .for("update")
 
         if (!funnel) throw new Error("Funnel not found")
-        const visible = await visibleMemberIds(tx, ctx)
+        const visible = await manageableMemberIds(tx, ctx)
         if (
           !canManageAllRecords(ctx) &&
           !ownsOrManages(visible, funnel?.ownerMemberId ?? null)
@@ -405,9 +453,25 @@ export async function updateFunnelMilestone(
           throw new Error("FORBIDDEN: not permitted on this Funnel")
         }
 
-        if (input.amount !== undefined && Number(input.amount) !== Number(existing.amount) && existing.quotationId) {
-          const [item]=await tx.select({id:quotationLineItems.id}).from(quotationLineItems).where(eq(quotationLineItems.quotationId,existing.quotationId)).limit(1)
-          if(item) throw new Error("Adjust amounts in the quotation payment plan so each item's instalments reconcile.")
+        if (input.opportunityProductId) {
+          const [prod] = await tx
+            .select({ id: opportunityProducts.id })
+            .from(opportunityProducts)
+            .where(
+              and(
+                eq(opportunityProducts.tenantId, ctx.tenantId),
+                eq(opportunityProducts.funnelId, existing.funnelId),
+                eq(opportunityProducts.id, input.opportunityProductId)
+              )
+            )
+            .limit(1)
+          if (!prod) throw new Error("Selected funnel product does not belong to this Funnel.")
+        }
+        if (input.accountId) {
+          const family = await getAccountFamily(tx, ctx.tenantId, funnel.accountId)
+          if (!isAccountInFamily(family, input.accountId)) {
+            throw new Error("Selected milestone subaccount does not belong to this customer's account family.")
+          }
         }
         // Existing planning rows can be edited before 4a, just like the quotation plan.
         // Moving into invoiced still requires the accepted-quotation/stage gate.
@@ -422,8 +486,11 @@ export async function updateFunnelMilestone(
         if (input.soNumber != null && (typeof input.soNumber !== "string" || input.soNumber.trim().length > 100)) throw new Error("Enter an SO number of up to 100 characters")
         const rewriting = Object.keys(input).some(key => key !== "status")
         if (rewriting) {
-          const linked = await tx.execute(sql`select 1 from finance_docs where milestone_id = ${id} and tenant_id = ${ctx.tenantId} limit 1`)
-          if ((existing.status === "invoiced" || linked.length) && !isForecastOnlyMilestoneUpdate(input)) throw new Error("Milestones with finance history only allow expected invoice month/year corrections.")
+          const linked = await tx.execute(sql`select 1 from finance_docs where milestone_id = ${id} and tenant_id = ${ctx.tenantId} and status <> 'cancelled' limit 1`)
+          // The product link is classification, so locked rows may change it alongside the forecast period.
+          const { opportunityProductId: _productLink, ...financeFields } = input
+          void _productLink
+          if ((existing.status === "invoiced" || linked.length) && Object.keys(financeFields).length > 0 && !isForecastOnlyMilestoneUpdate(financeFields)) throw new Error("Milestones with finance history only allow expected invoice month/year corrections.")
         }
         // Milestones are split by exact amount; an untouched amount is preserved.
         const nextAmount =
@@ -483,6 +550,12 @@ export async function updateFunnelMilestone(
                 : input.dueDate || null,
             expectedInvoiceMonth: input.expectedInvoiceMonth === undefined ? existing.expectedInvoiceMonth : input.expectedInvoiceMonth,
             expectedInvoiceYear: input.expectedInvoiceYear === undefined ? existing.expectedInvoiceYear : input.expectedInvoiceYear,
+            ...(input.opportunityProductId !== undefined && {
+              opportunityProductId: input.opportunityProductId || null,
+            }),
+            ...(input.accountId !== undefined && {
+              accountId: input.accountId || null,
+            }),
             status: nextStatus,
             updatedAt: new Date(),
           })
@@ -537,7 +610,7 @@ export async function reorderFunnelMilestones(
         .limit(1)
       if (!funnel) throw new Error("Funnel not found")
 
-      const visible = await visibleMemberIds(tx, ctx)
+      const visible = await manageableMemberIds(tx, ctx)
       if (!canManageAllRecords(ctx) && !ownsOrManages(visible, funnel.ownerMemberId)) {
         throw new Error("FORBIDDEN: not permitted on this Funnel")
       }
@@ -614,7 +687,7 @@ export async function splitFunnelMilestones(
         .for("update", { of: funnels })
       if (!funnel) throw new Error("Funnel not found")
 
-      const visible = await visibleMemberIds(tx, ctx)
+      const visible = await manageableMemberIds(tx, ctx)
       if (!canManageAllRecords(ctx) && !ownsOrManages(visible, funnel.ownerMemberId)) {
         throw new Error("FORBIDDEN: not permitted on this Funnel")
       }
@@ -635,14 +708,11 @@ export async function splitFunnelMilestones(
       const linkedFinance = await tx.execute(sql`select 1 from finance_docs d
         join payment_milestones m on m.id = d.milestone_id and m.tenant_id = d.tenant_id
         where m.tenant_id = ${ctx.tenantId} and m.funnel_id = ${funnelId}
+        and d.status <> 'cancelled'
         and m.deleted_at is null limit 1`)
       if (linkedFinance.length) throw new Error("Milestones with finance history cannot be split. Use Void to request reviewed cancellation")
       const sources = await tx.select().from(paymentMilestones).where(and(eq(paymentMilestones.funnelId, funnelId), isNull(paymentMilestones.deletedAt)))
       if (sources.length > 1) throw new Error("Split an individual milestone to preserve its quotation and product source.")
-      if (!sources.length && milestoneContext.quotationId) {
-        const [item]=await tx.select({id:quotationLineItems.id}).from(quotationLineItems).where(eq(quotationLineItems.quotationId,milestoneContext.quotationId)).limit(1)
-        if(item) throw new Error("Create milestones from the quotation payment plan so every row has a quotation item.")
-      }
       const source = sources[0]
       const status = milestoneContext.status
       await tx.update(paymentMilestones).set({ deletedAt: new Date(), updatedAt: new Date() }).where(and(isNull(paymentMilestones.deletedAt), eq(paymentMilestones.funnelId, funnelId)))
@@ -652,6 +722,8 @@ export async function splitFunnelMilestones(
         funnelId,
         quotationId: source?.quotationId ?? milestoneContext.quotationId,
         quotationLineItemId: source?.quotationLineItemId,
+        opportunityProductId: source?.opportunityProductId ?? null,
+        accountId: source?.accountId ?? null,
         status,
         title: p.title.trim(),
         name: milestoneName(funnel.projectCode, p.title.trim()),
@@ -690,18 +762,125 @@ export async function splitPaymentMilestone(id: string, parts: SplitMilestonePar
       const [row] = await tx.select().from(paymentMilestones).where(and(eq(paymentMilestones.id, id), isNull(paymentMilestones.deletedAt))).for("update")
       if (!row?.funnelId) throw new Error("Milestone not found")
       const [funnel] = await tx.select().from(funnels).where(and(eq(funnels.id, row.funnelId), isNull(funnels.deletedAt))).for("update")
-      const visible = await visibleMemberIds(tx, ctx)
+      const visible = await manageableMemberIds(tx, ctx)
       if (!funnel || (!canManageAllRecords(ctx) && !ownsOrManages(visible, funnel.ownerMemberId))) throw new Error("FORBIDDEN: not permitted on this Funnel")
-      const linked = await tx.execute(sql`select 1 from finance_docs where milestone_id = ${id} and tenant_id = ${ctx.tenantId} limit 1`)
+      const linked = await tx.execute(sql`select 1 from finance_docs where milestone_id = ${id} and tenant_id = ${ctx.tenantId} and status <> 'cancelled' limit 1`)
       if (row.status === "invoiced" || linked.length) throw new Error("Invoiced milestones or milestones with finance history cannot be split.")
       validateBillingSchedule(parts.map(part => ({ ...part, expectedInvoiceMonth: part.expectedInvoiceMonth ?? row.expectedInvoiceMonth ?? "", expectedInvoiceYear: part.expectedInvoiceYear ?? row.expectedInvoiceYear ?? 0 })))
       if (parts.length < 2 || parts.some(p => !p.title.trim() || !Number.isFinite(Number(p.amount)) || Number(p.amount) <= 0) || parts.reduce((sum,p) => sum + cents(Number(p.amount)),0) !== cents(Number(row.amount))) throw new Error("At least two positive parts must sum exactly to the original amount.")
       await tx.update(paymentMilestones).set({ deletedAt: new Date(), updatedAt: new Date() }).where(eq(paymentMilestones.id,id))
-      await tx.insert(paymentMilestones).values(parts.map((part,index) => ({ tenantId: ctx.tenantId, funnelId: row.funnelId, projectId: row.projectId, quotationId: row.quotationId, quotationLineItemId: row.quotationLineItemId, title: part.title.trim(), description: part.description ?? row.description, amount: part.amount, dueDate: part.dueDate ?? row.dueDate, expectedInvoiceMonth: part.expectedInvoiceMonth ?? row.expectedInvoiceMonth, expectedInvoiceYear: part.expectedInvoiceYear ?? row.expectedInvoiceYear, sortOrder: row.sortOrder + index })))
+      await tx.insert(paymentMilestones).values(parts.map((part,index) => ({ tenantId: ctx.tenantId, funnelId: row.funnelId, projectId: row.projectId, quotationId: row.quotationId, quotationLineItemId: row.quotationLineItemId, opportunityProductId: row.opportunityProductId, accountId: row.accountId, title: part.title.trim(), description: part.description ?? row.description, amount: part.amount, dueDate: part.dueDate ?? row.dueDate, expectedInvoiceMonth: part.expectedInvoiceMonth ?? row.expectedInvoiceMonth, expectedInvoiceYear: part.expectedInvoiceYear ?? row.expectedInvoiceYear, sortOrder: row.sortOrder + index })))
       await writeAudit(tx, ctx, { action: "milestone.split", entityType: "payment_milestone", entityId:id, after:{parts:parts.length} })
     })
     revalidateMilestoneViews()
     revalidatePath(`/payment-milestones/${id}`)
+  })
+}
+
+/**
+ * Finance-reversal escape hatch for mistaken `invoiced` markings or legacy
+ * RM 0.00 / cent-drift rows when no active finance document exists.
+ */
+export async function revertMilestoneInvoiced(
+  id: string,
+  reason: string
+): Promise<ActionResult<void>> {
+  return runAction(async () => {
+    const trimmed = reason.trim()
+    if (trimmed.length < 3) {
+      throw new Error("Enter a reason for reverting this invoiced milestone.")
+    }
+    const result = await withTenant(PERMISSIONS.PAYMENT_MILESTONE_MANAGE, async (tx, ctx) => {
+      if (!ctx.can(PERMISSIONS.FINANCE_REVERSE)) {
+        throw new Error("FORBIDDEN: finance reversal permission required")
+      }
+      await lockRecordVoidGraph(tx, ctx.tenantId)
+      const [existing] = await tx
+        .select()
+        .from(paymentMilestones)
+        .where(and(eq(paymentMilestones.id, id), isNull(paymentMilestones.deletedAt)))
+        .limit(1)
+        .for("update")
+      if (!existing || !existing.funnelId) throw new Error("Milestone not found")
+
+      const [funnel] = await tx
+        .select({ ownerMemberId: funnels.ownerMemberId })
+        .from(funnels)
+        .where(and(eq(funnels.id, existing.funnelId), isNull(funnels.deletedAt)))
+        .limit(1)
+        .for("update")
+      const visible = await manageableMemberIds(tx, ctx)
+      if (!funnel || (!canManageAllRecords(ctx) && !ownsOrManages(visible, funnel.ownerMemberId))) {
+        throw new Error("FORBIDDEN: not permitted on this Funnel")
+      }
+      const linked = await tx.execute(
+        sql`select 1 from finance_docs where milestone_id = ${id} and tenant_id = ${ctx.tenantId} and status <> 'cancelled' limit 1`
+      )
+      if (!canRevertInvoicedMilestone({ status: existing.status, hasActiveFinanceDocs: linked.length > 0, canReverse: true })) {
+        if (existing.status !== "invoiced") {
+          throw new Error("Only invoiced milestones can be reverted.")
+        }
+        throw new Error("Reverse or cancel linked finance documents before reverting this milestone.")
+      }
+      await tx
+        .update(paymentMilestones)
+        .set({ status: "pending_invoicing", updatedAt: new Date() })
+        .where(and(eq(paymentMilestones.id, id), isNull(paymentMilestones.deletedAt)))
+      await logActivity(tx, ctx, {
+        entityType: "opportunity",
+        entityId: existing.funnelId,
+        type: "system",
+        subject: `Milestone ${existing.title} reverted to pending invoicing`,
+        body: trimmed,
+      })
+      await writeAudit(tx, ctx, {
+        action: "milestone.invoiced_reverted",
+        entityType: "opportunity",
+        entityId: existing.funnelId,
+        before: { milestoneId: id, status: "invoiced", amount: existing.amount },
+        after: { milestoneId: id, status: "pending_invoicing", reason: trimmed },
+      })
+      return { funnelId: existing.funnelId, quotationId: existing.quotationId }
+    })
+    revalidatePath(`/funnel/${result.funnelId}`)
+    if (result.quotationId) revalidatePath(`/quotations/${result.quotationId}`)
+    revalidatePath(`/payment-milestones/${id}`)
+    revalidateMilestoneViews()
+  })
+}
+
+export async function saveFunnelBillingScheduleAction(
+  funnelId: string,
+  rows: import("@/lib/billing-schedule").BillingScheduleInput[]
+): Promise<ActionResult<void>> {
+  return runAction(async () => {
+    const quotationId = await withTenant(PERMISSIONS.PAYMENT_MILESTONE_MANAGE, async (tx, ctx) => {
+      await lockRecordVoidGraph(tx, ctx.tenantId)
+      const [funnel] = await tx
+        .select()
+        .from(funnels)
+        .where(and(eq(funnels.id, funnelId), isNull(funnels.deletedAt)))
+        .for("update")
+      const visible = await manageableMemberIds(tx, ctx)
+      if (!funnel || (!canManageAllRecords(ctx) && !ownsOrManages(visible, funnel.ownerMemberId))) {
+        throw new Error("FORBIDDEN: not permitted on this Funnel")
+      }
+      if (funnel.dealScopeMode !== "independent" && !funnel.primaryQuotationId) {
+        throw new Error("Select a primary quotation before saving payment milestones.")
+      }
+      const { saveBillingSchedule } = await import("@/server/services/billing-schedule")
+      await saveBillingSchedule(tx, { funnelId: funnel.id, quotationId: funnel.primaryQuotationId ?? undefined, rows })
+      await writeAudit(tx, ctx, {
+        action: "milestone.schedule",
+        entityType: "opportunity",
+        entityId: funnelId,
+        after: { rows: rows.length },
+      })
+      return funnel.primaryQuotationId
+    })
+    revalidatePath(`/funnel/${funnelId}`)
+    if (quotationId) revalidatePath(`/quotations/${quotationId}`)
+    revalidateMilestoneViews()
   })
 }
 
@@ -712,7 +891,7 @@ export async function prepareQuotationBillingSchedule(quotationId: string, rows:
       const [quote] = await tx.select().from(quotations).where(and(eq(quotations.id, quotationId), isNull(quotations.deletedAt)))
       if (!quote) throw new Error("Quotation not found")
       const [funnel] = await tx.select().from(funnels).where(and(eq(funnels.id, quote.funnelId), isNull(funnels.deletedAt))).for("update")
-      const visible = await visibleMemberIds(tx, ctx)
+      const visible = await manageableMemberIds(tx, ctx)
       if (!funnel || (!canManageAllRecords(ctx) && !ownsOrManages(visible, funnel.ownerMemberId))) throw new Error("FORBIDDEN: not permitted on this Funnel")
       const { saveBillingSchedule } = await import("@/server/services/billing-schedule")
       await saveBillingSchedule(tx, { funnelId: funnel.id, quotationId, rows })

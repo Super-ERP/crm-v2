@@ -100,4 +100,33 @@ describe("computeQuotation", () => {
     expect(garbage.total).toBe(0)
     assertReconciles(garbage)
   })
+
+  it("keeps trailing RM 0.00 FOC lines at 0.00 when absorbing discount rounding", () => {
+    const t = computeQuotation({
+      lines: [
+        { quantity: 1, unitPrice: 100 },
+        { quantity: 1, unitPrice: 100 },
+        { quantity: 1, unitPrice: 100 },
+        { quantity: 1, unitPrice: 0 }, // FOC trailing item
+      ],
+      ratePercent: 8,
+      headerDiscount: 1,
+      taxInclusive: false,
+    })
+    expect(t.lines[3].lineSubtotal).toBe(0)
+    expect(t.lines[3].lineTotal).toBe(0)
+    assertReconciles(t)
+  })
+
+  it("preserves exact gross totals on 8% SST taxInclusive quotations", () => {
+    for (const gross of [6.55, 20.05]) {
+      const t = computeQuotation({
+        lines: [{ quantity: 1, unitPrice: gross }],
+        ratePercent: 8,
+        taxInclusive: true,
+      })
+      expect(t.total).toBe(gross)
+      assertReconciles(t)
+    }
+  })
 })

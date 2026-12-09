@@ -4,15 +4,16 @@ import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog'
 import { VoidImpactDetails } from '@/components/record-void-button'
 import type { VoidImpact } from '@/lib/record-void'
-import { previewRecordVoid,decideUniversalVoid,type UniversalVoidRow } from '@/app/(app)/_shared/record-void-actions'
+import { cancelUniversalVoid, previewRecordVoid, decideUniversalVoid, type UniversalVoidRow } from '@/app/(app)/_shared/record-void-actions'
 import { ApprovalReviewFrame } from './approval-review-parts'
 import { formatDate } from '@/lib/format'
 
 export function RecordVoidReview({row,incoming}:{row:UniversalVoidRow;incoming:boolean}) {
  const router=useRouter(),id=React.useId()
- const [impact,setImpact]=React.useState<VoidImpact|null>(null),[error,setError]=React.useState(''),[note,setNote]=React.useState(''),[busy,setBusy]=React.useState(false),[loading,setLoading]=React.useState(incoming&&row.status==='pending'),[refresh,setRefresh]=React.useState(0)
+ const [impact,setImpact]=React.useState<VoidImpact|null>(null),[error,setError]=React.useState(''),[note,setNote]=React.useState(''),[busy,setBusy]=React.useState(false),[cancelOpen,setCancelOpen]=React.useState(false),[loading,setLoading]=React.useState(incoming&&row.status==='pending'),[refresh,setRefresh]=React.useState(0)
  React.useEffect(()=>{
   if(!incoming||row.status!=='pending')return
   let active=true
@@ -29,7 +30,31 @@ export function RecordVoidReview({row,incoming}:{row:UniversalVoidRow;incoming:b
   }catch{setError('Could not save the decision. Refresh the impact and try again.')}
   finally{setBusy(false)}
  }
- return <ApprovalReviewFrame kind="record_void" title={row.impact.target.label} status={row.status} recordHref={row.status==='approved'?'/approvals?tab=mine':row.impact.target.href??'/approvals?tab=mine'} recordLabel={row.status==='approved'||!row.impact.target.href?'Request history':'Open record'} actions={incoming&&row.status==='pending'?<><Button variant="outline" disabled={busy||!note.trim()} onClick={()=>void decide(false)}>Reject</Button><Button variant="destructive" disabled={busy||loading||!impact||!!impact.blockers.length} onClick={()=>void decide(true)}>{busy?'Saving…':'Approve void'}</Button></>:undefined}>
+ async function cancel() {
+  if(busy)return
+  setBusy(true);setError('')
+  try {
+   const result=await cancelUniversalVoid({requestId:row.id})
+   if(!result.ok){setError(result.error);return}
+   toast.success('Void request cancelled');setCancelOpen(false);router.refresh()
+  }catch{setError('Could not cancel the void request. Try again.')}
+  finally{setBusy(false)}
+ }
+ const cancelButton=row.status==='pending'&&row.canCancel?<AlertDialog open={cancelOpen} onOpenChange={setCancelOpen}>
+  <AlertDialogTrigger render={<Button variant="outline" disabled={busy}>Cancel request</Button>}/>
+  <AlertDialogContent>
+   <AlertDialogHeader>
+    <AlertDialogTitle>Cancel this void request?</AlertDialogTitle>
+    <AlertDialogDescription>{row.impact.target.label} will remain active. This cannot be undone.</AlertDialogDescription>
+   </AlertDialogHeader>
+   <AlertDialogFooter>
+    <AlertDialogCancel className="min-h-11" disabled={busy}>Keep request</AlertDialogCancel>
+    <AlertDialogAction className="min-h-11" variant="destructive" disabled={busy} onClick={e=>{e.preventDefault();void cancel()}}>{busy?'Saving…':'Cancel request'}</AlertDialogAction>
+   </AlertDialogFooter>
+  </AlertDialogContent>
+ </AlertDialog>:null
+ const actions=row.status==='pending'?(incoming?<>{cancelButton}<Button variant="outline" disabled={busy||!note.trim()} onClick={()=>void decide(false)}>Reject</Button><Button variant="destructive" disabled={busy||loading||!impact||!!impact.blockers.length} onClick={()=>void decide(true)}>{busy?'Saving…':'Approve void'}</Button></>:cancelButton):undefined
+ return <ApprovalReviewFrame kind="record_void" title={row.impact.target.label} status={row.status} recordHref={row.status==='approved'?'/approvals?tab=mine':row.impact.target.href??'/approvals?tab=mine'} recordLabel={row.status==='approved'||!row.impact.target.href?'Request history':'Open record'} actions={actions}>
  <div><p className="text-sm font-medium">Reason</p><p className="whitespace-pre-wrap text-sm">{row.reason}</p></div>
  <p className="text-sm text-muted-foreground">Requested by {row.requesterName??'Unknown'} · {formatDate(row.requestedAt)}</p>
  {row.decidedAt?<p className="text-sm">Decided by {row.deciderName??'Reviewer'} · {formatDate(row.decidedAt)}</p>:null}

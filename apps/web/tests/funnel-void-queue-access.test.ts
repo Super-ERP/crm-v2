@@ -5,7 +5,7 @@ vi.mock('@/db',()=>({runInTenant:mocks.tenant}))
 vi.mock('@/lib/access-scope',()=>({canManageAllRecords:vi.fn(),ownerScope:vi.fn(),visibleMemberIds:vi.fn()}))
 vi.mock('@/lib/actions',()=>({withTenant:vi.fn()}))
 vi.mock('@/lib/action-result',()=>({runAction:vi.fn()}))
-vi.mock('@/server/services/funnel-void-approval',()=>({decideFunnelVoid:vi.fn()}))
+vi.mock('@/server/services/funnel-void-approval',()=>({cancelFunnelVoid:vi.fn(),decideFunnelVoid:vi.fn()}))
 vi.mock('next/cache',()=>({revalidatePath:vi.fn()}))
 import {listFunnelVoidApprovals} from '@/app/(app)/approvals/void-actions'
 beforeEach(()=>vi.clearAllMocks())

@@ -1,33 +1,50 @@
 import "server-only"
 import { and, eq, inArray, isNull, sql } from "drizzle-orm"
 import type { Tx } from "@/db"
-import { persons, funnels, opportunities, projects, contracts, quotations, stageApprovalRequests } from "@/db/schema"
+import { accounts, persons, funnels, opportunities, projects, contracts, quotations, stageApprovalRequests } from "@/db/schema"
 
 /**
- * When an account's owner changes, its owned records follow so record-scoped
- * access stays consistent.
- *
- * Contacts, opportunity containers, funnels, projects and contracts each carry
- * their own owner. Quotations and milestones inherit access via their funnel.
- * Pending decisions from the previous owner are closed for resubmission.
- *
- * Runs inside the caller's transaction so the reassignment is atomic with the
- * account update. Only touches non-deleted rows.
- * Returns the number of rows updated per child table (useful for auditing).
+ * When an account's owner changes, its active subaccounts and owned records
+ * follow so record-scoped access stays consistent across the account family.
  */
 export async function cascadeAccountOwner(
   tx: Tx,
   tenantId: string,
   accountId: string,
   newOwnerMemberId: string
-): Promise<{ persons: number; opportunities: number; funnels: number; projects: number; contracts: number; stageApprovals: number; quotationApprovals: number }> {
+): Promise<{ childAccounts: number; persons: number; opportunities: number; funnels: number; projects: number; contracts: number; stageApprovals: number; quotationApprovals: number }> {
+  const childIds: string[] = []
+  const seen = new Set<string>([accountId])
+  let frontier: string[] = [accountId]
+  while (frontier.length > 0) {
+    const updatedChildren = await tx
+      .update(accounts)
+      .set({ ownerMemberId: newOwnerMemberId })
+      .where(
+        and(
+          eq(accounts.tenantId, tenantId),
+          inArray(accounts.parentAccountId, frontier),
+          isNull(accounts.deletedAt)
+        )
+      )
+      .returning({ id: accounts.id })
+    frontier = updatedChildren
+      .map((row) => row.id)
+      .filter((id) => !seen.has(id))
+    for (const id of frontier) {
+      seen.add(id)
+      childIds.push(id)
+    }
+  }
+  const targetAccountIds = [accountId, ...childIds]
+
   const updatedPersons = await tx
     .update(persons)
     .set({ ownerMemberId: newOwnerMemberId })
     .where(
       and(
         eq(persons.tenantId, tenantId),
-        eq(persons.accountId, accountId),
+        inArray(persons.accountId, targetAccountIds),
         isNull(persons.deletedAt)
       )
     )
@@ -39,7 +56,7 @@ export async function cascadeAccountOwner(
     .where(
       and(
         eq(opportunities.tenantId, tenantId),
-        eq(opportunities.accountId, accountId),
+        inArray(opportunities.accountId, targetAccountIds),
         isNull(opportunities.deletedAt)
       )
     )
@@ -51,7 +68,7 @@ export async function cascadeAccountOwner(
     .where(
       and(
         eq(funnels.tenantId, tenantId),
-        eq(funnels.accountId, accountId),
+        inArray(funnels.accountId, targetAccountIds),
         isNull(funnels.deletedAt)
       )
     )
@@ -63,7 +80,7 @@ export async function cascadeAccountOwner(
     .where(
       and(
         eq(projects.tenantId, tenantId),
-        eq(projects.accountId, accountId),
+        inArray(projects.accountId, targetAccountIds),
         isNull(projects.deletedAt)
       )
     )
@@ -75,14 +92,14 @@ export async function cascadeAccountOwner(
     .where(
       and(
         eq(contracts.tenantId, tenantId),
-        eq(contracts.accountId, accountId),
+        inArray(contracts.accountId, targetAccountIds),
         isNull(contracts.deletedAt)
       )
     )
     .returning({ id: contracts.id })
 
   const accountFunnels = sql`(select ${funnels.id} from ${funnels}
-    where ${funnels.tenantId} = ${tenantId} and ${funnels.accountId} = ${accountId})`
+    where ${funnels.tenantId} = ${tenantId} and ${inArray(funnels.accountId, targetAccountIds)})`
 
   const cancelledStageApprovals = await tx
     .update(stageApprovalRequests)
@@ -116,6 +133,7 @@ export async function cascadeAccountOwner(
     .returning({ id: quotations.id })
 
   return {
+    childAccounts: childIds.length,
     persons: updatedPersons.length,
     opportunities: updatedOpportunities.length,
     funnels: updatedFunnels.length,

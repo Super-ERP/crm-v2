@@ -820,6 +820,90 @@
 			"when": 1795046403000,
 			"tag": "0116_sales_admin_view_milestones_products",
 			"breakpoints": true
+		},
+		{
+			"idx": 117,
+			"version": "7",
+			"when": 1795046404000,
+			"tag": "0117_subaccounts_and_attribution",
+			"breakpoints": true
+		},
+		{
+			"idx": 118,
+			"version": "7",
+			"when": 1795046405000,
+			"tag": "0118_funnel_products_and_primary_rules",
+			"breakpoints": true
+		},
+		{
+			"idx": 119,
+			"version": "7",
+			"when": 1795046406000,
+			"tag": "0119_notifications_and_email_outbox",
+			"breakpoints": true
+		},
+		{
+			"idx": 120,
+			"version": "7",
+			"when": 1795046407000,
+			"tag": "0120_account_reseller_customer_status",
+			"breakpoints": true
+		},
+		{
+			"idx": 121,
+			"version": "7",
+			"when": 1795046408000,
+			"tag": "0121_quotation_manage_any",
+			"breakpoints": true
+		},
+		{
+			"idx": 122,
+			"version": "7",
+			"when": 1795132808000,
+			"tag": "0122_quotation_won",
+			"breakpoints": true
+		},
+		{
+			"idx": 123,
+			"version": "7",
+			"when": 1795132809000,
+			"tag": "0123_stage_request_won",
+			"breakpoints": true
+		},
+		{
+			"idx": 124,
+			"version": "7",
+			"when": 1795132810000,
+			"tag": "0124_sales_admin_won_undo",
+			"breakpoints": true
+		},
+		{
+			"idx": 125,
+			"version": "7",
+			"when": 1795219210000,
+			"tag": "0125_full_month_names",
+			"breakpoints": true
+		},
+		{
+			"idx": 126,
+			"version": "7",
+			"when": 1795219220000,
+			"tag": "0126_voided_product_link_release",
+			"breakpoints": true
+		},
+		{
+			"idx": 127,
+			"version": "7",
+			"when": 1795219230000,
+			"tag": "0127_local_deployment_settings",
+			"breakpoints": true
+		},
+		{
+			"idx": 128,
+			"version": "7",
+			"when": 1795219240000,
+			"tag": "0128_realised_quotations_and_rbac",
+			"breakpoints": true
 		}
 	]
 }

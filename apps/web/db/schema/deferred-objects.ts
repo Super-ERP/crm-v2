@@ -11,11 +11,14 @@ import {
   date,
   integer,
   index,
+  foreignKey,
 } from "drizzle-orm/pg-core"
+import { sql } from "drizzle-orm"
 import { organization, member } from "./auth"
 import { accounts, leads } from "./crm"
 import { funnels } from "./pipeline"
 import { products } from "./products"
+import { quotations, quotationLineItems } from "./quotations"
 import { timestamps, softDelete } from "./_helpers"
 
 /** Lead's Company (Salesforce Company__c) — a company attached to a lead. */
@@ -53,9 +56,18 @@ export const opportunityProducts = pgTable(
     funnelId: uuid("funnel_id")
       .notNull()
       .references(() => funnels.id, { onDelete: "cascade" }),
+    accountId: uuid("account_id"),
+    quotationId: uuid("quotation_id").references(() => quotations.id, {
+      onDelete: "set null",
+    }),
+    quotationLineItemId: uuid("quotation_line_item_id").references(
+      () => quotationLineItems.id,
+      { onDelete: "set null" }
+    ),
     productId: uuid("product_id").references(() => products.id, {
       onDelete: "set null",
     }),
+    projectNatureCode: text("project_nature_code"),
     description: text("description"),
     quantity: numeric("quantity", { precision: 12, scale: 3 }).notNull().default("1"),
     unitPrice: numeric("unit_price", { precision: 14, scale: 2 }).notNull().default("0"),
@@ -67,7 +79,23 @@ export const opportunityProducts = pgTable(
     sortOrder: integer("sort_order").notNull().default(0),
     ...timestamps,
   },
-  (t) => [index("opportunity_products_funnel_idx").on(t.tenantId, t.funnelId)]
+  (t) => [
+    index("opportunity_products_funnel_idx").on(t.tenantId, t.funnelId),
+    foreignKey({
+      columns: [t.tenantId, t.accountId],
+      foreignColumns: [accounts.tenantId, accounts.id],
+      name: "opportunity_products_tenant_account_fk",
+    }).onDelete("restrict"),
+    index("opportunity_products_account_idx")
+      .on(t.tenantId, t.accountId)
+      .where(sql`${t.accountId} IS NOT NULL`),
+    index("opportunity_products_quotation_idx")
+      .on(t.tenantId, t.quotationId)
+      .where(sql`${t.quotationId} IS NOT NULL`),
+    index("opportunity_products_line_item_idx")
+      .on(t.tenantId, t.quotationLineItemId)
+      .where(sql`${t.quotationLineItemId} IS NOT NULL`),
+  ]
 )
 
 /** Contract (Salesforce Contract) — full contract lifecycle record. */

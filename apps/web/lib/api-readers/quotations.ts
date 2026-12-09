@@ -25,6 +25,8 @@ export type QuotationListItem = QuotationRow & {
   accountId: string | null
   accountName: string | null
   accountCode: string | null
+  funnelAccountId?: string | null
+  funnelAccountName?: string | null
   accountOwnerMemberId: string | null
   accountOwnerName: string | null
   funnelName: string | null
@@ -54,10 +56,12 @@ export async function quotationsList(
   const visible = await visibleMemberIds(tx, ctx)
   const accountOwnerMember = alias(member, "quotation_account_owner_member")
   const accountOwnerUser = alias(user, "quotation_account_owner_user")
+  const funnelAccounts = alias(accounts, "quotation_funnel_account")
+  const resolvedAccountIdSql = sql<string | null>`coalesce(${quotations.billToAccountId}, ${funnels.accountId})`
   const term = query?.search?.trim()
   const pattern = term ? `%${term.replace(/[\\%_]/g, "\\$&")}%` : null
   const relatedFields = await relatedQueryRegistry(tx, ctx, "quotations", query?.filterTree, query?.sorting)
-  const tableFieldColumns = { quoteNumber: quotations.quoteNumber, accountId: funnels.accountId, projectCode: visibleProjectCode(funnels.projectCode), crossDealProjectCode: visibleProjectCode(funnels.crossDealProjectCode), opportunityId: opportunities.id, accountOwnerMemberId: accounts.ownerMemberId, funnelId: funnels.id, lineItemCount: sql`(select count(*) from ${quotationLineItems} where ${quotationLineItems.quotationId}=${quotations.id})`, subtotal: quotations.subtotal, taxTotal: quotations.taxTotal, total: quotations.total, status: quotations.status, primary: quotations.isPrimary, validUntil: quotations.validUntil }
+  const tableFieldColumns = { quoteNumber: quotations.quoteNumber, accountId: resolvedAccountIdSql, projectCode: visibleProjectCode(funnels.projectCode), crossDealProjectCode: visibleProjectCode(funnels.crossDealProjectCode), opportunityId: opportunities.id, accountOwnerMemberId: accounts.ownerMemberId, funnelId: funnels.id, lineItemCount: sql`(select count(*) from ${quotationLineItems} where ${quotationLineItems.quotationId}=${quotations.id})`, subtotal: quotations.subtotal, taxTotal: quotations.taxTotal, total: quotations.total, status: quotations.status, primary: quotations.isPrimary, validUntil: quotations.validUntil }
   const where = and(
     recordFilterRelated('quotations', query?.filterTree, tableFieldColumns, relatedFields, { currency: quotations.currency, dateOnly: ['validUntil'], relationNames: { accountId: accounts.name, opportunityId: opportunities.name, accountOwnerMemberId: accountOwnerUser.name, funnelId: funnels.name } }),
     isNull(quotations.deletedAt),
@@ -66,12 +70,17 @@ export async function quotationsList(
       ilike(quotations.quoteNumber, pattern),
       ilike(accounts.name, pattern),
       ilike(accounts.code, pattern),
+      ilike(funnelAccounts.name, pattern),
       ilike(accountOwnerUser.name, pattern),
       ilike(funnels.name, pattern),
       ilike(opportunities.name, pattern),
       ilike(opportunities.code, pattern)
     ) : undefined,
-    query?.accountIds?.length ? inArray(funnels.accountId, query.accountIds) : undefined,
+    query?.accountIds?.length ? or(
+      inArray(funnels.accountId, query.accountIds),
+      inArray(quotations.billToAccountId, query.accountIds),
+      sql`exists (select 1 from ${quotationLineItems} qli where qli.quotation_id = ${quotations.id} and qli.tenant_id = ${ctx.tenantId} and ${inArray(sql`qli.account_id`, query.accountIds)})`
+    ) : undefined,
     query?.accountOwnerIds?.length ? inArray(accounts.ownerMemberId, query.accountOwnerIds) : undefined,
     query?.opportunityIds?.length ? inArray(opportunities.id, query.opportunityIds) : undefined,
     query?.funnelIds?.length ? inArray(funnels.id, query.funnelIds) : undefined,
@@ -104,9 +113,11 @@ export async function quotationsList(
     tx
       .select({
         q: quotations,
-        accountId: funnels.accountId,
+        accountId: resolvedAccountIdSql,
         accountName: accounts.name,
         accountCode: accounts.code,
+        funnelAccountId: funnels.accountId,
+        funnelAccountName: funnelAccounts.name,
         accountOwnerMemberId: accounts.ownerMemberId,
         accountOwnerName: accountOwnerUser.name,
         funnelName: funnels.name,
@@ -119,7 +130,8 @@ export async function quotationsList(
       })
       .from(quotations)
       .leftJoin(funnels, eq(quotations.funnelId, funnels.id))
-      .leftJoin(accounts, eq(funnels.accountId, accounts.id))
+      .leftJoin(accounts, sql`${accounts.id} = coalesce(${quotations.billToAccountId}, ${funnels.accountId})`)
+      .leftJoin(funnelAccounts, eq(funnels.accountId, funnelAccounts.id))
       .leftJoin(accountOwnerMember, eq(accounts.ownerMemberId, accountOwnerMember.id))
       .leftJoin(accountOwnerUser, eq(accountOwnerMember.userId, accountOwnerUser.id))
       .leftJoin(opportunities, eq(funnels.opportunityId, opportunities.id))
@@ -131,7 +143,8 @@ export async function quotationsList(
       .select({ count: sql<number>`count(*)::int` })
       .from(quotations)
       .leftJoin(funnels, eq(quotations.funnelId, funnels.id))
-      .leftJoin(accounts, eq(funnels.accountId, accounts.id))
+      .leftJoin(accounts, sql`${accounts.id} = coalesce(${quotations.billToAccountId}, ${funnels.accountId})`)
+      .leftJoin(funnelAccounts, eq(funnels.accountId, funnelAccounts.id))
       .leftJoin(accountOwnerMember, eq(accounts.ownerMemberId, accountOwnerMember.id))
       .leftJoin(accountOwnerUser, eq(accountOwnerMember.userId, accountOwnerUser.id))
       .leftJoin(opportunities, eq(funnels.opportunityId, opportunities.id))
@@ -143,6 +156,8 @@ export async function quotationsList(
       accountId: r.accountId,
       accountName: r.accountName,
       accountCode: r.accountCode,
+      funnelAccountId: r.funnelAccountId,
+      funnelAccountName: r.funnelAccountName,
       accountOwnerMemberId: r.accountOwnerMemberId,
       accountOwnerName: r.accountOwnerName,
       funnelName: r.funnelName,
@@ -193,7 +208,7 @@ export async function quotationsFilterOptions(
     })
     .from(quotations)
     .leftJoin(funnels, eq(quotations.funnelId, funnels.id))
-    .leftJoin(accounts, eq(funnels.accountId, accounts.id))
+    .leftJoin(accounts, sql`${accounts.id} = coalesce(${quotations.billToAccountId}, ${funnels.accountId})`)
     .leftJoin(accountOwnerMember, eq(accounts.ownerMemberId, accountOwnerMember.id))
     .leftJoin(accountOwnerUser, eq(accountOwnerMember.userId, accountOwnerUser.id))
     .leftJoin(opportunities, eq(funnels.opportunityId, opportunities.id))
@@ -217,6 +232,8 @@ export type QuotationDetail = {
   container: { id: string; name: string } | null
   accountId: string | null
   accountName: string | null
+  funnelAccountId?: string | null
+  funnelAccountName?: string | null
 }
 
 export async function quotationsGet(
@@ -225,6 +242,7 @@ export async function quotationsGet(
   id: string
 ): Promise<QuotationDetail | null> {
   const visible = await visibleMemberIds(tx, ctx)
+  const funnelAccounts = alias(accounts, "quotation_detail_funnel_account")
   const [row] = await tx
     .select({
       q: quotations,
@@ -232,14 +250,17 @@ export async function quotationsGet(
       projectCode: visibleProjectCode(funnels.projectCode),
       crossDealProjectCode: visibleProjectCode(funnels.crossDealProjectCode),
       oppOwner: funnels.ownerMemberId,
-      accountId: funnels.accountId,
+      accountId: sql<string | null>`coalesce(${quotations.billToAccountId}, ${funnels.accountId})`,
       accountName: accounts.name,
+      funnelAccountId: funnels.accountId,
+      funnelAccountName: funnelAccounts.name,
       containerId: opportunities.id,
       containerName: opportunities.name,
     })
     .from(quotations)
     .leftJoin(funnels, eq(quotations.funnelId, funnels.id))
-    .leftJoin(accounts, eq(funnels.accountId, accounts.id))
+    .leftJoin(accounts, sql`${accounts.id} = coalesce(${quotations.billToAccountId}, ${funnels.accountId})`)
+    .leftJoin(funnelAccounts, eq(funnels.accountId, funnelAccounts.id))
     .leftJoin(opportunities, eq(funnels.opportunityId, opportunities.id))
     .where(and(eq(quotations.id, id), isNull(quotations.deletedAt)))
     .limit(1)
@@ -262,5 +283,7 @@ export async function quotationsGet(
         : null,
     accountId: row.accountId ?? null,
     accountName: row.accountName ?? null,
+    funnelAccountId: row.funnelAccountId ?? null,
+    funnelAccountName: row.funnelAccountName ?? null,
   }
 }

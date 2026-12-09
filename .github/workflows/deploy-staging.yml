@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  actions: write
+  actions: read
   contents: read
   packages: read
 
@@ -30,6 +30,7 @@ jobs:
     env:
       RELEASE_RUN_ID: ${{ github.event.workflow_run.id || inputs.release_run_id }}
       GH_TOKEN: ${{ github.token }}
+      STAGING_DIR: /home/internalops/crm-staging-app
     steps:
       - name: Resolve completed release bundle
         shell: bash
@@ -51,15 +52,13 @@ jobs:
           ')"
           [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid release tag" >&2; exit 1; }
           echo "RELEASE_TAG=$release_tag" >> "$GITHUB_ENV"
-      - name: Test signed production bundle locally
-        env:
-          VENDOR_ENTITLEMENT_TRUST_SET: ${{ secrets.STAGING_VENDOR_ENTITLEMENT_TRUST_SET }}
+      - name: Verify and smoke-test signed bundle
         shell: bash
         run: |
           set -euo pipefail
           TEMP_DIR="$(mktemp -d)"
+          echo "TEMP_DIR=$TEMP_DIR" >> "$GITHUB_ENV"
           export DOCKER_CONFIG="$TEMP_DIR/docker-auth"
-          trap 'rm -rf -- "$TEMP_DIR"' EXIT
           printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           gh run download "$RELEASE_RUN_ID" --repo "$GITHUB_REPOSITORY" \
             --name "client-deployment-bundle-${RELEASE_TAG}" --dir "$TEMP_DIR"
@@ -72,28 +71,48 @@ jobs:
           jq -e --arg tag "$RELEASE_TAG" '
             .release_tag == $tag and
             (.source_commit | test("^[0-9a-f]{40}$")) and
-            ([.images[].name] | sort == ["agent", "backup", "migrator", "web"]) and
+            ([.images[].name] | sort == ["backup", "migrator", "web"]) and
             all(.images[]; (.image_ref | test("^ghcr.io/super-erp/crm-[a-z-]+@sha256:[0-9a-f]{64}$")))
           ' "$TEMP_DIR/client/release-manifest.json" >/dev/null
           node "$TEMP_DIR/client/ops/smoke-release.mjs" "$TEMP_DIR/client"
           checksum="$(sha256sum "$TEMP_DIR/client-deployment-bundle.tar.gz" | cut -d " " -f 1)"
           echo "BUNDLE_SHA256=$checksum" >> "$GITHUB_ENV"
-      - name: Promote verified release to production
+      - name: Deploy verified bundle to staging
+        env:
+          SKIP_BACKUP_PREFLIGHT: "true"
+        shell: bash
         run: |
-          gh workflow run deploy.yml --ref main \
-            -f release_tag="$RELEASE_TAG" \
-            -f release_run_id="$RELEASE_RUN_ID" \
-            -f bundle_sha256="$BUNDLE_SHA256"
+          set -euo pipefail
+          [ -f "$STAGING_DIR/.env" ] || { echo "staging env is missing: $STAGING_DIR/.env" >&2; exit 1; }
+          grep -qx 'DEPLOYMENT_ENV=staging' "$STAGING_DIR/.env" || { echo "refusing: $STAGING_DIR/.env is not DEPLOYMENT_ENV=staging" >&2; exit 1; }
+          BUNDLE_DIR="$TEMP_DIR/client"
+          [ -f "$BUNDLE_DIR/deploy.sh" ] || { echo "invalid release bundle" >&2; exit 1; }
+          install -d -m 0700 "$STAGING_DIR" "$STAGING_DIR/ops"
+          install -m 0700 "$BUNDLE_DIR"/*.sh "$STAGING_DIR/"
+          install -m 0644 "$BUNDLE_DIR/compose.yaml" "$BUNDLE_DIR/Caddyfile" "$STAGING_DIR/"
+          install -m 0600 "$BUNDLE_DIR/release-manifest.json" "$STAGING_DIR/release-manifest.json"
+          export DOCKER_CONFIG="$TEMP_DIR/docker-auth"
+          "$STAGING_DIR/apply-release-manifest.sh" "$STAGING_DIR/.env" "$STAGING_DIR/release-manifest.json" "$RELEASE_TAG"
+          "$STAGING_DIR/deploy.sh" "$STAGING_DIR/.env"
       - name: Publish deployment summary
         if: always()
         env:
           STAGING_RESULT: ${{ job.status }}
         run: |
-          echo "### Staging smoke: $STAGING_RESULT" >> "$GITHUB_STEP_SUMMARY"
-          echo "Release: ${RELEASE_TAG:-unresolved}; image run: $RELEASE_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Staging deploy: $STAGING_RESULT" >> "$GITHUB_STEP_SUMMARY"
+          echo "URL: https://staging-app.quandatics.com" >> "$GITHUB_STEP_SUMMARY"
+          echo "Release: ${RELEASE_TAG:-unresolved}; image run: $RELEASE_RUN_ID; bundle sha256: ${BUNDLE_SHA256:-unresolved}" >> "$GITHUB_STEP_SUMMARY"
           echo "[Image build and evidence]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN_ID)" >> "$GITHUB_STEP_SUMMARY"
           if [ "$STAGING_RESULT" = "success" ]; then
-            echo "Signed production bundle passed; production deployment queued with the same release tag." >> "$GITHUB_STEP_SUMMARY"
+            echo "Signed bundle smoke-tested and deployed to staging. Production was NOT auto-deployed — trigger \`deploy-production\` manually on \`main\` with \`release_tag=${RELEASE_TAG}\`, \`release_run_id=${RELEASE_RUN_ID}\`, and \`bundle_sha256=${BUNDLE_SHA256}\` when approved." >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "Smoke/promotion failed. Review the failed step; retry staging with this release run ID after fixing the cause." >> "$GITHUB_STEP_SUMMARY"
+            echo "Staging smoke or deploy failed. Review the failed step; retry staging with release run ID $RELEASE_RUN_ID after fixing the cause." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Clean temporary bundle
+        if: always()
+        shell: bash
+        run: |
+          if [ -n "${TEMP_DIR:-}" ] && [ -d "$TEMP_DIR" ]; then
+            find "$TEMP_DIR" -type f -exec chmod u+w {} + 2>/dev/null || true
+            rm -rf -- "$TEMP_DIR"
           fi

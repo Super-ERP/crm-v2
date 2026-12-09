@@ -6,7 +6,7 @@ import {describe,expect,it,vi} from 'vitest'
 const mocks=vi.hoisted(()=>({runInTenant:vi.fn(),requireContext:vi.fn()}))
 vi.mock('@/db',()=>({runInTenant:mocks.runInTenant}))
 vi.mock('@/lib/server-context',()=>({requireContext:mocks.requireContext,assertCan:vi.fn()}))
-vi.mock('@/lib/access-scope',()=>({canAccessAttachable:vi.fn()}))
+vi.mock('@/lib/access-scope',()=>({canAccessAttachable:vi.fn(),canManageAllRecords:vi.fn(()=>false)}))
 vi.mock('@/server/services/stage',()=>({decideApproval:vi.fn()}))
 vi.mock('@/lib/action-result',()=>({runAction:vi.fn()}))
 vi.mock('next/cache',()=>({revalidatePath:vi.fn()}))
@@ -19,8 +19,8 @@ describe.skipIf(!databaseUrl)('stage approval queue SQL projection',()=>{
   const first='ffffffff-ffff-4fff-8fff-ffffffffffff',second='00000000-0000-4000-8000-000000000000'
   try{
    await client.unsafe(`CREATE SCHEMA "${schema}"; SET search_path TO "${schema}";
-    CREATE TABLE stage_approval_requests(id uuid,funnel_id uuid,requester_member_id text,approver_member_id text,from_stage_id uuid,target_stage_id uuid,reason text,status text,decision_note text,requested_at timestamptz,decided_at timestamptz);
-    CREATE TABLE funnels(id uuid,name text);CREATE TABLE pipeline_stages(id uuid,name text);
+    CREATE TABLE stage_approval_requests(id uuid,funnel_id uuid,requester_member_id text,approver_member_id text,from_stage_id uuid,target_stage_id uuid,reason text,status text,decision_note text,requested_at timestamptz,decided_at timestamptz,won_quotation_id uuid,won_payload jsonb);
+    CREATE TABLE funnels(id uuid,name text);CREATE TABLE quotations(id uuid,quote_number text);CREATE TABLE pipeline_stages(id uuid,name text);
     CREATE TABLE member(id text,user_id text,organization_id text);CREATE TABLE "user"(id text,name text);
     INSERT INTO member VALUES('rep','u-rep','tenant'),('manager','u-manager','tenant');INSERT INTO "user" VALUES('u-rep','Salesperson'),('u-manager','Manager');`)
    const funnel=randomUUID(),stage=randomUUID()

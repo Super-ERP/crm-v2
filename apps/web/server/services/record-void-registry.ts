@@ -4,6 +4,7 @@ import type { Tx } from "@/db"
 import type { ServerContext } from "@/lib/server-context"
 import { PERMISSIONS as P, type PermissionKey } from "@/lib/permissions"
 import { canManageAllRecords, ownsOrManages, visibleMemberIds } from "@/lib/access-scope"
+import { manageableMemberIds } from "@/lib/write-scope"
 import { requireEntitledModule } from "@/lib/modules.server"
 import type { ModuleId } from "@/lib/module-registry"
 import type { VoidTarget, VoidEntityType, VoidRecord } from "@/lib/record-void"
@@ -26,14 +27,15 @@ const catalog: Record<VoidEntityType,{table:string;label:string;path:string;view
 }
 export const voidEntityCatalog = catalog
 export type VoidLoadedRecord={record:VoidRecord;data:Record<string,unknown>}
-export function canRequestRecordVoid(ctx:Pick<ServerContext,'can'>,type:VoidEntityType) {return catalog[type].request.some(permission=>ctx.can(permission))}
+/** Payment milestones are not voidable on their own (JIE-115); voiding the Funnel covers them. */
+export function canRequestRecordVoid(ctx:Pick<ServerContext,'can'>,type:VoidEntityType) {return type!=='payment_milestone'&&catalog[type].request.some(permission=>ctx.can(permission))}
 export async function loadVoidRecord(tx:Tx,ctx:ServerContext,target:VoidTarget,mode:'request'|'review'='request',allowInactive=false):Promise<VoidLoadedRecord> {
  const definition=catalog[target.type]
  if(!ctx.can(definition.view)||(mode==='request'&&!canRequestRecordVoid(ctx,target.type)))throw new Error('FORBIDDEN: insufficient record permissions')
  if(definition.module)await requireEntitledModule(definition.module)
  const [row]=await tx.execute<{data:Record<string,unknown>;owner:string|null}>(sql`select to_jsonb(t) as data, ${sql.raw(definition.owner)} as owner from ${sql.identifier(definition.table)} t where t.id=${target.id} and t.tenant_id=${ctx.tenantId}`)
  if(!row)throw new Error('Record not available')
- const visible=await visibleMemberIds(tx,ctx)
+ const visible=mode==='request'?await manageableMemberIds(tx,ctx):await visibleMemberIds(tx,ctx)
  if(target.type!=='product'&&!canManageAllRecords(ctx)&&(!row.owner||!ownsOrManages(visible,row.owner)))throw new Error('FORBIDDEN: record outside your access')
  const data=row.data
  if(target.type==='payment_milestone'&&!canManageAllRecords(ctx)) {

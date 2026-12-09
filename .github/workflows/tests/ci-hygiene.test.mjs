@@ -14,7 +14,6 @@ const WORKFLOW_FILES = [
   "release-images.yml",
   "deploy-staging.yml",
   "deploy.yml",
-  "deploy-control-plane.yml",
 ]
 
 function loadYamlFile(url) {
@@ -27,7 +26,6 @@ test("composite setup action exists and all third-party actions are SHA-pinned",
   const targets = [
     setupActionUrl,
     new URL("../quality.yml", import.meta.url),
-    new URL("../deploy-control-plane.yml", import.meta.url),
   ]
 
   for (const url of targets) {
@@ -68,10 +66,10 @@ test("quality.yml scopes pnpm installs, splits unit/DB suites, and caches web bu
     return step.with?.filter
   }
 
-  assert.equal(setupFilter("quality"), "--filter web... --filter @crm/deployment-agent...")
+  assert.equal(setupFilter("quality"), "--filter web...")
   assert.equal(setupFilter("web-checks"), "--filter web...")
   assert.equal(setupFilter("quotation-pagination"), "--filter web...")
-  assert.equal(setupFilter("vendor"), "--filter control-plane... --filter @crm/deployment-agent...")
+  assert.equal(jobs.vendor, undefined)
   assert.equal(setupFilter("workflows"), "--filter .")
 
   const qualityRuns = (jobs.quality?.steps ?? []).map((s) => s.run).filter(Boolean)
@@ -102,23 +100,17 @@ test("quality.yml scopes pnpm installs, splits unit/DB suites, and caches web bu
   )
 })
 
-test(".dockerignore excludes control-plane sources while preserving lockfile and agent inputs", () => {
+test(".dockerignore keeps deploy assets and does not reference retired packages", () => {
   const lines = readFileSync(dockerignoreUrl, "utf8")
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith("#"))
 
-  assert.ok(lines.includes("apps/control-plane/*"), ".dockerignore must exclude apps/control-plane/*")
-  assert.ok(
-    lines.includes("!apps/control-plane/package.json"),
-    ".dockerignore must keep apps/control-plane/package.json for pnpm frozen-lockfile",
-  )
   for (const forbidden of [
-    "apps/deployment-agent",
-    "apps/deployment-agent/*",
+    "apps/control-plane/*",
     "deploy",
     "deploy/*",
   ]) {
-    assert.ok(!lines.includes(forbidden), `.dockerignore must not exclude ${forbidden} needed by agent Dockerfile`)
+    assert.ok(!lines.includes(forbidden), `.dockerignore must not include ${forbidden}`)
   }
 })

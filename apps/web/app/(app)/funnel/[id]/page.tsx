@@ -1,16 +1,23 @@
 
 import { canEnterProjectCodes } from "@/lib/project-code-permissions"
 import { isPaymentMilestoneEligible } from "@/lib/payment-milestone-lifecycle"
+import { isPrimaryEligibleStatus } from "@/lib/quotation-primary"
+import { QuotationBillingSchedule } from "@/components/quotation-billing-schedule"
+import { sql } from "drizzle-orm"
+import { withTenant } from "@/lib/actions"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 import { FolderPlusIcon, ClockIcon, FileTextIcon } from "lucide-react"
 
 import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
+import { canManageAllRecords } from "@/lib/access-scope"
+import { CancelPendingStageButton } from "../cancel-pending-stage-button"
 import { getEntitledModuleMap } from "@/lib/modules.server"
 import {
   listAccountOptions,
   listFunnelsWithStages,
+  listProductOptions,
   listProjectNatures,
   listCustomFunnelFields,
   listEntities,
@@ -25,6 +32,7 @@ import {
   getOpportunity,
   listOpportunityProjects,
   listOpportunityProducts,
+  listFunnelAccountFamily,
   listPersonsWithAccount,
 } from "../actions"
 import { listFunnelMilestones } from "@/app/(app)/payment-milestones/actions"
@@ -35,6 +43,7 @@ import { isTerminalKind, selectableTargets } from "../stage-transitions"
 import { listDealCosts } from "../cost-actions"
 import { listContractYears } from "../contract-actions"
 import { FunnelDetailBody } from "./funnel-detail-body"
+import { CloneFunnelDialog } from "../clone-funnel-dialog"
 
 export default async function OpportunityDetailPage({
   params,
@@ -58,6 +67,8 @@ export default async function OpportunityDetailPage({
     documents,
     relatedProjects,
     relatedProducts,
+    catalogProducts,
+    productAccountFamily,
     dealCosts,
     contractYears,
     entities,
@@ -76,6 +87,8 @@ export default async function OpportunityDetailPage({
     listOpportunityDocuments(id),
     listOpportunityProjects(id),
     listOpportunityProducts(id),
+    listProductOptions(),
+    listFunnelAccountFamily(id),
     listDealCosts(id),
     listContractYears(id),
     listEntities(),
@@ -122,10 +135,26 @@ export default async function OpportunityDetailPage({
   // Funnel completeness — drives the per-stage entry-requirement gate. Presets
   // read real columns; custom fields read opp.customFields against the tenant's
   // custom field definitions.
+  const dealScopeMode = (opp.dealScopeMode ?? "synced") as "synced" | "independent"
+  const isZeroValueDeal =
+    opp.amount != null &&
+    Number(opp.amount) === 0 &&
+    (!!opp.primaryQuotationId || dealScopeMode === "independent")
+  const dealScopeTotal =
+    relatedProducts.length > 0
+      ? (
+          relatedProducts.reduce(
+            (sum, item) => sum + Math.round(Number(item.totalPrice ?? 0) * 100),
+            0
+          ) / 100
+        ).toFixed(2)
+      : null
+
   const gate = buildStageGate(
     {
       hasEstimate:
-        opp.estimatedAmount != null && Number(opp.estimatedAmount) > 0,
+        (opp.estimatedAmount != null && Number(opp.estimatedAmount) > 0) ||
+        isZeroValueDeal,
       hasCloseDate: !!opp.expectedCloseDate,
       hasContact: !!opp.primaryPersonId,
       hasNature: projectNatureNames.length > 0,
@@ -147,7 +176,10 @@ export default async function OpportunityDetailPage({
       hasProcurementStage: !!opp.procurementStage?.trim(),
       hasNegotiationDone: !!opp.negotiationDone,
       hasNegotiationDate: !!opp.negotiationDate,
-      hasExpectedInvoice: !!opp.expectedInvoiceMonth && !!opp.expectedInvoiceYear,
+      hasExpectedInvoice:
+        isZeroValueDeal ||
+        (!!opp.expectedInvoiceMonth && !!opp.expectedInvoiceYear) ||
+        milestones.some((m) => !!m.expectedInvoiceMonth && !!m.expectedInvoiceYear),
       hasProjectYear: opp.projectYear != null,
       hasAwardDate: !!opp.awardDate,
       hasPurchaseOrderNumber: !!opp.purchaseOrderNumber?.trim(),
@@ -176,19 +208,108 @@ export default async function OpportunityDetailPage({
   const canAdvance = ctx.can(PERMISSIONS.STAGE_ADVANCE)
   const canCreateQuote = ctx.can(PERMISSIONS.QUOTATION_CREATE)
   const canManageMilestones = ctx.can(PERMISSIONS.PAYMENT_MILESTONE_MANAGE)
-  const acceptedQuotation = detail.quotations.find((q) => q.status === "accepted" && !q.deletedAt)
+  const acceptedQuotation = detail.quotations.find((q) => q.status === "won" && !q.deletedAt)
+  const primaryQuotation = detail.quotations.find(
+    (q) => q.id === opp.primaryQuotationId && !q.deletedAt
+  ) ?? null
   const milestoneEligible = isPaymentMilestoneEligible({
     stageCode: stage.code,
     stageKind: stage.kind,
     funnelStatus: opp.status,
     quotationStatus: acceptedQuotation?.status,
   })
+  const { lockedMilestoneIds, primaryLineIds } =
+    ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW) && (milestones.length > 0 || primaryQuotation)
+      ? await withTenant(PERMISSIONS.PAYMENT_MILESTONE_VIEW, async (tx, tctx) => {
+          const [lockedRows, lineRows] = await Promise.all([
+            milestones.length > 0
+              ? tx.execute<{ id: string }>(
+                  sql`select m.id from payment_milestones m where m.funnel_id = ${id} and m.tenant_id = ${tctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))`
+                )
+              : Promise.resolve([]),
+            primaryQuotation && milestones.some((m) => !!m.quotationLineItemId)
+              ? tx.execute<{ id: string }>(
+                  sql`select id from quotation_line_items where quotation_id = ${primaryQuotation.id}`
+                )
+              : Promise.resolve([]),
+          ])
+          return {
+            lockedMilestoneIds: lockedRows.map((r) => r.id),
+            primaryLineIds: new Set(lineRows.map((r) => r.id)),
+          }
+        })
+      : { lockedMilestoneIds: [], primaryLineIds: new Set<string>() }
+  const lockedMilestoneSet = new Set(lockedMilestoneIds)
+  const inlineBillingSchedule =
+    ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW) &&
+    (dealScopeMode === "independent" ||
+      (primaryQuotation && isPrimaryEligibleStatus(primaryQuotation.status))) ? (
+      <QuotationBillingSchedule
+        funnelId={id}
+        quotationId={primaryQuotation?.id}
+        currency={primaryQuotation?.currency ?? opp.currency}
+        netValue={
+          dealScopeMode === "independent" && dealScopeTotal !== null
+            ? dealScopeTotal
+            : (primaryQuotation?.netValue ?? "0.00")
+        }
+        dealScopeMode={dealScopeMode}
+        quotations={detail.quotations
+          .filter((q) => !q.deletedAt)
+          .map((q) => ({
+            id: q.id,
+            quoteNumber: q.quoteNumber,
+            status: q.status,
+            isPrimary: q.isPrimary,
+            realisationKind: q.realisationKind,
+          }))}
+        lockedIds={lockedMilestoneIds}
+        fallbackAccountName={accountName}
+        products={relatedProducts.map((p) => ({
+          id: p.id,
+          description: p.description,
+          accountId: p.accountId,
+          totalPrice: p.totalPrice,
+        }))}
+        accounts={productAccountFamily.map((m) => ({
+          id: m.id,
+          name: m.name,
+          label: m.code ? `${m.name} (${m.code})` : m.name,
+        }))}
+        initial={milestones.map((row) => ({
+          id: row.id,
+          title: row.title,
+          amount: row.amount,
+          description: row.description,
+          dueDate: row.dueDate,
+          status: row.status,
+          quotationId: row.quotationId,
+          quotationLineItemId:
+            lockedMilestoneSet.has(row.id) ||
+            (row.quotationLineItemId && primaryLineIds.has(row.quotationLineItemId))
+              ? row.quotationLineItemId
+              : null,
+          opportunityProductId: row.opportunityProductId,
+          accountId: row.accountId,
+          expectedInvoiceMonth: row.expectedInvoiceMonth ?? "",
+          expectedInvoiceYear: row.expectedInvoiceYear ?? 0,
+        }))}
+        canManage={
+          canManageMilestones &&
+          opp.status !== "lost" &&
+          (opp.status !== "won" || dealScopeMode === "independent")
+        }
+      />
+    ) : null
   const canCreateProject =
     modules.projects && ctx.can(PERMISSIONS.PROJECT_CREATE)
 
   const workflowActions = (
         <div className="flex flex-wrap items-center justify-end gap-2" aria-label="Workflow actions">
             <span className="mr-auto text-sm font-semibold">Workflow actions</span>
+            {ctx.can(PERMISSIONS.OPPORTUNITY_CREATE) ? (
+              <CloneFunnelDialog sourceFunnelId={opp.id} sourceFunnelName={opp.name} />
+            ) : null}
             {canCreateQuote ? (
               <Button
                 variant="outline"
@@ -240,6 +361,21 @@ export default async function OpportunityDetailPage({
                 opportunityName={container?.name}
                 ppvvc={container}
                 canEditPpvvc={canUpdate}
+                wonQuotation={
+                  primaryQuotation
+                    ? {
+                        id: primaryQuotation.id,
+                        quoteNumber: primaryQuotation.quoteNumber,
+                        status: primaryQuotation.status,
+                        validUntil: primaryQuotation.validUntil,
+                        canMarkWon: ctx.can(PERMISSIONS.QUOTATION_ACCEPT),
+                        manageAny: ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY),
+                        canCreateRevision: ctx.can(PERMISSIONS.QUOTATION_CREATE),
+                        canCreateProject: modules.projects && ctx.can(PERMISSIONS.PROJECT_CREATE),
+                        projectNatures,
+                      }
+                    : null
+                }
               />
             )}
         </div>
@@ -265,6 +401,12 @@ export default async function OpportunityDetailPage({
             <Link href="/approvals" className="font-medium underline">
               View in Approvals
             </Link>
+            {pendingApproval.requesterMemberId === ctx.memberId || canManageAllRecords(ctx) || ctx.isSuperadmin ? (
+              <CancelPendingStageButton
+                requestId={pendingApproval.id}
+                targetStageName={pendingApproval.targetStageName}
+              />
+            ) : null}
           </StatusCallout>
         ) : null}
 
@@ -320,10 +462,22 @@ export default async function OpportunityDetailPage({
           quotations={detail.quotations}
           projects={relatedProjects}
           products={relatedProducts}
+          catalogProducts={catalogProducts}
+          productAccountFamily={productAccountFamily.map((m) => ({
+            id: m.id,
+            name: m.name,
+            label: m.code ? `${m.name} (${m.code})` : m.name,
+          }))}
+          primaryQuoteNet={
+            detail.quotations.find(
+              (q) => q.id === opp.primaryQuotationId && !q.deletedAt
+            )?.netValue ?? null
+          }
           costs={dealCosts}
           costRevenue={Number(opp.amount ?? opp.estimatedAmount ?? 0)}
           canManageCosts={canUpdate}
           canCreateQuote={canCreateQuote}
+          canUpdateQuote={ctx.can(PERMISSIONS.QUOTATION_UPDATE)}
           canCreateProject={canCreateProject}
           canEdit={canUpdate}
           canEnterProjectCode={canEnterProjectCodes(ctx)}
@@ -337,9 +491,15 @@ export default async function OpportunityDetailPage({
           activity={activityWithApprovals}
           documents={documents}
           milestones={milestones}
+          billingSchedule={inlineBillingSchedule}
           canManageMilestones={canManageMilestones}
-          milestoneValueCeiling={acceptedQuotation?.netValue ?? null}
+          milestoneValueCeiling={
+            dealScopeMode === "independent" && dealScopeTotal !== null
+              ? dealScopeTotal
+              : (primaryQuotation?.netValue ?? opp.estimatedAmount ?? null)
+          }
           milestoneEligible={milestoneEligible}
+          dealScopeMode={dealScopeMode}
           canViewMilestones={ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW)}
         />
 

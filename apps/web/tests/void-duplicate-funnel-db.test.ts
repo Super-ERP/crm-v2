@@ -14,6 +14,11 @@ vi.mock("@/lib/access-scope", () => ({
 }))
 vi.mock("@/server/audit", () => ({ writeAudit: mocks.audit }))
 vi.mock("@/server/services/activity", () => ({ logActivity: mocks.activity }))
+vi.mock("@/server/services/notifications", () => ({
+  enqueueNotification: vi.fn(async () => ({ notificationId: null, outboxId: null })),
+  enqueueNotificationsForMembers: vi.fn(async () => ({ notificationIds: [], outboxIds: [] })),
+  lookupMemberName: vi.fn(async () => "Member"),
+}))
 import { requestFunnelVoid, decideFunnelVoid } from "@/server/services/funnel-void-approval"
 import { visibleMemberIds } from "@/lib/access-scope"
 import { PERMISSIONS } from "@/lib/permissions"
@@ -45,7 +50,7 @@ integration("void duplicate PostgreSQL boundary", () => {
     db = drizzle(dbSql)
     await dbSql.unsafe(`
       create table member(id text primary key,organization_id text);
-      create table membership_profiles(member_id text,tenant_id text,status text);
+      create table membership_profiles(member_id text,tenant_id text,status text,role_id uuid);
       create table member_roles(member_id text,tenant_id text,role_id uuid);
       create table roles(id uuid,tenant_id text);
       create table role_permissions(role_id uuid,tenant_id text,permission_id uuid);
@@ -54,7 +59,7 @@ integration("void duplicate PostgreSQL boundary", () => {
       create table funnel_void_requests(id uuid primary key default gen_random_uuid(),tenant_id text,funnel_id uuid,retained_funnel_id uuid,requester_member_id text,owner_member_id text,reason text,status approval_status default 'pending',decision_note text,decided_by_member_id text,requested_at timestamptz default now(),decided_at timestamptz);
       create unique index funnel_void_one_pending on funnel_void_requests(tenant_id,funnel_id) where status='pending';
       create table pipeline_stages(id uuid primary key,tenant_id text,kind text,code text default 'won');
-      create table funnels(id uuid primary key,tenant_id text,name text,account_id uuid,currency text,opportunity_id uuid,owner_member_id text,status text,primary_quotation_id uuid,current_stage_id uuid,estimated_amount numeric,deleted_at timestamptz,updated_at timestamptz);
+      create table funnels(id uuid primary key,tenant_id text,name text,account_id uuid,currency text,opportunity_id uuid,owner_member_id text,status text,primary_quotation_id uuid,current_stage_id uuid,amount numeric,estimated_amount numeric,deleted_at timestamptz,updated_at timestamptz);
       create table quotations(id uuid primary key,tenant_id text,funnel_id uuid,status text,is_primary boolean,deleted_at timestamptz,updated_at timestamptz);
       create table projects(id uuid primary key,tenant_id text,funnel_id uuid,quotation_id uuid,deleted_at timestamptz,owner_member_id text);
       create table payment_milestones(id uuid primary key,tenant_id text,funnel_id uuid,quotation_id uuid,project_id uuid,expected_invoice_month text,expected_invoice_year integer,status text,invoice_number text,invoice_date date,so_number text,deleted_at timestamptz);
@@ -90,7 +95,7 @@ integration("void duplicate PostgreSQL boundary", () => {
     await dbSql`insert into pipeline_stages(id,tenant_id,kind) values (${stage},${tenant},'WON')`
     await dbSql`insert into opportunities(id,tenant_id,total_estimated_funnel_amount) values (${parent},${tenant},200)`
     for (const id of [source,retained]) await dbSql`insert into funnels(id,tenant_id,name,account_id,currency,opportunity_id,owner_member_id,status,current_stage_id,estimated_amount) values (${id},${tenant},${id===source?'Duplicate':'Correct deal'},${customer},'MYR',${parent},'manager','won',${stage},100)`
-    await dbSql`insert into quotations(id,tenant_id,funnel_id,status,is_primary) values (${quote},${tenant},${source},'accepted',true)`
+    await dbSql`insert into quotations(id,tenant_id,funnel_id,status,is_primary) values (${quote},${tenant},${source},'won',true)`
     await dbSql`insert into payment_milestones(id,tenant_id,funnel_id,quotation_id,status) values (${milestone},${tenant},${source},${quote},'pending_invoicing')`
     await dbSql`insert into stage_approval_requests(id,tenant_id,funnel_id,status) values (${randomUUID()},${tenant},${source},'pending')`
     mocks.audit.mockImplementation(async (tx: Tx, context: ServerContext, entry: {action:string;after:unknown}) => tx.execute(query`insert into audit_log values (${context.tenantId},${entry.action},${JSON.stringify(entry.after)}::jsonb)`))
@@ -102,7 +107,7 @@ integration("void duplicate PostgreSQL boundary", () => {
     expect(await visibleMilestones()).toHaveLength(1)
     expect(await run()).toMatchObject({ retainedFunnelId: retained, archivedQuotationCount: 1 })
     expect((await dbSql`select id from funnels where deleted_at is null`).map(row=>row.id)).toEqual([retained])
-    expect((await dbSql`select status,deleted_at,is_primary from quotations where id=${quote}`)[0]).toMatchObject({status:"accepted",is_primary:false,deleted_at:expect.anything()})
+    expect((await dbSql`select status,deleted_at,is_primary from quotations where id=${quote}`)[0]).toMatchObject({status:"won",is_primary:false,deleted_at:expect.anything()})
     expect((await dbSql`select * from payment_milestones where id=${milestone}`)[0].status).toBe("pending_invoicing")
     expect(await visibleMilestones()).toHaveLength(0)
     expect(await dbSql`select id from quotations where deleted_at is null`).toHaveLength(0)

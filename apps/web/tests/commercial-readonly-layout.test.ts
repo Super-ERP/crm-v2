@@ -73,10 +73,9 @@ describe("commercial read-only app shell", () => {
     })
     mocks.getDeploymentAccess.mockResolvedValue({
       mode: "read_only",
-      reason: "Lease grace period has ended",
+      reason: "Manual freeze",
+      maintenanceMessage: null,
       writeAllowed: false,
-      graceUntil: "2026-08-18T00:00:00.000Z",
-      recoveryDeadline: null,
     })
 
     const tree = await AppLayout({
@@ -85,8 +84,8 @@ describe("commercial read-only app shell", () => {
     const serialized = JSON.stringify(tree)
 
     expect(serialized).toContain("CRM records remain visible")
-    expect(serialized).toContain("Commercial read-only mode")
-    expect(serialized).toContain("Lease grace period has ended")
+    expect(serialized).toContain("Read-only mode")
+    expect(serialized).toContain("Manual freeze")
     expect(serialized).not.toContain("Recovery deadline")
   })
 
@@ -103,7 +102,7 @@ describe("commercial read-only app shell", () => {
     })
     mocks.ensureBootstrap.mockRejectedValue(new LicenseReadOnlyError({
       operation: "membership_mutation",
-      reason: "Subscription is suspended",
+      reason: "Manual freeze",
       recoveryDeadline: null,
     }))
 

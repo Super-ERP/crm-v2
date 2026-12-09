@@ -10,7 +10,8 @@ import type { ActionResult } from '@/lib/action-result'
 import { runAction } from '@/lib/action-result'
 import { VOID_ENTITY_TYPES,voidTargetSchema,type VoidTarget,type VoidImpact,type VoidEntityType } from '@/lib/record-void'
 import { voidEntityCatalog } from '@/server/services/record-void-registry'
-import { getRecordVoidImpact,requestRecordVoid,decideRecordVoid } from '@/server/services/record-void'
+import { getRecordVoidImpact,requestRecordVoid,decideRecordVoid,cancelRecordVoid } from '@/server/services/record-void'
+import { scheduleOutboxDrain } from '@/server/services/mailer'
 import { lockRecordVoidGraph } from '@/server/services/record-void-lock'
 import { canManageAllRecords,visibleMemberIds } from '@/lib/access-scope'
 import { getEntitledModuleMap } from '@/lib/modules.server'
@@ -34,7 +35,9 @@ export async function previewRecordVoid(target:VoidTarget):Promise<ActionResult<
 export async function submitRecordVoid(input:unknown) {
  return runAction(async()=>{
   const ctx=await requireContext()
-  const requestId=await runInTenant(ctx.tenantId,tx=>requestRecordVoid(tx,ctx,input),{deadlockRetries:2})
+  const outboxIds:string[]=[]
+  const requestId=await runInTenant(ctx.tenantId,tx=>requestRecordVoid(tx,ctx,input,outboxIds),{deadlockRetries:2})
+  scheduleOutboxDrain(ctx.tenantId,outboxIds)
   revalidatePath('/approvals')
   return {requestId}
  })
@@ -43,12 +46,23 @@ export async function decideUniversalVoid(input:{requestId:string;approve:boolea
  return runAction(async()=>{
   const value=z.object({requestId:z.string().uuid(),approve:z.boolean(),note:z.string().max(1000),fingerprint:z.string().regex(/^[a-f0-9]{64}$/).optional()}).strict().parse(input)
   const ctx=await requireContext()
-  const target=await runInTenant(ctx.tenantId,tx=>decideRecordVoid(tx,ctx,value),{deadlockRetries:2})
+  const outboxIds:string[]=[]
+  const target=await runInTenant(ctx.tenantId,tx=>decideRecordVoid(tx,ctx,value,outboxIds),{deadlockRetries:2})
+  scheduleOutboxDrain(ctx.tenantId,outboxIds)
   revalidatePath('/','layout')
   return target
  })
 }
-export type UniversalVoidRow={id:string;entityType:VoidEntityType;entityId:string;impact:VoidImpact;reason:string;status:string;requesterName:string|null;requesterMemberId:string;requestedAt:string;decidedAt:string|null;decisionNote:string|null;deciderName:string|null;queueSortKey?:string}
+export async function cancelUniversalVoid(input:{requestId:string;note?:string}) {
+ return runAction(async()=>{
+  const value=z.object({requestId:z.string().uuid(),note:z.string().max(1000).optional()}).strict().parse(input)
+  const ctx=await requireContext()
+  const target=await runInTenant(ctx.tenantId,tx=>cancelRecordVoid(tx,ctx,value.requestId,value.note),{deadlockRetries:2})
+  revalidatePath('/','layout')
+  return target
+ })
+}
+export type UniversalVoidRow={id:string;entityType:VoidEntityType;entityId:string;impact:VoidImpact;reason:string;status:string;requesterName:string|null;requesterMemberId:string;canCancel?:boolean;requestedAt:string;decidedAt:string|null;decisionNote:string|null;deciderName:string|null;queueSortKey?:string}
 export async function listUniversalVoidRequests(tab:'mine'|'incoming',queue:ApprovalQueueRead) {
  const ctx=await requireContext()
  const empty={rows:[] as UniversalVoidRow[],total:0}
@@ -63,7 +77,8 @@ export async function listUniversalVoidRequests(tab:'mine'|'incoming',queue:Appr
   const permissionKeys=[...ctx.permissions]
   const financial=sql`not exists(select 1 from jsonb_array_elements_text(coalesce(r.impact->'requiredPermissions','[]'::jsonb)) required(key) where not (required.key=any(ARRAY[${sql.join(permissionKeys.map(key=>sql`${key}`),sql`, `)}]::text[])))`
   const condition=tab==='mine'?sql`r.requester_member_id=${memberId}`:sql`r.status='pending' and r.requester_member_id<>${memberId} and ${scoped} and ${financial} and (r.entity_type<>'sales_order' or ${ctx.can('sales_order.approve')}) and (r.entity_type<>'finance_doc' or ${ctx.can('finance.manage')})`
-  const source=sql`select r.id,r.entity_type as "entityType",r.entity_id as "entityId",r.impact,r.reason,r.status,r.requester_member_id as "requesterMemberId",u.name as "requesterName",r.requested_at as "requestedAt",r.decided_at as "decidedAt",r.decision_note as "decisionNote",du.name as "deciderName",floor(extract(epoch from r.requested_at)*1000000)::bigint::text as "queueSortKey",concat_ws(' ',r.impact->'target'->>'label',r.reason,u.name,r.entity_type) as "queueSearch"
+  const allowAdminCancel=Boolean(canManageAllRecords(ctx)||ctx.isSuperadmin)
+  const source=sql`select r.id,r.entity_type as "entityType",r.entity_id as "entityId",r.impact,r.reason,r.status,r.requester_member_id as "requesterMemberId",(r.status='pending' and (r.requester_member_id=${memberId} or ${allowAdminCancel})) as "canCancel",u.name as "requesterName",r.requested_at as "requestedAt",r.decided_at as "decidedAt",r.decision_note as "decisionNote",du.name as "deciderName",floor(extract(epoch from r.requested_at)*1000000)::bigint::text as "queueSortKey",concat_ws(' ',r.impact->'target'->>'label',r.reason,u.name,r.entity_type) as "queueSearch"
    from record_void_requests r join member m on m.id=r.requester_member_id and m.organization_id=r.tenant_id join "user" u on u.id=m.user_id left join member dm on dm.id=r.decided_by_member_id and dm.organization_id=r.tenant_id left join "user" du on du.id=dm.user_id
    where r.tenant_id=${ctx.tenantId} and r.entity_type in (${sql.join(allowed.map(type=>sql`${type}`),sql`,`)}) and ${condition}`
   const rows=await tx.execute<UniversalVoidRow&{queueTotal?:number}>(approvalQueueSql(source,'record_void',queue))

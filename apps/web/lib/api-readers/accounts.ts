@@ -5,6 +5,7 @@ import { recordFilterRelated, recordSort } from "@/server/services/table-control
 import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm"
 import { alias } from "drizzle-orm/pg-core"
 import type { RecordListQuery } from "@/lib/record-list-query"
+import { getAccountFamily } from "@/server/services/account-family"
 import type { Tx, ServerContext } from "@/lib/actions"
 import { visibleMemberIds, ownerScope, accountReadScope, ownsOrManages } from "@/lib/access-scope"
 import { accounts, persons, pipelineStages, funnels, member, user } from "@/db/schema"
@@ -118,18 +119,36 @@ export async function accountsGet(
     .where(and(eq(accounts.id, id), isNull(accounts.deletedAt)))
     .limit(1)
   if (!account) return null
-  if (account.accountType !== "reseller" && !ownsOrManages(visible, account.ownerMemberId)) return null
 
+  const family = await getAccountFamily(tx, ctx.tenantId, id)
   const parent = account.parentAccountId
     ? ((
         await tx
           .select()
           .from(accounts)
           .where(
-            and(eq(accounts.id, account.parentAccountId), isNull(accounts.deletedAt), accountReadScope(visible))
+            and(eq(accounts.id, account.parentAccountId), isNull(accounts.deletedAt))
           )
           .limit(1)
       )[0] ?? null)
+    : null
+
+  const canReadViaParent = Boolean(
+    parent && ownsOrManages(visible, parent.ownerMemberId)
+  )
+  const canReadViaRoot = Boolean(
+    family && family.rootAccount.id !== id && ownsOrManages(visible, family.rootAccount.ownerMemberId)
+  )
+  if (
+    account.accountType !== "reseller" &&
+    !ownsOrManages(visible, account.ownerMemberId) &&
+    !canReadViaParent &&
+    !canReadViaRoot
+  ) {
+    return null
+  }
+  const visibleParent = parent && (parent.accountType === "reseller" || ownsOrManages(visible, parent.ownerMemberId) || canReadViaRoot)
+    ? parent
     : null
 
   // For resellers, resolve the linked end-user client account (name + id).
@@ -163,6 +182,11 @@ export async function accountsGet(
     .where(and(eq(persons.accountId, id), isNull(persons.deletedAt)))
     .orderBy(asc(persons.firstName))
 
+  const funnelAccountIds =
+    account.parentAccountId && family && family.rootAccount.id !== id
+      ? [id, family.rootAccount.id]
+      : [id]
+
   const pipelinesForAccount = await tx
     .select({
       funnelId: funnels.id,
@@ -180,7 +204,7 @@ export async function accountsGet(
     .innerJoin(pipelineStages, eq(funnels.currentStageId, pipelineStages.id))
     .where(
       and(
-        eq(funnels.accountId, id),
+        inArray(funnels.accountId, funnelAccountIds),
         isNull(funnels.deletedAt),
         ownerScope(funnels.ownerMemberId, visible)
       )
@@ -201,7 +225,7 @@ export async function accountsGet(
 
   return {
     account,
-    parent,
+    parent: visibleParent,
     endUserAccount,
     children,
     contacts,

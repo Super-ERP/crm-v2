@@ -17,7 +17,7 @@ Requests can be submitted with blockers so the reviewer can coordinate correctio
 | Product | Active quotation and funnel-product references | Archive catalogue entry; retain historical line snapshots |
 | Opportunity | Live child funnels | Archive pursuit after its children are resolved |
 | Funnel, any stage | Live quotations, projects, milestones, contracts, years, costs; intercompany reconciliation | Archive, cancel pending stage requests, recalculate parent currency totals |
-| Quotation, including Accepted | Live projects and milestones | Void/archive; repair primary quote, quoted value and derived products |
+| Quotation, including Won | Live projects and milestones | Void/archive; repair primary quote, quoted value and derived products |
 | Project, including already Cancelled | Live Sales Orders, milestones and finance documents; intercompany reconciliation | Archive delivery record; retain original value and source links |
 | Payment milestone | Live linked finance documents; financial review if it has invoice history | Archive schedule and release active allocation; preserve invoice snapshot |
 | Sales Order | Every live finance document, including drafts | Terminal Void, preserving official SO number and supporting files |

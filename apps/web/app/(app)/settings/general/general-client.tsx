@@ -238,8 +238,8 @@ function GeneralForm({
               </div>
               <p className="text-xs text-muted-foreground">
                 Read-only — identifies this entity in backend operations.
-                Optional module ownership is applied deployment-wide through a
-                vendor-signed runtime entitlement, not per entity.
+                Optional modules are enabled deployment-wide in Platform Admin,
+                not per entity.
               </p>
             </div>
             <FormField

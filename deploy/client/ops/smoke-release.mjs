@@ -1,9 +1,9 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 
-// Disposable local smoke environment: never connects to client data or the vendor agent.
+// Disposable local smoke environment: never connects to client data.
 const directory = resolve(process.argv[2])
 const manifest = JSON.parse(readFileSync(resolve(directory, 'release-manifest.json'), 'utf8'))
 const project = `crm-smoke-${process.env.GITHUB_RUN_ID ?? Date.now()}`
@@ -22,17 +22,11 @@ const environment = {
   PLATFORM_MASTER_EMAIL: 'master@staging.example.com', PLATFORM_MASTER_PASSWORD: secret(),
   BOOTSTRAP_OWNER_EMAIL: 'master@staging.example.com', BETTER_AUTH_SECRET: secret(),
   APP_URL: 'http://127.0.0.1:18092', BETTER_AUTH_URL: 'http://127.0.0.1:18092',
-  DEPLOYMENT_ID: randomUUID(), AGENT_WEB_SECRET: randomBytes(32).toString('base64url'),
   RELEASE_TAG: manifest.release_tag, SOURCE_COMMIT_SHA: manifest.source_commit,
-  APPLICATION_VERSION: manifest.release_version, AGENT_VERSION: manifest.release_version,
-  MIGRATION_VERSION: manifest.migration_version,
-  CONTROL_PLANE_URL: 'https://unused.example.invalid', DEPLOYMENT_ENV: 'staging',
-  IMAGE_DIGEST: manifest.images.find(image => image.name === 'web').digest,
+  DEPLOYMENT_ENV: 'staging', ALLOW_UNRELEASED_MODULES: 'false',
   SEED_SAMPLE_DATA: 'false', GATEWAY_HOST_PORT: '18092', DB_HOST_PORT: '15439',
 }
-// Trust set is public, supplied by the staging environment, never borrowed from production.
-if (!environment.VENDOR_ENTITLEMENT_TRUST_SET) throw new Error('Staging trust set is missing')
-for (const name of ['web', 'migrator', 'backup', 'agent']) environment[`${name.toUpperCase()}_IMAGE`] = manifest.images.find(image => image.name === name).image_ref
+for (const name of ['web', 'migrator', 'backup']) environment[`${name.toUpperCase()}_IMAGE`] = manifest.images.find(image => image.name === name).image_ref
 const override = resolve(directory, 'smoke.override.yaml')
 writeFileSync(override, 'services:\n  gateway:\n    ports: !override\n      - "127.0.0.1:18092:8081"\n')
 const compose = (...args) => execFileSync('docker', ['compose', '--env-file', '/dev/null', '-p', project, '-f', resolve(directory, 'compose.yaml'), '-f', override, ...args], { env: environment, stdio: 'inherit' })

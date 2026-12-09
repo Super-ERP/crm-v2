@@ -1,4 +1,3 @@
-import { canonicalJson, type EntitlementLease } from "@crm/control-protocol"
 import { drizzle } from "drizzle-orm/postgres-js"
 import { sql } from "drizzle-orm"
 import postgres, { type Sql } from "postgres"
@@ -57,23 +56,13 @@ type QueryLike = {
 }
 
 type DeploymentState = {
-  deployment_id: string | null
-  current_revision: string | number
-  canonical_envelope: string | null
-  canonical_payload: string | null
-  envelope_digest: string | null
-  key_id: string | null
-  signature: string | null
-  issued_at: Date | string | null
-  lease_expires_at: Date | string | null
-  contract_starts_at: Date | string | null
-  contract_ends_at: Date | string | null
-  grace_until: Date | string | null
-  subscription_status: string | null
+  service_mode: string
+  maintenance_message: string | null
   seat_limit: number | null
-  module_ids: string[] | null
-  greatest_trusted_at: Date | string | null
-  accepted_at: Date | string | null
+  module_ids: string[]
+  revision: string | number
+  updated_by: string | null
+  updated_at: Date | string
 }
 
 type GlobalDb = typeof globalThis & { __pgClient?: Sql }
@@ -190,47 +179,18 @@ integration("PPVVC PostgreSQL boundary", () => {
     vi.resetModules()
 
     ;[previousDeploymentState] = await admin<DeploymentState[]>`
-      select deployment_id, current_revision, canonical_envelope, canonical_payload,
-        envelope_digest, key_id, signature, issued_at, lease_expires_at,
-        contract_starts_at, contract_ends_at, grace_until, subscription_status,
-        seat_limit, module_ids, greatest_trusted_at, accepted_at
-      from deployment_control_state where singleton = 1
+      select service_mode, maintenance_message, seat_limit, module_ids, revision, updated_by, updated_at
+      from deployment_settings where singleton = 1
     `
-    const now = Date.now()
-    const issuedAt = new Date(now - 60_000).toISOString()
-    const leaseExpiresAt = new Date(now + 24 * 60 * 60_000 - 60_000).toISOString()
-    const lease: EntitlementLease = {
-      schemaVersion: 2,
-      revision: 1,
-      keyId: "task5-test-key",
-      leaseId: "task5-ppvvc-lease",
-      clientId: "quandatics",
-      deploymentId: "task5-ppvvc-deployment",
-      issuedAt,
-      leaseExpiresAt,
-      contractStartsAt: new Date(now - 24 * 60 * 60_000).toISOString(),
-      contractEndsAt: new Date(now + 365 * 24 * 60 * 60_000).toISOString(),
-      graceUntil: new Date(Date.parse(leaseExpiresAt) + 7 * 24 * 60 * 60_000).toISOString(),
-      subscriptionStatus: "active",
-      planId: "professional",
-      maxActiveUsers: 100,
-      moduleIds: [],
-      addonIds: [],
-      configurationVersion: "task5-test",
-      releaseChannel: "stable",
-      minimumSupportedAppVersion: "0.0.0",
-    }
-    const envelope = { keyId: lease.keyId, payload: lease, signature: "task5-test-signature" }
     await admin`
-      update deployment_control_state set
-        deployment_id = ${lease.deploymentId}, current_revision = ${lease.revision},
-        canonical_envelope = ${canonicalJson(envelope)}, canonical_payload = ${canonicalJson(lease)},
-        envelope_digest = ${"a".repeat(64)}, key_id = ${lease.keyId}, signature = ${envelope.signature},
-        issued_at = ${lease.issuedAt}, lease_expires_at = ${lease.leaseExpiresAt},
-        contract_starts_at = ${lease.contractStartsAt}, contract_ends_at = ${lease.contractEndsAt},
-        grace_until = ${lease.graceUntil}, subscription_status = ${lease.subscriptionStatus}::deployment_subscription_status,
-        seat_limit = ${lease.maxActiveUsers}, module_ids = ${"{}"}::text[],
-        greatest_trusted_at = ${new Date(now).toISOString()}, accepted_at = ${new Date(now).toISOString()}
+      update deployment_settings set
+        service_mode = 'active',
+        maintenance_message = null,
+        seat_limit = 100,
+        module_ids = ${"{}"}::text[],
+        revision = 1,
+        updated_by = null,
+        updated_at = now()
       where singleton = 1
     `
 
@@ -257,19 +217,14 @@ integration("PPVVC PostgreSQL boundary", () => {
     await admin`delete from "user" where id like ${`${prefix}%`}`
     if (previousDeploymentState) {
       await admin`
-        update deployment_control_state set
-          deployment_id = ${previousDeploymentState.deployment_id},
-          current_revision = ${previousDeploymentState.current_revision},
-          canonical_envelope = ${previousDeploymentState.canonical_envelope},
-          canonical_payload = ${previousDeploymentState.canonical_payload},
-          envelope_digest = ${previousDeploymentState.envelope_digest},
-          key_id = ${previousDeploymentState.key_id}, signature = ${previousDeploymentState.signature},
-          issued_at = ${previousDeploymentState.issued_at}, lease_expires_at = ${previousDeploymentState.lease_expires_at},
-          contract_starts_at = ${previousDeploymentState.contract_starts_at}, contract_ends_at = ${previousDeploymentState.contract_ends_at},
-          grace_until = ${previousDeploymentState.grace_until},
-          subscription_status = ${previousDeploymentState.subscription_status}::deployment_subscription_status,
-          seat_limit = ${previousDeploymentState.seat_limit}, module_ids = ${previousDeploymentState.module_ids},
-          greatest_trusted_at = ${previousDeploymentState.greatest_trusted_at}, accepted_at = ${previousDeploymentState.accepted_at}
+        update deployment_settings set
+          service_mode = ${previousDeploymentState.service_mode},
+          maintenance_message = ${previousDeploymentState.maintenance_message},
+          seat_limit = ${previousDeploymentState.seat_limit},
+          module_ids = ${previousDeploymentState.module_ids},
+          revision = ${previousDeploymentState.revision},
+          updated_by = ${previousDeploymentState.updated_by},
+          updated_at = ${previousDeploymentState.updated_at}
         where singleton = 1
       `
     }

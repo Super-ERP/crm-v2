@@ -1,3 +1,5 @@
+export type LeadConversionAccountMode = "individual" | "subaccount" | "existing"
+
 export type LeadConversionInput = {
   leadId: string
   createOpportunity?: boolean
@@ -5,7 +7,10 @@ export type LeadConversionInput = {
   funnelName?: string | null
   projectNatureCode?: string | null
   expectedCloseDate?: string | null
+  accountMode?: LeadConversionAccountMode | null
   existingAccountId?: string | null
+  parentAccountId?: string | null
+  existingOpportunityId?: string | null
   newAccount?: {
     accountType?: "client" | "reseller" | null
     code?: string | null
@@ -43,13 +48,33 @@ export function assertConversionSnapshot(saved: unknown, current: unknown, role:
 
 export function validateConversionInput(input: LeadConversionInput, accountReviewed = true): void {
   if (!input.leadId) throw new Error("Lead is required")
-  if (accountReviewed && !input.existingAccountId && !normalizeRegistrationNumber(input.newAccount?.registrationNumber)) throw new Error("SSM registration number is required for the new account")
+  if (input.accountMode === "subaccount" && !input.parentAccountId) {
+    throw new Error("Parent account is required for a subaccount")
+  }
+  if (input.accountMode === "existing" && !input.existingAccountId) {
+    throw new Error("Select an existing account")
+  }
+  const hasParentSubaccount = Boolean(input.parentAccountId) || input.accountMode === "subaccount"
+  if (
+    accountReviewed &&
+    !input.existingAccountId &&
+    !hasParentSubaccount &&
+    !normalizeRegistrationNumber(input.newAccount?.registrationNumber)
+  ) {
+    throw new Error("SSM registration number is required for the new account")
+  }
   if (input.createOpportunity && !input.projectNatureCode?.trim()) throw new Error("Project Nature is required")
   if (input.expectedCloseDate && (!/^\d{4}-\d{2}-\d{2}$/.test(input.expectedCloseDate) || Number.isNaN(Date.parse(input.expectedCloseDate)) || new Date(input.expectedCloseDate).toISOString().slice(0, 10) !== input.expectedCloseDate))
     throw new Error("Enter a valid expected close date")
 }
 
-export type LeadConversionReview = { newAccount?: LeadConversionInput["newAccount"]; accountCode?: string; registrationChecked?: boolean; independentAccountConfirmed?: boolean }
+export type LeadConversionReview = {
+  newAccount?: LeadConversionInput["newAccount"]
+  parentAccountId?: string | null
+  accountCode?: string
+  registrationChecked?: boolean
+  independentAccountConfirmed?: boolean
+}
 
 /** Punctuation and spacing do not identify independent registered companies. */
 export function normalizeRegistrationNumber(value?: string | null): string {
@@ -60,5 +85,14 @@ export function validateConversionReview(input: LeadConversionInput, review?: Le
   if (input.existingAccountId) return input
   const code = (review?.accountCode ?? "").trim().toUpperCase()
   if (!/^[A-Z0-9]{2,6}$/.test(code)) throw new Error("A company code (2–6 letters/digits) is required for the new account")
-  return { ...input, newAccount: { ...input.newAccount, ...review?.newAccount, code } }
+  const parentAccountId =
+    review?.parentAccountId !== undefined
+      ? review.parentAccountId || null
+      : input.parentAccountId || null
+  return {
+    ...input,
+    accountMode: parentAccountId ? "subaccount" : input.accountMode === "subaccount" ? "individual" : input.accountMode,
+    parentAccountId,
+    newAccount: { ...input.newAccount, ...review?.newAccount, code },
+  }
 }

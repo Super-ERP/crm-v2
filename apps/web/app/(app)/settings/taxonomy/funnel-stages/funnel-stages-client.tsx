@@ -916,7 +916,7 @@ function FunnelStagesCard({
       </CardHeader>
       <CardContent className="grid gap-4">
         <p className="text-sm text-muted-foreground">
-          Stage approval follows a fixed rule and is not set per stage. A reporting manager approves moves that enter or pass 4a from an earlier stage, jump to Won from below 4a, or go back to an earlier stage. Managers with approval permission and no one above them move directly.
+          Moves within early stages (below 4a) apply directly and send an in-app notification to the reporting manager. Entering or passing 4a from an earlier stage, jumping to Won from below 4a, or rolling back from 4a or KIV requires reporting manager approval; top-level approvers with no one above them move directly.
         </p>
         <DataTable
           columns={columns}

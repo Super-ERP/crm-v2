@@ -23,21 +23,21 @@ integration("Funnel board full-stage currency totals", () => {
     await pg`insert into pipelines(id,tenant_id,name) values (${pipeline},${tenant},'Pipeline')`
     await pg`insert into pipeline_stages(id,tenant_id,pipeline_id,name,code,sort_order,kind) values (${stage},${tenant},${pipeline},'Open','1d',1,'OPEN')`
     for (let index = 0; index < 26; index++) await pg`insert into funnels(id,tenant_id,opportunity_id,name,account_id,pipeline_id,current_stage_id,owner_member_id,currency,estimated_amount) values (${randomUUID()},${tenant},${opportunity},'Matching deal',${account},${pipeline},${stage},'owner','MYR',100)`
-    for (const [estimate,quoted] of [[null,"120"],["0","500"],[null,null]]) await pg`insert into funnels(id,tenant_id,opportunity_id,name,account_id,pipeline_id,current_stage_id,owner_member_id,currency,estimated_amount,amount) values (${randomUUID()},${tenant},${opportunity},'Matching deal',${account},${pipeline},${stage},'owner','USD',${estimate},${quoted})`
+    for (const [estimate,quoted] of [[null,"120"],["0","500"],["0",null],[null,null]]) await pg`insert into funnels(id,tenant_id,opportunity_id,name,account_id,pipeline_id,current_stage_id,owner_member_id,currency,estimated_amount,amount) values (${randomUUID()},${tenant},${opportunity},'Matching deal',${account},${pipeline},${stage},'owner','USD',${estimate},${quoted})`
     await pg`insert into funnels(id,tenant_id,opportunity_id,name,account_id,pipeline_id,current_stage_id,owner_member_id,currency,estimated_amount) values (${randomUUID()},${tenant},${opportunity},'Other deal',${account},${pipeline},${stage},'owner','MYR',9999)`
   }, 60000)
   afterAll(() => dbHandle?.cleanup())
-  it("keeps MYR and USD separate, totals beyond page 1, retains zero over quote fallback and honors search", async () => {
+  it("keeps MYR and USD separate, totals beyond page 1, prefers contract amount over estimate, and honors search", async () => {
     const db = drizzle(pg)
     const read = (offset: number) => db.transaction(tx => funnelsList(tx as unknown as Tx, ctx, {
       limit:25,offset,stageId:stage,query:{search:"Matching",selections:{}}
     }))
     const first = await read(0), second = await read(25)
     expect(first.rows).toHaveLength(25)
-    expect(second.rows).toHaveLength(4)
-    expect(first.total).toBe(29)
-    expect(second.total).toBe(29)
-    expect(first.valueTotalsByCurrency).toEqual([{currency:"MYR",total:"2600.00"},{currency:"USD",total:"120.00"}])
+    expect(second.rows).toHaveLength(5)
+    expect(first.total).toBe(30)
+    expect(second.total).toBe(30)
+    expect(first.valueTotalsByCurrency).toEqual([{currency:"MYR",total:"2600.00"},{currency:"USD",total:"620.00"}])
     expect(second.valueTotalsByCurrency).toEqual(first.valueTotalsByCurrency)
   })
 })

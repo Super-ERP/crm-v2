@@ -1,5 +1,6 @@
 "use client"
 
+import { ACCOUNT_KINDS, accountKindFields, accountKindOf } from "@/lib/account-kind"
 import { LocationFields } from "@/components/location-fields"
 
 import * as React from "react"
@@ -56,10 +57,7 @@ import {
 
 const NONE = "__none__"
 
-const ACCOUNT_TYPE_ITEMS = [
-  { value: "client", label: "Client (end user)" },
-  { value: "reseller", label: "Reseller (channel)" },
-]
+const ACCOUNT_TYPE_ITEMS = ACCOUNT_KINDS.map(kind => ({ value: kind.value, label: kind.label }))
 
 const schema = (country: string, currentCode?: string | null) =>
   z.object({
@@ -75,7 +73,7 @@ const schema = (country: string, currentCode?: string | null) =>
     registrationNumber: z.string().optional(),
     parentAccountId: z.string().optional(),
     ownerMemberId: z.string().optional(),
-    accountType: z.enum(["client", "reseller"]),
+    accountType: z.enum(["client", "prospect", "reseller", "reseller-client", "reseller-prospect"]),
     endUserAccountId: z.string().optional(),
     industry: z.string().optional(),
     website: z
@@ -125,7 +123,7 @@ function defaults(
     registrationNumber: account?.registrationNumber ?? "",
     parentAccountId: account?.parentAccountId ?? NONE,
     ownerMemberId: account?.ownerMemberId ?? "",
-    accountType: account?.accountType === "reseller" ? "reseller" : "client",
+    accountType: account ? accountKindOf(account) : "prospect",
     endUserAccountId: account?.endUserAccountId ?? "",
     industry: account?.industry ?? "",
     website: account?.website ?? "",
@@ -247,7 +245,7 @@ export function AccountForm({
   )
 
   const accountType = form.watch("accountType")
-  const isReseller = accountType === "reseller"
+  const isReseller = accountKindFields(accountType).accountType === "reseller"
 
 
   async function onSubmit(values: FormValues) {
@@ -270,9 +268,9 @@ export function AccountForm({
         values.parentAccountId && values.parentAccountId !== NONE
           ? values.parentAccountId
           : null,
-      accountType: values.accountType,
+      ...accountKindFields(values.accountType),
       endUserAccountId:
-        values.accountType === "reseller"
+        accountKindFields(values.accountType).accountType === "reseller"
           ? values.endUserAccountId || null
           : null,
       industry: values.industry || null,
@@ -464,8 +462,8 @@ export function AccountForm({
                       value={field.value}
                       onValueChange={(v) => {
                         field.onChange(v)
-                        // A client is its own end user — clear the link.
-                        if (v !== "reseller") {
+                        // An end user is its own end user — clear the link.
+                        if (accountKindFields(v as string).accountType !== "reseller") {
                           form.setValue("endUserAccountId", "", {
                             shouldValidate: true,
                           })

@@ -1,9 +1,8 @@
 import "server-only"
-import { and, eq, isNull, lte, asc, sql, count, type SQL } from "drizzle-orm"
+import { and, eq, isNull, lte, asc, sql, type SQL } from "drizzle-orm"
 import { requireContext } from "@/lib/server-context"
 import { db, runInTenant } from "@/db"
 import {
-  stageApprovalRequests,
   funnels,
   activities,
   leads,
@@ -23,13 +22,16 @@ import { DEFAULT_REMINDER_DAYS } from "@/lib/tenant-defaults"
 import { canViewAllRecords, visibleMemberIds, ownerScope } from "@/lib/access-scope"
 import { PERMISSIONS } from "@/lib/permissions"
 import { configuredCurrencies } from "@/server/services/tenant-currency"
+import { listApprovalQueue } from "@/app/(app)/approvals/queue-actions"
+import { APPROVAL_TYPE_LABELS, approvalItemTitle, type ApprovalKind } from "@/lib/approval-queue"
 
 export type PendingApproval = {
   id: string
-  funnelId: string
-  opportunityName: string
-  reason: string
-  requestedAt: Date
+  kind: ApprovalKind
+  title: string
+  subtitle: string
+  href: string
+  requestedAt: Date | null
 }
 
 export type FollowUpDue = {
@@ -172,44 +174,29 @@ export async function getDashboardData(): Promise<DashboardData> {
   const memberId = ctx.memberId
   const canViewAll = canViewAllRecords(ctx)
   const canApproveAll = ctx.isSuperadmin
-  // Match the manager-only inbox; ordinary permission holders cannot act on unrelated requests.
+  const approvalQueue = await listApprovalQueue({
+    tab: "incoming",
+    type: "all",
+    order: "oldest",
+  }).catch(() => null)
+  const pendingApprovalsCount = approvalQueue
+    ? Object.values(approvalQueue.counts).reduce((sum, n) => sum + n, 0)
+    : 0
+  const pendingApprovals: PendingApproval[] = approvalQueue
+    ? approvalQueue.items.slice(0, 5).map((item) => ({
+        id: item.id,
+        kind: item.kind,
+        title: approvalItemTitle(item),
+        subtitle: `${APPROVAL_TYPE_LABELS[item.kind]} · ${item.row.requesterName ?? "Team member"}`,
+        href: `/approvals?tab=incoming&kind=${item.kind}&id=${item.id}`,
+        requestedAt: item.row.requestedAt ? new Date(item.row.requestedAt) : null,
+      }))
+    : []
+
+  // Match the inbox; ordinary permission holders cannot act on unrelated requests.
   return runInTenant(ctx.tenantId, async (tx) => {
     const visible = await visibleMemberIds(tx, ctx)
     const canViewTeam = visible === null || visible.length > 1
-    const approvalWhere: SQL | undefined = ctx.isSuperadmin
-      ? eq(stageApprovalRequests.status, "pending")
-      : memberId && ctx.can(PERMISSIONS.STAGE_ADVANCE_APPROVE)
-        ? and(eq(stageApprovalRequests.approverMemberId, memberId), eq(stageApprovalRequests.status, "pending"))
-        : undefined
-
-    const [approvalCount] = approvalWhere ? await tx.select({ value: count() }).from(stageApprovalRequests).where(approvalWhere) : []
-    const pendingApprovalsCount = approvalCount?.value ?? 0
-    const pendingApprovals: PendingApproval[] = approvalWhere
-      ? (
-          await tx
-            .select({
-              id: stageApprovalRequests.id,
-              funnelId: stageApprovalRequests.funnelId,
-              opportunityName: funnels.name,
-              reason: stageApprovalRequests.reason,
-              requestedAt: stageApprovalRequests.requestedAt,
-            })
-            .from(stageApprovalRequests)
-            .innerJoin(
-              funnels,
-              eq(funnels.id, stageApprovalRequests.funnelId)
-            )
-            .where(approvalWhere)
-            .orderBy(asc(stageApprovalRequests.requestedAt), asc(stageApprovalRequests.id))
-            .limit(5)
-        ).map((r) => ({
-          id: r.id,
-          funnelId: r.funnelId,
-          opportunityName: r.opportunityName,
-          reason: r.reason,
-          requestedAt: r.requestedAt,
-        }))
-      : []
 
     // Behavior windows — tenant-configurable (Settings → General → Behavior).
     const [s] = await tx
@@ -340,7 +327,7 @@ export async function getDashboardData(): Promise<DashboardData> {
         .select({
           currency: valueCurrency,
           count: sql<number>`count(*)::int`,
-          total: sql<string>`coalesce(sum(${funnels.amount}), 0)`,
+          total: sql<string>`coalesce(sum(coalesce(${funnels.amount}, ${funnels.estimatedAmount})), 0)`,
         })
         .from(funnels)
         .leftJoin(quotations, and(
@@ -390,7 +377,7 @@ export async function getDashboardData(): Promise<DashboardData> {
           stageId: pipelineStages.id,
           stageName: pipelineStages.name,
           stageSort: pipelineStages.sortOrder,
-          amount: sql<string>`coalesce(sum(${funnels.estimatedAmount}), 0)`,
+          amount: sql<string>`coalesce(sum(coalesce(${funnels.amount}, ${funnels.estimatedAmount})), 0)`,
         })
         .from(funnels)
         .innerJoin(pipelineStages, eq(funnels.currentStageId, pipelineStages.id))

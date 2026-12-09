@@ -2,7 +2,7 @@ import type { QuotationStatus } from "./quotation-transitions"
 
 const LIVE_REVISION_STATUSES = new Set<QuotationStatus>([
   "sent",
-  "accepted",
+  "won",
   "rejected",
   "expired",
   "void",

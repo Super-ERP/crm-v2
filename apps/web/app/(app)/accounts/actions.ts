@@ -1,5 +1,6 @@
 "use server"
 
+import { normalizeCustomerStatus } from "@/lib/account-kind"
 import { normalizeRegistrationNumber } from "@/lib/lead-conversion-approval"
 import { normalizeAccountCode as normalizeCode, authorizeAccountCode } from "@/lib/account-code"
 
@@ -7,7 +8,7 @@ import { getTableFields } from "@/lib/table-controls/registry"
 
 import { validateLocationAddress } from "@/server/services/locations"
 import { revalidatePath } from "next/cache"
-import { and, or, asc, desc, eq, isNull, ne, sql } from "drizzle-orm"
+import { and, or, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm"
 import { withTenant } from "@/lib/actions"
 import { PERMISSIONS } from "@/lib/permissions"
 import { accountsList, accountsGet, accountsFilterOptions } from "@/lib/api-readers"
@@ -16,13 +17,16 @@ import type { ServerTableQuery } from "@/lib/table-pagination"
 import {
   visibleMemberIds,
   ownerScope,
+  accountReadScope,
   ownsOrManages,
   canManageAllRecords,
 } from "@/lib/access-scope"
+import { manageableMemberIds } from "@/lib/write-scope"
 import { writeAudit } from "@/server/audit"
 import { getEntitledModuleMap } from "@/lib/modules.server"
 import { logActivity } from "@/server/services/activity"
 import { recordChanges } from "@/server/services/changes/record"
+import { getAccountFamily } from "@/server/services/account-family"
 import { cascadeAccountOwner } from "@/server/services/owner-cascade"
 import { resolveConfiguredCurrency } from "@/server/services/tenant-currency"
 import { runAction, type ActionResult } from "@/lib/action-result"
@@ -34,6 +38,7 @@ import {
   opportunities,
   projects,
   quotations,
+  quotationLineItems,
   tenantSettings,
   member,
 } from "@/db/schema"
@@ -88,6 +93,8 @@ export type AccountInput = {
   accountType?: string | null
   /** Required for resellers: the end-user client account. */
   endUserAccountId?: string | null
+  /** Client (true) or Prospect (false); a reseller may have neither (null). Omit to keep. */
+  isCustomer?: boolean | null
   /**
    * Account owner (Salesforce "Account Owner"). When changed
    * on update, the new owner cascades to its contacts, opportunities, funnels,
@@ -123,15 +130,17 @@ async function tenantAccountCurrency(
  * Preserve the optional legacy default end user. Actual billing relationships
  * are quote-specific and allow a reseller to serve multiple end users.
  */
-function resolveAccountType(input: AccountInput): {
+function resolveAccountType(input: AccountInput, previousIsCustomer?: boolean | null): {
   accountType: "client" | "reseller"
   endUserAccountId: string | null
+  isCustomer: boolean | null
 } {
   const accountType = input.accountType === "reseller" ? "reseller" : "client"
+  const isCustomer = normalizeCustomerStatus(accountType, input.isCustomer === undefined ? previousIsCustomer : input.isCustomer)
   if (accountType === "reseller") {
-    return { accountType, endUserAccountId: input.endUserAccountId || null }
+    return { accountType, endUserAccountId: input.endUserAccountId || null, isCustomer }
   }
-  return { accountType, endUserAccountId: null }
+  return { accountType, endUserAccountId: null, isCustomer }
 }
 
 function normalizeAccountInput(input: AccountInput): AccountInput {
@@ -174,9 +183,9 @@ export async function getAccount(id: string) {
   return withTenant(PERMISSIONS.ACCOUNT_VIEW, async (tx, ctx) => {
     const data = await accountsGet(tx, ctx, id)
     if (!data) return null
-    const visible = await visibleMemberIds(tx, ctx)
+    const manageable = await manageableMemberIds(tx, ctx)
     return { ...data, canEdit: ctx.can(PERMISSIONS.ACCOUNT_UPDATE) &&
-      (canManageAllRecords(ctx) || ownsOrManages(visible, data.account.ownerMemberId)) }
+      (canManageAllRecords(ctx) || ownsOrManages(manageable, data.account.ownerMemberId)) }
   })
 }
 
@@ -205,6 +214,11 @@ export async function listAccountOpportunities(
 ): Promise<AccountOpportunityItem[]> {
   return withTenant(PERMISSIONS.OPPORTUNITY_VIEW, async (tx, ctx) => {
     const visible = await visibleMemberIds(tx, ctx)
+    const family = await getAccountFamily(tx, ctx.tenantId, accountId)
+    const targetAccountIds =
+      family && family.rootAccount.id !== accountId
+        ? [accountId, family.rootAccount.id]
+        : [accountId]
     return tx
       .select({
         id: opportunities.id,
@@ -218,7 +232,7 @@ export async function listAccountOpportunities(
       .from(opportunities)
       .where(
         and(
-          eq(opportunities.accountId, accountId),
+          inArray(opportunities.accountId, targetAccountIds),
           isNull(opportunities.deletedAt),
           ownerScope(opportunities.ownerMemberId, visible)
         )
@@ -282,7 +296,11 @@ export async function listAccountQuotations(
       .innerJoin(funnels, eq(quotations.funnelId, funnels.id))
       .where(
         and(
-          or(eq(funnels.accountId, accountId), eq(quotations.billToAccountId, accountId)),
+          or(
+            eq(funnels.accountId, accountId),
+            eq(quotations.billToAccountId, accountId),
+            sql`exists (select 1 from ${quotationLineItems} where ${quotationLineItems.quotationId} = ${quotations.id} and ${quotationLineItems.tenantId} = ${ctx.tenantId} and ${quotationLineItems.accountId} = ${accountId})`
+          ),
           isNull(quotations.deletedAt),
           isNull(funnels.deletedAt),
           ownerScope(funnels.ownerMemberId, visible)
@@ -298,10 +316,24 @@ function cleanAddress(a?: BillingAddress | null): BillingAddress | null {
   return entries.length ? Object.fromEntries(entries) : null
 }
 
-async function assertRegistrationUnique(tx: Tx, tenantId: string, registrationNumber?: string | null, selfId?: string): Promise<void> {
+async function assertRegistrationUnique(
+  tx: Tx,
+  tenantId: string,
+  registrationNumber?: string | null,
+  ignoreAccountIds?: string | readonly string[]
+): Promise<void> {
   const registration = normalizeRegistrationNumber(registrationNumber)
   if (!registration) return
-  const duplicate = await tx.execute(sql`SELECT id FROM accounts WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND regexp_replace(upper(coalesce(registration_number, '')), '[^A-Z0-9]', '', 'g') = ${registration} AND ${selfId ? sql`id <> ${selfId}` : sql`true`} LIMIT 1`)
+  const excludedIds =
+    typeof ignoreAccountIds === "string"
+      ? [ignoreAccountIds]
+      : [...(ignoreAccountIds ?? [])].filter(Boolean)
+  const excludeClause = excludedIds.length
+    ? sql`id NOT IN (${sql.join(excludedIds.map((id) => sql`${id}`), sql`, `)})`
+    : sql`true`
+  const duplicate = await tx.execute(
+    sql`SELECT id FROM accounts WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND regexp_replace(upper(coalesce(registration_number, '')), '[^A-Z0-9]', '', 'g') = ${registration} AND ${excludeClause} LIMIT 1`
+  )
   if (duplicate.length) throw new Error("An account with this SSM registration number already exists")
 }
 
@@ -379,8 +411,8 @@ async function assertEndUserValid(
     .where(and(eq(accounts.id, endUserAccountId), isNull(accounts.deletedAt)))
     .limit(1)
   if (!endUser) throw new Error("End-user account not found")
-  const visible = await visibleMemberIds(tx, ctx)
-  if (!canManageAllRecords(ctx) && !ownsOrManages(visible, endUser.ownerMemberId)) {
+  const manageable = await manageableMemberIds(tx, ctx)
+  if (!canManageAllRecords(ctx) && !ownsOrManages(manageable, endUser.ownerMemberId)) {
     throw new Error("FORBIDDEN: not permitted on the chosen end-user account")
   }
 }
@@ -432,7 +464,24 @@ export async function createAccount(
     const normalized = normalizeAccountInput(inputWithCurrency)
     const row = await withTenant(PERMISSIONS.ACCOUNT_CREATE, async (tx, ctx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${ctx.tenantId + ":account-identities"}, 0))`)
-      await assertRegistrationUnique(tx, ctx.tenantId, normalized.registrationNumber)
+      const parentAccountId = accountInput.parentAccountId || null
+      if (parentAccountId) await assertParentValid(tx, parentAccountId)
+      const parentFamily = parentAccountId
+        ? await getAccountFamily(tx, ctx.tenantId, parentAccountId)
+        : null
+      const [parentRow] = parentAccountId
+        ? await tx
+            .select({ ownerMemberId: accounts.ownerMemberId })
+            .from(accounts)
+            .where(and(eq(accounts.id, parentAccountId), isNull(accounts.deletedAt)))
+            .limit(1)
+        : []
+      await assertRegistrationUnique(
+        tx,
+        ctx.tenantId,
+        normalized.registrationNumber,
+        parentFamily?.allAccountIds
+      )
       // Duplicate guard: an exact (case-insensitive) name match almost always
       // means the account already exists — block with a pointer instead of
       // silently forking the customer's history across two records.
@@ -457,9 +506,7 @@ export async function createAccount(
       authorizeAccountCode(code, undefined, ctx.can(PERMISSIONS.ACCOUNT_CODE_MANAGE))
       if (!code) throw new Error("Account code is required")
       await assertCodeUnique(tx, ctx.tenantId, code)
-      const parentAccountId = accountInput.parentAccountId || null
-      if (parentAccountId) await assertParentValid(tx, parentAccountId)
-      const { accountType, endUserAccountId } = resolveAccountType(accountInput)
+      const { accountType, endUserAccountId, isCustomer } = resolveAccountType(accountInput)
       if (endUserAccountId) await assertEndUserValid(tx, ctx, endUserAccountId)
       const currency = await tenantAccountCurrency(
         tx,
@@ -472,13 +519,14 @@ export async function createAccount(
         .insert(accounts)
         .values({
           tenantId: ctx.tenantId,
-          ownerMemberId: ctx.memberId,
+          ownerMemberId: parentRow?.ownerMemberId ?? ctx.memberId,
           name: normalized.name,
           currency,
           code,
           parentAccountId,
           accountType,
           endUserAccountId,
+          isCustomer,
           industry: normalized.industry ?? null,
           website: normalized.website ?? null,
           phone: normalized.phone ?? null,
@@ -525,20 +573,41 @@ export async function updateAccount(
         .for("update")
       if (!before) throw new Error("Account not found.")
 
-      const visible = await visibleMemberIds(tx, ctx)
-      if (!canManageAllRecords(ctx) && !ownsOrManages(visible, before.ownerMemberId)) {
+      const manageable = await manageableMemberIds(tx, ctx)
+      if (!canManageAllRecords(ctx) && !ownsOrManages(manageable, before.ownerMemberId)) {
         throw new Error("FORBIDDEN: not permitted on this account")
       }
 
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${ctx.tenantId + ":account-identities"}, 0))`)
-      if (normalized.registrationNumber !== before.registrationNumber) await assertRegistrationUnique(tx, ctx.tenantId, normalized.registrationNumber, id)
-      const code = input.code === undefined ? before.code : normalizeCode(input.code, before.code)
-      authorizeAccountCode(code, before.code, ctx.can(PERMISSIONS.ACCOUNT_CODE_MANAGE))
-      if (code) await assertCodeUnique(tx, ctx.tenantId, code, id)
       const parentAccountId = input.parentAccountId || null
       // Reject multi-level cycles (A→B→A) before persisting the new parent.
       if (parentAccountId) await assertParentValid(tx, parentAccountId, id)
-      const { accountType, endUserAccountId } = resolveAccountType(input)
+      const currentFamily = await getAccountFamily(tx, ctx.tenantId, id)
+      const targetParentFamily = parentAccountId
+        ? await getAccountFamily(tx, ctx.tenantId, parentAccountId)
+        : null
+      const familyIgnoreIds = [
+        ...new Set([
+          id,
+          ...(currentFamily?.allAccountIds ?? []),
+          ...(targetParentFamily?.allAccountIds ?? []),
+        ]),
+      ]
+      if (
+        normalized.registrationNumber !== before.registrationNumber ||
+        parentAccountId !== before.parentAccountId
+      ) {
+        await assertRegistrationUnique(
+          tx,
+          ctx.tenantId,
+          normalized.registrationNumber,
+          familyIgnoreIds
+        )
+      }
+      const code = input.code === undefined ? before.code : normalizeCode(input.code, before.code)
+      authorizeAccountCode(code, before.code, ctx.can(PERMISSIONS.ACCOUNT_CODE_MANAGE))
+      if (code) await assertCodeUnique(tx, ctx.tenantId, code, id)
+      const { accountType, endUserAccountId, isCustomer } = resolveAccountType(input, before.isCustomer)
       if (endUserAccountId === id) {
         throw new Error("An account cannot be its own end user.")
       }
@@ -549,12 +618,21 @@ export async function updateAccount(
         input.currency
       )
 
-      // Owner is full-replace like every other field: an omitted ownerMemberId
-      // means "leave as-is", so it defaults to the current owner.
+      const [newParentRow] =
+        parentAccountId && parentAccountId !== before.parentAccountId
+          ? await tx
+              .select({ ownerMemberId: accounts.ownerMemberId })
+              .from(accounts)
+              .where(and(eq(accounts.id, parentAccountId), isNull(accounts.deletedAt)))
+              .limit(1)
+          : []
+
+      // Owner is full-replace like every other field: an omitted or unchanged
+      // ownerMemberId inherits the new parent's owner when reparenting.
       const newOwnerMemberId =
-        input.ownerMemberId !== undefined
+        input.ownerMemberId !== undefined && input.ownerMemberId !== before.ownerMemberId
           ? input.ownerMemberId
-          : before.ownerMemberId
+          : (newParentRow?.ownerMemberId ?? before.ownerMemberId)
       if (input.ownerMemberId === null && before.ownerMemberId) {
         throw new Error("Assign another owner instead of clearing the account owner.")
       }
@@ -575,6 +653,7 @@ export async function updateAccount(
         parentAccountId,
         accountType,
         endUserAccountId,
+        isCustomer,
         ownerMemberId: newOwnerMemberId,
         industry: normalized.industry ?? null,
         website: normalized.website ?? null,
@@ -659,7 +738,7 @@ export async function listParentOptions(
       })
       .from(accounts)
       .where(
-        and(isNull(accounts.deletedAt), ownerScope(accounts.ownerMemberId, visible))
+        and(isNull(accounts.deletedAt), accountReadScope(visible))
       )
       .orderBy(asc(accounts.name))
       .limit(LIST_LIMIT)

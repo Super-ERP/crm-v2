@@ -1,7 +1,8 @@
+import { NextResponse } from "next/server"
 import { eq } from "drizzle-orm"
 import { runInTenant } from "@/db"
 import { attachments } from "@/db/schema"
-import { getServerContext } from "@/lib/server-context"
+import { getServerContext, MaintenanceModeError } from "@/lib/server-context"
 import {
   canAccessAttachable,
   requireAttachableEntitlement,
@@ -18,7 +19,18 @@ export async function GET(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const ctx = await getServerContext()
+  let ctx: Awaited<ReturnType<typeof getServerContext>>
+  try {
+    ctx = await getServerContext()
+  } catch (error) {
+    if (error instanceof MaintenanceModeError) {
+      return NextResponse.json(
+        { error: { code: "SERVICE_MAINTENANCE", message: error.message } },
+        { status: 503 }
+      )
+    }
+    throw error
+  }
   if (!ctx || !ctx.tenantId) {
     return new Response("Forbidden", { status: 403 })
   }

@@ -3,7 +3,8 @@ import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm"
 import type { Tx } from "@/db"
 import type { ServerContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
-import { canManageAllRecords, ownsOrManages, visibleMemberIds } from "@/lib/access-scope"
+import { canManageAllRecords, ownsOrManages } from "@/lib/access-scope"
+import { manageableMemberIds } from "@/lib/write-scope"
 import { funnels, opportunities, pipelineStages, quotations, stageApprovalRequests } from "@/db/schema"
 import { voidDuplicateFunnelSchema, type VoidDuplicateFunnelInput } from "@/lib/funnel-void"
 import { writeAudit } from "@/server/audit"
@@ -21,7 +22,7 @@ export async function voidDuplicateWonFunnel(tx: Tx, ctx: ServerContext, input: 
   const parsed = voidDuplicateFunnelSchema.safeParse(input)
   if (!parsed.success) throw new Error(parsed.error.issues[0].message)
   const { funnelId, retainedFunnelId, reason } = parsed.data
-  const visible = await visibleMemberIds(tx, ctx)
+  const visible = await manageableMemberIds(tx, ctx)
   // Stable ordering also serializes attempts to void A into B and B into A.
   const rows = await tx.select({ id: funnels.id, name: funnels.name, accountId: funnels.accountId, currency: funnels.currency, opportunityId: funnels.opportunityId, ownerMemberId: funnels.ownerMemberId, status: funnels.status, stageKind: pipelineStages.kind }).from(funnels)
     .innerJoin(pipelineStages, and(eq(pipelineStages.id, funnels.currentStageId), eq(pipelineStages.tenantId, funnels.tenantId)))

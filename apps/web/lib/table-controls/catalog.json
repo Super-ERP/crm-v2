@@ -322,7 +322,8 @@
       "description",
       "productCategory",
       "quantity",
-      "unitPrice"
+      "unitPrice",
+      "actions"
     ],
     "adapters": {
       "opp-funnels": {
@@ -370,6 +371,7 @@
       "amount",
       "quoteNumber",
       "status",
+      "phase",
       "funnelName"
     ],
     "adapters": {

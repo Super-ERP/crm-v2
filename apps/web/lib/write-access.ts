@@ -7,14 +7,12 @@ import {
 
 export const LICENSE_READ_ONLY = "LICENSE_READ_ONLY" as const
 export const LICENSE_READ_ONLY_MESSAGE =
-  "This deployment is read-only. Renew or repair its signed entitlement before making business changes."
+  "This workspace is currently in read-only mode. Contact your administrator before making changes."
 
 export type OperationalWriteOperation =
   | "export"
   | "encrypted_backup"
-  | "license_apply"
-  | "license_status"
-  | "license_repair"
+  | "platform_admin"
   | "support_diagnostics"
   | "auth_sign_in"
   | "auth_sign_out"
@@ -35,9 +33,7 @@ export type WriteOperation = OperationalWriteOperation | BusinessWriteOperation
 const OPERATIONAL_OPERATIONS: ReadonlySet<WriteOperation> = new Set([
   "export",
   "encrypted_backup",
-  "license_apply",
-  "license_status",
-  "license_repair",
+  "platform_admin",
   "support_diagnostics",
   "auth_sign_in",
   "auth_sign_out",
@@ -69,13 +65,13 @@ export class LicenseReadOnlyError extends Error {
   constructor(input: {
     operation: WriteOperation
     reason: string
-    recoveryDeadline: string | null
+    recoveryDeadline?: string | null
   }) {
     super(LICENSE_READ_ONLY_MESSAGE)
     this.name = "LicenseReadOnlyError"
     this.operation = input.operation
     this.reason = input.reason
-    this.recoveryDeadline = input.recoveryDeadline
+    this.recoveryDeadline = input.recoveryDeadline ?? null
   }
 }
 
@@ -84,8 +80,8 @@ export function createWriteAccessGuard(
 ): { assertWriteAllowed: WriteAccessCheck } {
   return {
     async assertWriteAllowed({ operation }) {
-      // These operations restore or extract customer data. They must remain
-      // available even when entitlement storage itself is absent/unreadable.
+      // Operational and Platform Admin actions must stay available even when
+      // the workspace is in read_only or maintenance mode.
       if (OPERATIONAL_OPERATIONS.has(operation)) return
 
       let access: DeploymentAccess
@@ -94,22 +90,19 @@ export function createWriteAccessGuard(
       } catch {
         throw new LicenseReadOnlyError({
           operation,
-          reason: "Entitlement state is unavailable",
+          reason: "Deployment settings are unavailable",
           recoveryDeadline: null,
         })
       }
 
-      if (
-        access.writeAllowed &&
-        (access.mode === "active" || access.mode === "grace")
-      ) {
+      if (access.writeAllowed && access.mode === "active") {
         return
       }
 
       throw new LicenseReadOnlyError({
         operation,
         reason: access.reason,
-        recoveryDeadline: access.recoveryDeadline,
+        recoveryDeadline: null,
       })
     },
   }

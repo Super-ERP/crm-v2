@@ -1,5 +1,6 @@
 "use client"
 
+import { LineMoveButtons } from "@/components/line-move-buttons"
 import * as React from "react"
 import { useForm, useFieldArray, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -50,6 +51,8 @@ import type { ProductOption } from "@/lib/lookups"
 import {
   createQuotation,
   getQuotationFormMeta,
+  getFunnelProductsForQuotationImport,
+  type QuotationAccountFamilyOption,
   type QuotationContactOption,
   type QuotationRow,
   type TaxOption,
@@ -61,6 +64,7 @@ const INHERIT_PROJECT_NATURE = "__inherit__"
 /** Sentinel: a free-text line with no linked product. */
 const NO_PRODUCT = "__custom__"
 const NO_CONTACT = "__none__"
+const NO_SUBACCOUNT = "__header__"
 
 const schema = z.object({
   funnelId: z.string().trim().min(1, "Select a funnel"),
@@ -130,6 +134,9 @@ export function QuotationCreateForm({
   funnels,
   funnelId,
   defaultOpportunityId,
+  defaultBillToAccountId,
+  initialBillToAccounts = [],
+  initialAccountFamily = [],
   draftNamespace,
   currency,
   currencies = [],
@@ -153,6 +160,9 @@ export function QuotationCreateForm({
   funnelId?: string
   /** Pre-selected funnel in the picker (picker stays visible/editable). */
   defaultOpportunityId?: string
+  defaultBillToAccountId?: string
+  initialBillToAccounts?: { id: string; name: string }[]
+  initialAccountFamily?: QuotationAccountFamilyOption[]
   /** Tenant/user scope for keeping resumable form values separate. */
   draftNamespace: string
   currency?: string
@@ -188,11 +198,12 @@ export function QuotationCreateForm({
     notes: quoteDefaults.notes ?? "",
     delivery: quoteDefaults.delivery ?? "",
     paymentTerm: quoteDefaults.paymentTerm ?? "",
-    billToAccountId: "__funnel__",
+    billToAccountId: defaultBillToAccountId ?? "__funnel__",
     attentionContactId: defaultAttentionContactId ?? NO_CONTACT,
     headerDiscount: "0",
     lines: [
       {
+        accountId: "",
         productId: "",
         projectNatureCode: "",
         uom: "",
@@ -241,22 +252,25 @@ export function QuotationCreateForm({
     return () => subscription.unsubscribe()
   }, [draftKey, draftReady, form])
 
-  const { fields, append, remove } = useFieldArray({
+  const { fields, append, remove, move } = useFieldArray({
     control: form.control,
     name: "lines",
   })
 
   const watchedFunnelId = useWatch({ control: form.control, name: "funnelId" })
   const watchedBillToAccountId = useWatch({ control: form.control, name: "billToAccountId" })
-  const [billToAccounts, setBillToAccounts] = React.useState<{ id: string; name: string }[]>([])
+  const [billToAccounts, setBillToAccounts] = React.useState<{ id: string; name: string }[]>(initialBillToAccounts)
+  const [accountFamily, setAccountFamily] = React.useState<QuotationAccountFamilyOption[]>(initialAccountFamily)
   const [billingLoading, setBillingLoading] = React.useState(false)
   const [availableContacts, setAvailableContacts] = React.useState(contacts)
   const renderedContacts = watchedFunnelId ? availableContacts : []
+  const hasSubaccounts = accountFamily.length > 1
 
   React.useEffect(() => {
     let active = true
     if (!watchedFunnelId) {
       form.setValue("attentionContactId", NO_CONTACT)
+      setAccountFamily([])
       return () => {
         active = false
       }
@@ -266,16 +280,59 @@ export function QuotationCreateForm({
       void getQuotationFormMeta(watchedFunnelId, watchedBillToAccountId === "__funnel__" ? null : watchedBillToAccountId).then((meta) => {
         if (!active) return
         setBillToAccounts(meta.billToAccounts)
+        setAccountFamily(meta.accountFamily)
         setAvailableContacts(meta.contacts)
         const currentContactId = form.getValues("attentionContactId")
         if (!meta.contacts.some((contact) => contact.id === currentContactId)) {
           form.setValue("attentionContactId", meta.defaultAttentionContactId ?? NO_CONTACT)
         }
-      }).catch(() => { if (active) { setAvailableContacts([]); form.setValue("billToAccountId", "__funnel__"); toast.error("Could not load billing contacts") } })
+      }).catch(() => { if (active) { setAvailableContacts([]); setAccountFamily([]); form.setValue("billToAccountId", "__funnel__"); toast.error("Could not load billing contacts") } })
         .finally(() => { if (active) setBillingLoading(false) })
     })
     return () => { active = false }
   }, [form, watchedFunnelId, watchedBillToAccountId])
+
+  const [importingProducts, setImportingProducts] = React.useState(false)
+
+  async function onImportFromFunnelProducts() {
+    if (!watchedFunnelId) {
+      toast.error("Select a funnel first.")
+      return
+    }
+    setImportingProducts(true)
+    const res = await getFunnelProductsForQuotationImport(watchedFunnelId)
+    setImportingProducts(false)
+    if (!res.ok) {
+      showActionError(res)
+      return
+    }
+    if (res.data.length === 0) {
+      toast.info("Deal Scope is empty.")
+      return
+    }
+    const mapped = res.data.map((r) => ({
+      accountId: r.accountId ?? "",
+      productId: r.productId ?? "",
+      projectNatureCode: r.projectNatureCode ?? "",
+      uom: r.uom ?? "",
+      description: r.description,
+      quantity: Number(r.quantity).toString(),
+      unitPrice: Number(r.unitPrice).toString(),
+      discountAmount: Number(r.discountAmount || 0).toString(),
+    }))
+    const current = form.getValues("lines")
+    const onlyEmptyStub =
+      current.length === 1 &&
+      !current[0].description.trim() &&
+      !current[0].productId &&
+      Number(current[0].unitPrice || 0) === 0
+    if (onlyEmptyStub) {
+      form.setValue("lines", mapped, { shouldDirty: true, shouldValidate: true })
+    } else {
+      append(mapped)
+    }
+    toast.success(`Imported ${mapped.length} item${mapped.length === 1 ? "" : "s"} from Deal Scope`)
+  }
 
   // Product picker items + a helper that fills a line from the chosen product.
   const productItems = React.useMemo(
@@ -361,6 +418,7 @@ export function QuotationCreateForm({
           : values.attentionContactId || null,
       headerDiscount: values.headerDiscount || "0",
       lines: values.lines.map((l) => ({
+        accountId: l.accountId || null,
         productId: l.productId || null,
         projectNatureCode: l.projectNatureCode || null,
         uom: l.uom || null,
@@ -465,6 +523,29 @@ export function QuotationCreateForm({
             )}
           />
 
+          {hasSubaccounts ? (
+            <FormField
+              control={form.control}
+              name="billToAccountId"
+              render={({ field }) => (
+                <FormItem className="sm:col-span-2">
+                  <FormLabel>Client / Bill To account</FormLabel>
+                  <FormControl>
+                    <Combobox
+                      value={field.value}
+                      onChange={(value) => { field.onChange(value); form.setValue("attentionContactId", NO_CONTACT) }}
+                      options={[{ value: "__funnel__", label: "Parent account (same as funnel)" }, ...billToAccounts.map(account => ({ value: account.id, label: account.name }))]}
+                      disabled={!watchedFunnelId || billingLoading}
+                      placeholder="Select client / billing account…"
+                    />
+                  </FormControl>
+                  <p className="text-xs text-muted-foreground">Pick the parent or specific subaccount this quotation bills to (updates quote code when billed to a subaccount).</p>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          ) : null}
+
           <details className="rounded-md border px-4 py-3 sm:col-span-2">
             <summary className="cursor-pointer font-medium marker:text-muted-foreground">
               Optional quote settings
@@ -568,6 +649,7 @@ export function QuotationCreateForm({
             )}
           />
 
+                {!hasSubaccounts ? (
                 <FormField
                   control={form.control}
                   name="billToAccountId"
@@ -588,6 +670,7 @@ export function QuotationCreateForm({
                     </FormItem>
                   )}
                 />
+                ) : null}
           <FormField
             control={form.control}
             name="attentionContactId"
@@ -700,24 +783,36 @@ export function QuotationCreateForm({
           <Card>
             <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
               <CardTitle className="text-base">Line items</CardTitle>
-              <Button
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() =>
-                    append({
-                      productId: "",
-                      projectNatureCode: "",
-                      uom: "",
-                      description: "",
-                      quantity: "1",
-                      unitPrice: "0",
-                      discountAmount: "0",
-                    })
-                  }
+                  disabled={!watchedFunnelId || importingProducts}
+                  onClick={onImportFromFunnelProducts}
                 >
-                  <Plus /> Add line
-              </Button>
+                  {importingProducts ? "Importing…" : "Import from Deal Scope"}
+                </Button>
+                <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      append({
+                        accountId: "",
+                        productId: "",
+                        projectNatureCode: "",
+                        uom: "",
+                        description: "",
+                        quantity: "1",
+                        unitPrice: "0",
+                        discountAmount: "0",
+                      })
+                    }
+                  >
+                    <Plus /> Add line
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="grid gap-3">
           {form.formState.errors.lines?.root ? (
@@ -733,6 +828,9 @@ export function QuotationCreateForm({
                   <th className="w-8 py-2 pr-2 pl-2 font-medium">#</th>
                   {products.length > 0 ? (
                     <th className="py-2 pr-2 font-medium">Product</th>
+                  ) : null}
+                  {hasSubaccounts ? (
+                    <th className="py-2 pr-2 font-medium">Subaccount</th>
                   ) : null}
                   <th className="w-20 py-2 pr-2 text-right font-medium">Qty</th>
                   <th className="w-14 py-2 pr-2 font-medium">UOM</th>
@@ -769,6 +867,33 @@ export function QuotationCreateForm({
                             emptyMessage="No products found."
                             className="min-w-44"
                           />
+                        </td>
+                      ) : null}
+                      {hasSubaccounts ? (
+                        <td className="py-1.5 pr-2">
+                          <Select
+                            value={watched?.accountId || NO_SUBACCOUNT}
+                            onValueChange={(v) => form.setValue(`lines.${i}.accountId`, !v || v === NO_SUBACCOUNT ? "" : v)}
+                            items={[
+                              { value: NO_SUBACCOUNT, label: "Same as quotation" },
+                              ...accountFamily.map((acc) => ({
+                                value: acc.id,
+                                label: acc.code ? `${acc.code} — ${acc.name}` : acc.name,
+                              })),
+                            ]}
+                          >
+                            <SelectTrigger className="min-w-36">
+                              <SelectValue placeholder="Same as quotation" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value={NO_SUBACCOUNT}>Same as quotation</SelectItem>
+                              {accountFamily.map((acc) => (
+                                <SelectItem key={acc.id} value={acc.id}>
+                                  {acc.code ? `${acc.code} — ${acc.name}` : acc.name}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
                         </td>
                       ) : null}
                       <td className="py-1.5 pr-2">
@@ -810,6 +935,8 @@ export function QuotationCreateForm({
                         {formatMoney(line?.lineTotal ?? 0, displayCurrency)}
                       </td>
                       <td className="py-1.5 pr-2 text-right">
+                        <div className="flex items-center justify-end gap-0.5">
+                        <LineMoveButtons index={i} count={fields.length} onMove={move} />
                         <Button
                           type="button"
                           variant="ghost"
@@ -820,10 +947,11 @@ export function QuotationCreateForm({
                         >
                           <Trash2 className="size-4" />
                         </Button>
+                        </div>
                       </td>
                     </tr>
                     <tr className="border-b last:border-0">
-                      <td colSpan={products.length > 0 ? 8 : 7} className="px-3 pb-4 pt-1">
+                      <td colSpan={(products.length > 0 ? 8 : 7) + (hasSubaccounts ? 1 : 0)} className="px-3 pb-4 pt-1">
                         <FormField
                           control={form.control}
                           name={`lines.${i}.description`}

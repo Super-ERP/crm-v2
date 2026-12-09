@@ -88,11 +88,11 @@ test("release jobs have bounded execution time", () => {
   assert.equal(workflow.jobs?.manifest?.["timeout-minutes"], 10)
 })
 
-test("build matrix publishes web, migrator, backup, and agent for amd64", () => {
+test("build matrix publishes web, migrator, and backup for amd64", () => {
   const build = workflow.jobs?.build
   const include = build?.strategy?.matrix?.include
   assert.equal(Array.isArray(include), true)
-  assert.deepEqual(include.map((entry) => entry.name).sort(), ["agent", "backup", "migrator", "web"])
+  assert.deepEqual(include.map((entry) => entry.name).sort(), ["backup", "migrator", "web"])
 
   const byName = Object.fromEntries(include.map((entry) => [entry.name, entry]))
   assert.deepEqual(byName.web, {
@@ -116,13 +116,6 @@ test("build matrix publishes web, migrator, backup, and agent for amd64", () => 
     file: "docker/backup/Dockerfile",
     target: "",
     trivyIgnore: "docker/backup/.trivyignore",
-  })
-  assert.deepEqual(byName.agent, {
-    name: "agent",
-    repository: "crm-deployment-agent",
-    context: ".",
-    file: "apps/deployment-agent/Dockerfile",
-    target: "runtime",
   })
 
   const buildSteps = steps("build")
@@ -199,15 +192,10 @@ test("each immutable digest is scanned, SBOMed, signed, and verified", () => {
 test("Docker web and migrator builds install only the web dependency closure", () => {
   const filteredInstalls = dockerfile.match(/RUN pnpm install --filter web\.\.\. --frozen-lockfile/g) ?? []
   assert.equal(filteredInstalls.length, 2, "both Docker dependency stages must use the web dependency closure")
-  assert.match(
-    dockerfile,
-    /COPY --from=migrator-deps \/app\/packages\/control-protocol\/node_modules \.\/packages\/control-protocol\/node_modules/,
-    "migrator build must receive the protocol workspace's TypeScript dependencies",
-  )
   assert.doesNotMatch(
     dockerfile,
-    /COPY --from=deps \/app\/apps\/(deployment-agent|control-plane)\/node_modules/,
-    "web image must not copy unused workspace dependency trees",
+    /COPY --from=(?:deps|migrator-deps) \/app\/(?:apps\/(?:deployment-agent|control-plane)|packages\/control-protocol)\/node_modules/,
+    "images must not reference retired workspace dependency trees",
   )
 })
 
@@ -217,7 +205,7 @@ test("release manifest records immutable provenance for all images", () => {
   for (const field of ["image", "digest", "source_commit", "workflow_identity", "build_time"]) {
     assert.match(compose.run, new RegExp(field))
   }
-  assert.match(compose.run, /length == 4/)
+  assert.match(compose.run, /length == 3/)
 
   const upload = findStep(manifestSteps, (step) => /actions\/upload-artifact@/.test(step.uses ?? ""), "missing manifest upload")
   assert.match(upload.with?.path ?? "", /release-manifest\.json/)

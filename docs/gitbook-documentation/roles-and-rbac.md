@@ -60,7 +60,7 @@ Create/edit includes leads, accounts, contacts, opportunities, and funnel detail
 | Rep | Yes | No | No |
 | Viewer | No | No | No |
 
-All default roles except Sales Admin can view quotations within their record scope. Approval follows the submitter's reporting line. A member with the matching approval permission and no superior can proceed directly; managers with a superior require approval. Customer acceptance/rejection uses the separate **Accept quotations** permission. Owner, Admin, Developer, and Manager also have **Delete quotations**, subject to deletion restrictions.
+All default roles except Sales Admin can view quotations within their record scope. Approval follows the submitter's reporting line. A member with the matching approval permission and no superior can proceed directly; managers with a superior require approval. Mark as Won and recording a customer rejection use the separate **Mark quotations as Won** permission; Sales Admin holds it and can close the Funnel through Mark as Won without **Advance stages**. **Undo Won on a quotation** belongs to Owner, Admin and Sales Admin. Owner, Admin, Developer, and Manager also have **Delete quotations**, subject to deletion restrictions.
 
 {% endtab %}
 {% tab title="Stages & planning" %}
@@ -155,7 +155,7 @@ Have the member open the relevant records and check the intended actions and sco
 
 ## Example: custom quotation sender
 
-Create a custom role named **Quotation sender** with the quotation View and Send permissions. Assign it alongside **Rep** to add sending without adding manager approval, customer acceptance, or deletion. The quotation must still be Approved, valid, and linked to an open funnel. This additive role is different from Senior Rep only if you customize its grant set; Senior Rep already includes sending by default.
+Create a custom role named **Quotation sender** with the quotation View and Send permissions. Assign it alongside **Rep** to add sending without adding manager approval, Mark as Won, or deletion. The quotation must still be Approved, valid, and linked to an open funnel. This additive role is different from Senior Rep only if you customize its grant set; Senior Rep already includes sending by default.
 
 For a read-only member, assign **Viewer alone** if organization-wide reading is intended. For restricted read-only access, create a custom role with the required View permissions and omit View all records; configure reporting relationships to match the intended scope.
 
@@ -165,7 +165,7 @@ For a read-only member, assign **Viewer alone** if organization-wide reading is 
 * **Quotation reviewer:** active eligible manager in the submitter's reporting line with **Approve quotations** and quotation access.
 * **Stage reviewer:** active manager in the requester's reporting line with **Approve stage advances**, assigned to the Pending request and still eligible at decision time.
 * **Sender:** **Send quotations** plus access to the Approved quotation.
-* **Customer decision recorder:** **Accept quotations** plus access to the Sent quotation and the acceptance requirements.
+* **Won recorder:** **Mark quotations as Won** plus access to the Sent quotation, and **Advance stages** or **Edit any quotation…(Sales Admin)** to close the Funnel. Undo Won needs **Undo Won on a quotation**.
 * **Role administrator:** **Manage users** to access the team/role pages and **Manage roles** to change custom roles.
 
 See [Approval routing](https://jienweng.gitbook.io/q-app/reference/permissions-and-approvals) and [Documents, actions, and approval](https://jienweng.gitbook.io/q-app/reference/documents-and-actions) for the complete rules.

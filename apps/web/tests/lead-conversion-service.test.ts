@@ -8,6 +8,14 @@ vi.mock("@/server/services/approval-routing", () => ({ resolveApprovalRoute: moc
 vi.mock("@/server/audit", () => ({ writeAudit: mocks.audit }))
 vi.mock("@/server/services/tenant-currency", () => ({}))
 vi.mock("@/server/services/opportunity-container", () => ({}))
+vi.mock("@/server/services/notifications", () => ({
+  enqueueNotification: vi.fn(async () => ({ notificationId: null, outboxId: null })),
+  enqueueNotificationsForMembers: vi.fn(async () => ({ notificationIds: [], outboxIds: [] })),
+  lookupMemberName: vi.fn(async () => "Member"),
+}))
+vi.mock("@/server/services/mailer", () => ({
+  scheduleOutboxDrain: vi.fn(),
+}))
 import { convertLead, decideLeadConversion } from "@/server/services/conversion"
 
 const lead = { id: "lead", tenantId: "tenant", name: "Alice", email: "alice@example.com", status: "qualified", ownerMemberId: "rep" }

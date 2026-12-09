@@ -1,407 +1,233 @@
 import "server-only"
 
-import {
-  EntitlementLeaseSchema,
-  canonicalJson,
-  evaluateLease,
-  verifyEnvelope,
-  type EntitlementLease,
-  type SignedEnvelope,
-} from "@crm/control-protocol"
 import { sql } from "drizzle-orm"
 import { z } from "zod"
 
 import { db } from "@/db"
-import { env } from "@/lib/env"
 import {
   COMPILED_MODULE_MAP,
   MODULE_IDS,
+  MODULES,
+  getAllowedModuleMap,
   isDependencyClosed,
+  type ModuleId,
 } from "@/lib/module-registry"
 
-const MAX_CANONICAL_ENVELOPE_BYTES = 131_072
-const isoTimestamp = z.iso.datetime({ offset: true })
+export type ServiceMode = "active" | "read_only" | "maintenance"
 
-const publicEd25519JwkSchema = z
-  .object({
-    kty: z.literal("OKP"),
-    crv: z.literal("Ed25519"),
-    x: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
-    alg: z.enum(["EdDSA", "Ed25519"]).optional(),
-    ext: z.boolean().optional(),
-    key_ops: z.array(z.literal("verify")).max(1).optional(),
-  })
-  .strict()
+export const ServiceModeSchema = z.enum(["active", "read_only", "maintenance"])
+export const ModuleIdSchema = z.enum(MODULE_IDS)
 
-const trustSetSchema = z
-  .object({
-    version: z.literal(1),
-    keys: z.array(z.object({
-      keyId: z.string().min(1).max(128),
-      publicJwk: publicEd25519JwkSchema,
-      validFrom: isoTimestamp,
-      validUntil: isoTimestamp,
-    }).strict()).min(1),
-  })
-  .strict()
-  .superRefine((trustSet, context) => {
-    const ids = new Set<string>()
-    trustSet.keys.forEach((key, index) => {
-      if (ids.has(key.keyId)) {
-        context.addIssue({ code: "custom", path: ["keys", index, "keyId"], message: "duplicate key ID" })
-      }
-      ids.add(key.keyId)
-      if (Date.parse(key.validUntil) <= Date.parse(key.validFrom)) {
-        context.addIssue({ code: "custom", path: ["keys", index, "validUntil"], message: "invalid trust window" })
-      }
-    })
-  })
-
-const signedEnvelopeSchema = z.object({
-  keyId: z.string().min(1).max(128),
-  payload: z.unknown(),
-  signature: z.string().min(1).max(512).regex(/^[A-Za-z0-9_-]+$/),
-}).strict()
-
-export type VendorEntitlementTrustSet = {
-  version: 1
-  keys: Array<{
-    keyId: string
-    publicJwk: JsonWebKey
-    validFrom: string
-    validUntil: string
-  }>
-}
-
-export type DeploymentControlHistoryEntry = {
-  outcome: "accepted" | "rejected"
-  reason: string
-  digest: string
-  revision: number | null
-}
-
-export type DeploymentEntitlementState = {
-  deploymentId: string
+export type DeploymentSettings = {
+  serviceMode: ServiceMode
+  maintenanceMessage: string | null
+  seatLimit: number | null
+  moduleIds: ModuleId[]
   revision: number
-  canonicalEnvelope: string
-  canonicalPayload: string
-  envelope: SignedEnvelope<EntitlementLease>
-  keyId: string
-  issuedAt: Date
-  leaseExpiresAt: Date
-  contractStartsAt: Date
-  contractEndsAt: Date
-  graceUntil: Date
-  subscriptionStatus: EntitlementLease["subscriptionStatus"]
-  seatLimit: number
-  moduleIds: EntitlementLease["moduleIds"]
-  greatestTrustedAt: Date
-}
-
-export type VerifiedEntitlementApplication = {
-  deploymentId: string
-  revision: number
-  envelope: SignedEnvelope<EntitlementLease>
-  lease: EntitlementLease
-  canonicalEnvelope: string
-  canonicalPayload: string
-  digest: string
-  receivedAt: Date
-}
-
-export type EntitlementApplicationResult = {
-  outcome: "accepted" | "idempotent" | "rejected"
-  reason: string
-  revision: number | null
+  updatedBy: string | null
+  updatedAt: Date
 }
 
 export type DeploymentAccess = {
-  mode: "active" | "grace" | "read_only" | "service_disabled"
+  mode: ServiceMode
   reason: string
+  maintenanceMessage: string | null
   writeAllowed: boolean
-  seatLimit: number
-  moduleIds: EntitlementLease["moduleIds"]
-  leaseExpiresAt: string | null
-  graceUntil: string | null
-  recoveryDeadline: string | null
-  contractStartsAt: string | null
-  contractEndsAt: string | null
+  seatLimit: number | null
+  moduleIds: ModuleId[]
   revision: number | null
-  configurationVersion: string | null
-  subscriptionStatus: EntitlementLease["subscriptionStatus"] | null
-  planId: string | null
+}
+
+export type UpdateDeploymentSettingsInput = {
+  actorUserId: string
+  serviceMode: ServiceMode
+  maintenanceMessage: string | null
+  seatLimit: number | null
+  moduleIds: ModuleId[]
+  expectedRevision: number
 }
 
 export interface DeploymentControlPersistence {
-  applyVerified(input: VerifiedEntitlementApplication): Promise<EntitlementApplicationResult>
-  recordRejected(entry: DeploymentControlHistoryEntry): Promise<void>
-  getState(observedAt?: Date): Promise<DeploymentEntitlementState | null>
+  getSettings(): Promise<DeploymentSettings | null>
+  updateSettings(input: UpdateDeploymentSettingsInput): Promise<DeploymentSettings>
 }
 
-function modulesAreValid(moduleIds: EntitlementLease["moduleIds"]): boolean {
-  return isDependencyClosed(moduleIds)
+export function canAllowUnreleasedModules(): boolean {
+  const nodeEnv = process.env.NODE_ENV ?? "development"
+  if (nodeEnv !== "production") return true
+  if ((process.env.DEPLOYMENT_ENV ?? "production") === "production") return false
+  return process.env.ALLOW_UNRELEASED_MODULES === "true"
 }
 
-async function sha256Hex(value: unknown): Promise<string> {
-  let encoded: string
-  try {
-    encoded = canonicalJson(value)
-  } catch {
-    try {
-      encoded = JSON.stringify(value) ?? "unserializable"
-    } catch {
-      encoded = "unserializable"
-    }
+function normalizeMessage(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : null
+}
+
+const UpdateSettingsInputSchema = z.object({
+  actorUserId: z.string().min(1),
+  serviceMode: ServiceModeSchema,
+  maintenanceMessage: z
+    .string()
+    .nullable()
+    .transform((value) => normalizeMessage(value))
+    .refine((value) => value === null || value.length <= 500, {
+      message: "Maintenance message must be 500 characters or fewer.",
+    }),
+  seatLimit: z
+    .number()
+    .int()
+    .min(1)
+    .max(100_000)
+    .nullable(),
+  moduleIds: z
+    .array(ModuleIdSchema)
+    .refine((ids) => new Set(ids).size === ids.length, {
+      message: "Module list must not contain duplicates.",
+    }),
+  expectedRevision: z.number().int().min(1),
+})
+
+function accessReason(mode: ServiceMode, message: string | null): string {
+  if (mode === "active") return "Service is active"
+  if (mode === "maintenance") {
+    return message ?? "Workspace is currently in maintenance mode."
   }
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(encoded)))
-  return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("")
-}
-
-function parseTrustSet(value: unknown): VendorEntitlementTrustSet {
-  return trustSetSchema.parse(value) as VendorEntitlementTrustSet
-}
-
-async function reject(
-  persistence: DeploymentControlPersistence,
-  reason: string,
-  digest: string,
-  revision: number | null,
-): Promise<EntitlementApplicationResult> {
-  await persistence.recordRejected({ outcome: "rejected", reason, digest, revision })
-  const current = await persistence.getState().catch(() => null)
-  return { outcome: "rejected", reason, revision: current?.revision ?? null }
-}
-
-export function createDeploymentControlService(input: {
-  persistence: DeploymentControlPersistence
-  trustSet: VendorEntitlementTrustSet
-  now?: () => Date
-}) {
-  const trustSet = parseTrustSet(input.trustSet)
-
-  return {
-    async applySignedEntitlement(
-      candidate: unknown,
-      expectedDeploymentId: string,
-    ): Promise<EntitlementApplicationResult> {
-      const receivedAt = input.now?.() ?? new Date()
-      const digest = await sha256Hex(candidate)
-      const envelopeResult = signedEnvelopeSchema.safeParse(candidate)
-      if (!envelopeResult.success || expectedDeploymentId.length === 0 || expectedDeploymentId.length > 256) {
-        return reject(input.persistence, "malformed_envelope", digest, null)
-      }
-
-      const envelope = envelopeResult.data as SignedEnvelope<unknown>
-      const trustKey = trustSet.keys.find((key) => key.keyId === envelope.keyId)
-      if (!trustKey) return reject(input.persistence, "unknown_key", digest, null)
-
-      const verified = await verifyEnvelope(envelope, { [trustKey.keyId]: trustKey.publicJwk })
-      if (verified === null) return reject(input.persistence, "invalid_signature", digest, null)
-
-      const leaseResult = EntitlementLeaseSchema.safeParse(verified)
-      if (!leaseResult.success) return reject(input.persistence, "invalid_payload", digest, null)
-      const lease = leaseResult.data
-      if (lease.deploymentId !== expectedDeploymentId) {
-        return reject(input.persistence, "deployment_mismatch", digest, lease.revision)
-      }
-
-      const signedAt = Date.parse(lease.issuedAt)
-      const receivedTime = receivedAt.getTime()
-      if (
-        signedAt < Date.parse(trustKey.validFrom) || signedAt >= Date.parse(trustKey.validUntil) ||
-        receivedTime < Date.parse(trustKey.validFrom) || receivedTime >= Date.parse(trustKey.validUntil)
-      ) {
-        return reject(input.persistence, "trust_key_not_valid", digest, lease.revision)
-      }
-      if (!Number.isFinite(receivedAt.getTime()) || receivedAt.getTime() > Date.parse(lease.graceUntil)) {
-        return reject(input.persistence, "expired_lease", digest, lease.revision)
-      }
-      if (!modulesAreValid(lease.moduleIds)) {
-        return reject(input.persistence, "invalid_modules", digest, lease.revision)
-      }
-
-      const canonicalPayload = canonicalJson(lease)
-      if (canonicalPayload !== canonicalJson(envelope.payload)) {
-        return reject(input.persistence, "noncanonical_payload", digest, lease.revision)
-      }
-      const acceptedEnvelope: SignedEnvelope<EntitlementLease> = {
-        keyId: envelope.keyId,
-        payload: lease,
-        signature: envelope.signature,
-      }
-      const canonicalEnvelope = canonicalJson(acceptedEnvelope)
-      if (new TextEncoder().encode(canonicalEnvelope).byteLength > MAX_CANONICAL_ENVELOPE_BYTES) {
-        return reject(input.persistence, "envelope_too_large", digest, lease.revision)
-      }
-
-      return input.persistence.applyVerified({
-        deploymentId: expectedDeploymentId,
-        revision: lease.revision,
-        envelope: acceptedEnvelope,
-        lease,
-        canonicalEnvelope,
-        canonicalPayload,
-        digest,
-        receivedAt,
-      })
-    },
-
-    getDeploymentAccess(now: Date): Promise<DeploymentAccess> {
-      return getAccess(input.persistence, now)
-    },
-  }
+  return message ?? "Workspace is currently in read-only mode."
 }
 
 function unavailable(reason: string): DeploymentAccess {
   return {
     mode: "read_only",
     reason,
+    maintenanceMessage: null,
     writeAllowed: false,
     seatLimit: 0,
     moduleIds: [],
-    leaseExpiresAt: null,
-    graceUntil: null,
-    recoveryDeadline: null,
-    contractStartsAt: null,
-    contractEndsAt: null,
     revision: null,
-    configurationVersion: null,
-    subscriptionStatus: null,
-    planId: null,
   }
 }
 
-async function readAccess(persistence: DeploymentControlPersistence, now: Date): Promise<DeploymentAccess> {
-  const state = await persistence.getState(now)
-  if (!state) return unavailable("No valid entitlement bundle is available")
+export function createDeploymentControlService(input: {
+  persistence: DeploymentControlPersistence
+  allowUnreleased?: () => boolean
+}) {
+  const allowUnreleased = input.allowUnreleased ?? canAllowUnreleasedModules
 
-  const access = evaluateLease(state.envelope.payload, {
-    currentTime: now,
-    greatestTrustedTime: state.greatestTrustedAt,
-  })
   return {
-    ...access,
-    seatLimit: state.seatLimit,
-    moduleIds: [...state.moduleIds],
-    leaseExpiresAt: state.leaseExpiresAt.toISOString(),
-    graceUntil: state.graceUntil.toISOString(),
-    recoveryDeadline:
-      access.mode === "grace" ? state.graceUntil.toISOString() : null,
-    contractStartsAt: state.contractStartsAt.toISOString(),
-    contractEndsAt: state.contractEndsAt.toISOString(),
-    revision: state.revision,
-    configurationVersion: state.envelope.payload.configurationVersion,
-    subscriptionStatus: state.subscriptionStatus,
-    planId: state.envelope.payload.planId,
+    async getDeploymentSettings(): Promise<DeploymentSettings | null> {
+      return input.persistence.getSettings()
+    },
+
+    async getDeploymentAccess(): Promise<DeploymentAccess> {
+      try {
+        const state = await input.persistence.getSettings()
+        if (!state) return unavailable("Deployment settings are not initialized")
+        return {
+          mode: state.serviceMode,
+          reason: accessReason(state.serviceMode, state.maintenanceMessage),
+          maintenanceMessage: state.maintenanceMessage,
+          writeAllowed: state.serviceMode === "active",
+          seatLimit: state.seatLimit,
+          moduleIds: [...state.moduleIds],
+          revision: state.revision,
+        }
+      } catch {
+        return unavailable("Deployment settings are unavailable")
+      }
+    },
+
+    async updateDeploymentSettings(
+      raw: UpdateDeploymentSettingsInput
+    ): Promise<DeploymentSettings> {
+      const parsed = UpdateSettingsInputSchema.parse(raw)
+      if (!isDependencyClosed(parsed.moduleIds)) {
+        throw new Error("Selected modules must include all required module dependencies.")
+      }
+      const allowed = getAllowedModuleMap(allowUnreleased(), COMPILED_MODULE_MAP)
+      const disallowed = parsed.moduleIds.filter((id) => !allowed[id])
+      if (disallowed.length > 0) {
+        const labels = disallowed.map((id) => MODULES[id].label).join(", ")
+        throw new Error(
+          `Unreleased module(s) cannot be enabled in production: ${labels}.`
+        )
+      }
+      return input.persistence.updateSettings({
+        ...parsed,
+        moduleIds: MODULE_IDS.filter((id) => parsed.moduleIds.includes(id)),
+      })
+    },
   }
 }
 
-async function getAccess(persistence: DeploymentControlPersistence, now: Date): Promise<DeploymentAccess> {
-  try {
-    return await readAccess(persistence, now)
-  } catch {
-    return unavailable("Entitlement state is unavailable")
-  }
+type SettingsRow = {
+  service_mode: string
+  maintenance_message: string | null
+  seat_limit: number | null
+  module_ids: string[] | null
+  revision: number | string
+  updated_by: string | null
+  updated_at: Date | string
 }
 
-type ApplyRow = { outcome: string; reason: string; current_revision: number | string | null }
-type StateRow = {
-  deployment_id: string
-  current_revision: number | string
-  canonical_envelope: string
-  canonical_payload: string
-  key_id: string
-  issued_at: Date | string
-  lease_expires_at: Date | string
-  contract_starts_at: Date | string
-  contract_ends_at: Date | string
-  grace_until: Date | string
-  subscription_status: EntitlementLease["subscriptionStatus"]
-  seat_limit: number
-  module_ids: EntitlementLease["moduleIds"]
-  greatest_trusted_at: Date | string
+function parseSettingsRow(row: SettingsRow): DeploymentSettings {
+  const serviceMode = ServiceModeSchema.parse(row.service_mode)
+  const moduleIds = z.array(ModuleIdSchema).parse(row.module_ids ?? [])
+  const revision = Number(row.revision)
+  if (!Number.isSafeInteger(revision) || revision < 1) {
+    throw new Error("Stored deployment settings revision is invalid")
+  }
+  return {
+    serviceMode,
+    maintenanceMessage: row.maintenance_message ?? null,
+    seatLimit: row.seat_limit === null ? null : Number(row.seat_limit),
+    moduleIds,
+    revision,
+    updatedBy: row.updated_by ?? null,
+    updatedAt: new Date(row.updated_at),
+  }
 }
 
 export function createPostgresDeploymentControlPersistence(
-  database: typeof db,
+  database: typeof db
 ): DeploymentControlPersistence {
   return {
-  async applyVerified(input) {
-    const lease = input.lease
-    const moduleIds = `{${lease.moduleIds.join(",")}}`
-    const rows = await database.execute(sql`
-      select * from apply_verified_deployment_entitlement(
-        ${input.deploymentId}, ${lease.deploymentId}, ${input.revision},
-        ${input.canonicalEnvelope}, ${input.canonicalPayload}, ${input.digest},
-        ${lease.keyId}, ${input.envelope.signature}, ${lease.issuedAt},
-        ${lease.leaseExpiresAt}, ${lease.contractStartsAt},
-        ${lease.contractEndsAt}, ${lease.graceUntil},
-        ${lease.subscriptionStatus}::deployment_subscription_status,
-        ${lease.maxActiveUsers}, ${moduleIds}::text[], ${input.receivedAt.toISOString()}
-      )
-    `) as unknown as ApplyRow[]
-    const row = rows[0]
-    if (!row || !["accepted", "idempotent", "rejected"].includes(row.outcome)) {
-      throw new Error("Deployment entitlement apply returned an invalid result")
-    }
-    return {
-      outcome: row.outcome as EntitlementApplicationResult["outcome"],
-      reason: row.reason,
-      revision: row.current_revision === null ? null : Number(row.current_revision),
-    }
-  },
+    async getSettings() {
+      const rows = (await database.execute(
+        sql`select * from read_deployment_settings()`
+      )) as unknown as SettingsRow[]
+      const row = rows[0]
+      if (!row) return null
+      return parseSettingsRow(row)
+    },
 
-  async recordRejected(entry) {
-    await database.execute(sql`
-      select record_deployment_entitlement_rejection(
-        ${entry.reason}, ${entry.digest}, ${entry.revision}, ${new Date().toISOString()}
-      )
-    `)
-  },
-
-  async getState(observedAt) {
-    const rows = await database.execute(sql`
-      select * from read_deployment_entitlement_state(${observedAt?.toISOString() ?? null}::timestamp with time zone)
-    `) as unknown as StateRow[]
-    const row = rows[0]
-    if (!row) return null
-
-    const rawEnvelope: unknown = JSON.parse(row.canonical_envelope)
-    const envelopeResult = signedEnvelopeSchema.safeParse(rawEnvelope)
-    if (!envelopeResult.success) throw new Error("Stored entitlement envelope is invalid")
-    const lease = EntitlementLeaseSchema.parse(envelopeResult.data.payload)
-    const envelope: SignedEnvelope<EntitlementLease> = {
-      keyId: envelopeResult.data.keyId,
-      payload: lease,
-      signature: envelopeResult.data.signature,
-    }
-    if (
-      envelope.keyId !== lease.keyId ||
-      canonicalJson(envelope) !== row.canonical_envelope ||
-      canonicalJson(lease) !== row.canonical_payload ||
-      lease.revision !== Number(row.current_revision)
-    ) {
-      throw new Error("Stored entitlement state is inconsistent")
-    }
-
-    return {
-      deploymentId: row.deployment_id,
-      revision: Number(row.current_revision),
-      canonicalEnvelope: row.canonical_envelope,
-      canonicalPayload: row.canonical_payload,
-      envelope,
-      keyId: row.key_id,
-      issuedAt: new Date(row.issued_at),
-      leaseExpiresAt: new Date(row.lease_expires_at),
-      contractStartsAt: new Date(row.contract_starts_at),
-      contractEndsAt: new Date(row.contract_ends_at),
-      graceUntil: new Date(row.grace_until),
-      subscriptionStatus: row.subscription_status,
-      seatLimit: row.seat_limit,
-      moduleIds: row.module_ids,
-      greatestTrustedAt: new Date(row.greatest_trusted_at),
-    }
-  },
+    async updateSettings(input) {
+      const moduleArray = `{${input.moduleIds.join(",")}}`
+      let rows: SettingsRow[]
+      try {
+        rows = (await database.execute(sql`
+          select * from update_deployment_settings(
+            ${input.actorUserId},
+            ${input.serviceMode},
+            ${input.maintenanceMessage},
+            ${input.seatLimit}::integer,
+            ${moduleArray}::text[],
+            ${input.expectedRevision}::bigint
+          )
+        `)) as unknown as SettingsRow[]
+      } catch (error) {
+        if (error instanceof Error && error.cause instanceof Error) {
+          throw new Error(error.cause.message)
+        }
+        throw error
+      }
+      const row = rows[0]
+      if (!row) {
+        throw new Error("Deployment settings update returned no row")
+      }
+      return parseSettingsRow(row)
+    },
   }
 }
 
@@ -414,25 +240,25 @@ function getPostgresPersistence(): DeploymentControlPersistence {
 }
 
 /**
- * Caches verified deployment entitlement state for a short TTL with
- * single-flight coalescing and generation-guarded invalidation so an
- * older in-flight read can never repopulate cache after a newer write.
+ * Caches deployment settings for a short TTL with single-flight coalescing
+ * and generation-guarded invalidation so an older in-flight read can never
+ * repopulate cache after a newer write.
  */
-export function createCachedDeploymentStateLoader(
-  loadState: (observedAt: Date) => Promise<DeploymentEntitlementState | null>,
-  options?: { ttlMs?: number; nowMs?: () => number },
+export function createCachedDeploymentStateLoader<T = DeploymentSettings>(
+  loadState: (observedAt: Date) => Promise<T | null>,
+  options?: { ttlMs?: number; nowMs?: () => number }
 ) {
   const ttlMs = options?.ttlMs ?? 5_000
   const nowMs = options?.nowMs ?? (() => Date.now())
-  let cached: { state: DeploymentEntitlementState; fetchedAtMs: number } | null = null
+  let cached: { state: T; fetchedAtMs: number } | null = null
   let inFlight: {
     generation: number
-    promise: Promise<DeploymentEntitlementState | null>
+    promise: Promise<T | null>
   } | null = null
   let generation = 0
 
   return {
-    async get(observedAt: Date): Promise<DeploymentEntitlementState | null> {
+    async get(observedAt = new Date(nowMs())): Promise<T | null> {
       if (cached !== null && nowMs() - cached.fetchedAtMs < ttlMs) {
         return cached.state
       }
@@ -441,9 +267,12 @@ export function createCachedDeploymentStateLoader(
       }
 
       const myGen = generation
-      const entry = {
+      const entry: {
+        generation: number
+        promise: Promise<T | null>
+      } = {
         generation: myGen,
-        promise: Promise.resolve<DeploymentEntitlementState | null>(null),
+        promise: Promise.resolve<T | null>(null),
       }
       entry.promise = (async () => {
         try {
@@ -470,69 +299,52 @@ export function createCachedDeploymentStateLoader(
   }
 }
 
-const postgresStateCache = createCachedDeploymentStateLoader(
-  (observedAt) => getPostgresPersistence().getState(observedAt),
-  { ttlMs: 5_000 },
+const postgresStateCache = createCachedDeploymentStateLoader<DeploymentSettings>(
+  () => getPostgresPersistence().getSettings(),
+  { ttlMs: 5_000 }
 )
 
 export function clearDeploymentAccessCache(): void {
   postgresStateCache.invalidate()
 }
 
-export async function applySignedEntitlement(
-  envelope: unknown,
-  expectedDeploymentId: string,
-): Promise<EntitlementApplicationResult> {
-  const persistence = getPostgresPersistence()
+export function getDeploymentSettings(): Promise<DeploymentSettings | null> {
+  return getPostgresPersistence().getSettings()
+}
+
+export function getDeploymentAccess(): Promise<DeploymentAccess> {
+  if (
+    process.env.NODE_ENV === "test" &&
+    typeof (db as { execute?: unknown } | undefined)?.execute !== "function"
+  ) {
+    return Promise.resolve({
+      mode: "active",
+      reason: "Test access with mocked db",
+      maintenanceMessage: null,
+      writeAllowed: true,
+      seatLimit: null,
+      moduleIds: MODULE_IDS.filter((id) => COMPILED_MODULE_MAP[id]),
+      revision: null,
+    })
+  }
+  const cachedPersistence: DeploymentControlPersistence = {
+    getSettings: () => postgresStateCache.get(new Date()),
+    updateSettings: (input) => getPostgresPersistence().updateSettings(input),
+  }
+  return createDeploymentControlService({
+    persistence: cachedPersistence,
+  }).getDeploymentAccess()
+}
+
+export async function updateDeploymentSettings(
+  input: UpdateDeploymentSettingsInput
+): Promise<DeploymentSettings> {
+  const service = createDeploymentControlService({
+    persistence: getPostgresPersistence(),
+  })
   try {
-    let parsedTrustSet: VendorEntitlementTrustSet
-    try {
-      parsedTrustSet = parseTrustSet(JSON.parse(env.VENDOR_ENTITLEMENT_TRUST_SET))
-    } catch {
-      return reject(persistence, "trust_set_invalid", await sha256Hex(envelope), null)
-    }
-    return await createDeploymentControlService({ persistence, trustSet: parsedTrustSet })
-      .applySignedEntitlement(envelope, expectedDeploymentId)
+    return await service.updateDeploymentSettings(input)
   } finally {
     clearDeploymentAccessCache()
   }
-}
-
-export function getDeploymentAccess(now?: Date): Promise<DeploymentAccess> {
-  // A local checkout must remain usable without vendor-issued production
-  // licensing. Keep this bypass explicitly limited to non-production runtimes;
-  // production continues to require a verified signed entitlement.
-  if (env.NODE_ENV !== "production") {
-    return Promise.resolve({
-      mode: "active",
-      reason: "Local development access",
-      writeAllowed: true,
-      seatLimit: Number.MAX_SAFE_INTEGER,
-      moduleIds: MODULE_IDS.filter((id) => COMPILED_MODULE_MAP[id]),
-      leaseExpiresAt: null,
-      graceUntil: null,
-      recoveryDeadline: null,
-      contractStartsAt: null,
-      contractEndsAt: null,
-      revision: null,
-      configurationVersion: "local-development",
-      subscriptionStatus: "active",
-      planId: "local-development",
-    })
-  }
-  const persistence = getPostgresPersistence()
-  if (now !== undefined) {
-    return getAccess(persistence, now)
-  }
-  const currentNow = new Date()
-  const cachedPersistence: DeploymentControlPersistence = {
-    ...persistence,
-    getState: (observedAt) => postgresStateCache.get(observedAt ?? currentNow),
-  }
-  return getAccess(cachedPersistence, currentNow)
-}
-
-/** Status reporting must distinguish an absent lease from an unavailable database. */
-export function getDeploymentAccessForStatus(now = new Date()): Promise<DeploymentAccess> {
-  return readAccess(getPostgresPersistence(), now)
 }

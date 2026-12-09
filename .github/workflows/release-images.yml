@@ -3,11 +3,6 @@ name: release-images
 on:
   workflow_dispatch:
     inputs:
-      deploy_vendor:
-        description: Deploy matching vendor code after ERP (keep enabled for shared changes)
-        required: false
-        type: boolean
-        default: true
       ref:
         description: Release tag to build (must be annotated semantic version, e.g. v1.2.3)
         required: true
@@ -88,11 +83,6 @@ jobs:
             file: docker/backup/Dockerfile
             target: ""
             trivyIgnore: docker/backup/.trivyignore
-          - name: agent
-            repository: crm-deployment-agent
-            context: .
-            file: apps/deployment-agent/Dockerfile
-            target: runtime
     steps:
       - name: Check out release source
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -233,7 +223,7 @@ jobs:
           echo "### $IMAGE_LABEL: $IMAGE_RESULT" >> "$GITHUB_STEP_SUMMARY"
           echo "Release: $TARGET_REF; source: $SOURCE_COMMIT" >> "$GITHUB_STEP_SUMMARY"
           echo "Image: ${IMAGE_REF:-not built}" >> "$GITHUB_STEP_SUMMARY"
-          echo "On failure, inspect the first failed build, scan or signing step. Deployment requires all four images to pass." >> "$GITHUB_STEP_SUMMARY"
+          echo "On failure, inspect the first failed build, scan or signing step. Deployment requires all three images to pass." >> "$GITHUB_STEP_SUMMARY"
 
   # Tag validation includes exact-commit quality evidence.
   manifest:
@@ -264,18 +254,16 @@ jobs:
           WORKFLOW_IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release-images.yml@refs/heads/main
         run: |
           set -euo pipefail
-          DEPLOY_VENDOR="${{ inputs.deploy_vendor }}"
           RELEASE_VERSION="${TARGET_REF#v}"
           MIGRATION_VERSION="$(jq -r '.entries[-1].tag' apps/web/db/migrations/meta/_journal.json | cut -d_ -f1)"
           jq -s \
-            --argjson deploy_vendor "$DEPLOY_VENDOR" \
             --arg release_tag "$TARGET_REF" \
             --arg release_version "$RELEASE_VERSION" \
             --arg migration_version "$MIGRATION_VERSION" \
             --arg source_commit "$SOURCE_COMMIT" \
             --arg workflow_identity "$WORKFLOW_IDENTITY" \
             --arg build_time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            '{deploy_vendor: $deploy_vendor, release_tag: $release_tag, release_version: $release_version, migration_version: $migration_version, source_commit: $source_commit, workflow_identity: $workflow_identity, build_time: $build_time, images: sort_by(.name)}' \
+            '{release_tag: $release_tag, release_version: $release_version, migration_version: $migration_version, source_commit: $source_commit, workflow_identity: $workflow_identity, build_time: $build_time, images: sort_by(.name)}' \
             release-inputs/release-*/*-image.json \
             > release-manifest.json
           jq -e '
@@ -283,8 +271,8 @@ jobs:
             .workflow_identity == env.WORKFLOW_IDENTITY and
             (.release_version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and
             (.migration_version | test("^[0-9]{4}$")) and
-            (.images | length == 4) and
-            ([.images[].name] | sort == ["agent", "backup", "migrator", "web"]) and
+            (.images | length == 3) and
+            ([.images[].name] | sort == ["backup", "migrator", "web"]) and
             all(.images[]; (.digest | test("^sha256:[0-9a-f]{64}$")))
           ' release-manifest.json >/dev/null
       - name: Upload release manifest
@@ -299,7 +287,7 @@ jobs:
         run: |
           set -euo pipefail
           cp release-manifest.json deploy/client/release-manifest.json
-          chmod 0700 deploy/client/*.sh deploy/client/ops/*.sh
+          chmod 0700 deploy/client/*.sh
           tar --sort=name --owner=0 --group=0 --numeric-owner --mtime='UTC 1970-01-01' \
             -czf client-deployment-bundle.tar.gz -C deploy client
       - name: Install Cosign for bundle signing
@@ -331,5 +319,5 @@ jobs:
         run: |
           echo "### Signed release $TARGET_REF" >> "$GITHUB_STEP_SUMMARY"
           echo "Source: $SOURCE_COMMIT" >> "$GITHUB_STEP_SUMMARY"
-          echo "Four scanned and signed images; immutable manifest and client bundle uploaded." >> "$GITHUB_STEP_SUMMARY"
+          echo "Three scanned and signed images; immutable manifest and client bundle uploaded." >> "$GITHUB_STEP_SUMMARY"
           echo "Staging starts automatically after this run succeeds. Failed staging can be retried with release run ID $GITHUB_RUN_ID." >> "$GITHUB_STEP_SUMMARY"

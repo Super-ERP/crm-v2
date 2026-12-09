@@ -1,6 +1,7 @@
 "use client"
 
 
+import { accountKindLabel } from "@/lib/account-kind"
 import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -118,7 +119,7 @@ export function AccountsTable({
         header: "Type",
         cell: ({ row }) => (
           <Badge variant="outline">
-            {row.original.accountType === "reseller" ? "Reseller" : "Client"}
+            {accountKindLabel(row.original)}
           </Badge>
         ),
       },

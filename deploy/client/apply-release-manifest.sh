@@ -20,18 +20,15 @@ jq -e --arg tag "$expected_tag" '
   (.source_commit | test("^[0-9a-f]{40}$")) and
   (.release_version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and
   (.migration_version | test("^[0-9]{4}$")) and
-  (.images | length == 4) and
-  ([.images[].name] | sort == ["agent", "backup", "migrator", "web"])
+  (.images | length == 3) and
+  ([.images[].name] | sort == ["backup", "migrator", "web"])
 ' "$manifest" >/dev/null || fail "manifest validation failed"
 
 release_tag=$(jq -er '.release_tag' "$manifest")
 source_commit=$(jq -er '.source_commit' "$manifest")
-release_version=$(jq -er '.release_version' "$manifest")
-migration_version=$(jq -er '.migration_version' "$manifest")
 web_image=$(jq -er '.images[] | select(.name == "web") | .image_ref' "$manifest")
 migrator_image=$(jq -er '.images[] | select(.name == "migrator") | .image_ref' "$manifest")
 backup_image=$(jq -er '.images[] | select(.name == "backup") | .image_ref' "$manifest")
-agent_image=$(jq -er '.images[] | select(.name == "agent") | .image_ref' "$manifest")
 
 validate_image() {
   value=$1
@@ -42,7 +39,6 @@ validate_image() {
 validate_image "$web_image" crm-web
 validate_image "$migrator_image" crm-migrator
 validate_image "$backup_image" crm-backup
-validate_image "$agent_image" crm-deployment-agent
 
 set_value() {
   key=$1
@@ -63,9 +59,5 @@ set_value SOURCE_COMMIT_SHA "$source_commit"
 set_value WEB_IMAGE "$web_image"
 set_value MIGRATOR_IMAGE "$migrator_image"
 set_value BACKUP_IMAGE "$backup_image"
-set_value AGENT_IMAGE "$agent_image"
-set_value APPLICATION_VERSION "$release_version"
-set_value MIGRATION_VERSION "$migration_version"
-set_value AGENT_VERSION "$release_version"
 
 echo "release manifest applied: $release_tag"

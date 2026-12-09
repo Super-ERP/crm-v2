@@ -30,9 +30,11 @@ type Invite = { id: string; email: string; roleName: string }
 export function CreateEntityDialog({
   open,
   onOpenChange,
+  onCreated,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  onCreated?: () => void
 }) {
   const router = useRouter()
   const [name, setName] = React.useState("")
@@ -67,8 +69,12 @@ export function CreateEntityDialog({
       toast.success(`${name.trim()} created`)
       onOpenChange(false)
       reset()
-      router.push("/dashboard")
-      router.refresh()
+      if (onCreated) {
+        onCreated()
+      } else {
+        router.push("/dashboard")
+        router.refresh()
+      }
     } catch {
       toast.error("We couldn’t create the organization. Please try again.")
     } finally {
@@ -85,8 +91,7 @@ export function CreateEntityDialog({
         <DialogHeader>
           <DialogTitle>Create customer organization</DialogTitle>
           <DialogDescription>
-            Prepare customer organization and initial users. Commercial seats,
-            contract dates, and modules come from vendor-issued entitlement.
+            Create a customer organization and invite its initial users.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="grid gap-6" id="create-entity-form">

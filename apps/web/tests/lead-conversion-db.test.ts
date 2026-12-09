@@ -12,6 +12,12 @@ vi.mock("@/db", () => ({ runInTenant: mocks.runInTenant }))
 vi.mock("@/lib/modules.server", () => ({ requireEntitledModule: vi.fn() }))
 vi.mock("@/server/services/opportunity-container", () => ({}))
 vi.mock("@/server/audit", () => ({ writeAudit: mocks.audit }))
+vi.mock("@/server/services/notifications", () => ({
+  enqueueNotification: vi.fn(async () => ({ notificationId: null, outboxId: null })),
+  enqueueNotificationsForMembers: vi.fn(async () => ({ notificationIds: [], outboxIds: [] })),
+  lookupMemberName: vi.fn(async () => "Member"),
+}))
+vi.mock("@/server/services/mailer", () => ({ scheduleOutboxDrain: vi.fn() }))
 vi.mock("@/server/services/tenant-currency", () => ({ tenantConfiguredCurrency: async () => "MYR", tenantCurrencyForRecord: async () => "MYR" }))
 import { convertLead, decideLeadConversion } from "@/server/services/conversion"
 const databaseUrl = process.env.TEST_DATABASE_ADMIN_URL

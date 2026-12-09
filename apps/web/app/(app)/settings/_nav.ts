@@ -36,6 +36,11 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
         href: "/settings/general",
         permission: PERMISSIONS.TENANT_SETTINGS,
       },
+      {
+        label: "Email",
+        href: "/settings/email",
+        permission: PERMISSIONS.TENANT_SETTINGS,
+      },
     ],
   },
   {
@@ -62,7 +67,7 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
         permission: PERMISSIONS.TAX_VIEW,
       },
       {
-        label: "Acceptance backfill",
+        label: "Won backfill",
         href: "/settings/billing/acceptance-backfill",
         permission: PERMISSIONS.QUOTATION_ACCEPTANCE_BACKFILL,
       },

@@ -459,7 +459,7 @@ async function main() {
     k: string
     opp: string
     number: string
-    status: "draft" | "sent" | "accepted" | "rejected" | "expired" | "void"
+    status: "draft" | "sent" | "won" | "rejected" | "expired" | "void"
     isPrimary: boolean
     sent?: boolean
     accepted?: boolean
@@ -492,7 +492,7 @@ async function main() {
       k: "stark-accepted",
       opp: "stark-msp",
       number: "Q-SMP-0003",
-      status: "accepted",
+      status: "won",
       isPrimary: true,
       sent: true,
       accepted: true,
@@ -506,7 +506,7 @@ async function main() {
       k: "initech-mssp-accepted",
       opp: "initech-mssp",
       number: "Q-SMP-0004",
-      status: "accepted",
+      status: "won",
       isPrimary: true,
       sent: true,
       accepted: true,

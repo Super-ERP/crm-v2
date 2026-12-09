@@ -3,7 +3,7 @@ export const QUOTATION_STATUSES = [
   "pending_approval",
   "approved",
   "sent",
-  "accepted",
+  "won",
   "rejected",
   "expired",
   "void",
@@ -18,7 +18,6 @@ export type QuotationAction =
   | "send"
   | "return_to_draft"
   | "recall"
-  | "accept"
   | "reject_customer"
 
 export type QuotationPermissionSet = {
@@ -36,15 +35,15 @@ export function assertQuotationTransition(
     (from === "draft" && to === "pending_approval") ||
     (from === "pending_approval" && (to === "approved" || to === "draft")) ||
     (from === "approved" && (to === "sent" || to === "draft")) ||
-    (from === "sent" && (to === "accepted" || to === "rejected"))
+    (from === "sent" && (to === "won" || to === "rejected"))
 
   if (allowed) return
 
   if (from === "draft" && to === "sent") {
     throw new Error("Quotation must be approved before it can be sent")
   }
-  if (to === "accepted") {
-    throw new Error("Only sent quotations can be accepted")
+  if (to === "won") {
+    throw new Error("Only sent quotations can be marked as Won")
   }
   if (to === "rejected") {
     throw new Error("Only sent quotations can be rejected by the customer")
@@ -79,7 +78,8 @@ export function quotationActionsFor(
         ...(permissions.canUpdate ? ["return_to_draft" as const] : []),
       ]
     case "sent":
-      return permissions.canAccept ? ["accept", "reject_customer"] : []
+      // Won goes through Mark as Won (canSeeMarkAsWon), not this list.
+      return permissions.canAccept ? ["reject_customer"] : []
     default:
       return []
   }
