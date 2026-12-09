@@ -70,17 +70,12 @@ conversion, PPVVC, quotations, stage rollback, and milestones.
 ```text
 crm-v2/
 ├── apps/
-│   ├── web/                 Next.js application, routes, services, and database
-│   ├── control-plane/       Vendor-operated Cloudflare Worker (operator console,
-│   │                        entitlements, heartbeats, deployment identity)
-│   └── deployment-agent/    Client-hosted agent (registration, heartbeat,
-│                            entitlement apply, remote commands)
-├── packages/
-│   └── control-protocol/    Signed envelope + command contract, shared by
-│                            control-plane and deployment-agent
+│   └── web/                 Next.js application, routes, services, and database
 ├── docs/
-│   └── operations/          Release log (machine-appended; runbooks live in Q-App/docs)
-├── deploy/client/           Pull-only, Cosign-verified production bundle
+│   └── operations/          Release log and operations notes
+├── deploy/
+│   ├── client/              Pull-only, Cosign-verified production bundle
+│   └── staging/             Staging refresh helpers
 ├── .github/                 CI, production, and staging workflows
 └── AGENTS.md                Rules for AI coding agents
 ```
@@ -123,7 +118,7 @@ Release flow and stage-specific recovery: [CI/CD runbook](docs/operations/2026-1
 
 Client releases come from annotated strict SemVer tags such as `v1.2.3`.
 `.github/workflows/release-images.yml` builds Linux AMD64 images for
-the web runtime, migrator, encrypted-backup runtime, and deployment agent on GitHub-hosted
+the web runtime, migrator, and encrypted-backup runtime on GitHub-hosted
 runners. It pushes each build by immutable digest first, blocks on High or
 Critical Trivy findings, creates an SPDX JSON SBOM and maximum-mode BuildKit
 provenance, then signs and verifies the digest with GitHub OIDC and Cosign.
@@ -131,7 +126,7 @@ Only verified digests receive the version and source-commit tags.
 
 The workflow publishes a `release-manifest-<tag>` artifact containing each
 GHCR repository and digest, source commit, workflow signing identity, and build
-time. All four client image values must come from that manifest and retain the
+time. All three client image values must come from that manifest and retain the
 `ghcr.io/...@sha256:...` form. Tags are discovery labels, never deployment
 coordinates. The source-free bundle under `deploy/client/` verifies the exact
 workflow identity before pulling any image.
@@ -142,17 +137,23 @@ Production uses the pull-only, Cosign-verified bundle in `deploy/client/`.
 Follow the [client deployment runbook](https://github.com/Q-App/docs/blob/main/archive/operations/deploy-client-README.md); do not build the
 source Compose stack on a client production host.
 
-## Operator workspace
+## Platform Admin (`/admin`)
 
-Vendor operators onboard and maintain client deployments in the protected
-control-plane UI. Create the client, current contract, and deployment; open the
-deployment workspace; issue its one-time install token; then register, configure,
-review, sign, and verify its heartbeat. Use the same workspace to issue a new
-immutable signed version after a contract, configuration, or approved-release
-change. See [operator onboarding, signing, and recovery](https://github.com/Q-App/docs/blob/main/archive/operations/OPERATIONS.md#operator-workspace-client-onboarding-and-signing).
-
-This is an operator workflow, not a customer or integration-partner interface.
-Signed release records live in GitHub Releases alongside the verified workflow artifacts.
+Deployment-wide runtime controls live inside the app at `/admin` and are restricted
+to the Platform Master (`PLATFORM_MASTER_EMAIL` / `isSuperadmin`). Settings are
+stored locally in PostgreSQL (`deployment_settings`) with optimistic concurrency
+and `SECURITY DEFINER` RPCs:
+- **Service & Access**: Switch service mode (`active`, `read_only`, `maintenance`),
+  configure a custom notice banner/message, flush active non-admin sessions, set a
+  numeric or unlimited seat cap, and toggle enabled modules.
+- **Module Release Ceiling**: Released modules (`advancedRoles`, `documentation`)
+  can be toggled in every environment; unreleased modules are locked off in
+  production (`DEPLOYMENT_ENV=production`) and only unlockable in non-production
+  environments with `ALLOW_UNRELEASED_MODULES=true`.
+- **Organizations, Users & Keys, Email & System, Alerts**: Create/edit/archive
+  organizations, toggle the Demo Workspace, inspect cross-tenant users/invitations/API
+  keys, verify outbound email configuration and retry outbox messages, inspect
+  system diagnostics, and resolve operator alerts.
 
 ## Upgrade notes
 

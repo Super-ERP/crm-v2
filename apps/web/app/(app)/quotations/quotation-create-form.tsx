@@ -307,7 +307,7 @@ export function QuotationCreateForm({
       return
     }
     if (res.data.length === 0) {
-      toast.info("Funnel product list is empty.")
+      toast.info("Deal Scope is empty.")
       return
     }
     const mapped = res.data.map((r) => ({
@@ -331,7 +331,7 @@ export function QuotationCreateForm({
     } else {
       append(mapped)
     }
-    toast.success(`Imported ${mapped.length} item${mapped.length === 1 ? "" : "s"} from Funnel product list`)
+    toast.success(`Imported ${mapped.length} item${mapped.length === 1 ? "" : "s"} from Deal Scope`)
   }
 
   // Product picker items + a helper that fills a line from the chosen product.
@@ -791,7 +791,7 @@ export function QuotationCreateForm({
                   disabled={!watchedFunnelId || importingProducts}
                   onClick={onImportFromFunnelProducts}
                 >
-                  {importingProducts ? "Importing…" : "Import from Funnel Product List"}
+                  {importingProducts ? "Importing…" : "Import from Deal Scope"}
                 </Button>
                 <Button
                     type="button"

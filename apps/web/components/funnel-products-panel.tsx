@@ -78,10 +78,13 @@ export function FunnelProductsPanel({
   primaryQuotationId,
   primaryQuoteNumber,
   primaryQuoteNet,
+  dealScopeMode = "synced",
+  canToggleMode = false,
   catalogProducts,
   projectNatures = [],
   accountFamily = [],
   onSave,
+  onToggleMode,
 }: {
   funnelId: string
   initialRows: FunnelProductRow[]
@@ -90,6 +93,8 @@ export function FunnelProductsPanel({
   primaryQuotationId: string | null
   primaryQuoteNumber: string | null
   primaryQuoteNet: string | null
+  dealScopeMode?: "synced" | "independent"
+  canToggleMode?: boolean
   catalogProducts: ProductOption[]
   projectNatures?: ProjectNatureOption[]
   accountFamily?: { id: string; name: string; label?: string }[]
@@ -97,6 +102,9 @@ export function FunnelProductsPanel({
     funnelId: string,
     rows: FunnelProductInput[]
   ) => Promise<ActionResult<FunnelProductRow[]>>
+  onToggleMode?: (
+    mode: "synced" | "independent"
+  ) => Promise<ActionResult<{ dealScopeMode: "synced" | "independent" }>>
 }) {
   const [editing, setEditing] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
@@ -112,12 +120,31 @@ export function FunnelProductsPanel({
     if (!editing) setDraft(toDraftRows(initialRows))
   }
 
+  const [togglingMode, setTogglingMode] = React.useState(false)
+  const isIndependent = dealScopeMode === "independent"
   const hasSubaccounts = accountFamily.length > 1
   const activeRows = editing ? draft : toDraftRows(savedRows)
   const totalCents = activeRows.reduce((acc, r) => acc + toCents(r.totalPrice), 0)
   const targetCents = primaryQuotationId && primaryQuoteNet != null ? toCents(primaryQuoteNet) : null
   const diffCents = targetCents == null ? 0 : targetCents - totalCents
-  const sumMatched = targetCents == null || diffCents === 0
+  const sumMatched = isIndependent || targetCents == null || diffCents === 0
+
+  async function handleToggleMode(nextMode: "synced" | "independent") {
+    if (!onToggleMode) return
+    setTogglingMode(true)
+    const res = await onToggleMode(nextMode)
+    setTogglingMode(false)
+    if (!res.ok) {
+      toast.error(res.error)
+      return
+    }
+    setEditing(false)
+    toast.success(
+      nextMode === "independent"
+        ? "Deal Scope unlocked — Funnel Contract Amount now follows Deal Scope"
+        : "Deal Scope re-synced to Primary quotation"
+    )
+  }
 
   function addRow() {
     setDraft((prev) => [
@@ -181,7 +208,7 @@ export function FunnelProductsPanel({
 
   async function handleSave() {
     if (!sumMatched) {
-      toast.error("Total must match the primary quotation net amount excluding tax.")
+      toast.error("Deal Scope total must match the primary quotation net amount excluding tax.")
       return
     }
     if (draft.some((r) => !r.description.trim())) {
@@ -212,7 +239,7 @@ export function FunnelProductsPanel({
     setSavedRows(res.data)
     setDraft(toDraftRows(res.data))
     setEditing(false)
-    toast.success("Funnel product list saved")
+    toast.success("Deal Scope saved")
   }
 
   return (
@@ -220,12 +247,19 @@ export function FunnelProductsPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span>
-            Product list net total:{" "}
+            Deal Scope total:{" "}
             <strong className="text-foreground tabular-nums">
               {formatMoney(formatCents(totalCents), currency)}
             </strong>
           </span>
-          {primaryQuotationId && primaryQuoteNet != null ? (
+          {isIndependent ? (
+            <Badge variant="outline" className="gap-1 tabular-nums">
+              Independent Deal Scope
+              {primaryQuotationId && primaryQuoteNet != null
+                ? ` · Primary ${primaryQuoteNumber ?? ""}: ${formatMoney(primaryQuoteNet, currency)}`
+                : ""}
+            </Badge>
+          ) : primaryQuotationId && primaryQuoteNet != null ? (
             <Badge variant={sumMatched ? "outline" : "destructive"} className="gap-1 tabular-nums">
               {sumMatched ? (
                 <CheckCircle2 className="size-3 text-success" />
@@ -239,6 +273,22 @@ export function FunnelProductsPanel({
           ) : (
             <Badge variant="outline">Unlocked (no primary quotation selected)</Badge>
           )}
+          {canToggleMode && onToggleMode ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              disabled={togglingMode || editing}
+              onClick={() => handleToggleMode(isIndependent ? "synced" : "independent")}
+            >
+              {togglingMode
+                ? "Updating…"
+                : isIndependent
+                  ? "Re-sync from Primary"
+                  : "Unlock Deal Scope"}
+            </Button>
+          ) : null}
         </div>
 
         {canEdit ? (
@@ -292,9 +342,9 @@ export function FunnelProductsPanel({
 
       {activeRows.length === 0 ? (
         <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-          {primaryQuotationId
-            ? "No products on this Funnel yet."
-            : "No products listed yet. Build the Funnel Product List here to import into quotations later."}
+          {primaryQuotationId && !isIndependent
+            ? "No products on this Deal Scope yet."
+            : "No products listed yet. Build the Deal Scope here to track deliverables or import into quotations later."}
         </p>
       ) : editing ? (
         <div className="overflow-x-auto rounded-lg border">

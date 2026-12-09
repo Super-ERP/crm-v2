@@ -8,7 +8,7 @@ vi.mock("@/lib/action-result", () => ({ runAction: vi.fn() }))
 vi.mock("@/server/services/conversion", () => ({ decideLeadConversion: vi.fn() }))
 vi.mock("@/db", () => ({ runInTenant: mocks.runInTenant }))
 vi.mock("@/lib/server-context", () => ({ requireContext: mocks.requireContext }))
-vi.mock("@/lib/access-scope", () => ({ visibleMemberIds: mocks.visibleMemberIds }))
+vi.mock("@/lib/access-scope", () => ({ visibleMemberIds: mocks.visibleMemberIds, canManageAllRecords: vi.fn(() => false) }))
 import { listLeadConversionApprovals } from "@/app/(app)/approvals/lead-conversion-actions"
 
 describe("lead conversion approval inbox", () => {

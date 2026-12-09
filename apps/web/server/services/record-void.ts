@@ -7,6 +7,7 @@ import { recordVoidRequests } from '@/db/schema'
 import { recordVoidRequestSchema, type VoidTarget,type VoidImpact,voidMonetaryAmount } from '@/lib/record-void'
 import { validateVoidDecision } from '@/lib/funnel-void'
 import { loadVoidRecord,canRequestRecordVoid } from './record-void-registry'
+import { canManageAllRecords } from '@/lib/access-scope'
 import { getSalesVoidImpact,executeSalesVoid } from './record-void-sales'
 import { getFinanceVoidImpact,executeFinanceVoid } from './record-void-finance'
 import { lockRecordVoidGraph } from './record-void-lock'
@@ -16,11 +17,21 @@ import { enqueueNotification, enqueueNotificationsForMembers, lookupMemberName }
 export async function activeVoidMembers(tx:Tx,ctx:ServerContext) {
  const rows=await tx.execute<{id:string;keys:string[]}>(sql`select m.id,array_agg(distinct p.key) as keys from member m
  join membership_profiles mp on mp.member_id=m.id and mp.tenant_id=m.organization_id
- join member_roles mr on mr.member_id=m.id and mr.tenant_id=m.organization_id
- join roles r on r.id=mr.role_id and r.tenant_id=m.organization_id
+ join roles r on r.tenant_id=m.organization_id and r.id in (
+  select mr.role_id from member_roles mr where mr.member_id=m.id and mr.tenant_id=m.organization_id
+  union all
+  select mp.role_id where not exists (select 1 from member_roles mr where mr.member_id=m.id and mr.tenant_id=m.organization_id)
+ )
  join role_permissions rp on rp.role_id=r.id and rp.tenant_id=m.organization_id join permissions p on p.id=rp.permission_id
  where m.organization_id=${ctx.tenantId} and mp.status='active' group by m.id`)
  return rows.map(row=>{const permissions=new Set(row.keys);return {...ctx,memberId:row.id,isSuperadmin:false,permissions,can:(key:string)=>permissions.has(key)} as ServerContext})
+}
+const INVOICED_PARENT_COLUMN={funnel:'funnel_id',quotation:'quotation_id',project:'project_id'} as const
+async function hasLinkedInvoicedMilestones(tx:Tx,tenantId:string,target:VoidTarget):Promise<boolean> {
+ if(!(target.type in INVOICED_PARENT_COLUMN))return false
+ const column=sql.identifier(INVOICED_PARENT_COLUMN[target.type as keyof typeof INVOICED_PARENT_COLUMN])
+ const [row]=await tx.execute<{linked:boolean}>(sql`select exists(select 1 from payment_milestones m where m.tenant_id=${tenantId} and m.${column}=${target.id} and m.deleted_at is null and (m.status='invoiced' or m.invoice_number is not null or m.invoice_date is not null or m.so_number is not null)) as linked`)
+ return !!row?.linked
 }
 export async function getRecordVoidImpact(tx:Tx,ctx:ServerContext,target:VoidTarget,mode:'request'|'review'='request'):Promise<VoidImpact> {
  const loaded=await loadVoidRecord(tx,ctx,target,mode)
@@ -29,7 +40,9 @@ export async function getRecordVoidImpact(tx:Tx,ctx:ServerContext,target:VoidTar
  const previewCtx={...ctx,can:(key:string)=>key==='finance.reverse'||ctx.can(key)}
  const adapter=(target.type==='finance_doc'||target.type==='sales_order')?getFinanceVoidImpact:getSalesVoidImpact
  const impact=await adapter(tx,previewCtx,target)
+ const invoicedCascade=await hasLinkedInvoicedMilestones(tx,ctx.tenantId,target)
  const requiresFinance = (target.type==='finance_doc'&&loaded.data.status!=='draft') ||
+ invoicedCascade ||
  (target.type==='payment_milestone'&&(loaded.data.status==='invoiced'||!!loaded.data.invoice_number||!!loaded.data.invoice_date||!!loaded.data.so_number)) ||
  (target.type==='contract_year'&&loaded.data.status==='invoiced') || (target.type==='deal_cost'&&!!loaded.data.po_number)
  if(requiresFinance)impact.effects.push('Requires an authorised financial reversal reviewer. No external payment or refund is executed by this action.')
@@ -43,7 +56,8 @@ export async function canReviewRecordVoid(tx:Tx,ctx:ServerContext,target:VoidTar
   const {data}=await loadVoidRecord(tx,ctx,target,'review',allowInactive)
   if(target.type==='sales_order'&&!ctx.can('sales_order.approve'))return false
   if(target.type==='finance_doc'&&!ctx.can('finance.manage'))return false
-  if((target.type==='finance_doc'&&data.status!=='draft'||target.type==='payment_milestone'&&(data.status==='invoiced'||data.invoice_number||data.invoice_date||data.so_number)||target.type==='contract_year'&&data.status==='invoiced'||target.type==='deal_cost'&&data.po_number)&&!ctx.can('finance.reverse'))return false
+  const invoicedCascade=await hasLinkedInvoicedMilestones(tx,ctx.tenantId,target)
+  if((target.type==='finance_doc'&&data.status!=='draft'||invoicedCascade||target.type==='payment_milestone'&&(data.status==='invoiced'||data.invoice_number||data.invoice_date||data.so_number)||target.type==='contract_year'&&data.status==='invoiced'||target.type==='deal_cost'&&data.po_number)&&!ctx.can('finance.reverse'))return false
   return true
  } catch { return false }
 }
@@ -96,6 +110,7 @@ export async function decideRecordVoid(tx:Tx,ctx:ServerContext,input:{requestId:
  // reviewer still needs current read/record scope and financial capability.
  if(!await canReviewRecordVoid(tx,ctx,target,true))throw new Error('FORBIDDEN: reviewer permissions changed')
  if(input.approve) {
+  if(target.type==='payment_milestone')throw new Error('Payment milestones can no longer be voided on their own. Reject or cancel this legacy request instead.')
   if(!await canReviewRecordVoid(tx,ctx,target))throw new Error('FORBIDDEN: reviewer permissions changed')
   const impact=await getRecordVoidImpact(tx,ctx,target,'review')
   if(impact.fingerprint!==input.fingerprint)throw new Error('Impact changed. Refresh and review it before approving.')
@@ -133,4 +148,19 @@ export async function decideRecordVoid(tx:Tx,ctx:ServerContext,input:{requestId:
  })
  if(outboxId&&outboxIds)outboxIds.push(outboxId)
  return target
+}
+export async function cancelRecordVoid(tx:Tx,ctx:ServerContext,requestId:string,note?:string) {
+ if(!ctx.memberId&&!ctx.isSuperadmin)throw new Error('FORBIDDEN')
+ await lockRecordVoidGraph(tx,ctx.tenantId)
+ const [request]=await tx.select().from(recordVoidRequests).where(and(eq(recordVoidRequests.tenantId,ctx.tenantId),eq(recordVoidRequests.id,requestId))).for('update')
+ if(!request)throw new Error('Request not available')
+ if(request.status!=='pending')throw new Error('Request already decided')
+ if(request.requesterMemberId!==ctx.memberId&&!canManageAllRecords(ctx)&&!ctx.isSuperadmin) {
+  throw new Error('Only the requester or an administrator can cancel this request')
+ }
+ const cancelledByAdmin=request.requesterMemberId!==ctx.memberId
+ const decisionNote=note?.trim()||(cancelledByAdmin?'Cancelled by administrator':null)
+ await tx.update(recordVoidRequests).set({status:'cancelled',decidedAt:new Date(),decidedByMemberId:ctx.memberId??null,decisionNote}).where(eq(recordVoidRequests.id,request.id))
+ await writeAudit(tx,ctx,{action:'record.void_cancelled',entityType:'record_void_request',entityId:request.id,after:{target:{type:request.entityType,id:request.entityId},cancelledByAdmin,decisionNote}})
+ return {entityType:request.entityType,entityId:request.entityId}
 }

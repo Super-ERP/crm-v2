@@ -5,7 +5,7 @@ import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
 import { getEntitledModuleMap } from "@/lib/modules.server"
 import { QuotationBillingSchedule } from "@/components/quotation-billing-schedule"
-import { tenantSettings, paymentMilestones, funnels } from "@/db/schema"
+import { tenantSettings, paymentMilestones, funnels, quotations } from "@/db/schema"
 import { listTaxOptions, listProjectNatures, listProductOptions } from "@/lib/lookups"
 import { PageBody } from "@/components/page-header"
 import { listEntityAttachments } from "@/app/(app)/_shared/attachment-actions"
@@ -91,6 +91,7 @@ export default async function QuotationDetailPage({
           currency: funnels.currency,
           status: funnels.status,
           primaryQuotationId: funnels.primaryQuotationId,
+          dealScopeMode: funnels.dealScopeMode,
         })
         .from(funnels)
         .where(
@@ -101,9 +102,28 @@ export default async function QuotationDetailPage({
           )
         )
         .limit(1)
+      const funnelQuotes = await tx
+        .select({
+          id: quotations.id,
+          quoteNumber: quotations.quoteNumber,
+          status: quotations.status,
+          isPrimary: quotations.isPrimary,
+          realisationKind: quotations.realisationKind,
+        })
+        .from(quotations)
+        .where(
+          and(
+            eq(quotations.tenantId, tctx.tenantId),
+            eq(quotations.funnelId, detail.quotation.funnelId),
+            isNull(quotations.deletedAt)
+          )
+        )
+        .orderBy(asc(quotations.createdAt))
       return {
         funnelCurrency: funnel?.currency ?? null,
         funnelStatus: funnel?.status ?? null,
+        dealScopeMode: ((funnel?.dealScopeMode ?? "synced") as "synced" | "independent"),
+        funnelQuotes,
         hasExistingPrimary: !!funnel?.primaryQuotationId && funnel.primaryQuotationId !== id,
         pendingWonRequest: !!(await pendingWonRequestFor(tx, tctx.tenantId, id)),
       }
@@ -113,7 +133,14 @@ export default async function QuotationDetailPage({
           tx
             .select()
             .from(paymentMilestones)
-            .where(and(eq(paymentMilestones.quotationId, id), isNull(paymentMilestones.deletedAt)))
+            .where(
+              and(
+                detail.quotation.isPrimary
+                  ? eq(paymentMilestones.funnelId, detail.quotation.funnelId)
+                  : eq(paymentMilestones.quotationId, id),
+                isNull(paymentMilestones.deletedAt)
+              )
+            )
             .orderBy(asc(paymentMilestones.sortOrder), asc(paymentMilestones.id))
         )
       : Promise.resolve(null),
@@ -123,7 +150,9 @@ export default async function QuotationDetailPage({
     schedule?.length
       ? withTenant(PERMISSIONS.PAYMENT_MILESTONE_VIEW, async (tx, tctx) => {
           const locked = await tx.execute<{ id: string }>(
-            sql`select m.id from payment_milestones m where m.quotation_id = ${id} and m.tenant_id = ${tctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id))`
+            detail.quotation.isPrimary
+              ? sql`select m.id from payment_milestones m where m.funnel_id = ${detail.quotation.funnelId} and m.tenant_id = ${tctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))`
+              : sql`select m.id from payment_milestones m where m.quotation_id = ${id} and m.tenant_id = ${tctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))`
           )
           return locked.map((r) => r.id)
         })
@@ -132,6 +161,24 @@ export default async function QuotationDetailPage({
       ? listOpportunityProducts(detail.quotation.funnelId)
       : Promise.resolve([]),
   ])
+  const lockedMilestoneSet = new Set(lockedMilestoneIds)
+  const lineIdSet = new Set(detail.lines.map((line) => line.id))
+
+  const dealScopeTotal =
+    funnelProducts.length > 0
+      ? (
+          funnelProducts.reduce(
+            (sum, p) => sum + Math.round(Number(p.totalPrice ?? 0) * 100),
+            0
+          ) / 100
+        ).toFixed(2)
+      : null
+  const billingNetValue =
+    funnelMeta.dealScopeMode === "independent" &&
+    dealScopeTotal !== null &&
+    detail.quotation.isPrimary
+      ? dealScopeTotal
+      : String(Number(detail.quotation.subtotal) - Number(detail.quotation.discountTotal))
 
   return (
     <>
@@ -163,9 +210,12 @@ export default async function QuotationDetailPage({
           billingSchedule={
             schedule ? (
               <QuotationBillingSchedule
+                funnelId={detail.quotation.funnelId}
                 quotationId={id}
                 currency={detail.quotation.currency}
-                netValue={String(Number(detail.quotation.subtotal) - Number(detail.quotation.discountTotal))}
+                netValue={billingNetValue}
+                dealScopeMode={funnelMeta.dealScopeMode}
+                quotations={funnelMeta.funnelQuotes}
                 lockedIds={lockedMilestoneIds}
                 products={funnelProducts.map((p) => ({
                   id: p.id,
@@ -185,7 +235,12 @@ export default async function QuotationDetailPage({
                   description: row.description,
                   dueDate: row.dueDate,
                   status: row.status,
-                  quotationLineItemId: row.quotationLineItemId,
+                  quotationId: row.quotationId,
+                  quotationLineItemId:
+                    lockedMilestoneSet.has(row.id) ||
+                    (row.quotationLineItemId && lineIdSet.has(row.quotationLineItemId))
+                      ? row.quotationLineItemId
+                      : null,
                   opportunityProductId: row.opportunityProductId,
                   accountId: row.accountId,
                   expectedInvoiceMonth: row.expectedInvoiceMonth ?? "",

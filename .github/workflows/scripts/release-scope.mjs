@@ -3,14 +3,12 @@ import { appendFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
 export function releaseScope(files, { includeTests = false } = {}) {
-  let erp = false, vendor = false
+  let erp = false
   for (const file of files) {
     if (/^(docs\/|README(?:\.[^/]*)?$)/i.test(file) || (!includeTests && /(^|\/)(tests\/|[^/]+\.(test|spec)\.[^/]+$)/.test(file))) continue
-    if (file.startsWith('apps/control-plane/')) vendor = true
-    else if (/^(apps\/(web|deployment-agent)\/|deploy\/|docker\/|Dockerfile$|docker-compose[^/]*$)/.test(file)) erp = true
-    else { erp = true; vendor = true }
+    erp = true
   }
-  return { erp, vendor }
+  return { erp }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

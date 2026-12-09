@@ -3,12 +3,11 @@ import { pgTable, text, uuid, timestamp, index } from "drizzle-orm/pg-core"
 /**
  * Platform-level operator alerts — NOT scoped to any tenant. Written by server-side
  * error handlers and the deployment control layer when unexpected conditions arise.
- * Queryable by the superadmin via the Manage Organizations dialog and the vendor's
- * internal tooling via the REST API.
+ * Queryable by the platform master in Platform Admin.
  */
 export const operatorAlerts = pgTable("operator_alerts", {
   id: uuid("id").primaryKey().defaultRandom(),
-  /** Severity level drives the UI badge colour and vendor alert routing. */
+  /** Severity level drives the UI badge colour and alert filtering. */
   severity: text("severity", { enum: ["info", "warning", "error", "critical"] }).notNull().default("error"),
   /** Human-readable summary shown in the alerts list and email digests. */
   summary: text("summary").notNull(),

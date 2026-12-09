@@ -20,26 +20,17 @@ function access(
   return {
     mode,
     reason,
+    maintenanceMessage: null,
     writeAllowed,
     seatLimit: 25,
     moduleIds: ["projects"],
-    leaseExpiresAt: "2026-08-11T00:00:00.000Z",
-    graceUntil: "2026-08-18T00:00:00.000Z",
-    recoveryDeadline:
-      mode === "grace" ? "2026-08-18T00:00:00.000Z" : null,
-    contractStartsAt: "2026-08-01T00:00:00.000Z",
-    contractEndsAt: "2027-08-01T00:00:00.000Z",
     revision: 7,
-    configurationVersion: "config-7",
-    subscriptionStatus: "active",
-    planId: "growth",
   }
 }
 
 describe("commercial write-access boundary", () => {
   it.each([
     ["active", true],
-    ["grace", true],
   ] as const)("allows business mutations in %s mode", async (mode, writeAllowed) => {
     const readAccess = vi.fn(async () => access(mode, writeAllowed))
     const guard = createWriteAccessGuard(readAccess)
@@ -75,9 +66,7 @@ describe("commercial write-access boundary", () => {
   it.each([
     "export",
     "encrypted_backup",
-    "license_apply",
-    "license_status",
-    "license_repair",
+    "platform_admin",
     "support_diagnostics",
   ] as const)("allows explicit operational operation %s without entitlement lookup", async (operation) => {
     const readAccess = vi.fn(async () => {
@@ -106,7 +95,7 @@ describe("commercial write-access boundary", () => {
       guard.assertWriteAllowed({ operation: "business_mutation" })
     ).rejects.toMatchObject({
       code: "LICENSE_READ_ONLY",
-      reason: "Entitlement state is unavailable",
+      reason: "Deployment settings are unavailable",
       recoveryDeadline: null,
     })
   })
@@ -118,8 +107,8 @@ describe("mutating server entrypoints", () => {
     const acceptsBusinessOptions = (_options: RunActionOptions) => undefined
     // @ts-expect-error operational exemptions require their explicit boundary
     acceptsBusinessOptions({ operation: "export" })
-    // @ts-expect-error recovery exemptions require their explicit boundary
-    acceptsBusinessOptions({ operation: "license_apply" })
+    // @ts-expect-error platform_admin requires its explicit boundary
+    acceptsBusinessOptions({ operation: "platform_admin" })
     // @ts-expect-error diagnostic exemptions require their explicit boundary
     acceptsBusinessOptions({ operation: "support_diagnostics" })
     // @ts-expect-error auth exemptions require their explicit boundary
@@ -131,8 +120,7 @@ describe("mutating server entrypoints", () => {
   it.each([
     "export",
     "encrypted_backup",
-    "license_apply",
-    "license_repair",
+    "platform_admin",
     "support_diagnostics",
     "auth_sign_in",
   ] as const)("rejects operational capability %s from an untyped action caller", async (operation) => {
@@ -160,7 +148,7 @@ describe("mutating server entrypoints", () => {
     await expect(runAction(work)).resolves.toEqual({
       ok: false,
       code: "LICENSE_READ_ONLY",
-      error: "This deployment is read-only. Renew or repair its signed entitlement before making business changes.",
+      error: "This workspace is currently in read-only mode. Contact your administrator before making changes.",
     })
     expect(work).not.toHaveBeenCalled()
   })
@@ -187,7 +175,7 @@ describe("mutating server entrypoints", () => {
     await expect(response?.json()).resolves.toEqual({
       error: {
         code: "LICENSE_READ_ONLY",
-        message: "This deployment is read-only. Renew or repair its signed entitlement before making business changes.",
+        message: "This workspace is currently in read-only mode. Contact your administrator before making changes.",
       },
     })
   })

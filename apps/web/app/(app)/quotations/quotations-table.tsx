@@ -8,6 +8,7 @@ import { DataTable, SortableHeader, linkCell } from "@/components/data-table"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { StatusBadge } from "@/components/status-badge"
+import { realisationKindLabel } from "@/lib/quotation-won"
 import { Plus } from "lucide-react"
 import { formatMoney, formatDate } from "@/lib/format"
 import { QUOTATION_STATUSES } from "@/lib/quotation-transitions"
@@ -111,11 +112,15 @@ export function QuotationsTable({
       header: ({ column }) => (
         <SortableHeader column={column} title="Total excl. tax" />
       ),
-      cell: ({ row }) => (
-        <span className="tabular-nums">
-          {formatMoney(row.original.subtotal, row.original.currency)}
-        </span>
-      ),
+      cell: ({ row }) => {
+        const netExTax =
+          Number(row.original.subtotal) - Number(row.original.discountTotal ?? 0)
+        return (
+          <span className="tabular-nums">
+            {formatMoney(netExTax, row.original.currency)}
+          </span>
+        )
+      },
     },
     {
       accessorKey: "taxTotal",
@@ -141,7 +146,14 @@ export function QuotationsTable({
       accessorKey: "status",
       header: "Status",
       cell: ({ row }) => (
-        <StatusBadge status={row.original.status} className="capitalize" />
+        <div className="flex flex-wrap items-center gap-1.5">
+          <StatusBadge status={row.original.status} className="capitalize" />
+          {row.original.status === "won" ? (
+            <Badge variant="outline" className="text-xs">
+              {realisationKindLabel(row.original.realisationKind)}
+            </Badge>
+          ) : null}
+        </div>
       ),
     },
     {

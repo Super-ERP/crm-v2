@@ -10,10 +10,10 @@ import { personsList, personsGet } from "@/lib/api-readers"
 import { normalizeRecordListQuery } from "@/lib/record-list-query"
 import type { ServerTableQuery } from "@/lib/table-pagination"
 import {
-  visibleMemberIds,
   ownsOrManages,
   canManageAllRecords,
 } from "@/lib/access-scope"
+import { manageableMemberIds } from "@/lib/write-scope"
 import { writeAudit } from "@/server/audit"
 import { logActivity } from "@/server/services/activity"
 import { recordChanges } from "@/server/services/changes/record"
@@ -130,7 +130,7 @@ export async function createPerson(
     const normalized = normalizePersonInput(input)
 
     const row = await withTenant(PERMISSIONS.PERSON_CREATE, async (tx, ctx) => {
-      const visible = await visibleMemberIds(tx, ctx)
+      const manageable = await manageableMemberIds(tx, ctx)
       const [account] = await tx
         .select({ ownerMemberId: accounts.ownerMemberId, accountType: accounts.accountType })
         .from(accounts)
@@ -138,7 +138,7 @@ export async function createPerson(
         .limit(1)
         .for("share")
       if (!account) throw new Error("Account not found")
-      const managesAccount = canManageAllRecords(ctx) || ownsOrManages(visible, account.ownerMemberId)
+      const managesAccount = canManageAllRecords(ctx) || ownsOrManages(manageable, account.ownerMemberId)
       if (!managesAccount && account.accountType !== "reseller") {
         throw new Error("FORBIDDEN: not permitted on this account")
       }
@@ -200,7 +200,7 @@ export async function updatePerson(
         .limit(1)
       if (!before) throw new Error("Contact not found.")
 
-      const visible = await visibleMemberIds(tx, ctx)
+      const manageable = await manageableMemberIds(tx, ctx)
       const [account] = await tx
         .select({ ownerMemberId: accounts.ownerMemberId })
         .from(accounts)
@@ -208,7 +208,7 @@ export async function updatePerson(
         .limit(1)
       if (
         !canManageAllRecords(ctx) &&
-        !ownsOrManages(visible, account?.ownerMemberId ?? null)
+        !ownsOrManages(manageable, account?.ownerMemberId ?? null)
       ) {
         throw new Error("FORBIDDEN: not permitted on this account")
       }
@@ -228,7 +228,7 @@ export async function updatePerson(
         destinationOwnerMemberId = dest.ownerMemberId
         if (
           !canManageAllRecords(ctx) &&
-          !ownsOrManages(visible, dest.ownerMemberId)
+          !ownsOrManages(manageable, dest.ownerMemberId)
         ) {
           throw new Error("FORBIDDEN: not permitted on this account")
         }
@@ -291,7 +291,7 @@ export async function setPrimaryPerson(id: string): Promise<ActionResult<void>> 
         .limit(1)
       if (!before) throw new Error("Contact not found.")
 
-      const visible = await visibleMemberIds(tx, ctx)
+      const manageable = await manageableMemberIds(tx, ctx)
       const [account] = await tx
         .select({ ownerMemberId: accounts.ownerMemberId })
         .from(accounts)
@@ -299,7 +299,7 @@ export async function setPrimaryPerson(id: string): Promise<ActionResult<void>> 
         .limit(1)
       if (
         !canManageAllRecords(ctx) &&
-        !ownsOrManages(visible, account?.ownerMemberId ?? null)
+        !ownsOrManages(manageable, account?.ownerMemberId ?? null)
       ) {
         throw new Error("FORBIDDEN: not permitted on this account")
       }

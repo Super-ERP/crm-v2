@@ -2,13 +2,16 @@
 import { notFound } from "next/navigation"
 import { PageBody } from "@/components/page-header"
 import { requireContext } from "@/lib/server-context"
+import { canManageAllRecords } from "@/lib/access-scope"
 import { PERMISSIONS } from "@/lib/permissions"
 import {
+  listAccountOptions,
   listProjectNatures,
   listMembers,
   listFunnelsWithStages,
   listCurrencies,
 } from "@/lib/lookups"
+import { ReassignOpportunityAccountDialog } from "./reassign-account-dialog"
 import { getOpportunity } from "../actions"
 import { listPersonsWithAccount } from "@/app/(app)/funnel/actions"
 import { OpportunityForm } from "@/app/(app)/funnel/opportunity-form"
@@ -47,6 +50,15 @@ export default async function OpportunityDetailPage({
   const o = detail.opportunity
   const canUpdate = ctx.can(PERMISSIONS.OPPORTUNITY_UPDATE)
   const canCreateFunnel = ctx.can(PERMISSIONS.OPPORTUNITY_CREATE)
+  const canReassignAccount = ctx.can(PERMISSIONS.OPPORTUNITY_VIEW) && canManageAllRecords(ctx)
+  const accountOptions = canReassignAccount ? await listAccountOptions() : []
+  const reassignAccountButton = canReassignAccount ? (
+    <ReassignOpportunityAccountDialog
+      opportunityId={o.id}
+      currentAccountId={detail.accountId}
+      accounts={accountOptions}
+    />
+  ) : undefined
   const newFunnelButton = canCreateFunnel ? (
     <OpportunityForm
       opportunityId={o.id}
@@ -76,6 +88,7 @@ export default async function OpportunityDetailPage({
           documents={documents}
           projectNatures={projectNatures}
           newFunnelButton={newFunnelButton}
+          reassignAccountButton={reassignAccountButton}
           canCreateFunnel={canCreateFunnel}
           persons={persons}
           canEdit={canUpdate}

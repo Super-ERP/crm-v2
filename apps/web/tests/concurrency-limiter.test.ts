@@ -7,6 +7,10 @@ vi.mock("@/app/(app)/quotations/actions", () => ({
   })),
 }))
 
+vi.mock("@/lib/server-context", () => ({
+  MaintenanceModeError: class MaintenanceModeError extends Error {},
+}))
+
 function createDeferred<T = void>() {
   let resolve!: (value: T | PromiseLike<T>) => void
   let reject!: (reason?: unknown) => void

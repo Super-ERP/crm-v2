@@ -30,8 +30,6 @@ tests
 **/tests
 **/*.test.*
 **/*.spec.*
-apps/control-plane/*
-!apps/control-plane/package.json
 docker
 *.pdf
 *.docx

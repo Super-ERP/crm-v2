@@ -10,13 +10,13 @@ import { PERMISSIONS } from "@/lib/permissions"
 import { canManageAllRecords, ownerScope, visibleMemberIds } from "@/lib/access-scope"
 import { funnels, funnelVoidRequests } from "@/db/schema"
 import { approvalQueueSql } from "@/server/services/approval-queue-query"
-import { decideFunnelVoid } from "@/server/services/funnel-void-approval"
+import { cancelFunnelVoid, decideFunnelVoid } from "@/server/services/funnel-void-approval"
 import { scheduleOutboxDrain } from "@/server/services/mailer"
 import type { ApprovalQueueRead } from "@/lib/approval-queue"
 
 export type FunnelVoidApprovalRow = {
  id: string; funnelId: string; retainedFunnelId: string; opportunityName: string; retainedName: string;
- requesterMemberId: string; requesterName: string | null; reason: string; status: "pending" | "approved" | "rejected" | "cancelled";
+ requesterMemberId: string; canCancel?: boolean; requesterName: string | null; reason: string; status: "pending" | "approved" | "rejected" | "cancelled";
  requestedAt: string; decidedAt: string | null; decisionNote: string | null; deciderName: string | null; queueSortKey?: string;
 }
 export async function listFunnelVoidApprovals(tab: "incoming" | "mine", queue: ApprovalQueueRead) {
@@ -26,8 +26,9 @@ export async function listFunnelVoidApprovals(tab: "incoming" | "mine", queue: A
  return runInTenant(ctx.tenantId, async tx => {
   const visible = await visibleMemberIds(tx,ctx)
   const scope = canManageAllRecords(ctx) ? sql`true` : and(ownerScope(funnels.ownerMemberId,visible), sql`exists(select 1 from funnels retained where retained.id=${funnelVoidRequests.retainedFunnelId} and retained.tenant_id=${ctx.tenantId} and ${visible === null ? sql`true` : visible.length ? sql`retained.owner_member_id in (${sql.join(visible.map(id=>sql`${id}`),sql`,`)})` : sql`false`})`)
+  const allowAdminCancel = Boolean(canManageAllRecords(ctx) || ctx.isSuperadmin)
   const source = sql`select ${funnelVoidRequests.id} as id, ${funnelVoidRequests.funnelId} as "funnelId", ${funnelVoidRequests.retainedFunnelId} as "retainedFunnelId",
-   ${funnels.name} as "opportunityName", retained.name as "retainedName", ${funnelVoidRequests.requesterMemberId} as "requesterMemberId", u.name as "requesterName",
+   ${funnels.name} as "opportunityName", retained.name as "retainedName", ${funnelVoidRequests.requesterMemberId} as "requesterMemberId", (${funnelVoidRequests.status} = 'pending' and (${funnelVoidRequests.requesterMemberId} = ${memberId} or ${allowAdminCancel})) as "canCancel", u.name as "requesterName",
    ${funnelVoidRequests.reason} as reason, ${funnelVoidRequests.status} as status, ${funnelVoidRequests.requestedAt} as "requestedAt", ${funnelVoidRequests.decidedAt} as "decidedAt", ${funnelVoidRequests.decisionNote} as "decisionNote", decider.name as "deciderName",
    floor(extract(epoch from ${funnelVoidRequests.requestedAt})*1000000)::bigint::text as "queueSortKey",
    concat_ws(' ',${funnels.name},retained.name,u.name,${funnelVoidRequests.reason}) as "queueSearch"
@@ -51,5 +52,13 @@ export async function decideVoidRequest(input: {requestId:string;approve:boolean
   scheduleOutboxDrain(result.tenantId,outboxIds)
   for(const path of ['/approvals','/funnel','/opportunities','/accounts','/quotations','/payment-milestones','/project-codes','/dashboard','/reports','/audit',`/funnel/${result.resolved.funnelId}`,`/funnel/${result.resolved.retainedFunnelId}`])revalidatePath(path)
   return result.resolved
+ })
+}
+export async function cancelVoidRequest(input: {requestId:string;note?:string}) {
+ return runAction(async()=>{
+  const value=z.object({requestId:z.string().uuid(),note:z.string().max(1000).optional()}).parse(input)
+  const resolved=await withTenant(PERMISSIONS.OPPORTUNITY_VIEW,(tx,ctx)=>cancelFunnelVoid(tx,ctx,value.requestId,value.note),{deadlockRetries:2})
+  for(const path of ['/approvals','/funnel',`/funnel/${resolved.funnelId}`,`/funnel/${resolved.retainedFunnelId}`])revalidatePath(path)
+  return resolved
  })
 }

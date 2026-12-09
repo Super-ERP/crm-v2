@@ -6,6 +6,7 @@ export type BillingScheduleInput = {
   amount: string
   expectedInvoiceMonth: string
   expectedInvoiceYear: number
+  quotationId?: string | null
   quotationLineItemId?: string | null
   opportunityProductId?: string | null
   accountId?: string | null
@@ -35,12 +36,24 @@ export function validateMilestoneDetails(row: { description?: string | null; due
   }
 }
 
-export function validateBillingSchedule(rows: BillingScheduleInput[]) {
-  if (!rows.length) throw new Error("Configure at least one billing schedule row before advancing to 4a.")
+export function validateBillingSchedule(
+  rows: BillingScheduleInput[],
+  opts?: { allowEmpty?: boolean; lockedZeroIds?: ReadonlySet<string> }
+) {
+  if (!rows.length) {
+    if (opts?.allowEmpty) return
+    throw new Error("Configure at least one billing schedule row before advancing to 4a.")
+  }
   for (const row of rows) {
     validateMilestoneDetails(row)
     if (!row.title.trim()) throw new Error("Every billing row needs a title.")
-    if (!Number.isFinite(Number(row.amount)) || Number(row.amount) <= 0 || !/^\d+(\.\d{1,2})?$/.test(row.amount)) {
+    const allowLockedZero = Boolean(row.id && opts?.lockedZeroIds?.has(row.id))
+    const parsedAmount = Number(row.amount)
+    if (
+      !Number.isFinite(parsedAmount) ||
+      (allowLockedZero ? parsedAmount < 0 : parsedAmount <= 0) ||
+      !/^\d+(\.\d{1,2})?$/.test(row.amount)
+    ) {
       throw new Error("Every billing row needs a positive amount in whole cents.")
     }
     if (

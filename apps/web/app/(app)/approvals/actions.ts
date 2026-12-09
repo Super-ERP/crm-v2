@@ -14,9 +14,9 @@ import {
   member,
   user,
 } from "@/db/schema"
-import { requireContext, assertCan } from "@/lib/server-context"
+import { requireContext, assertCan, type ServerContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
-import { canAccessAttachable } from "@/lib/access-scope"
+import { canAccessAttachable, canManageAllRecords } from "@/lib/access-scope"
 import { runAction, type ActionResult } from "@/lib/action-result"
 import { APPROVAL_PAGE_SIZE, normalizeApprovalPage } from "@/lib/approval-pagination"
 import { decideApproval, type DecisionOutcome } from "@/server/services/stage"
@@ -35,6 +35,8 @@ export type ApprovalRow = ApprovalQueueMeta & {
   decisionNote: string | null
   requestedAt: string
   decidedAt: string | null
+  canApprove?: boolean
+  canCancel?: boolean
   /** A Won request (JIE-113): the quotation marked Won and its proof. */
   won: { quotationId: string; quoteNumber: string | null; acceptedOn: string; attachmentId: string | null } | null
 }
@@ -101,16 +103,17 @@ async function nameMap(
 export async function listIncomingApprovals(page: unknown = 0, queue?: ApprovalQueueRead): Promise<ApprovalPage> {
   const pageIndex = normalizeApprovalPage(page)
   const ctx = await requireContext()
+  const adminCancelOverride = ctx.isSuperadmin || (canManageAllRecords(ctx) && ctx.can(PERMISSIONS.TENANT_MANAGE_USERS))
   return runInTenant(ctx.tenantId, async (tx) => {
     const conditions: SQL[] = [eq(stageApprovalRequests.status, "pending")]
-    if (!ctx.isSuperadmin) {
+    if (!adminCancelOverride) {
       if (!ctx.memberId || !ctx.can(PERMISSIONS.STAGE_ADVANCE_APPROVE)) return { rows: [], pageIndex, hasNextPage: false }
       conditions.push(eq(stageApprovalRequests.approverMemberId, ctx.memberId))
     }
-    if(queue)return stageQueuePage(tx,and(...conditions),queue)
+    if(queue)return stageQueuePage(tx,and(...conditions),queue,ctx)
     const rows = await buildApprovalQuery(tx, and(...conditions)).limit(APPROVAL_PAGE_SIZE + 1).offset(pageIndex * APPROVAL_PAGE_SIZE)
     const names = await nameMap(tx, [...rows.map(r => r.requesterUserId), ...rows.map(r => r.approverMemberId)])
-    return { rows: rows.slice(0, APPROVAL_PAGE_SIZE).map(r => shape(r, names)), pageIndex, hasNextPage: rows.length > APPROVAL_PAGE_SIZE }
+    return { rows: rows.slice(0, APPROVAL_PAGE_SIZE).map(r => shape(r, names, ctx)), pageIndex, hasNextPage: rows.length > APPROVAL_PAGE_SIZE }
   })
 }
 
@@ -120,7 +123,7 @@ export async function listMyApprovals(page: unknown = 0, queue?: ApprovalQueueRe
   const ctx = await requireContext()
   return runInTenant(ctx.tenantId, async (tx) => {
     if (!ctx.memberId) return { rows: [], pageIndex, hasNextPage: false }
-    if(queue)return stageQueuePage(tx,eq(stageApprovalRequests.requesterMemberId,ctx.memberId),queue)
+    if(queue)return stageQueuePage(tx,eq(stageApprovalRequests.requesterMemberId,ctx.memberId),queue,ctx)
     const rows = await buildApprovalQuery(
       tx,
       eq(stageApprovalRequests.requesterMemberId, ctx.memberId)
@@ -129,13 +132,13 @@ export async function listMyApprovals(page: unknown = 0, queue?: ApprovalQueueRe
       ...rows.map((r) => r.requesterUserId),
       ...rows.map((r) => r.approverMemberId),
     ])
-    return { rows: rows.slice(0, APPROVAL_PAGE_SIZE).map(r => shape(r, names)), pageIndex, hasNextPage: rows.length > APPROVAL_PAGE_SIZE }
+    return { rows: rows.slice(0, APPROVAL_PAGE_SIZE).map(r => shape(r, names, ctx)), pageIndex, hasNextPage: rows.length > APPROVAL_PAGE_SIZE }
   })
 }
 
 
 /** Queue projection shares the exact routing conditions used by the existing inbox. */
-async function stageQueuePage(tx: Parameters<Parameters<typeof runInTenant>[1]>[0], where: SQL|undefined, queue:ApprovalQueueRead):Promise<ApprovalPage> {
+async function stageQueuePage(tx: Parameters<Parameters<typeof runInTenant>[1]>[0], where: SQL|undefined, queue:ApprovalQueueRead, ctx: ServerContext):Promise<ApprovalPage> {
  const source=sql`SELECT ${stageApprovalRequests.id} AS id, ${stageApprovalRequests.funnelId} AS "funnelId",
    ${funnels.name} AS "opportunityName", ${stageApprovalRequests.requesterMemberId} AS "requesterUserId",
    ${stageApprovalRequests.approverMemberId} AS "approverMemberId", ${fromStage.name} AS "fromStageName", ${targetStage.name} AS "targetStageName",
@@ -152,7 +155,7 @@ async function stageQueuePage(tx: Parameters<Parameters<typeof runInTenant>[1]>[
  const raw=await tx.execute<RawRow & {queueTotal?:number}>(approvalQueueSql(source,'stage',queue))
  const rows=raw.filter(row=>row.id)
  const names=await nameMap(tx,rows.flatMap(row=>[row.requesterUserId,row.approverMemberId]))
- return {rows:rows.map(row=>shape(row,names)),pageIndex:0,hasNextPage:rows.length>APPROVAL_PAGE_SIZE,total:Number(raw[0]?.queueTotal??0)}
+ return {rows:rows.map(row=>shape(row,names,ctx)),pageIndex:0,hasNextPage:rows.length>APPROVAL_PAGE_SIZE,total:Number(raw[0]?.queueTotal??0)}
 }
 
 /**
@@ -178,7 +181,7 @@ export async function listFunnelApprovalHistory(
       ...rows.map((r) => r.requesterUserId),
       ...rows.map((r) => r.approverMemberId),
     ])
-    return rows.map((r) => shape(r, names))
+    return rows.map((r) => shape(r, names, ctx))
   })
 }
 
@@ -200,7 +203,11 @@ type RawRow = ApprovalQueueMeta & {
   wonPayload?: WonRequestPayload | null
 }
 
-function shape(r: RawRow, names: Map<string, string>): ApprovalRow {
+function shape(
+  r: RawRow,
+  names: Map<string, string>,
+  ctx?: ServerContext
+): ApprovalRow {
   return {
     id: r.id,
     funnelId: r.funnelId,
@@ -215,6 +222,12 @@ function shape(r: RawRow, names: Map<string, string>): ApprovalRow {
     queueSortKey:r.queueSortKey,
     requestedAt: new Date(r.requestedAt).toISOString(),
     decidedAt: r.decidedAt ? new Date(r.decidedAt).toISOString() : null,
+    canApprove:
+      r.status === "pending" &&
+      (!ctx || ctx.isSuperadmin || (ctx.can(PERMISSIONS.STAGE_ADVANCE_APPROVE) && r.approverMemberId === ctx.memberId)),
+    canCancel:
+      r.status === "pending" &&
+      (!ctx || r.requesterUserId === ctx.memberId || canManageAllRecords(ctx) || ctx.isSuperadmin),
     won: r.wonQuotationId && r.wonPayload
       ? { quotationId: r.wonQuotationId, quoteNumber: r.wonQuoteNumber ?? null, acceptedOn: r.wonPayload.acceptedOn, attachmentId: r.wonPayload.attachmentId ?? null }
       : null,

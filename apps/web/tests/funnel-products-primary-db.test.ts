@@ -340,24 +340,35 @@ describe.skipIf(!url)("JIE-24 & JIE-25 funnel products, approved-only primary & 
       expect(retainedProducts.length).toBeGreaterThan(0)
       expect(retainedProducts.every((p) => p.quotationId === null && p.quotationLineItemId === null)).toBe(true)
 
-      // Ensure active milestones block returnApprovedQuotationToDraft if primary
+      // Uninvoiced milestones allow returnApprovedQuotationToDraft (Option A+) and detach quotationId
       expect((await submitQuotationForApproval(altDraft.data.id)).ok).toBe(true)
       runtime.ctx = mgrCtx
       expect((await approveQuotation(altDraft.data.id)).ok).toBe(true)
       runtime.ctx = ctx
       expect((await setPrimaryQuotation(altDraft.data.id)).ok).toBe(true)
-      await tx.insert(paymentMilestones).values({
+      const [uninvoicedRow] = await tx.insert(paymentMilestones).values({
         tenantId: tenant,
         funnelId,
         quotationId: altDraft.data.id,
-        title: "Milestone blocking draft return",
+        title: "Uninvoiced milestone allows draft return",
         amount: "300.00",
         expectedInvoiceMonth: "March",
         expectedInvoiceYear: 2027,
-      })
+      }).returning({ id: paymentMilestones.id })
+      expect((await returnApprovedQuotationToDraft(altDraft.data.id)).ok).toBe(true)
+      const [detached] = await tx.select({ quotationId: paymentMilestones.quotationId }).from(paymentMilestones).where(eq(paymentMilestones.id, uninvoicedRow.id))
+      expect(detached.quotationId).toBeNull()
+
+      // Invoiced milestones block returnApprovedQuotationToDraft on primary
+      expect((await submitQuotationForApproval(altDraft.data.id)).ok).toBe(true)
+      runtime.ctx = mgrCtx
+      expect((await approveQuotation(altDraft.data.id)).ok).toBe(true)
+      runtime.ctx = ctx
+      expect((await setPrimaryQuotation(altDraft.data.id)).ok).toBe(true)
+      await tx.update(paymentMilestones).set({ quotationId: altDraft.data.id, status: "invoiced" }).where(eq(paymentMilestones.id, uninvoicedRow.id))
       const blockedReturn = await returnApprovedQuotationToDraft(altDraft.data.id)
       expect(blockedReturn.ok).toBe(false)
-      expect(blockedReturn.ok ? "" : blockedReturn.error).toContain("milestones")
+      expect(blockedReturn.ok ? "" : blockedReturn.error).toContain("Invoiced or finance-locked")
       // Clear soft check cleanup
       await tx.update(paymentMilestones).set({ deletedAt: new Date() }).where(and(eq(paymentMilestones.funnelId, funnelId), isNull(paymentMilestones.deletedAt)))
     })

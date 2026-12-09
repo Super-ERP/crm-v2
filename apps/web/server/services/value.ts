@@ -1,9 +1,10 @@
 import "server-only"
-import { and, eq, isNull, notInArray } from "drizzle-orm"
+import { and, eq, isNull, notInArray, sql } from "drizzle-orm"
 import type { Tx } from "@/db"
 import { quotations, funnels } from "@/db/schema"
 import type { ServerContext } from "@/lib/server-context"
 import { getEntitledModuleMap } from "@/lib/modules.server"
+import { recomputeOpportunityTotal } from "./opportunity-container"
 
 /**
  * Quote statuses that must never drive an opportunity's value/forecast: a
@@ -35,15 +36,36 @@ export function quoteNet(q: {
  */
 export async function syncOpportunityAmount(
   tx: Tx,
-  _ctx: ServerContext,
+  ctx: ServerContext,
   funnelId: string
 ): Promise<void> {
   const [opp] = await tx
-    .select({ primaryQuotationId: funnels.primaryQuotationId })
+    .select({
+      tenantId: funnels.tenantId,
+      opportunityId: funnels.opportunityId,
+      primaryQuotationId: funnels.primaryQuotationId,
+      dealScopeMode: funnels.dealScopeMode,
+      status: funnels.status,
+    })
     .from(funnels)
     .where(eq(funnels.id, funnelId))
     .limit(1)
-  if (opp?.primaryQuotationId) {
+  if (opp?.dealScopeMode === "independent") {
+    const [sumRow] = await tx.execute<{ total: string; n: number }>(
+      sql`select count(*)::int as n, coalesce(sum(total_price), 0)::numeric(14,2)::text as total from opportunity_products where tenant_id = ${opp.tenantId} and funnel_id = ${funnelId}`
+    )
+    if (sumRow && sumRow.n > 0) {
+      await tx
+        .update(funnels)
+        .set({
+          amount: sumRow.total,
+          ...(opp.status === "won" ? { estimatedAmount: sumRow.total } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(funnels.id, funnelId))
+      await recomputeOpportunityTotal(tx, ctx.tenantId, opp.opportunityId)
+    }
+  } else if (opp?.primaryQuotationId) {
     const [q] = await tx
       .select({
         subtotal: quotations.subtotal,
@@ -59,11 +81,18 @@ export async function syncOpportunityAmount(
       )
       .limit(1)
     if (q) {
+      const nextNet = quoteNet(q)
       await tx
         .update(funnels)
-        .set({ amount: quoteNet(q) })
+        .set({
+          amount: nextNet,
+          ...(opp.status === "won" ? { estimatedAmount: nextNet } : {}),
+        })
         .where(eq(funnels.id, funnelId))
+      await recomputeOpportunityTotal(tx, ctx.tenantId, opp.opportunityId)
     }
+  } else if (opp?.opportunityId) {
+    await recomputeOpportunityTotal(tx, ctx.tenantId, opp.opportunityId)
   }
   // Every quote-driven value change pipelines through here, so this is the one
   // choke point that keeps the partner-facing intercompany mirror's quoted
@@ -82,12 +111,22 @@ export async function opportunityNetValue(
 ): Promise<{ value: string; fromQuoteId: string | null; quoteNumber: string | null }> {
   const [opp] = await tx
     .select({
+      tenantId: funnels.tenantId,
       amount: funnels.amount,
       primaryQuotationId: funnels.primaryQuotationId,
+      dealScopeMode: funnels.dealScopeMode,
     })
     .from(funnels)
     .where(eq(funnels.id, funnelId))
     .limit(1)
+  if (opp?.dealScopeMode === "independent") {
+    const [sumRow] = await tx.execute<{ total: string; n: number }>(
+      sql`select count(*)::int as n, coalesce(sum(total_price), 0)::numeric(14,2)::text as total from opportunity_products where tenant_id = ${opp.tenantId} and funnel_id = ${funnelId}`
+    )
+    if (sumRow && sumRow.n > 0) {
+      return { value: sumRow.total, fromQuoteId: null, quoteNumber: null }
+    }
+  }
   if (opp?.primaryQuotationId) {
     const [q] = await tx
       .select({

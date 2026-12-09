@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest"
-import { ACCOUNT_KINDS, accountKindFields, accountKindLabel, accountKindOf, convertedLeadAccountFields, normalizeCustomerStatus } from "@/lib/account-kind"
+import {
+  ACCOUNT_KINDS,
+  accountKindFields,
+  accountKindLabel,
+  accountKindOf,
+  convertedLeadAccountFields,
+  isPureResellerAccount,
+  normalizeCustomerStatus,
+  PURE_RESELLER_DEAL_ERROR,
+} from "@/lib/account-kind"
 
 describe("account kind (JIE-116)", () => {
   it("offers the five allowed combinations, never Client and Prospect together", () => {
@@ -17,6 +26,14 @@ describe("account kind (JIE-116)", () => {
   })
   it("rejects an unknown type", () => {
     expect(() => accountKindFields("partner")).toThrow("Choose an account type.")
+  })
+  it("identifies only pure Reseller accounts as blocked from owning deals directly", () => {
+    expect(isPureResellerAccount({ accountType: "reseller", isCustomer: null })).toBe(true)
+    expect(isPureResellerAccount({ accountType: "reseller", isCustomer: true })).toBe(false)
+    expect(isPureResellerAccount({ accountType: "reseller", isCustomer: false })).toBe(false)
+    expect(isPureResellerAccount({ accountType: "client", isCustomer: false })).toBe(false)
+    expect(isPureResellerAccount({ accountType: null, isCustomer: undefined })).toBe(false)
+    expect(PURE_RESELLER_DEAL_ERROR).toContain("End User Account")
   })
 })
 

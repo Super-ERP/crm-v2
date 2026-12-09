@@ -3,127 +3,110 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const repositoryRoot = fileURLToPath(new URL("../../..", import.meta.url))
-const deploymentEnvironment = {
+
+const deploymentEnvironment: Record<string, string> = {
   COMPOSE_PROJECT_NAME: "crm-compose-test",
   STORAGE_ID: "storage-compose-test",
   DB_NAME: "crm",
-  POSTGRES_IMAGE: "postgres:17-alpine@sha256:0000000000000000000000000000000000000000000000000000000000000001",
-  MIGRATOR_IMAGE: "ghcr.io/quandatics/crm-migrator@sha256:0000000000000000000000000000000000000000000000000000000000000002",
-  WEB_IMAGE: "ghcr.io/quandatics/crm-web@sha256:0000000000000000000000000000000000000000000000000000000000000003",
-  AGENT_IMAGE: "ghcr.io/quandatics/crm-deployment-agent@sha256:0000000000000000000000000000000000000000000000000000000000000004",
-  BACKUP_IMAGE: "ghcr.io/quandatics/crm-backup@sha256:0000000000000000000000000000000000000000000000000000000000000005",
-  CADDY_IMAGE: "caddy:2-alpine@sha256:0000000000000000000000000000000000000000000000000000000000000006",
+  RELEASE_TAG: "v1.2.3",
+  SOURCE_COMMIT_SHA: "a".repeat(40),
+  WEB_IMAGE: `ghcr.io/super-erp/crm-web@sha256:${"0".repeat(64)}`,
+  MIGRATOR_IMAGE: `ghcr.io/super-erp/crm-migrator@sha256:${"1".repeat(64)}`,
+  BACKUP_IMAGE: `ghcr.io/super-erp/crm-backup@sha256:${"2".repeat(64)}`,
+  POSTGRES_IMAGE: `docker.io/library/postgres@sha256:${"3".repeat(64)}`,
+  CADDY_IMAGE: `docker.io/library/caddy@sha256:${"4".repeat(64)}`,
   POSTGRES_PASSWORD: "compose-test-postgres:@/?#[]",
   CRM_APP_PASSWORD: "compose-test-app:@/?#[]",
-  DATABASE_ADMIN_URL: "postgres://postgres:compose-test-postgres%3A%40%2F%3F%23%5B%5D@db:5432/crm",
-  MIGRATOR_DATABASE_URL: "postgres://postgres:compose-test-postgres%3A%40%2F%3F%23%5B%5D@db:5432/crm",
-  APP_DATABASE_URL: "postgres://crm_app:compose-test-app%3A%40%2F%3F%23%5B%5D@db:5432/crm",
+  DATABASE_ADMIN_URL:
+    "postgres://postgres:compose-test-postgres%3A%40%2F%3F%23%5B%5D@db:5432/crm",
+  MIGRATOR_DATABASE_URL:
+    "postgres://postgres:compose-test-postgres%3A%40%2F%3F%23%5B%5D@db:5432/crm",
+  APP_DATABASE_URL:
+    "postgres://crm_app:compose-test-app%3A%40%2F%3F%23%5B%5D@db:5432/crm",
   BETTER_AUTH_SECRET: "compose-test-auth-secret-with-at-least-32-bytes",
+  BETTER_AUTH_URL: "https://crm.example.invalid",
+  APP_URL: "https://crm.example.invalid",
   PLATFORM_MASTER_EMAIL: "owner@example.invalid",
   PLATFORM_MASTER_PASSWORD: "compose-test-owner-password",
-  DEPLOYMENT_ID: "11111111-1111-4111-8111-111111111111",
   DEPLOYMENT_ENV: "production",
-  AGENT_WEB_SECRET: "A".repeat(43),
-  APPLICATION_VERSION: "2.3.4",
-  AGENT_VERSION: "2.3.4",
-  IMAGE_DIGEST: "sha256:0000000000000000000000000000000000000000000000000000000000000003",
-  MIGRATION_VERSION: "0067",
-  RELEASE_TAG: "v2.3.4",
-  SOURCE_COMMIT_SHA: "0123456789abcdef0123456789abcdef01234567",
-  CONTROL_PLANE_URL: "https://control.example.invalid",
-  VENDOR_ENTITLEMENT_TRUST_SET: "[]",
+  ALLOW_UNRELEASED_MODULES: "false",
+  EMAIL_ENABLED: "false",
+  EMAIL_PROVIDER: "auto",
 }
-
-type ComposeService = { environment?: Record<string, string> }
 
 function composeConfig(overrides: Record<string, string | undefined> = {}) {
-  const environment: NodeJS.ProcessEnv = { ...process.env, ...deploymentEnvironment }
+  const env: NodeJS.ProcessEnv = { ...process.env, ...deploymentEnvironment }
   for (const [key, value] of Object.entries(overrides)) {
-    if (value === undefined) delete environment[key]
-    else environment[key] = value
+    if (value === undefined) delete env[key]
+    else env[key] = value
   }
-  return JSON.parse(execFileSync("docker", [
-    "compose",
-    "-f",
-    "deploy/client/compose.yaml",
-    "--profile",
-    "deploy",
-    "--env-file",
-    "/dev/null",
-    "config",
-    "--format",
-    "json",
-  ], {
-    cwd: repositoryRoot,
-    env: environment,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  })) as { services: Record<string, ComposeService> }
+  return JSON.parse(
+    execFileSync(
+      "docker",
+      [
+        "compose",
+        "--env-file",
+        "/dev/null",
+        "--file",
+        "deploy/client/compose.yaml",
+        "--profile",
+        "deploy",
+        "config",
+        "--format",
+        "json",
+      ],
+      { cwd: repositoryRoot, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
+    )
+  )
 }
 
-describe("production Compose deployment-control environment", () => {
+describe("production Compose configuration", () => {
   it("passes reserved-character-safe derived database URLs through unchanged", () => {
     const config = composeConfig()
-
-    expect(config.services.migrate.environment).toMatchObject({
-      DATABASE_ADMIN_URL: deploymentEnvironment.DATABASE_ADMIN_URL,
-      DATABASE_URL: deploymentEnvironment.MIGRATOR_DATABASE_URL,
-    })
-    expect(config.services.web.environment).toMatchObject({
-      DATABASE_ADMIN_URL: deploymentEnvironment.DATABASE_ADMIN_URL,
-      DATABASE_URL: deploymentEnvironment.APP_DATABASE_URL,
-    })
-    expect(config.services.backup.environment).toMatchObject({
-      DATABASE_ADMIN_URL: deploymentEnvironment.DATABASE_ADMIN_URL,
-    })
+    expect(config.services.migrate.environment.DATABASE_ADMIN_URL).toBe(
+      deploymentEnvironment.DATABASE_ADMIN_URL
+    )
+    expect(config.services.web.environment.DATABASE_URL).toBe(
+      deploymentEnvironment.APP_DATABASE_URL
+    )
   })
 
-  it("passes required deployment identity, shared agent secret, immutable versions, and trust set to expected services", () => {
+  it("removes retired agent service/secrets and preserves Cycle 1 email + local platform config", () => {
     const config = composeConfig()
-    const expectedWebOnly = {
-      DEPLOYMENT_ID: deploymentEnvironment.DEPLOYMENT_ID,
-      AGENT_WEB_SECRET: deploymentEnvironment.AGENT_WEB_SECRET,
-      APPLICATION_VERSION: deploymentEnvironment.APPLICATION_VERSION,
-      MIGRATION_VERSION: deploymentEnvironment.MIGRATION_VERSION,
-      VENDOR_ENTITLEMENT_TRUST_SET: deploymentEnvironment.VENDOR_ENTITLEMENT_TRUST_SET,
-    }
-    expect(config.services.web.environment).toMatchObject({
-      ...expectedWebOnly,
-      PLATFORM_MASTER_EMAIL: deploymentEnvironment.PLATFORM_MASTER_EMAIL,
-    })
-    expect(config.services.agent.environment).toMatchObject({
-      DEPLOYMENT_ID: deploymentEnvironment.DEPLOYMENT_ID,
-      AGENT_WEB_SECRET: deploymentEnvironment.AGENT_WEB_SECRET,
-      APPLICATION_VERSION: deploymentEnvironment.APPLICATION_VERSION,
-      MIGRATION_VERSION: deploymentEnvironment.MIGRATION_VERSION,
-    })
-    expect(config.services.agent.environment).not.toHaveProperty("VENDOR_ENTITLEMENT_TRUST_SET")
+    expect(config.services).not.toHaveProperty("agent")
+    expect(config.networks).not.toHaveProperty("agent-web")
+    expect(config.networks).not.toHaveProperty("agent-egress")
+    expect(config.volumes).not.toHaveProperty("agent-state")
 
-    for (const serviceName of ["db", "migrate", "gotenberg", "backup", "gateway"]) {
-      const service = config.services[serviceName]
-      expect(service).toBeDefined()
-      for (const key of Object.keys(expectedWebOnly)) {
-        expect(service?.environment ?? {}).not.toHaveProperty(key)
-      }
+    expect(config.services.web.environment).toMatchObject({
+      TZ: "Asia/Kuala_Lumpur",
+      PLATFORM_MASTER_EMAIL: deploymentEnvironment.PLATFORM_MASTER_EMAIL,
+      DEPLOYMENT_ENV: "production",
+      ALLOW_UNRELEASED_MODULES: "false",
+      RELEASE_TAG: deploymentEnvironment.RELEASE_TAG,
+      SOURCE_COMMIT_SHA: deploymentEnvironment.SOURCE_COMMIT_SHA,
+      EMAIL_ENABLED: "false",
+      EMAIL_PROVIDER: "auto",
+    })
+    for (const removed of [
+      "DEPLOYMENT_ID",
+      "AGENT_WEB_SECRET",
+      "VENDOR_ENTITLEMENT_TRUST_SET",
+      "APPLICATION_VERSION",
+      "MIGRATION_VERSION",
+    ]) {
+      expect(config.services.web.environment).not.toHaveProperty(removed)
     }
   })
 
   it.each([
     "PLATFORM_MASTER_EMAIL",
-    "DEPLOYMENT_ID",
-    "AGENT_WEB_SECRET",
-    "APPLICATION_VERSION",
-    "MIGRATION_VERSION",
-    "VENDOR_ENTITLEMENT_TRUST_SET",
-  ])("refuses to render production Compose without %s", (key) => {
-    expect(() => composeConfig({ [key]: undefined })).toThrow()
-  })
-
-  it.each([
+    "RELEASE_TAG",
+    "SOURCE_COMMIT_SHA",
     "DATABASE_ADMIN_URL",
     "MIGRATOR_DATABASE_URL",
     "APP_DATABASE_URL",
-  ])("refuses to render production Compose without derived %s", (key) => {
+  ])("refuses to render production Compose without %s", (key) => {
     expect(() => composeConfig({ [key]: undefined })).toThrow()
   })
 })

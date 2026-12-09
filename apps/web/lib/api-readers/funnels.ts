@@ -146,7 +146,7 @@ export async function funnelsList(
   const validStatuses = ["open", "won", "lost", "on_hold"] as const
   const statuses = query?.selections.status?.filter((value): value is (typeof validStatuses)[number] => validStatuses.includes(value as (typeof validStatuses)[number]))
   const relatedFields = await relatedQueryRegistry(tx, ctx, "funnel", query?.filterTree, query?.sorting)
-  const tableFieldColumns = { id: funnels.name, accountId: funnels.accountId, projectCode: displayedFunnelProjectCode(visible), crossDealProjectCode: visibleProjectCode(funnels.crossDealProjectCode), opportunityId: funnels.opportunityId, accountOwnerMemberId: accounts.ownerMemberId, amount: sql`coalesce(${funnels.estimatedAmount},${funnels.amount})`, expectedCloseDate: funnels.expectedCloseDate, stageId: funnels.currentStageId, status: funnels.status }
+  const tableFieldColumns = { id: funnels.name, accountId: funnels.accountId, projectCode: displayedFunnelProjectCode(visible), crossDealProjectCode: visibleProjectCode(funnels.crossDealProjectCode), opportunityId: funnels.opportunityId, accountOwnerMemberId: accounts.ownerMemberId, amount: sql`coalesce(${funnels.amount},${funnels.estimatedAmount})`, expectedCloseDate: funnels.expectedCloseDate, stageId: funnels.currentStageId, status: funnels.status }
   const where = and(
     recordFilterRelated("funnel", query?.filterTree, tableFieldColumns, relatedFields, { currency: funnels.currency, dateOnly: ['expectedCloseDate'], relationNames: { accountId: accounts.name, opportunityId: opportunities.name, accountOwnerMemberId: accountOwnerUser.name } }),
     isNull(funnels.deletedAt), ownerScope(funnels.ownerMemberId, visible),
@@ -162,7 +162,7 @@ export async function funnelsList(
     statuses?.length ? inArray(funnels.status, statuses) : undefined,
     stageId ? eq(funnels.currentStageId, stageId) : undefined
   )
-  const sortColumns = { ...relationshipSortColumns(relatedFields), ...tableFieldColumns, id: funnels.name, accountId: accounts.name, opportunityId: opportunities.name, accountOwnerMemberId: accountOwnerUser.name, stageId: pipelineStages.name, amount: sql`coalesce(${funnels.estimatedAmount}, ${funnels.amount})`, expectedCloseDate: funnels.expectedCloseDate, ownerMemberId: user.name, status: funnels.status }
+  const sortColumns = { ...relationshipSortColumns(relatedFields), ...tableFieldColumns, id: funnels.name, accountId: accounts.name, opportunityId: opportunities.name, accountOwnerMemberId: accountOwnerUser.name, stageId: pipelineStages.name, amount: sql`coalesce(${funnels.amount}, ${funnels.estimatedAmount})`, expectedCloseDate: funnels.expectedCloseDate, ownerMemberId: user.name, status: funnels.status }
   const sortColumn = query?.sort?.id ? sortColumns[query.sort.id as keyof typeof sortColumns] : undefined
   const ordering = sortColumn ? query?.sort?.desc ? desc(sortColumn) : asc(sortColumn) : desc(funnels.createdAt)
   const [rows, totalRows] = await Promise.all([
@@ -224,7 +224,7 @@ export async function funnelsList(
       .limit(limit)
       .offset(offset),
     tx
-      .select({ currency: funnels.currency, count: sql<number>`count(*)::int`, valueTotal: sql<string>`coalesce(sum(coalesce(${funnels.estimatedAmount}, ${funnels.amount}, 0)), 0)::text` })
+      .select({ currency: funnels.currency, count: sql<number>`count(*)::int`, valueTotal: sql<string>`coalesce(sum(coalesce(${funnels.amount}, ${funnels.estimatedAmount}, 0)), 0)::text` })
       .from(funnels)
       .innerJoin(opportunities, eq(funnels.opportunityId, opportunities.id))
       .innerJoin(accounts, eq(funnels.accountId, accounts.id))
@@ -298,7 +298,7 @@ export type OpportunityDetail = {
   funnelStagesList: (typeof pipelineStages.$inferSelect)[]
   quoteNumber: string | null
   amountFromQuote: boolean
-  pendingApproval: { id: string; targetStageName: string } | null
+  pendingApproval: { id: string; targetStageName: string; requesterMemberId: string } | null
   quotations: {
     id: string
     quoteNumber: string
@@ -307,6 +307,7 @@ export type OpportunityDetail = {
     total: string
     currency: string
     isPrimary: boolean
+    realisationKind: string | null
     validUntil: string | null
     deletedAt: Date | null
   }[]
@@ -427,6 +428,7 @@ export async function funnelsGet(
       netValue: sql<string>`${quotations.subtotal} - ${quotations.discountTotal}`,
       currency: quotations.currency,
       isPrimary: quotations.isPrimary,
+      realisationKind: quotations.realisationKind,
       validUntil: quotations.validUntil,
       deletedAt: quotations.deletedAt,
     })
@@ -462,6 +464,7 @@ export async function funnelsGet(
     .select({
       id: stageApprovalRequests.id,
       targetStageId: stageApprovalRequests.targetStageId,
+      requesterMemberId: stageApprovalRequests.requesterMemberId,
     })
     .from(stageApprovalRequests)
     .where(
@@ -475,6 +478,7 @@ export async function funnelsGet(
     ? {
         id: pending.id,
         targetStageName: stageNameById.get(pending.targetStageId) ?? "—",
+        requesterMemberId: pending.requesterMemberId,
       }
     : null
 

@@ -25,9 +25,9 @@ export default function AppError({
   // assertCan. Show a friendly access-denied state instead of the crash boundary.
   const isForbidden = error.message?.startsWith("FORBIDDEN") ?? false
 
-  // Automatically report unexpected errors to the operator alert log so the
-  // vendor can investigate before the user reports it.  Fire-and-forget so the
-  // alert never blocks or alters the render.
+  // Automatically report unexpected errors to the operator alert log so
+  // platform administrators can investigate before users report them.
+  // Fire-and-forget so the alert never blocks or alters the render.
   useEffect(() => {
     if (!isForbidden) {
       reportIncident({

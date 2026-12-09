@@ -19,19 +19,18 @@ export const env = {
   BETTER_AUTH_URL: read("BETTER_AUTH_URL", "http://localhost:3000"),
   APP_URL: process.env.APP_URL ?? process.env.BETTER_AUTH_URL ?? "http://localhost:3000",
 
-  // Platform operator (the single account allowed to administer tenants,
-  // licensing and subscriptions across the installation). Keep this separate
-  // from demo credentials; production provisioning must set both values.
+  // Platform master (the single account allowed to administer organizations,
+  // feature modules, seat limits, and service access via /admin).
   PLATFORM_MASTER_EMAIL: read("PLATFORM_MASTER_EMAIL"),
 
-  // Versioned, public-only vendor Ed25519 trust set. Signing keys never enter web.
-  VENDOR_ENTITLEMENT_TRUST_SET: read("VENDOR_ENTITLEMENT_TRUST_SET"),
-
-  // Machine-only deployment agent boundary. Parsed strictly on route use.
-  DEPLOYMENT_ID: read("DEPLOYMENT_ID"),
-  AGENT_WEB_SECRET: read("AGENT_WEB_SECRET"),
-  APPLICATION_VERSION: read("APPLICATION_VERSION"),
-  MIGRATION_VERSION: read("MIGRATION_VERSION"),
+  // Runtime environment metadata & release ceiling toggle.
+  DEPLOYMENT_ENV: read(
+    "DEPLOYMENT_ENV",
+    process.env.NODE_ENV === "production" ? "production" : "development"
+  ),
+  ALLOW_UNRELEASED_MODULES: process.env.ALLOW_UNRELEASED_MODULES === "true",
+  RELEASE_TAG: read("RELEASE_TAG"),
+  SOURCE_COMMIT_SHA: read("SOURCE_COMMIT_SHA"),
 
   // Microsoft Entra (single-tenant app registration)
   MICROSOFT_CLIENT_ID: read("MICROSOFT_CLIENT_ID"),

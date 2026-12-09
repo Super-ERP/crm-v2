@@ -224,6 +224,8 @@ export const opportunities = pgTable(
   ]
 )
 
+export type DealScopeMode = "synced" | "independent"
+
 /** The DEAL that moves through a pipeline (child of an Opportunity container). */
 export const funnels = pgTable(
   "funnels",
@@ -257,6 +259,12 @@ export const funnels = pgTable(
       .references(() => member.id, { onDelete: "restrict" }),
     // references quotations (defined in quotations.ts) — FK-less to avoid an import cycle
     primaryQuotationId: uuid("primary_quotation_id"),
+    /**
+     * Controls whether Deal Scope (`opportunity_products`) mirrors the single
+     * Primary quotation (`synced`) or acts as an independent multi-quotation /
+     * revised breakdown (`independent`).
+     */
+    dealScopeMode: text("deal_scope_mode").notNull().default("synced"),
     /**
      * Default/original quotation series running number for ordinary creation.
      * Duplicates allocate separate series without replacing this value.

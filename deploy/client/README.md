@@ -4,21 +4,14 @@ Use `deploy.sh` with the protected deployment `.env` and a verified signed relea
 The bundle pulls immutable images; it does not build application source on the host.
 Keep `.env` private and do not paste it into logs or support messages.
 
-## Agent connection and offline grace
+## Platform Admin and service modes
 
-Use the configured operator origin (production: https://jienweng.dpdns.org),
-not the raw workers.dev service address, to sign in through Cloudflare Access.
-
-1. Confirm client and deployment are active and ERP access is on.
-2. Review the signed configuration and heartbeat time.
-3. An agent built with the October 2026 recovery fix probes rejected identities
-   again after a five-minute cooldown. It preserves the existing identity and
-   continues to enforce signed leases; it never registers itself again.
-4. On older agents, after correcting access, restart only the agent:
-   `docker compose restart agent`. Check for `deployment_heartbeat_succeeded`.
-5. Continued `identity_rejected` requires checking deployment status and the
-   registered key. Do not delete the agent volume, bypass authentication or
-   edit lease dates. Do not use `docker compose down -v` for recovery.
+Instance-wide service mode (`active`, `read_only`, or `maintenance`), user seat
+limits, optional modules, organizations, user sessions, and outbound email
+settings are managed locally by the Platform Master at `/admin`. In
+`maintenance` mode non-admin traffic redirects to `/maintenance`, while the
+Platform Master can always sign in and access `/admin`. Do not use
+`docker compose down -v` on an active host unless intentionally wiping state.
 
 ## Microsoft login
 

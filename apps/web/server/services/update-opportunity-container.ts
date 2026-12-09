@@ -4,7 +4,8 @@ import { and, eq, isNull } from "drizzle-orm"
 import type { Tx } from "@/db"
 import type { ServerContext } from "@/lib/server-context"
 import { opportunities, funnels, tenantSettings } from "@/db/schema"
-import { visibleMemberIds, ownsOrManages, canManageAllRecords } from "@/lib/access-scope"
+import { ownsOrManages, canManageAllRecords } from "@/lib/access-scope"
+import { manageableMemberIds } from "@/lib/write-scope"
 import { recordChanges } from "@/server/services/changes/record"
 import { recordPpvvcSyncChanges, updateOpportunityPpvvc } from "@/server/services/ppvvc"
 import { normalizePpvvcPatch } from "@/lib/ppvvc"
@@ -42,8 +43,8 @@ const [existing] = await tx
   .limit(1)
 if (!existing) throw new Error("Opportunity not found")
 
-const visible = await visibleMemberIds(tx, ctx)
-if (!canManageAllRecords(ctx) && !ownsOrManages(visible, existing.ownerMemberId)) {
+const manageable = await manageableMemberIds(tx, ctx)
+if (!canManageAllRecords(ctx) && !ownsOrManages(manageable, existing.ownerMemberId)) {
   throw new Error("FORBIDDEN: not permitted on this Opportunity")
 }
 

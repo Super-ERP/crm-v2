@@ -16,7 +16,7 @@ import {
 } from "@/db/schema"
 import type { ServerContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
-import { toDateString } from "@/lib/dates"
+import { businessToday } from "@/lib/dates"
 import { BILLING_MONTHS, milestonePresetRows, validateBillingSchedule, type BillingScheduleInput } from "@/lib/billing-schedule"
 import { loadFunnelProductTotals } from "./billing-schedule"
 import type { ProjectCodeChoice } from "@/lib/commit-stage"
@@ -27,6 +27,7 @@ import {
   evaluateWonChecks,
   isFunnelOnlyWon,
   PENDING_WON_LOCK_MESSAGE,
+  type RealisationKind,
   type WonCheck,
   type WonCheckInput,
   type WonRequestPayload,
@@ -36,7 +37,12 @@ import { logActivity } from "./activity"
 import { lookupMemberName } from "./notifications"
 import { assertFunnelCodeAccess, assignFunnelProjectCode } from "./project-code-assignment"
 import { reassignPrimaryAfterRemoval } from "./quotation-primary"
-import { syncFunnelProductsFromQuote } from "./quote-sync"
+import {
+  appendQuotationToDealScope,
+  recomputeFunnelAmountFromDealScope,
+  removeQuotationFromDealScope,
+  syncFunnelProductsFromQuote,
+} from "./quote-sync"
 import {
   advanceStageInTx,
   cancelOtherPendingApprovalRequests,
@@ -53,12 +59,14 @@ const LEGACY_ACCEPTANCE_RECORDED = "quotation.acceptance_recorded"
 export type StoredFile = { fileName: string; contentType: string; byteSize: number; storageKey: string }
 
 export type WonPreflight = {
-  quotation: { id: string; quoteNumber: string; status: QuotationStatus; quoteDate: string | null; validUntil: string | null; net: string; currency: string }
-  funnel: { id: string; name: string; stageName: string; status: string; projectCode: string | null; projectNatureCode: string | null; accountId: string }
+  quotation: { id: string; quoteNumber: string; status: QuotationStatus; quoteDate: string | null; validUntil: string | null; net: string; currency: string; isPrimary: boolean }
+  funnel: { id: string; name: string; stageName: string; status: string; projectCode: string | null; projectNatureCode: string | null; accountId: string; dealScopeMode: "synced" | "independent" }
   checks: WonCheck[]
   outcome: "move" | "approval" | "already_won"
   ask: { nature: boolean; projectCode: boolean }
   otherWon: { id: string; quoteNumber: string } | null
+  otherRealised: Array<{ id: string; quoteNumber: string; realisationKind: RealisationKind | null }>
+  realisationKind: RealisationKind
 }
 
 export type MarkWonInput = {
@@ -69,6 +77,7 @@ export type MarkWonInput = {
   noProofReason: string | null
   projectNatureCode?: string
   projectCodeChoice?: ProjectCodeChoice
+  realisationKind?: RealisationKind
   source: "manual" | "backfill"
   batchId?: string
 }
@@ -92,38 +101,78 @@ const cents = (value: string | number) => Math.round(Number(value) * 100)
 
 /** Make `quoteId` the Funnel's single primary quotation and re-value the Funnel. */
 async function makePrimary(tx: Tx, ctx: ServerContext, funnelId: string, quoteId: string) {
+  const [[quoteCur], [funnelCur]] = await Promise.all([
+    tx.select({ currency: quotations.currency }).from(quotations).where(eq(quotations.id, quoteId)).limit(1),
+    tx.select({ currency: funnels.currency }).from(funnels).where(eq(funnels.id, funnelId)).limit(1),
+  ])
+  if (quoteCur?.currency && funnelCur?.currency && quoteCur.currency !== funnelCur.currency) {
+    throw new Error(`Quotation currency (${quoteCur.currency}) must match the Funnel currency (${funnelCur.currency}).`)
+  }
   await tx.update(quotations).set({ isPrimary: false }).where(and(eq(quotations.tenantId, ctx.tenantId), eq(quotations.funnelId, funnelId), ne(quotations.id, quoteId)))
   await tx.update(quotations).set({ isPrimary: true }).where(eq(quotations.id, quoteId))
   await tx.update(funnels).set({ primaryQuotationId: quoteId, updatedAt: new Date() }).where(and(eq(funnels.id, funnelId), eq(funnels.tenantId, ctx.tenantId)))
-  await syncOpportunityAmount(tx, ctx, funnelId)
   await syncFunnelProductsFromQuote(tx, ctx.tenantId, funnelId, quoteId)
+  await syncOpportunityAmount(tx, ctx, funnelId)
 }
 
-/** Open milestones (no invoice, no finance history) on the Funnel and how they relate to `quote`. */
-async function milestonePlan(tx: Tx, ctx: ServerContext, funnelId: string, quote: { id: string; subtotal: string | null; discountTotal: string | null }) {
+/** Open milestones (no invoice, no finance history) on the Funnel and how they relate to `quote` or Deal Scope. */
+async function milestonePlan(
+  tx: Tx,
+  ctx: ServerContext,
+  funnelId: string,
+  quote: { id: string; subtotal: string | null; discountTotal: string | null },
+  realisationKind: RealisationKind = "full",
+  dealScopeMode: string = "synced"
+) {
   const rows = await tx.select().from(paymentMilestones).where(and(eq(paymentMilestones.tenantId, ctx.tenantId), eq(paymentMilestones.funnelId, funnelId), isNull(paymentMilestones.deletedAt)))
   const history = rows.length
-    ? await tx.execute<{ id: string }>(sql`select m.id from payment_milestones m where m.funnel_id = ${funnelId} and m.tenant_id = ${ctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id))`)
+    ? await tx.execute<{ id: string }>(sql`select m.id from payment_milestones m where m.funnel_id = ${funnelId} and m.tenant_id = ${ctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))`)
     : []
   const historical = new Set(history.map(row => row.id))
   const toMove = rows.filter(row => !historical.has(row.id) && row.quotationId !== quote.id)
-  const totalMatches = rows.reduce((sum, row) => sum + cents(row.amount), 0) === cents(quoteNet(quote))
-  // Rows tied to another quotation's line items can't follow the quotation.
-  const relinkSafe = totalMatches && !toMove.some(row => row.quotationLineItemId)
-  return { count: rows.length, toMove, relinkSafe }
+  const rowsSum = rows.reduce((sum, row) => sum + cents(row.amount), 0)
+
+  let targetCents = cents(quoteNet(quote))
+  if (realisationKind === "addendum") {
+    return { count: rows.length, toMove, relinkSafe: true, targetCents }
+  }
+  if (dealScopeMode === "independent" || realisationKind === "partial") {
+    const [scopeAgg] = await tx.execute<{ n: number; total: string }>(
+      sql`select count(*)::int as n, coalesce(sum(total_price), 0)::text as total from opportunity_products where tenant_id = ${ctx.tenantId} and funnel_id = ${funnelId}`
+    )
+    if (scopeAgg && scopeAgg.n > 0) {
+      targetCents = cents(scopeAgg.total)
+    } else {
+      const [funnelRow] = await tx.select({ primaryQuotationId: funnels.primaryQuotationId }).from(funnels).where(eq(funnels.id, funnelId)).limit(1)
+      if (funnelRow?.primaryQuotationId && funnelRow.primaryQuotationId !== quote.id) {
+        const [pq] = await tx.select({ subtotal: quotations.subtotal, discountTotal: quotations.discountTotal }).from(quotations).where(eq(quotations.id, funnelRow.primaryQuotationId)).limit(1)
+        if (pq) targetCents = cents(quoteNet(pq))
+      }
+    }
+  }
+  const totalMatches = rowsSum === targetCents
+  const relinkSafe = totalMatches
+  return { count: rows.length, toMove, relinkSafe, targetCents }
 }
 
 /**
  * Move open (uninvoiced, no finance history) milestones onto the Won
- * quotation when that is safe: no row is tied to another quotation's line
- * item and the whole schedule still equals the quotation net. Otherwise leave
+ * quotation when that is safe (clearing stale line-item FKs from the prior quote)
+ * and the whole schedule still equals the quotation net. Otherwise leave
  * them and report that the schedule needs re-planning.
  */
-async function relinkMilestones(tx: Tx, ctx: ServerContext, funnelId: string, quote: { id: string; subtotal: string | null; discountTotal: string | null }) {
-  const plan = await milestonePlan(tx, ctx, funnelId, quote)
+async function relinkMilestones(
+  tx: Tx,
+  ctx: ServerContext,
+  funnelId: string,
+  quote: { id: string; subtotal: string | null; discountTotal: string | null },
+  realisationKind: RealisationKind = "full",
+  dealScopeMode: string = "synced"
+) {
+  const plan = await milestonePlan(tx, ctx, funnelId, quote, realisationKind, dealScopeMode)
   if (!plan.toMove.length) return { relinked: 0, needsReplan: false }
   if (!plan.relinkSafe) return { relinked: 0, needsReplan: true }
-  await tx.update(paymentMilestones).set({ quotationId: quote.id, updatedAt: new Date() }).where(and(eq(paymentMilestones.tenantId, ctx.tenantId), inArray(paymentMilestones.id, plan.toMove.map(row => row.id))))
+  await tx.update(paymentMilestones).set({ quotationId: quote.id, quotationLineItemId: null, updatedAt: new Date() }).where(and(eq(paymentMilestones.tenantId, ctx.tenantId), inArray(paymentMilestones.id, plan.toMove.map(row => row.id))))
   return { relinked: plan.toMove.length, needsReplan: false }
 }
 
@@ -159,22 +208,187 @@ export async function seedDefaultMilestone(tx: Tx, ctx: ServerContext, funnelId:
   return true
 }
 
-function findUniqueViolation(error: unknown): boolean {
-  for (let e = error as { code?: string; constraint_name?: string; constraint?: string; message?: string; cause?: unknown } | undefined, depth = 0; e && depth < 5; e = e.cause as typeof e, depth++) {
-    if (e.code === "23505" && (e.constraint_name === "quotations_won_uq" || e.constraint === "quotations_won_uq" || e.message?.includes("quotations_won_uq"))) return true
+async function seedPartialMilestones(
+  tx: Tx,
+  ctx: ServerContext,
+  funnelId: string,
+  quote: { id: string; quoteNumber: string; billToAccountId: string | null; subtotal: string | null; discountTotal: string | null },
+  acceptedOn: string
+): Promise<boolean> {
+  const [existing] = await tx
+    .select({ id: paymentMilestones.id })
+    .from(paymentMilestones)
+    .where(and(eq(paymentMilestones.tenantId, ctx.tenantId), eq(paymentMilestones.funnelId, funnelId), isNull(paymentMilestones.deletedAt)))
+    .limit(1)
+  if (existing) return false
+
+  const quoteCents = cents(quoteNet(quote))
+  const [scopeAgg] = await tx.execute<{ n: number; total: string }>(
+    sql`select count(*)::int as n, coalesce(sum(total_price), 0)::text as total from opportunity_products where tenant_id = ${ctx.tenantId} and funnel_id = ${funnelId}`
+  )
+  const dealScopeCents = scopeAgg && scopeAgg.n > 0 ? cents(scopeAgg.total) : quoteCents
+  if (quoteCents <= 0 && dealScopeCents <= 0) return false
+
+  const [year, month] = acceptedOn.split("-").map(Number)
+  const invMonth = BILLING_MONTHS[(month || 1) - 1]
+  const toInsert: Array<{
+    tenantId: string
+    funnelId: string
+    quotationId: string | null
+    accountId: string | null
+    title: string
+    amount: string
+    expectedInvoiceMonth: string
+    expectedInvoiceYear: number
+    sortOrder: number
+  }> = []
+
+  if (quoteCents > 0) {
+    toInsert.push({
+      tenantId: ctx.tenantId,
+      funnelId,
+      quotationId: quote.id,
+      accountId: quote.billToAccountId ?? null,
+      title: `${quote.quoteNumber} (Realised)`,
+      amount: (quoteCents / 100).toFixed(2),
+      expectedInvoiceMonth: invMonth,
+      expectedInvoiceYear: year,
+      sortOrder: 0,
+    })
   }
-  return false
+  if (dealScopeCents > quoteCents) {
+    toInsert.push({
+      tenantId: ctx.tenantId,
+      funnelId,
+      quotationId: null,
+      accountId: null,
+      title: "Remaining Deal Scope (planned)",
+      amount: ((dealScopeCents - quoteCents) / 100).toFixed(2),
+      expectedInvoiceMonth: invMonth,
+      expectedInvoiceYear: year,
+      sortOrder: toInsert.length,
+    })
+  }
+  if (toInsert.length === 0) return false
+  await tx.insert(paymentMilestones).values(toInsert)
+  return true
 }
 
-async function otherWonQuotation(tx: Tx, ctx: ServerContext, funnelId: string, quoteId: string) {
-  const [other] = await tx.select({ id: quotations.id, quoteNumber: quotations.quoteNumber }).from(quotations)
-    .where(and(eq(quotations.tenantId, ctx.tenantId), eq(quotations.funnelId, funnelId), ne(quotations.id, quoteId), isNull(quotations.deletedAt), eq(quotations.status, "won"))).limit(1)
-  return other ?? null
+async function listOtherRealised(tx: Tx, ctx: ServerContext, funnelId: string, quoteId: string) {
+  const rows = await tx
+    .select({
+      id: quotations.id,
+      quoteNumber: quotations.quoteNumber,
+      realisationKind: quotations.realisationKind,
+    })
+    .from(quotations)
+    .where(and(eq(quotations.tenantId, ctx.tenantId), eq(quotations.funnelId, funnelId), ne(quotations.id, quoteId), isNull(quotations.deletedAt), eq(quotations.status, "won")))
+    .orderBy(asc(quotations.acceptedAt), asc(quotations.createdAt))
+  return rows.map((r) => ({
+    id: r.id,
+    quoteNumber: r.quoteNumber,
+    realisationKind: (r.realisationKind as RealisationKind | null) ?? "full",
+  }))
+}
+
+async function seedAddendumMilestone(
+  tx: Tx,
+  ctx: ServerContext,
+  funnelId: string,
+  quote: { id: string; quoteNumber: string; billToAccountId: string | null; subtotal: string | null; discountTotal: string | null },
+  acceptedOn: string
+): Promise<boolean> {
+  const net = quoteNet(quote)
+  if (cents(net) <= 0) return false
+  const [alreadyLinked] = await tx
+    .select({ id: paymentMilestones.id })
+    .from(paymentMilestones)
+    .where(and(eq(paymentMilestones.tenantId, ctx.tenantId), eq(paymentMilestones.funnelId, funnelId), eq(paymentMilestones.quotationId, quote.id), isNull(paymentMilestones.deletedAt)))
+    .limit(1)
+  if (alreadyLinked) return false
+  const [maxSortRow] = await tx.execute<{ nextOrder: number }>(
+    sql`select coalesce(max(sort_order), -1)::int + 1 as "nextOrder" from payment_milestones where tenant_id = ${ctx.tenantId} and funnel_id = ${funnelId} and deleted_at is null`
+  )
+  const [year, month] = acceptedOn.split("-").map(Number)
+  await tx.insert(paymentMilestones).values({
+    tenantId: ctx.tenantId,
+    funnelId,
+    quotationId: quote.id,
+    accountId: quote.billToAccountId ?? null,
+    title: `${quote.quoteNumber} (Addendum)`,
+    amount: net,
+    expectedInvoiceMonth: BILLING_MONTHS[(month || 1) - 1],
+    expectedInvoiceYear: year,
+    sortOrder: maxSortRow?.nextOrder ?? 0,
+  })
+  return true
+}
+
+async function linkPartialMilestonesToQuotation(
+  tx: Tx,
+  ctx: ServerContext,
+  funnelId: string,
+  quote: { id: string; billToAccountId: string | null; subtotal: string | null; discountTotal: string | null }
+): Promise<number> {
+  const quoteNetCents = cents(quoteNet(quote))
+  if (quoteNetCents <= 0) return 0
+  const candidates = await tx.execute<{ id: string; amount: string; account_id: string | null; quotation_id: string | null }>(sql`
+    select m.id, m.amount::text, m.account_id, m.quotation_id
+    from payment_milestones m
+    left join quotations q on q.id = m.quotation_id and q.deleted_at is null
+    where m.tenant_id = ${ctx.tenantId}
+      and m.funnel_id = ${funnelId}
+      and m.deleted_at is null
+      and m.status <> 'invoiced'
+      and not exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled')
+      and (m.quotation_id is null or q.id is null or q.status <> 'won')
+    order by m.sort_order asc, m.created_at asc
+  `)
+  if (!candidates.length) return 0
+
+  let toLink: string[] = []
+  if (quote.billToAccountId) {
+    const accountMatches = candidates.filter((c) => c.account_id === quote.billToAccountId)
+    const accountSum = accountMatches.reduce((s, r) => s + cents(r.amount), 0)
+    if (accountMatches.length > 0 && accountSum === quoteNetCents) {
+      toLink = accountMatches.map((r) => r.id)
+    } else {
+      const single = accountMatches.find((r) => cents(r.amount) === quoteNetCents)
+      if (single) toLink = [single.id]
+    }
+  }
+  if (!toLink.length) {
+    const exactSingle = candidates.find((c) => cents(c.amount) === quoteNetCents)
+    if (exactSingle) toLink = [exactSingle.id]
+  }
+  if (!toLink.length) return 0
+
+  await tx
+    .update(paymentMilestones)
+    .set({ quotationId: quote.id, quotationLineItemId: null, updatedAt: new Date() })
+    .where(and(eq(paymentMilestones.tenantId, ctx.tenantId), inArray(paymentMilestones.id, toLink)))
+  return toLink.length
+}
+
+async function promoteEndClientBillToAccount(tx: Tx, funnelAccountId: string, billToAccountId: string | null) {
+  if (!billToAccountId) return
+  const [acc] = await tx
+    .select({ id: accounts.id, accountType: accounts.accountType, isCustomer: accounts.isCustomer })
+    .from(accounts)
+    .where(and(eq(accounts.id, billToAccountId), isNull(accounts.deletedAt)))
+    .limit(1)
+  if (!acc) return
+  const eligible =
+    (acc.accountType === "client" && (acc.isCustomer === false || acc.isCustomer === null)) ||
+    (acc.accountType === "reseller" && acc.isCustomer === false && billToAccountId === funnelAccountId)
+  if (eligible) {
+    await tx.update(accounts).set({ isCustomer: true }).where(eq(accounts.id, acc.id))
+  }
 }
 
 /** The stored accepted_at as the Asia/Kuala_Lumpur calendar day it was recorded for. */
 function storedAcceptedOn(acceptedAt: Date | null): string {
-  if (!acceptedAt) return toDateString()
+  if (!acceptedAt) return businessToday()
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kuala_Lumpur", year: "numeric", month: "2-digit", day: "2-digit" }).format(acceptedAt)
 }
 
@@ -188,14 +402,14 @@ function canCloseFunnelThroughWon(ctx: ServerContext): boolean {
   return ctx.can(PERMISSIONS.STAGE_ADVANCE) || ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY)
 }
 
-const otherWonMessage = (quoteNumber: string) => `${quoteNumber} is already Won for this Funnel. A VO or extra PO needs a new Funnel.`
-
 type WonContext = {
   quote: QuoteRow
   funnel: FunnelRow
   stageName: string
   wonStageId: string | null
   otherWon: { id: string; quoteNumber: string } | null
+  otherRealised: Array<{ id: string; quoteNumber: string; realisationKind: RealisationKind | null }>
+  realisationKind: RealisationKind
   outcome: WonPreflight["outcome"]
   /** Won request only: the quotation becomes Primary (and takes the milestones) at request time. */
   becomesPrimary: boolean
@@ -208,15 +422,26 @@ async function loadWonContext(
   ctx: ServerContext,
   quote: QuoteRow,
   funnel: FunnelRow,
-  input: { acceptedOn: string; hasProof: boolean; noProofReason: string | null }
+  input: { acceptedOn: string; hasProof: boolean; noProofReason: string | null; realisationKind?: RealisationKind }
 ): Promise<WonContext> {
   const stages = await tx.select().from(pipelineStages).where(eq(pipelineStages.pipelineId, funnel.pipelineId)).orderBy(asc(pipelineStages.sortOrder))
   const current = stages.find(stage => stage.id === funnel.currentStageId)
   const wonStage = stages.find(stage => stage.kind === "WON") ?? null
-  const otherWon = await otherWonQuotation(tx, ctx, funnel.id, quote.id)
+  const otherRealised = await listOtherRealised(tx, ctx, funnel.id, quote.id)
+  const otherWon = otherRealised[0] ? { id: otherRealised[0].id, quoteNumber: otherRealised[0].quoteNumber } : null
   const funnelStatus = funnel.status as WonCheckInput["funnelStatus"]
   const alreadyWon = funnelStatus === "won"
   const closing = funnelStatus === "open" && !!wonStage
+  const dealScopeMode = (funnel.dealScopeMode ?? "synced") as "synced" | "independent"
+
+  const isPrimary = funnel.primaryQuotationId === quote.id
+  const storedKind = quote.status === "won" ? (quote.realisationKind as RealisationKind | null) : null
+  const realisationKind: RealisationKind =
+    input.realisationKind ??
+    storedKind ??
+    (otherRealised.length > 0 || (dealScopeMode === "independent" && !isPrimary)
+      ? "partial"
+      : "full")
 
   const needsApproval = closing ? await wouldNeedStageApproval(tx, ctx, funnel, wonStage!.id) : false
   const outcome: WonPreflight["outcome"] = alreadyWon ? "already_won" : needsApproval ? "approval" : "move"
@@ -224,16 +449,26 @@ async function loadWonContext(
   const [settings] = await tx.select({ natures: tenantSettings.projectNatures }).from(tenantSettings).where(eq(tenantSettings.organizationId, ctx.tenantId)).limit(1)
   const natureConfigured = !!funnel.projectNatureCode?.trim() && !!settings?.natures?.some(type => type.code === funnel.projectNatureCode)
   const [account] = await tx.select({ code: accounts.code }).from(accounts).where(and(eq(accounts.id, funnel.accountId), isNull(accounts.deletedAt))).limit(1)
-  const missingStageFields = closing ? await missingStageEntryFields(tx, ctx, funnel, wonStage!.id) : []
+  const plan = await milestonePlan(tx, ctx, funnel.id, quote, realisationKind, dealScopeMode)
+  const netCents = cents(quoteNet(quote))
+  const zeroValue = netCents === 0 && plan.targetCents === 0
+  const missingStageFields = closing
+    ? await missingStageEntryFields(tx, ctx, funnel, wonStage!.id, {
+        willSeedMilestone: (plan.count === 0 && netCents > 0) || zeroValue,
+      })
+    : []
 
-  const plan = await milestonePlan(tx, ctx, funnel.id, quote)
-  // A direct Won makes the quotation Primary and re-links the milestones. A
-  // Won request does so at request time too (ruling R8), but only when the
-  // quotation may be Primary; a Draft / Expired one leaves them where they
-  // are, so rows on another quotation fail the request-time billing gate.
-  const isPrimary = funnel.primaryQuotationId === quote.id
-  const becomesPrimary = outcome === "approval" && !isPrimary && isPrimaryEligibleStatus(quote.status)
-  const takesOver = outcome !== "approval" || isPrimary || becomesPrimary
+  // Only `full` realisations take over Primary; `partial` / `addendum` leave the baseline Primary quotation untouched.
+  const becomesPrimary =
+    realisationKind === "full" &&
+    outcome === "approval" &&
+    !isPrimary &&
+    isPrimaryEligibleStatus(quote.status)
+  const takesOver =
+    realisationKind !== "full" ||
+    outcome !== "approval" ||
+    isPrimary ||
+    becomesPrimary
   const totalMatches = takesOver ? plan.relinkSafe : plan.relinkSafe && plan.toMove.length === 0
   const quoteNumberOf = async (id: string | null) => {
     if (!id) return null
@@ -242,10 +477,10 @@ async function loadWonContext(
   }
   const plannedAgainst = !takesOver && plan.toMove.length > 0 ? await quoteNumberOf(plan.toMove[0].quotationId) : null
   let productsFollowQuoteNumber: string | null = null
-  if (!takesOver) {
+  if (!takesOver && dealScopeMode !== "independent") {
     const [products] = await tx.select({ n: sql<number>`count(*)::int`, total: sql<string>`coalesce(sum(${opportunityProducts.totalPrice}), 0)::text` })
       .from(opportunityProducts).where(and(eq(opportunityProducts.tenantId, ctx.tenantId), eq(opportunityProducts.funnelId, funnel.id)))
-    if (products && products.n > 0 && cents(products.total) !== cents(quoteNet(quote))) {
+    if (products && products.n > 0 && cents(products.total) !== netCents) {
       productsFollowQuoteNumber = (await quoteNumberOf(funnel.primaryQuotationId)) ?? "the Primary quotation"
     }
   }
@@ -256,7 +491,6 @@ async function loadWonContext(
       .where(and(eq(stageApprovalRequests.funnelId, funnel.id), eq(stageApprovalRequests.status, "pending"), ne(stageApprovalRequests.targetStageId, wonStage.id)))
       .limit(1)
     : []
-  // A pending Won request for another quotation is re-pointed (or closed by a direct move).
   const [pendingWon] = closing
     ? await tx.select({ quoteNumber: quotations.quoteNumber }).from(stageApprovalRequests)
       .innerJoin(quotations, eq(quotations.id, stageApprovalRequests.wonQuotationId))
@@ -270,21 +504,26 @@ async function loadWonContext(
     manageAny: ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY),
     quoteDate: quote.quoteDate,
     validUntil: quote.validUntil,
-    today: toDateString(),
+    today: businessToday(),
     acceptedOn: input.acceptedOn,
     hasProof: input.hasProof,
     noProofReason: input.noProofReason,
     funnelStatus,
+    currencyMismatch: quote.currency && funnel.currency && quote.currency !== funnel.currency
+      ? { quoteCurrency: quote.currency, funnelCurrency: funnel.currency }
+      : null,
     otherWonQuoteNumber: otherWon?.quoteNumber ?? null,
+    otherRealisedQuotes: otherRealised,
+    realisationKind,
+    zeroValue,
     needsApproval,
     missingNature: closing && !natureConfigured,
     missingProjectCode: closing && !funnel.projectCode?.trim(),
     missingAccountCode: closing && !account?.code?.trim(),
     missingStageFields,
     milestones: alreadyWon
-      // No stage move, so the Closed Won billing gate does not run.
       ? { count: plan.count, relinkable: plan.relinkSafe ? plan.toMove.length : 0, totalMatches: true }
-      : { count: plan.count, relinkable: takesOver ? plan.toMove.length : 0, totalMatches, plannedAgainst },
+      : { count: plan.count, relinkable: realisationKind === "full" && takesOver ? plan.toMove.length : 0, totalMatches, plannedAgainst },
     pendingRequestStageName: closing ? pending?.name ?? null : null,
     pendingWonQuoteNumber: pendingWon?.quoteNumber ?? null,
     becomesPrimaryQuoteNumber: becomesPrimary ? quote.quoteNumber : null,
@@ -292,7 +531,18 @@ async function loadWonContext(
     noWonStage: funnelStatus === "open" && !wonStage,
     missingStageAdvance: funnelStatus === "open" && !canCloseFunnelThroughWon(ctx),
   }
-  return { quote, funnel, stageName: current?.name ?? "", wonStageId: wonStage?.id ?? null, otherWon, outcome, becomesPrimary, checkInput }
+  return {
+    quote,
+    funnel,
+    stageName: current?.name ?? "",
+    wonStageId: wonStage?.id ?? null,
+    otherWon,
+    otherRealised,
+    realisationKind,
+    outcome,
+    becomesPrimary,
+    checkInput,
+  }
 }
 
 async function readQuoteAndFunnel(tx: Tx, ctx: ServerContext, quotationId: string, lock: boolean) {
@@ -312,7 +562,7 @@ async function readQuoteAndFunnel(tx: Tx, ctx: ServerContext, quotationId: strin
 export async function getWonPreflight(
   tx: Tx,
   ctx: ServerContext,
-  input: { quotationId: string; acceptedOn: string; hasProof: boolean; noProofReason: string | null }
+  input: { quotationId: string; acceptedOn: string; hasProof: boolean; noProofReason: string | null; realisationKind?: RealisationKind }
 ): Promise<WonPreflight> {
   const { quote, funnel } = await readQuoteAndFunnel(tx, ctx, input.quotationId, false)
   const won = await loadWonContext(tx, ctx, quote, funnel, input)
@@ -325,6 +575,7 @@ export async function getWonPreflight(
       validUntil: quote.validUntil,
       net: quoteNet(quote),
       currency: quote.currency,
+      isPrimary: quote.isPrimary,
     },
     funnel: {
       id: funnel.id,
@@ -334,11 +585,14 @@ export async function getWonPreflight(
       projectCode: funnel.projectCode,
       projectNatureCode: funnel.projectNatureCode,
       accountId: funnel.accountId,
+      dealScopeMode: (funnel.dealScopeMode ?? "synced") as "synced" | "independent",
     },
     checks: evaluateWonChecks(won.checkInput),
     outcome: won.outcome,
     ask: { nature: won.checkInput.missingNature, projectCode: won.checkInput.missingProjectCode },
     otherWon: won.otherWon,
+    otherRealised: won.otherRealised,
+    realisationKind: won.realisationKind,
   }
 }
 
@@ -382,7 +636,7 @@ export async function markQuotationWon(tx: Tx, ctx: ServerContext, input: MarkWo
   const funnelOnly = isFunnelOnlyWon(quote.status as QuotationStatus, funnel.status)
   const acceptedOn = funnelOnly ? storedAcceptedOn(quote.acceptedAt) : input.acceptedOn
   const proof = funnelOnly ? null : input.proof
-  const won = await loadWonContext(tx, ctx, quote, funnel, { acceptedOn, hasProof: !!proof, noProofReason })
+  const won = await loadWonContext(tx, ctx, quote, funnel, { acceptedOn, hasProof: !!proof, noProofReason, realisationKind: input.realisationKind })
   // A permission failure stays a FORBIDDEN error (humanized, with who to ask), ahead of the other blockers.
   if (won.outcome !== "already_won" && !canCloseFunnelThroughWon(ctx)) throw new Error("FORBIDDEN: missing stage.advance")
   const blocker = evaluateWonChecks(won.checkInput).find(check => check.level === "blocker")
@@ -416,6 +670,7 @@ export async function markQuotationWon(tx: Tx, ctx: ServerContext, input: MarkWo
     lapsed: !funnelOnly && isQuotationLapsed(quote.validUntil, won.checkInput.today),
     validUntil: quote.validUntil,
     previousStatus: quote.status as QuotationStatus,
+    realisationKind: won.realisationKind,
   }
   const base = { funnelId: funnel.id, quoteNumber: quote.quoteNumber }
 
@@ -430,34 +685,44 @@ export async function markQuotationWon(tx: Tx, ctx: ServerContext, input: MarkWo
   if (won.outcome === "move") {
     const applied = await applyQuotationWon(tx, ctx, quote.id, payload, { source: input.source, stageOutcome: "moved", batchId: input.batchId })
     const advanced = await advanceStageInTx(tx, ctx, {
-      funnelId: funnel.id, targetStageId: won.wonStageId!, source: "quote_won", projectCodeChoice, skipPpvvc: false, wonQuotationId: quote.id,
+      funnelId: funnel.id, targetStageId: won.wonStageId!, source: "quote_won", projectCodeChoice, skipPpvvc: false, wonQuotationId: quote.id, wonRequest: payload,
     })
     if (!advanced.moved) throw new Error("The Funnel could not be moved to Closed Won. Try again.")
     return { ...base, outcome: "moved", outboxIds: advanced.outboxIds, needsReplan: applied.needsReplan }
   }
 
-  // Won request: the quotation's status and the Funnel change together when
-  // it is approved. A quotation that may be Primary becomes Primary now and
-  // takes over the milestones, so Finance's forecast follows it (ruling R8).
-  if (won.becomesPrimary) {
-    await makePrimary(tx, ctx, funnel.id, quote.id)
-    await writeAudit(tx, ctx, {
-      action: "quotation.primary_set",
-      entityType: "quotation",
-      entityId: quote.id,
-      before: { primaryQuotationId: funnel.primaryQuotationId },
-      after: { primaryQuotationId: quote.id },
-      metadata: { source: "quotation_won_request" },
-    })
+  // Won request below 4a: for a `full` realisation, take over Primary (and existing milestones)
+  // at request time (R8), while deferring any new default milestone creation until manager approval
+  // (Decision 2 Option A+: rejected requests leave zero orphan milestones).
+  if (won.realisationKind === "full") {
+    if (won.becomesPrimary) {
+      await makePrimary(tx, ctx, funnel.id, quote.id)
+      await writeAudit(tx, ctx, {
+        action: "quotation.primary_set",
+        entityType: "quotation",
+        entityId: quote.id,
+        before: { primaryQuotationId: funnel.primaryQuotationId },
+        after: { primaryQuotationId: quote.id },
+        metadata: { source: "quotation_won_request" },
+      })
+    }
+    if (won.becomesPrimary || funnel.primaryQuotationId === quote.id) {
+      await relinkMilestones(tx, ctx, funnel.id, quote, won.realisationKind, funnel.dealScopeMode ?? "synced")
+    }
   }
-  if (won.becomesPrimary || funnel.primaryQuotationId === quote.id) {
-    await relinkMilestones(tx, ctx, funnel.id, quote)
-  }
-  // Ruling R17: a backfill never seeds a milestone (old deals may be invoiced outside the CRM).
-  const seededMilestone = input.source === "backfill" ? false : await seedDefaultMilestone(tx, ctx, funnel.id, quote, acceptedOn)
+  const willSeedOnApproval =
+    input.source !== "backfill" &&
+    cents(quoteNet(quote)) > 0 &&
+    (won.realisationKind === "addendum" || won.checkInput.milestones.count === 0)
   await cancelOtherPendingApprovalRequests(tx, ctx, funnel.id, won.wonStageId!)
   const requested = await advanceStageInTx(tx, ctx, {
-    funnelId: funnel.id, targetStageId: won.wonStageId!, projectCodeChoice, skipPpvvc: false, wonQuotationId: quote.id, wonRequest: payload, wonSeededMilestone: seededMilestone,
+    funnelId: funnel.id,
+    targetStageId: won.wonStageId!,
+    projectCodeChoice,
+    skipPpvvc: false,
+    wonQuotationId: quote.id,
+    wonRequest: payload,
+    wonSeededMilestone: willSeedOnApproval,
   })
   if (requested.moved) throw new Error("The Funnel moved without the expected approval. Try again.")
   await logActivity(tx, ctx, {
@@ -496,42 +761,108 @@ export async function applyQuotationWon(
 ): Promise<{ relinkedMilestones: number; needsReplan: boolean; seededMilestone: boolean }> {
   const [q] = await tx.select().from(quotations).where(and(eq(quotations.id, quotationId), eq(quotations.tenantId, ctx.tenantId), isNull(quotations.deletedAt))).limit(1).for("update")
   if (!q) throw new Error("Quotation not found")
+  const [funnel] = await tx.select().from(funnels).where(and(eq(funnels.id, q.funnelId), eq(funnels.tenantId, ctx.tenantId))).limit(1)
+  if (!funnel) throw new Error("Funnel not found")
+
+  const otherRealised = await listOtherRealised(tx, ctx, q.funnelId, q.id)
+  const realisationKind: RealisationKind =
+    payload.realisationKind ??
+    (q.status === "won" ? (q.realisationKind as RealisationKind | null) : null) ??
+    (otherRealised.length > 0 || (funnel.dealScopeMode === "independent" && funnel.primaryQuotationId !== q.id)
+      ? "partial"
+      : "full")
+
+  if (realisationKind === "full" && otherRealised.length > 0 && q.status !== "won") {
+    throw new Error(`${otherRealised[0].quoteNumber} is already Realised on this Funnel. Choose “Subsidiary / partial realisation” or “Additional scope (Addendum)”, or Undo Won on ${otherRealised[0].quoteNumber} first.`)
+  }
+
   // Already Won (ruling R9): the status and date stay; only the rest is re-applied.
   const funnelOnly = q.status === "won"
   if (!funnelOnly) {
-    try {
-      // Savepoint: a unique violation must not abort the caller's transaction
-      // before it is turned into the friendly message.
-      await tx.transaction(async (sp) => {
-        await sp.update(quotations).set({ status: "won", acceptedAt: new Date(`${payload.acceptedOn}T00:00:00+08:00`), updatedAt: new Date() }).where(eq(quotations.id, q.id))
+    await tx
+      .update(quotations)
+      .set({
+        status: "won",
+        realisationKind,
+        acceptedAt: new Date(`${payload.acceptedOn}T00:00:00+08:00`),
+        updatedAt: new Date(),
       })
-    } catch (error) {
-      if (!findUniqueViolation(error)) throw error
-      const other = await otherWonQuotation(tx, ctx, q.funnelId, q.id)
-      throw new Error(otherWonMessage(other?.quoteNumber ?? "Another quotation"))
+      .where(eq(quotations.id, q.id))
+  }
+
+  let milestones = { relinked: 0, needsReplan: false }
+  let seededMilestone = false
+  const seedsAllowed = meta.source !== "backfill"
+
+  if (realisationKind === "full") {
+    await makePrimary(tx, ctx, q.funnelId, q.id)
+    milestones = await relinkMilestones(tx, ctx, q.funnelId, q, "full", funnel.dealScopeMode ?? "synced")
+    if (seedsAllowed && meta.stageOutcome !== "already_won") {
+      seededMilestone = await seedDefaultMilestone(tx, ctx, q.funnelId, q, payload.acceptedOn)
+    }
+  } else if (realisationKind === "partial") {
+    // Preserve baseline Primary quotation & existing Deal Scope rows; ensure Deal Scope exists first if empty.
+    const [scopeCount] = await tx.execute<{ n: number }>(
+      sql`select count(*)::int as n from opportunity_products where tenant_id = ${ctx.tenantId} and funnel_id = ${q.funnelId}`
+    )
+    if (!scopeCount?.n) {
+      await syncFunnelProductsFromQuote(tx, ctx.tenantId, q.funnelId, funnel.primaryQuotationId ?? q.id, { force: true })
+    }
+    if (funnel.dealScopeMode !== "independent") {
+      await tx.update(funnels).set({ dealScopeMode: "independent", updatedAt: new Date() }).where(eq(funnels.id, q.funnelId))
+    }
+    const linked = await linkPartialMilestonesToQuotation(tx, ctx, q.funnelId, q)
+    if (seedsAllowed && meta.stageOutcome !== "already_won") {
+      seededMilestone = await seedPartialMilestones(tx, ctx, q.funnelId, q, payload.acceptedOn)
+    }
+    await recomputeFunnelAmountFromDealScope(tx, ctx.tenantId, q.funnelId, ctx)
+    milestones = { relinked: linked, needsReplan: false }
+  } else {
+    // addendum: preserve baseline Deal Scope if not materialized yet, then append this addendum's lines + milestone.
+    const [scopeCount] = await tx.execute<{ n: number }>(
+      sql`select count(*)::int as n from opportunity_products where tenant_id = ${ctx.tenantId} and funnel_id = ${q.funnelId}`
+    )
+    if (!scopeCount?.n && funnel.primaryQuotationId && funnel.primaryQuotationId !== q.id) {
+      await syncFunnelProductsFromQuote(tx, ctx.tenantId, q.funnelId, funnel.primaryQuotationId, { force: true })
+    }
+    await appendQuotationToDealScope(tx, ctx.tenantId, q.funnelId, q.id, ctx)
+    if (seedsAllowed) {
+      seededMilestone = await seedAddendumMilestone(tx, ctx, q.funnelId, q, payload.acceptedOn)
     }
   }
-  await makePrimary(tx, ctx, q.funnelId, q.id)
-  const milestones = await relinkMilestones(tx, ctx, q.funnelId, q)
-  // Ruling R17: no default milestone for a backfill or a Funnel that was
-  // already Closed Won; those deals may have been invoiced outside the CRM.
-  const seeds = meta.source !== "backfill" && meta.stageOutcome !== "already_won"
-  const seededMilestone = seeds ? await seedDefaultMilestone(tx, ctx, q.funnelId, q, payload.acceptedOn) : false
+
+  if (seededMilestone && (!funnel.expectedInvoiceMonth || !funnel.expectedInvoiceYear)) {
+    const [year, month] = payload.acceptedOn.split("-").map(Number)
+    if (year && month) {
+      await tx
+        .update(funnels)
+        .set({
+          expectedInvoiceMonth: BILLING_MONTHS[month - 1],
+          expectedInvoiceYear: year,
+          updatedAt: new Date(),
+        })
+        .where(eq(funnels.id, q.funnelId))
+    }
+  }
+
+  if (meta.stageOutcome === "already_won") {
+    await promoteEndClientBillToAccount(tx, funnel.accountId, q.billToAccountId)
+  }
 
   await logActivity(tx, ctx, {
     entityType: "opportunity",
     entityId: q.funnelId,
     type: "system",
     subject: funnelOnly
-      ? `Quotation ${q.quoteNumber} (already Won) closed the Funnel`
-      : `Quotation ${q.quoteNumber} marked as Won (accepted ${payload.acceptedOn})`,
+      ? `Quotation ${q.quoteNumber} (already Realised) closed the Funnel`
+      : `Quotation ${q.quoteNumber} marked as Realised (${realisationKind}, accepted ${payload.acceptedOn})`,
   })
   await writeAudit(tx, ctx, {
     action: QUOTATION_WON,
     entityType: "quotation",
     entityId: q.id,
     before: { status: q.status, isPrimary: q.isPrimary, acceptedAt: q.acceptedAt },
-    after: { status: "won", acceptedOn: payload.acceptedOn, funnelId: q.funnelId, amount: quoteNet(q) },
+    after: { status: "won", realisationKind, acceptedOn: payload.acceptedOn, funnelId: q.funnelId, amount: quoteNet(q) },
     metadata: {
       note: payload.note,
       source: meta.source,
@@ -541,6 +872,7 @@ export async function applyQuotationWon(
       attachmentId: payload.attachmentId,
       noProofReason: payload.noProofReason,
       previousStatus: payload.previousStatus,
+      realisationKind,
       stageOutcome: meta.stageOutcome,
       funnelOnly,
       relinkedMilestones: milestones.relinked,
@@ -556,9 +888,12 @@ export async function switchToWonPrimary(tx: Tx, ctx: ServerContext, funnelId: s
   await tx.execute(sql`select id from funnels where tenant_id=${ctx.tenantId} and id=${funnelId} for update`)
   const [won] = await tx.select().from(quotations).where(and(eq(quotations.tenantId, ctx.tenantId), eq(quotations.funnelId, funnelId), eq(quotations.status, "won"), isNull(quotations.deletedAt))).limit(1).for("update")
   if (!won) throw new Error("No Won quotation on this Funnel")
-  const [funnel] = await tx.select({ primaryQuotationId: funnels.primaryQuotationId }).from(funnels).where(eq(funnels.id, funnelId)).limit(1)
+  const [funnel] = await tx.select({ primaryQuotationId: funnels.primaryQuotationId, currency: funnels.currency, dealScopeMode: funnels.dealScopeMode }).from(funnels).where(eq(funnels.id, funnelId)).limit(1)
+  if (won.currency && funnel?.currency && won.currency !== funnel.currency) {
+    throw new Error(`Quotation currency (${won.currency}) must match the Funnel currency (${funnel.currency}).`)
+  }
   await makePrimary(tx, ctx, funnelId, won.id)
-  const milestones = await relinkMilestones(tx, ctx, funnelId, won)
+  const milestones = await relinkMilestones(tx, ctx, funnelId, won, (won.realisationKind as RealisationKind | null) ?? "full", funnel?.dealScopeMode ?? "synced")
   await writeAudit(tx, ctx, {
     action: "quotation.primary_set",
     entityType: "quotation",
@@ -570,16 +905,6 @@ export async function switchToWonPrimary(tx: Tx, ctx: ServerContext, funnelId: s
   return { quoteNumber: won.quoteNumber, ...milestones }
 }
 
-/**
- * Undo Won (caller holds `quotation.acceptance_undo`: Owner / Admin / Sales
- * Admin). The quotation returns to the status it had before it was Won (from
- * the audit trail; Sent if unknown) and keeps Primary only when that status
- * allows it. If this Won moved the Funnel to Closed Won, the Funnel goes back
- * to 4a directly, with the reason as the reopen reason; a Funnel that was
- * already Closed Won stays. Refused while a milestone on the quotation is
- * invoiced or has finance history, or a Project is linked. The caller drains
- * `outboxIds` after commit.
- */
 export async function undoQuotationWon(
   tx: Tx,
   ctx: ServerContext,
@@ -591,10 +916,21 @@ export async function undoQuotationWon(
   const [q] = await tx.select().from(quotations).where(and(eq(quotations.id, input.quotationId), eq(quotations.tenantId, ctx.tenantId), isNull(quotations.deletedAt))).limit(1).for("update")
   if (!q) throw new Error("Quotation not found")
   if (q.status !== "won") throw new Error("Only a Won quotation can have Won undone.")
-  const locked = await tx.execute(sql`select 1 from payment_milestones m where m.quotation_id = ${q.id} and m.tenant_id = ${ctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id)) limit 1`)
+  await assertNoPendingWonRequest(tx, ctx.tenantId, q.id)
+  const locked = await tx.execute(sql`select 1 from payment_milestones m where m.quotation_id = ${q.id} and m.tenant_id = ${ctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled')) limit 1`)
   if (locked.length) throw new Error("A payment milestone on this quotation has been invoiced, so Won can’t be undone.")
+
+  const remainingWon = await listOtherRealised(tx, ctx, q.funnelId, q.id)
+  const remainingWonCount = remainingWon.length
+
   const linkedProject = await tx.select({ id: projects.id }).from(projects)
-    .where(and(eq(projects.tenantId, ctx.tenantId), isNull(projects.deletedAt), or(eq(projects.quotationId, q.id), eq(projects.funnelId, q.funnelId))))
+    .where(and(
+      eq(projects.tenantId, ctx.tenantId),
+      isNull(projects.deletedAt),
+      remainingWonCount === 0
+        ? or(eq(projects.quotationId, q.id), eq(projects.funnelId, q.funnelId))
+        : eq(projects.quotationId, q.id)
+    ))
     .limit(1)
   if (linkedProject.length) throw new Error("A Project is linked to this quotation or its Funnel. Archive or unlink the Project first.")
 
@@ -603,8 +939,6 @@ export async function undoQuotationWon(
     .orderBy(desc(auditLog.createdAt))
   type WonMeta = { previousStatus?: QuotationStatus; funnelOnly?: boolean; stageOutcome?: string }
   const metaOf = (a: { metadata: unknown }) => (a.metadata ?? {}) as WonMeta
-  // The real previous status comes from the latest Won that changed the quotation (a Funnel-only re-mark records "won"),
-  // then the legacy acceptance audit. The Funnel outcome comes from the LATEST Won audit of any kind.
   const statusAudit = audits.find((a) => a.action === QUOTATION_WON && !metaOf(a).funnelOnly)
     ?? audits.find((a) => a.action === LEGACY_ACCEPTANCE_RECORDED)
   const previous = statusAudit?.action === QUOTATION_WON
@@ -612,46 +946,97 @@ export async function undoQuotationWon(
     : (statusAudit?.before as { status?: QuotationStatus } | null)?.status
   const restored: QuotationStatus = previous && previous !== "won" ? previous : "sent"
   const latestWon = audits.find((a) => a.action === QUOTATION_WON)
-  const reopen = latestWon !== undefined && metaOf(latestWon).stageOutcome === "moved"
+  const shouldReopenByAudit = latestWon !== undefined && metaOf(latestWon).stageOutcome === "moved"
 
-  const [funnel] = await tx.select({ status: funnels.status, pipelineId: funnels.pipelineId }).from(funnels)
+  const [funnel] = await tx.select({ status: funnels.status, pipelineId: funnels.pipelineId, dealScopeMode: funnels.dealScopeMode }).from(funnels)
     .where(and(eq(funnels.id, q.funnelId), eq(funnels.tenantId, ctx.tenantId))).limit(1)
+  let shouldReopenByFunnelAudit = shouldReopenByAudit
+  if (remainingWonCount === 0 && !shouldReopenByFunnelAudit && funnel?.status === "won") {
+    const funnelQuotes = await tx
+      .select({ id: quotations.id })
+      .from(quotations)
+      .where(and(eq(quotations.tenantId, ctx.tenantId), eq(quotations.funnelId, q.funnelId)))
+    const funnelQuoteIds = funnelQuotes.map((row) => row.id)
+    if (funnelQuoteIds.length > 0) {
+      const funnelAudits = await tx
+        .select({ action: auditLog.action, metadata: auditLog.metadata })
+        .from(auditLog)
+        .where(and(
+          eq(auditLog.tenantId, ctx.tenantId),
+          eq(auditLog.entityType, "quotation"),
+          inArray(auditLog.entityId, funnelQuoteIds),
+          inArray(auditLog.action, [QUOTATION_WON, QUOTATION_WON_UNDONE])
+        ))
+        .orderBy(desc(auditLog.createdAt))
+      for (const a of funnelAudits) {
+        const meta = (a.metadata ?? {}) as { stageOutcome?: string; funnelReopened?: boolean }
+        if (a.action === QUOTATION_WON_UNDONE && meta.funnelReopened) {
+          break
+        }
+        if (a.action === QUOTATION_WON && meta.stageOutcome === "moved") {
+          shouldReopenByFunnelAudit = true
+          break
+        }
+      }
+    }
+  }
   let target: string | null = null
-  if (reopen && funnel?.status === "won") {
+  if (remainingWonCount === 0 && shouldReopenByFunnelAudit && funnel?.status === "won") {
+    const funnelLocked = await tx.execute(sql`select 1 from payment_milestones m where m.funnel_id = ${q.funnelId} and m.tenant_id = ${ctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled')) limit 1`)
+    if (funnelLocked.length) {
+      throw new Error("A payment milestone on this Funnel has been invoiced, so Closed Won can’t be undone.")
+    }
     const [stage4a] = await tx.select({ id: pipelineStages.id }).from(pipelineStages)
       .where(and(eq(pipelineStages.pipelineId, funnel.pipelineId), eq(pipelineStages.code, "4a"))).limit(1)
     if (!stage4a) throw new Error("This pipeline has no 4a stage to reopen the Funnel at.")
     target = stage4a.id
   }
 
+  const prevKind = (q.realisationKind as RealisationKind | null) ?? "full"
   const clearedPrimary = q.isPrimary && !isPrimaryEligibleStatus(restored)
   await tx
     .update(quotations)
     .set({
       status: restored,
+      realisationKind: null,
       acceptedAt: null,
       ...(clearedPrimary ? { isPrimary: false } : {}),
       updatedAt: new Date(),
     })
     .where(eq(quotations.id, q.id))
+
+  if (prevKind === "addendum") {
+    await tx
+      .update(paymentMilestones)
+      .set({ deletedAt: new Date(), updatedAt: new Date() })
+      .where(and(eq(paymentMilestones.tenantId, ctx.tenantId), eq(paymentMilestones.funnelId, q.funnelId), eq(paymentMilestones.quotationId, q.id), isNull(paymentMilestones.deletedAt)))
+    await removeQuotationFromDealScope(tx, ctx.tenantId, q.funnelId, q.id, ctx)
+  } else if (prevKind === "partial") {
+    await tx
+      .update(paymentMilestones)
+      .set({ quotationId: null, quotationLineItemId: null, updatedAt: new Date() })
+      .where(and(eq(paymentMilestones.tenantId, ctx.tenantId), eq(paymentMilestones.funnelId, q.funnelId), eq(paymentMilestones.quotationId, q.id), isNull(paymentMilestones.deletedAt)))
+  }
+
   if (clearedPrimary) {
     await reassignPrimaryAfterRemoval(tx, ctx, q.funnelId, q.id)
   }
   let outboxIds: string[] = []
   if (target) {
-    // Won → 4a is a direct rollback (the undo right covers it; no stage.advance or approval needed).
-    const advanced = await advanceStageInTx(tx, ctx, { funnelId: q.funnelId, targetStageId: target, reason, source: "manual", skipPpvvc: true })
+    // Won → 4a is a direct rollback when the last Realised quotation is undone.
+    const advanced = await advanceStageInTx(tx, ctx, { funnelId: q.funnelId, targetStageId: target, reason, source: "manual", skipPpvvc: true, allowWonReopen: true })
     if (!advanced.moved) throw new Error("The Funnel could not be reopened at 4a. Try again.")
     outboxIds = advanced.outboxIds
   }
+  await syncOpportunityAmount(tx, ctx, q.funnelId)
   await logActivity(tx, ctx, { entityType: "opportunity", entityId: q.funnelId, type: "system", subject: `Quotation ${q.quoteNumber} Won undone${target ? "; Funnel reopened at 4a" : ""}` })
   await writeAudit(tx, ctx, {
     action: QUOTATION_WON_UNDONE,
     entityType: "quotation",
     entityId: q.id,
-    before: { status: "won", acceptedAt: q.acceptedAt },
+    before: { status: "won", realisationKind: prevKind, acceptedAt: q.acceptedAt },
     after: { status: restored },
-    metadata: { reason, funnelReopened: target !== null },
+    metadata: { reason, funnelId: q.funnelId, previousKind: prevKind, funnelReopened: target !== null, remainingWonCount },
   })
   return { funnelId: q.funnelId, status: restored, funnelReopened: target !== null, outboxIds }
 }

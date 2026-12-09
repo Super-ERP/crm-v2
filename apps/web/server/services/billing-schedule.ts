@@ -12,10 +12,12 @@ import { isPrimaryEligibleStatus } from "@/lib/quotation-primary"
 import { getAccountFamily, isAccountInFamily } from "./account-family"
 import { quoteNet } from "./value"
 import {
+  BILLING_MONTHS,
   validateBillingSchedule,
   type BillingScheduleInput,
   type ProductTotal,
 } from "@/lib/billing-schedule"
+import type { RealisationKind } from "@/lib/quotation-won"
 export type { BillingScheduleInput } from "@/lib/billing-schedule"
 
 function toCents(amount: string | number | null | undefined): number {
@@ -41,7 +43,20 @@ async function assertProductSumMatchesQuote(
   }
 }
 
-/** The Funnel's Product List with totals, in display order. */
+async function loadDealScopeTotalCents(
+  tx: Tx,
+  tenantId: string,
+  funnelId: string
+): Promise<{ count: number; totalCents: number }> {
+  const rows = await tx.execute<{ n?: number; total?: string }>(
+    sql`select count(*)::int as n, coalesce(sum(total_price), 0)::text as total from opportunity_products where tenant_id = ${tenantId} and funnel_id = ${funnelId}`
+  )
+  const agg = rows[0]
+  const count = agg && typeof agg.n === "number" ? agg.n : 0
+  return { count, totalCents: count > 0 ? toCents(agg?.total) : 0 }
+}
+
+/** The Funnel's Product List (Deal Scope) with totals, in display order. */
 export async function loadFunnelProductTotals(tx: Tx, tenantId: string, funnelId: string): Promise<ProductTotal[]> {
   const rows = await tx
     .select({ id: opportunityProducts.id, description: opportunityProducts.description, totalPrice: opportunityProducts.totalPrice })
@@ -56,54 +71,57 @@ export async function saveBillingSchedule(
   tx: Tx,
   input: { funnelId: string; quotationId?: string; rows: BillingScheduleInput[] }
 ) {
-  validateBillingSchedule(input.rows)
   const [funnel] = await tx
     .select({
       id: funnels.id,
       tenantId: funnels.tenantId,
       accountId: funnels.accountId,
       primaryQuotationId: funnels.primaryQuotationId,
+      dealScopeMode: sql<string>`coalesce(to_jsonb(${funnels}) ->> 'deal_scope_mode', 'synced')`,
     })
     .from(funnels)
     .where(and(eq(funnels.id, input.funnelId), isNull(funnels.deletedAt)))
     .for("update")
   if (!funnel) throw new Error("Funnel not found")
 
+  const independentMode = funnel.dealScopeMode === "independent"
   const quotationId = input.quotationId ?? funnel.primaryQuotationId
-  if (!quotationId || quotationId !== funnel.primaryQuotationId) {
+  if (!independentMode && (!quotationId || quotationId !== funnel.primaryQuotationId)) {
     throw new Error("Select this quotation as primary before preparing its billing schedule.")
   }
 
-  const [quote] = await tx
-    .select({
-      id: quotations.id,
-      status: quotations.status,
-      subtotal: quotations.subtotal,
-      discountTotal: quotations.discountTotal,
-    })
-    .from(quotations)
-    .where(
-      and(
-        eq(quotations.id, quotationId),
-        eq(quotations.funnelId, funnel.id),
-        eq(quotations.tenantId, funnel.tenantId),
-        isNull(quotations.deletedAt)
-      )
-    )
-    .for("update")
-  if (!quote || !isPrimaryEligibleStatus(quote.status)) {
+  const [quote] = quotationId
+    ? await tx
+        .select({
+          id: quotations.id,
+          status: quotations.status,
+          subtotal: quotations.subtotal,
+          discountTotal: quotations.discountTotal,
+        })
+        .from(quotations)
+        .where(
+          and(
+            eq(quotations.id, quotationId),
+            eq(quotations.funnelId, funnel.id),
+            eq(quotations.tenantId, funnel.tenantId),
+            isNull(quotations.deletedAt)
+          )
+        )
+        .for("update")
+    : []
+
+  if (!independentMode && (!quote || !isPrimaryEligibleStatus(quote.status))) {
     throw new Error("An approved, sent or Won quotation is required for the billing schedule.")
   }
 
-  const targetCents = toCents(quoteNet(quote))
-  const total = input.rows.reduce((sum, row) => sum + toCents(row.amount), 0)
-  if (total > targetCents) {
-    throw new Error("Billing schedule exceeds the quoted amount excluding tax.")
-  }
-  if (total !== targetCents) {
-    throw new Error(
-      "Payment milestones must equal the quotation net amount excluding tax. Allocate the full amount before saving."
-    )
+  let targetCents = quote ? toCents(quoteNet(quote)) : 0
+  if (independentMode) {
+    const dealScope = await loadDealScopeTotalCents(tx, funnel.tenantId, funnel.id)
+    if (dealScope.count > 0) {
+      targetCents = dealScope.totalCents
+    } else if (!quote) {
+      throw new Error("Add Deal Scope items or a Primary quotation before preparing the billing schedule.")
+    }
   }
 
   const existing = await tx
@@ -126,7 +144,7 @@ export async function saveBillingSchedule(
     .for("update")
 
   const financeLinked = await tx.execute<{ id?: string }>(
-    sql`select m.id from payment_milestones m where m.funnel_id = ${funnel.id} and m.tenant_id = ${funnel.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id))`
+    sql`select m.id from payment_milestones m where m.funnel_id = ${funnel.id} and m.tenant_id = ${funnel.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))`
   )
   const lockedIds = new Set<string>()
   for (const row of existing) {
@@ -143,6 +161,32 @@ export async function saveBillingSchedule(
   }
   if (financeLinked.length > 0 && lockedIds.size === 0) {
     for (const row of existing) lockedIds.add(row.id)
+  }
+
+  // Decision 3: RM 0.00 / zero-value deals allow 0 milestones when nothing is locked.
+  // Also allow legacy invoiced/finance-locked RM 0.00 milestones to remain in place while unlocked rows are fixed.
+  const lockedZeroIds = new Set(
+    existing.filter(row => lockedIds.has(row.id) && toCents(row.amount) === 0).map(row => row.id)
+  )
+  validateBillingSchedule(input.rows, {
+    allowEmpty: targetCents === 0 && lockedIds.size === 0,
+    lockedZeroIds,
+  })
+
+  const total = input.rows.reduce((sum, row) => sum + toCents(row.amount), 0)
+  if (total > targetCents) {
+    throw new Error(
+      independentMode
+        ? "Billing schedule exceeds Deal Scope total excluding tax."
+        : "Billing schedule exceeds the quoted amount excluding tax."
+    )
+  }
+  if (total !== targetCents) {
+    throw new Error(
+      independentMode
+        ? "Payment milestones must equal the Deal Scope total excluding tax. Allocate the full amount before saving."
+        : "Payment milestones must equal the quotation net amount excluding tax. Allocate the full amount before saving."
+    )
   }
 
   const existingIds = new Set(existing.map(row => row.id))
@@ -191,20 +235,53 @@ export async function saveBillingSchedule(
 
   const unlockedRows = input.rows.filter(row => !row.id || !lockedIds.has(row.id))
 
+  // Validate optional per-milestone quotationId links against the same Funnel.
+  const requestedQuoteIds = [
+    ...new Set(unlockedRows.flatMap(row => (row.quotationId ? [row.quotationId] : []))),
+  ]
+  if (requestedQuoteIds.length > 0) {
+    const funnelQuotes = await tx
+      .select({ id: quotations.id })
+      .from(quotations)
+      .where(
+        and(
+          eq(quotations.tenantId, funnel.tenantId),
+          eq(quotations.funnelId, funnel.id),
+          isNull(quotations.deletedAt),
+          inArray(quotations.id, requestedQuoteIds)
+        )
+      )
+    if (funnelQuotes.length !== requestedQuoteIds.length) {
+      throw new Error("Selected quotation does not belong to this Funnel.")
+    }
+  }
+
   // Lazy optional reference checks (only executed when unlocked rows specify optional links).
   const requestedLineIds = [
     ...new Set(unlockedRows.flatMap(row => (row.quotationLineItemId ? [row.quotationLineItemId] : []))),
   ]
   if (requestedLineIds.length > 0) {
-    const lines = await tx
-      .select({ id: quotationLineItems.id })
-      .from(quotationLineItems)
-      .where(
-        and(
-          eq(quotationLineItems.quotationId, quote.id),
-          inArray(quotationLineItems.id, requestedLineIds)
-        )
-      )
+    const allowedLineQuoteIds = [
+      ...new Set([
+        ...(quote ? [quote.id] : []),
+        ...requestedQuoteIds,
+        ...unlockedRows.flatMap(row => {
+          const prev = row.id ? existingMap.get(row.id) : undefined
+          return prev?.quotationId ? [prev.quotationId] : []
+        }),
+      ]),
+    ]
+    const lines = allowedLineQuoteIds.length > 0
+      ? await tx
+          .select({ id: quotationLineItems.id })
+          .from(quotationLineItems)
+          .where(
+            and(
+              inArray(quotationLineItems.quotationId, allowedLineQuoteIds),
+              inArray(quotationLineItems.id, requestedLineIds)
+            )
+          )
+      : []
     if (lines.length !== requestedLineIds.length) {
       throw new Error("Billing quotation item does not belong to this quotation.")
     }
@@ -242,7 +319,9 @@ export async function saveBillingSchedule(
     }
   }
 
-  await assertProductSumMatchesQuote(tx, funnel.tenantId, funnel.id, targetCents)
+  if (!independentMode) {
+    await assertProductSumMatchesQuote(tx, funnel.tenantId, funnel.id, targetCents)
+  }
 
   const removed = existing
     .map(row => row.id)
@@ -265,7 +344,7 @@ export async function saveBillingSchedule(
     accountId: string | null
     tenantId: string
     funnelId: string
-    quotationId: string
+    quotationId: string | null
     sortOrder: number
     description?: string | null
     dueDate?: string | null
@@ -288,17 +367,30 @@ export async function saveBillingSchedule(
       continue
     }
 
+    const existingRow = row.id ? existingMap.get(row.id) : undefined
+    const resolvedRowQuoteId =
+      row.quotationId !== undefined
+        ? (row.quotationId || null)
+        : independentMode
+          ? (existingRow?.quotationId ?? quote?.id ?? null)
+          : (quote?.id ?? null)
+    const clearingLineItem =
+      row.quotationId !== undefined &&
+      existingRow &&
+      resolvedRowQuoteId !== existingRow.quotationId &&
+      row.quotationLineItemId === existingRow.quotationLineItemId
+
     const base = {
       title: row.title.trim(),
       amount: row.amount,
       expectedInvoiceMonth: row.expectedInvoiceMonth,
       expectedInvoiceYear: row.expectedInvoiceYear,
-      quotationLineItemId: row.quotationLineItemId ?? null,
+      quotationLineItemId: clearingLineItem ? null : (row.quotationLineItemId ?? null),
       opportunityProductId: row.opportunityProductId ?? null,
       accountId: row.accountId ?? null,
       tenantId: funnel.tenantId,
       funnelId: funnel.id,
-      quotationId: quote.id,
+      quotationId: resolvedRowQuoteId,
       sortOrder: index,
       ...(row.description !== undefined
         ? { description: row.description?.trim() ? row.description : null }
@@ -322,6 +414,27 @@ export async function saveBillingSchedule(
     saved.push(...(await tx.insert(paymentMilestones).values(additions).returning()))
   }
 
+  const sortedPeriods = saved
+    .filter((row): row is typeof row & { expectedInvoiceMonth: string; expectedInvoiceYear: number } =>
+      !!row.expectedInvoiceMonth && typeof row.expectedInvoiceYear === "number" && row.expectedInvoiceYear > 0
+    )
+    .sort((a, b) =>
+      a.expectedInvoiceYear !== b.expectedInvoiceYear
+        ? a.expectedInvoiceYear - b.expectedInvoiceYear
+        : BILLING_MONTHS.indexOf(a.expectedInvoiceMonth as (typeof BILLING_MONTHS)[number]) -
+          BILLING_MONTHS.indexOf(b.expectedInvoiceMonth as (typeof BILLING_MONTHS)[number])
+    )
+  if (sortedPeriods[0]) {
+    await tx
+      .update(funnels)
+      .set({
+        expectedInvoiceMonth: sortedPeriods[0].expectedInvoiceMonth,
+        expectedInvoiceYear: sortedPeriods[0].expectedInvoiceYear,
+        updatedAt: new Date(),
+      })
+      .where(eq(funnels.id, funnel.id))
+  }
+
   return saved.sort((a, b) => a.sortOrder - b.sortOrder)
 }
 
@@ -331,69 +444,104 @@ export async function saveBillingSchedule(
  * read instead of the primary quotation and its status is not checked, but it
  * must still belong to the Funnel and not be deleted.
  */
-export async function assertBillingScheduleForFunnel(tx: Tx, funnelId: string, opts?: { quotationId?: string }) {
+export async function assertBillingScheduleForFunnel(
+  tx: Tx,
+  funnelId: string,
+  opts?: { quotationId?: string; realisationKind?: RealisationKind }
+) {
   const [funnel] = await tx
     .select({
       id: funnels.id,
       tenantId: funnels.tenantId,
       primaryQuotationId: funnels.primaryQuotationId,
+      dealScopeMode: sql<string>`coalesce(to_jsonb(${funnels}) ->> 'deal_scope_mode', 'synced')`,
     })
     .from(funnels)
     .where(and(eq(funnels.id, funnelId), isNull(funnels.deletedAt)))
     .for("update")
   const override = opts?.quotationId
+  const independentMode =
+    funnel?.dealScopeMode === "independent" ||
+    opts?.realisationKind === "partial" ||
+    opts?.realisationKind === "addendum"
   const quoteId = override ?? funnel?.primaryQuotationId
-  if (!funnel || !quoteId) throw new Error("Select a primary quotation before advancing to 4a.")
+  if (!funnel || (!independentMode && !quoteId)) {
+    throw new Error("Select a primary quotation before advancing to 4a.")
+  }
 
-  const [quote] = await tx
-    .select({
-      id: quotations.id,
-      status: quotations.status,
-      subtotal: quotations.subtotal,
-      discountTotal: quotations.discountTotal,
-    })
-    .from(quotations)
-    .where(and(eq(quotations.id, quoteId), eq(quotations.funnelId, funnelId), isNull(quotations.deletedAt)))
-    .for("update")
+  const [quote] = quoteId
+    ? await tx
+        .select({
+          id: quotations.id,
+          status: quotations.status,
+          subtotal: quotations.subtotal,
+          discountTotal: quotations.discountTotal,
+        })
+        .from(quotations)
+        .where(and(eq(quotations.id, quoteId), eq(quotations.funnelId, funnelId), isNull(quotations.deletedAt)))
+        .for("update")
+    : []
   if (!quote && override) throw new Error("This quotation does not belong to the Funnel.")
-  if (!quote || (!override && !isPrimaryEligibleStatus(quote.status))) {
+  if (!independentMode && (!quote || (!override && !isPrimaryEligibleStatus(quote.status)))) {
     throw new Error("An approved, sent or Won primary quotation is required.")
+  }
+
+  let targetCents = quote ? toCents(quoteNet(quote)) : 0
+  if (independentMode) {
+    const dealScope = await loadDealScopeTotalCents(tx, funnel.tenantId, funnelId)
+    if (dealScope.count > 0) {
+      targetCents = dealScope.totalCents
+    }
   }
 
   const rows = await tx
     .select()
     .from(paymentMilestones)
     .where(and(eq(paymentMilestones.funnelId, funnelId), isNull(paymentMilestones.deletedAt)))
+
+  // Decision 3: RM 0.00 / zero-value deal requires 0 payment milestones.
+  if (targetCents === 0 && rows.length === 0) {
+    return
+  }
+
   validateBillingSchedule(
     rows.map(row => ({
       ...row,
       expectedInvoiceMonth: row.expectedInvoiceMonth ?? "",
       expectedInvoiceYear: row.expectedInvoiceYear ?? 0,
-    }))
+    })),
+    { allowEmpty: targetCents === 0 }
   )
 
   const historical = await tx.execute<{ id: string }>(
-    sql`select m.id from payment_milestones m where m.funnel_id = ${funnelId} and m.tenant_id = ${funnel!.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id))`
+    sql`select m.id from payment_milestones m where m.funnel_id = ${funnelId} and m.tenant_id = ${funnel.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))`
   )
   const historicalIds = new Set(historical.map(row => row.id))
-  if (rows.some(row => row.quotationId !== quote.id && !historicalIds.has(row.id))) {
+  if (!independentMode && quote && rows.some(row => row.quotationId !== quote.id && !historicalIds.has(row.id))) {
     throw new Error(override
       ? "Open billing schedule rows must reference this quotation. Adjust the payment milestones first."
       : "Open billing schedule rows must reference the current primary quotation.")
   }
 
-  const targetCents = toCents(quoteNet(quote))
   const total = rows.reduce((sum, row) => sum + toCents(row.amount), 0)
   if (total > targetCents) {
-    throw new Error("Billing schedule exceeds the quoted amount excluding tax.")
+    throw new Error(
+      independentMode
+        ? "Billing schedule exceeds Deal Scope total excluding tax."
+        : "Billing schedule exceeds the quoted amount excluding tax."
+    )
   }
   if (total !== targetCents) {
     throw new Error(
-      "Payment milestones must equal the quotation net amount excluding tax. Allocate the full amount before saving."
+      independentMode
+        ? "Payment milestones must equal Deal Scope total excluding tax. Allocate the full amount before saving."
+        : "Payment milestones must equal the quotation net amount excluding tax. Allocate the full amount before saving."
     )
   }
 
-  await assertProductSumMatchesQuote(tx, funnel!.tenantId, funnelId, targetCents, override
-    ? "The Funnel Product List total must equal this quotation’s net amount. Adjust the Funnel products first."
-    : undefined)
+  if (!independentMode) {
+    await assertProductSumMatchesQuote(tx, funnel.tenantId, funnelId, targetCents, override
+      ? "Deal Scope total must equal this quotation’s net amount. Adjust Deal Scope first."
+      : undefined)
+  }
 }

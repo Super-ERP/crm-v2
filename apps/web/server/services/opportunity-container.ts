@@ -1,6 +1,6 @@
 import "server-only"
 import { assertProjectNatures } from "@/lib/project-nature"
-import { and, eq, isNull, sql } from "drizzle-orm"
+import { and, eq, isNull, ne, sql } from "drizzle-orm"
 import type { Tx } from "@/db"
 import { opportunities, funnels, accounts, tenantSettings } from "@/db/schema"
 import type { ServerContext } from "@/lib/server-context"
@@ -170,9 +170,8 @@ export async function ensureOpportunityProjectCode(
 }
 
 /**
- * Recompute per-currency estimated totals after any child funnel change.
- * The legacy scalar is null for mixed currencies, so no caller can mistake a
- * sum of unlike units for a financial total.
+ * Recompute per-currency Opportunity container totals (`COALESCE(amount, estimated_amount)`),
+ * excluding Closed Lost Funnels, after any child funnel change.
  */
 export async function recomputeOpportunityTotal(
   tx: Tx,
@@ -188,13 +187,14 @@ export async function recomputeOpportunityTotal(
   const rows = await tx
     .select({
       currency: funnels.currency,
-      total: sql<string>`coalesce(sum(${funnels.estimatedAmount}), 0)::numeric(14,2)`,
+      total: sql<string>`coalesce(sum(coalesce(${funnels.amount}, ${funnels.estimatedAmount})), 0)::numeric(14,2)`,
     })
     .from(funnels)
     .where(
       and(
         eq(funnels.tenantId, tenantId),
         eq(funnels.opportunityId, opportunityId),
+        ne(funnels.status, "lost"),
         isNull(funnels.deletedAt)
       )
     )

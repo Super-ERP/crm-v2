@@ -1,15 +1,65 @@
 import "server-only"
 import { projectQuoteProduct } from "./quote-sync-projection"
-import { and, asc, eq, inArray, isNull } from "drizzle-orm"
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm"
 import type { Tx } from "@/db"
 import {
+  funnels,
   opportunityProducts,
   quotations,
   quotationLineItems,
   products,
 } from "@/db/schema"
+import type { ServerContext } from "@/lib/server-context"
 import { quotationItemAllocations } from "@/lib/billing-schedule"
-import { quoteNet } from "./value"
+import { recomputeOpportunityTotal } from "./opportunity-container"
+import { quoteNet, syncOpportunityAmount } from "./value"
+
+/** Recompute `funnels.amount` (and container rollup) from Deal Scope rows. */
+export async function recomputeFunnelAmountFromDealScope(
+  tx: Tx,
+  tenantId: string,
+  funnelId: string,
+  ctx?: ServerContext
+): Promise<string | null> {
+  const [funnel] = await tx
+    .select({
+      id: funnels.id,
+      opportunityId: funnels.opportunityId,
+      status: funnels.status,
+      primaryQuotationId: funnels.primaryQuotationId,
+    })
+    .from(funnels)
+    .where(and(eq(funnels.tenantId, tenantId), eq(funnels.id, funnelId), isNull(funnels.deletedAt)))
+    .limit(1)
+  if (!funnel) return null
+  const [sumRow] = await tx.execute<{ total: string; n: number }>(
+    sql`select count(*)::int as n, coalesce(sum(total_price), 0)::numeric(14,2)::text as total from opportunity_products where tenant_id = ${tenantId} and funnel_id = ${funnelId}`
+  )
+  let nextAmount: string | null = null
+  if (sumRow && sumRow.n > 0) {
+    nextAmount = sumRow.total
+  } else if (funnel.primaryQuotationId) {
+    const [pq] = await tx
+      .select({ subtotal: quotations.subtotal, discountTotal: quotations.discountTotal })
+      .from(quotations)
+      .where(and(eq(quotations.id, funnel.primaryQuotationId), isNull(quotations.deletedAt)))
+      .limit(1)
+    if (pq) nextAmount = quoteNet(pq)
+  }
+  await tx
+    .update(funnels)
+    .set({
+      amount: nextAmount,
+      ...(funnel.status === "won" && nextAmount !== null ? { estimatedAmount: nextAmount } : {}),
+      updatedAt: new Date(),
+    })
+    .where(eq(funnels.id, funnelId))
+  await recomputeOpportunityTotal(tx, tenantId, funnel.opportunityId)
+  if (ctx) {
+    await syncOpportunityAmount(tx, ctx, funnelId)
+  }
+  return nextAmount
+}
 
 /**
  * Mirrors Salesforce's synced-quote behaviour: the primary quotation's Quote Line
@@ -24,8 +74,19 @@ export async function syncFunnelProductsFromQuote(
   tx: Tx,
   tenantId: string,
   funnelId: string,
-  quotationId: string
+  quotationId: string,
+  opts?: { force?: boolean }
 ): Promise<void> {
+  if (!opts?.force) {
+    const [funnel] = await tx
+      .select({ dealScopeMode: funnels.dealScopeMode })
+      .from(funnels)
+      .where(and(eq(funnels.tenantId, tenantId), eq(funnels.id, funnelId), isNull(funnels.deletedAt)))
+      .limit(1)
+    if (funnel?.dealScopeMode === "independent") {
+      return
+    }
+  }
   const [quote] = await tx
     .select({
       subtotal: quotations.subtotal,
@@ -188,4 +249,138 @@ export async function syncFunnelProductsFromQuote(
   if (inserts.length > 0) {
     await tx.insert(opportunityProducts).values(inserts)
   }
+}
+
+/**
+ * Append a Realised addendum quotation's ex-tax proportional lines onto
+ * Deal Scope without disturbing existing rows, and switch the Funnel to
+ * `deal_scope_mode = 'independent'`.
+ */
+export async function appendQuotationToDealScope(
+  tx: Tx,
+  tenantId: string,
+  funnelId: string,
+  quotationId: string,
+  ctx?: ServerContext
+): Promise<void> {
+  const [quote] = await tx
+    .select({
+      subtotal: quotations.subtotal,
+      discountTotal: quotations.discountTotal,
+      projectNatureCode: quotations.projectNatureCode,
+      billToAccountId: quotations.billToAccountId,
+    })
+    .from(quotations)
+    .where(
+      and(
+        eq(quotations.tenantId, tenantId),
+        eq(quotations.id, quotationId),
+        isNull(quotations.deletedAt)
+      )
+    )
+    .limit(1)
+
+  const lines = await tx
+    .select({
+      id: quotationLineItems.id,
+      accountId: quotationLineItems.accountId,
+      productId: quotationLineItems.productId,
+      projectNatureCode: quotationLineItems.projectNatureCode,
+      description: quotationLineItems.description,
+      quantity: quotationLineItems.quantity,
+      unitPrice: quotationLineItems.unitPrice,
+      discountAmount: quotationLineItems.discountAmount,
+      lineSubtotal: quotationLineItems.lineSubtotal,
+      lineTotal: quotationLineItems.lineTotal,
+      uom: quotationLineItems.uom,
+      sortOrder: quotationLineItems.sortOrder,
+      productCategory: products.productCode,
+    })
+    .from(quotationLineItems)
+    .leftJoin(products, eq(quotationLineItems.productId, products.id))
+    .where(
+      and(
+        eq(quotationLineItems.tenantId, tenantId),
+        eq(quotationLineItems.quotationId, quotationId)
+      )
+    )
+    .orderBy(asc(quotationLineItems.sortOrder), asc(quotationLineItems.id))
+
+  // Replace any prior Deal Scope rows owned by this specific quotation idempotently.
+  await tx
+    .delete(opportunityProducts)
+    .where(
+      and(
+        eq(opportunityProducts.tenantId, tenantId),
+        eq(opportunityProducts.funnelId, funnelId),
+        eq(opportunityProducts.quotationId, quotationId)
+      )
+    )
+
+  if (lines.length > 0) {
+    const [maxOrderRow] = await tx.execute<{ nextOrder: number }>(
+      sql`select coalesce(max(sort_order), -1)::int + 1 as "nextOrder" from opportunity_products where tenant_id = ${tenantId} and funnel_id = ${funnelId}`
+    )
+    const startOrder = maxOrderRow?.nextOrder ?? 0
+    const netAmounts = quote
+      ? quotationItemAllocations(
+          lines.map((l) => ({
+            id: l.id,
+            description: l.description,
+            lineSubtotal: l.lineSubtotal,
+          })),
+          String(quoteNet(quote))
+        )
+      : lines.map((l) => ({ id: l.id, description: l.description, billingAmount: l.lineTotal }))
+
+    const inserts = lines.map((line, i) =>
+      projectQuoteProduct(
+        {
+          productId: line.productId,
+          description: line.description,
+          quantity: line.quantity,
+          unitPrice: line.unitPrice,
+          lineTotal: line.lineTotal,
+          netTotal: netAmounts[i]?.billingAmount ?? line.lineTotal,
+          discount: line.discountAmount,
+          accountId: line.accountId ?? quote?.billToAccountId ?? null,
+          quotationId,
+          quotationLineItemId: line.id,
+          projectNatureCode: line.projectNatureCode ?? quote?.projectNatureCode ?? null,
+          uom: line.uom,
+          productCategory: line.productCategory,
+          sortOrder: startOrder + i,
+        },
+        tenantId,
+        funnelId
+      )
+    )
+    await tx.insert(opportunityProducts).values(inserts)
+  }
+
+  await tx
+    .update(funnels)
+    .set({ dealScopeMode: "independent", updatedAt: new Date() })
+    .where(and(eq(funnels.tenantId, tenantId), eq(funnels.id, funnelId)))
+  await recomputeFunnelAmountFromDealScope(tx, tenantId, funnelId, ctx)
+}
+
+/** Remove Deal Scope rows contributed by an addendum quotation and recompute Funnel total. */
+export async function removeQuotationFromDealScope(
+  tx: Tx,
+  tenantId: string,
+  funnelId: string,
+  quotationId: string,
+  ctx?: ServerContext
+): Promise<void> {
+  await tx
+    .delete(opportunityProducts)
+    .where(
+      and(
+        eq(opportunityProducts.tenantId, tenantId),
+        eq(opportunityProducts.funnelId, funnelId),
+        eq(opportunityProducts.quotationId, quotationId)
+      )
+    )
+  await recomputeFunnelAmountFromDealScope(tx, tenantId, funnelId, ctx)
 }

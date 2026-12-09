@@ -26,19 +26,18 @@ test("production deploy uses only a signed source-free release bundle", () => {
   assert.doesNotMatch(workflow, /actions\/checkout|docker compose|--build|git clone|git fetch/)
 })
 
-test("manifest updater pins four exact vendor digest repositories", () => {
-  for (const repository of ["crm-web", "crm-migrator", "crm-backup", "crm-deployment-agent"]) {
+test("manifest updater pins three exact ERP digest repositories", () => {
+  for (const repository of ["crm-web", "crm-migrator", "crm-backup"]) {
     assert.match(updater, new RegExp(repository))
   }
   assert.match(updater, /sha256:\[0-9a-f\]\{64\}/)
-  assert.match(updater, /\.images \| length == 4/)
+  assert.match(updater, /\.images \| length == 3/)
 })
 
 test('rollback rejects migration downgrades before installing any bundle files', () => {
   assert.match(workflow, /options: \[Deploy latest, Roll back\]/)
   const guard = workflow.indexOf('Rollback crosses database migrations')
   assert.ok(guard > 0 && guard < workflow.indexOf('install -d -m 0700'))
-  assert.match(workflow, /operation != 'Roll back'/)
 })
 
 // Product branding must not rename the GitHub organization that owns packages.
@@ -49,10 +48,11 @@ test("image publication and staging use the authorized registry namespace", () =
   assert.match(staging, /ghcr\.io\/super-erp\/crm-/)
 })
 
-test("automatic promotion pins the bundle that passed staging smoke", () => {
+test("staging publishes pinned bundle checksum without auto-promoting production", () => {
   const staging = readFileSync(new URL("../deploy-staging.yml", import.meta.url), "utf8")
-  assert.match(staging, /-f release_run_id="\$RELEASE_RUN_ID"/)
-  assert.match(staging, /-f bundle_sha256="\$BUNDLE_SHA256"/)
+  assert.doesNotMatch(staging, /gh workflow run deploy\.yml/)
+  assert.match(staging, /BUNDLE_SHA256/)
+  assert.match(staging, /RELEASE_RUN_ID/)
   assert.match(workflow, /RELEASE_RUN_ID: \$\{\{ inputs\.release_run_id \}\}/)
   assert.match(workflow, /BUNDLE_SHA256: \$\{\{ inputs\.bundle_sha256 \}\}/)
   assert.ok(workflow.indexOf("sha256sum --check") > workflow.indexOf("gh run download"))

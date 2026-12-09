@@ -890,6 +890,20 @@
 			"when": 1795219220000,
 			"tag": "0126_voided_product_link_release",
 			"breakpoints": true
+		},
+		{
+			"idx": 127,
+			"version": "7",
+			"when": 1795219230000,
+			"tag": "0127_local_deployment_settings",
+			"breakpoints": true
+		},
+		{
+			"idx": 128,
+			"version": "7",
+			"when": 1795219240000,
+			"tag": "0128_realised_quotations_and_rbac",
+			"breakpoints": true
 		}
 	]
 }

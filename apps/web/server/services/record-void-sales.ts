@@ -51,11 +51,12 @@ export async function getSalesVoidImpact(tx:Tx,ctx:ServerContext,target:VoidTarg
   await references('intercompany relationships requiring reconciliation',sql`select id from intercompany_deal_parties where funnel_id=${id} union all select id from intercompany_deals where funnel_id=${id}`)
   effects.push('Parent Opportunity totals are recalculated; pending stage approvals are cancelled. Original stage and Won/Lost history remain.');break
  case 'quotation':
+  if(data.status==='won')blockers.push({code:'won_quotation',message:'Undo Won on this quotation before voiding it.'})
   if(await pendingWonRequestFor(tx,tenant,id))blockers.push({code:'live_dependency',message:PENDING_WON_LOCK_MESSAGE})
   await references('projects',sql`select id from projects where tenant_id=${tenant} and quotation_id=${id} and deleted_at is null`)
   const [parent]=await tx.execute<{primary:string|null}>(sql`select primary_quotation_id as primary from funnels where tenant_id=${tenant} and id=${data.funnel_id}`)
   if(parent?.primary===id) {
-   const [next]=await tx.execute<{number:string;net:string;currency:string}>(sql`select q.quote_number as number,(q.subtotal-q.discount_total)::text as net,q.currency from quotations q join funnels f on f.id=q.funnel_id and f.tenant_id=q.tenant_id where q.tenant_id=${tenant} and q.funnel_id=${data.funnel_id} and q.id<>${id} and q.deleted_at is null and q.status in ('approved','sent','won') and q.currency=f.currency order by q.created_at desc,q.id desc limit 1`)
+   const [next]=await tx.execute<{number:string;net:string;currency:string}>(sql`select q.quote_number as number,(q.subtotal-q.discount_total)::text as net,q.currency from quotations q join funnels f on f.id=q.funnel_id and f.tenant_id=q.tenant_id where q.tenant_id=${tenant} and q.funnel_id=${data.funnel_id} and q.id<>${id} and q.deleted_at is null and q.status in ('approved','sent','won') and q.currency=f.currency order by case when q.status='won' then 0 else 1 end, q.created_at desc,q.id desc limit 1`)
    effects.push(next?`Primary becomes ${next.number}; the quoted funnel value becomes ${next.net} ${next.currency} before tax.`:'No eligible quote remains: the primary link and quoted amount are cleared while the Funnel Product List and independent funnel estimate are retained.')
   }else effects.push('This is not the primary quotation; the selected primary and its quoted value stay unchanged.')
   effects.push('Historical quotation amounts remain unchanged.');break

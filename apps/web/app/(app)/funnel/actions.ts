@@ -5,8 +5,15 @@ import { updateOpportunityContainerInTransaction, type OpportunityContainerUpdat
 import { getTableFields } from "@/lib/table-controls/registry"
 
 import { activeProjectCodeFunnel } from "@/server/services/project-code-visibility"
-import { listFunnelProducts, saveFunnelProducts, type FunnelProductRow, type FunnelProductInput } from "@/server/services/funnel-products"
+import {
+  listFunnelProducts,
+  saveFunnelProducts,
+  setFunnelDealScopeMode,
+  type FunnelProductRow,
+  type FunnelProductInput,
+} from "@/server/services/funnel-products"
 import { getAccountFamily, type AccountFamilyMember } from "@/server/services/account-family"
+import { isPureResellerAccount, PURE_RESELLER_DEAL_ERROR } from "@/lib/account-kind"
 import { buildCloneFunnelPrefill, type FunnelClonePrefill } from "@/lib/funnel-clone"
 
 import { findManagerApprover, requireManagerApprover, resolveApprovalRoute } from "@/server/services/approval-routing"
@@ -23,6 +30,7 @@ import {
   ownsOrManages,
   canManageAllRecords,
 } from "@/lib/access-scope"
+import { manageableMemberIds } from "@/lib/write-scope"
 import {
   funnels,
   opportunities,
@@ -371,7 +379,7 @@ export type OpportunityDetail = {
   /** True when opportunity.amount is synced from a primary quotation (net). */
   amountFromQuote: boolean
   /** A pending stage-advance approval for this opportunity, if one is in flight. */
-  pendingApproval: { id: string; targetStageName: string } | null
+  pendingApproval: { id: string; targetStageName: string; requesterMemberId: string } | null
   quotations: {
     id: string
     quoteNumber: string
@@ -380,6 +388,7 @@ export type OpportunityDetail = {
     total: string
     currency: string
     isPrimary: boolean
+    realisationKind: string | null
     validUntil: string | null
     deletedAt: Date | null
   }[]
@@ -512,17 +521,25 @@ async function processFunnelCreation(tx:Tx,ctx:ServerContext,input:OpportunityIn
       if (requestedNature.projectNatureCode) nature = requestedNature
       await assertConfiguredFunnelNature(tx, ctx.tenantId, nature.projectNatures?.length ? nature.projectNatures : nature.projectNatureCode ? [nature.projectNatureCode] : [])
       const [account] = await tx
-        .select({ currency: accounts.currency, ownerMemberId: accounts.ownerMemberId })
+        .select({
+          currency: accounts.currency,
+          ownerMemberId: accounts.ownerMemberId,
+          accountType: accounts.accountType,
+          isCustomer: accounts.isCustomer,
+        })
         .from(accounts)
         .where(and(eq(accounts.id, containerAccountId), isNull(accounts.deletedAt)))
         .limit(1)
         .for("share")
       if (!account) throw new Error("Account not found")
+      if (!input.opportunityId && isPureResellerAccount(account)) {
+        throw new Error(PURE_RESELLER_DEAL_ERROR)
+      }
       if (!account.ownerMemberId) throw new Error("Assign an account owner before creating a Funnel.")
-      const visible = await visibleMemberIds(tx, ctx)
+      const manageable = await manageableMemberIds(tx, ctx)
       // Sales Admin may create a Funnel on any account; it is owned by the
       // account owner (the Sales person), so Sales Admin stays view-only.
-      if (!canManageAllRecords(ctx) && !ctx.can(PERMISSIONS.FUNNEL_CREATE_FOR_OWNER) && !ownsOrManages(visible, account.ownerMemberId)) {
+      if (!canManageAllRecords(ctx) && !ctx.can(PERMISSIONS.FUNNEL_CREATE_FOR_OWNER) && !ownsOrManages(manageable, account.ownerMemberId)) {
         throw new Error("FORBIDDEN: not permitted on this account")
       }
       const ownerMemberId = account.ownerMemberId
@@ -539,7 +556,9 @@ async function processFunnelCreation(tx:Tx,ctx:ServerContext,input:OpportunityIn
         creatorMemberId: ctx.memberId,
         ownerMemberId,
         isSuperadmin: ctx.isSuperadmin,
-        managesAllRecords: canManageAllRecords(ctx),
+        // Sales Admin holds records.manage_all without stage_advance.approve, so
+        // creating a Funnel for a Sales owner still routes to that owner's manager.
+        managesAllRecords: canManageAllRecords(ctx) && ctx.can(PERMISSIONS.STAGE_ADVANCE_APPROVE),
         ownerApproverMemberId: ownerHasManager ? await findManagerApprover(tx, ownerMemberId, PERMISSIONS.STAGE_ADVANCE_APPROVE) : null,
       }) === "owner"
       const needsReview = !approved && (forOwner
@@ -713,11 +732,11 @@ export async function getCloneFunnelPrefill(sourceFunnelId: string): Promise<
         .limit(1)
       if (!source) throw new Error("Funnel not found")
 
-      const visible = await visibleMemberIds(tx, ctx)
+      const manageable = await manageableMemberIds(tx, ctx)
       if (
         !canManageAllRecords(ctx) &&
         !ctx.can(PERMISSIONS.FUNNEL_CREATE_FOR_OWNER) &&
-        !ownsOrManages(visible, source.ownerMemberId)
+        !ownsOrManages(manageable, source.ownerMemberId)
       ) {
         throw new Error("FORBIDDEN: not permitted to clone this Funnel")
       }
@@ -830,11 +849,11 @@ export async function cloneFunnel(
         .limit(1)
       if (!source) throw new Error("Funnel not found")
 
-      const visible = await visibleMemberIds(tx, ctx)
+      const manageable = await manageableMemberIds(tx, ctx)
       if (
         !canManageAllRecords(ctx) &&
         !ctx.can(PERMISSIONS.FUNNEL_CREATE_FOR_OWNER) &&
-        !ownsOrManages(visible, source.ownerMemberId)
+        !ownsOrManages(manageable, source.ownerMemberId)
       ) {
         throw new Error("FORBIDDEN: not permitted to clone this Funnel")
       }
@@ -981,7 +1000,7 @@ export async function updateOpportunity(
 ): Promise<ActionResult> {
   return runAction(async () => {
   const linkedOpportunityId = await withTenant(PERMISSIONS.OPPORTUNITY_UPDATE, async (tx, ctx) => {
-    const visible = await visibleMemberIds(tx, ctx)
+    const manageable = await manageableMemberIds(tx, ctx)
     const [existing] = await tx
       .select()
       .from(funnels)
@@ -989,7 +1008,7 @@ export async function updateOpportunity(
       .limit(1)
       .for("update")
     if (!existing) throw new Error("Funnel not found")
-    if (!canManageAllRecords(ctx) && !ownsOrManages(visible, existing.ownerMemberId))
+    if (!canManageAllRecords(ctx) && !ownsOrManages(manageable, existing.ownerMemberId))
       throw new Error("FORBIDDEN: not permitted on this Funnel")
     // The container cascades its compatibility snapshots first; the explicit
     // Funnel patch below must remain final when both include project nature.
@@ -1089,7 +1108,10 @@ export async function updateOpportunity(
         ? existing.recognizedPercent
         : input.recognizedPercent || null
 
-    const nextAccountId = input.accountId ?? existing.accountId
+    if (input.accountId !== undefined && input.accountId !== existing.accountId) {
+      throw new Error("End customer cannot be changed on a Funnel directly. Use Reassign End User Account on the parent Opportunity.")
+    }
+    const nextAccountId = existing.accountId
     const [accountOwner] = await tx
       .select({ ownerMemberId: accounts.ownerMemberId })
       .from(accounts)
@@ -1098,7 +1120,7 @@ export async function updateOpportunity(
       .for("share")
     if (!accountOwner) throw new Error("Account not found")
     if (!accountOwner.ownerMemberId) throw new Error("Assign an account owner before updating a Funnel.")
-    if (!canManageAllRecords(ctx) && !ownsOrManages(visible, accountOwner.ownerMemberId)) {
+    if (!canManageAllRecords(ctx) && !ownsOrManages(manageable, accountOwner.ownerMemberId)) {
       throw new Error("FORBIDDEN: not permitted on this account")
     }
 
@@ -1334,6 +1356,22 @@ export async function saveFunnelProductsAction(
   })
 }
 
+export async function setFunnelDealScopeModeAction(
+  funnelId: string,
+  mode: "synced" | "independent"
+): Promise<ActionResult<{ dealScopeMode: "synced" | "independent" }>> {
+  return runAction(async () => {
+    const updated = await withTenant(PERMISSIONS.OPPORTUNITY_UPDATE, (tx, ctx) =>
+      setFunnelDealScopeMode(tx, ctx, funnelId, mode)
+    )
+    revalidatePath("/funnel")
+    revalidatePath(`/funnel/${funnelId}`)
+    revalidatePath("/payment-milestones")
+    revalidatePath("/quotations")
+    return updated
+  })
+}
+
 export async function listFunnelAccountFamily(
   funnelId: string
 ): Promise<AccountFamilyMember[]> {
@@ -1363,7 +1401,7 @@ export async function advanceStageAction(input: {
   const ctx = await requireContext()
   assertCan(ctx, PERMISSIONS.STAGE_ADVANCE)
   await runInTenant(ctx.tenantId, async (tx) => {
-    const visible = await visibleMemberIds(tx, ctx)
+    const manageable = await manageableMemberIds(tx, ctx)
     const [opp] = await tx
       .select({ ownerMemberId: funnels.ownerMemberId, primaryQuotationId: funnels.primaryQuotationId })
       .from(funnels)
@@ -1375,7 +1413,7 @@ export async function advanceStageAction(input: {
       )
       .limit(1)
     if (!opp) throw new Error("Funnel not found")
-    if (!canManageAllRecords(ctx) && !ownsOrManages(visible, opp.ownerMemberId))
+    if (!canManageAllRecords(ctx) && !ownsOrManages(manageable, opp.ownerMemberId))
       throw new Error("FORBIDDEN: not permitted on this Funnel")
     // JIE-113: closing a Funnel that has a live Primary quotation goes through
     // Mark as Won (same checks; the quotation and the Funnel move together).

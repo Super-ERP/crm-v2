@@ -6,6 +6,7 @@ import { PERMISSIONS, ROLE_TEMPLATES } from "@/lib/permissions"
 vi.mock("@/lib/modules.server", () => ({ requireEntitledModule: vi.fn() }))
 
 import { canAccessAttachable, ownsOrManages, visibleMemberIds } from "@/lib/access-scope"
+import { manageableMemberIds } from "@/lib/write-scope"
 
 function context(grants: readonly string[], memberId: string | null = "sales") {
   return {
@@ -67,6 +68,19 @@ describe("record ownership scope", () => {
     } as unknown as Tx
     expect(await canAccessAttachable(tx, context([PERMISSIONS.SALES_ORDER_APPROVE]), "sales_order", "order", "view"))
       .toBe(false)
+  })
+
+  it("keeps records.view_all read-only on cross-owner writes while granting Sales Admin records.manage_all", async () => {
+    expect(await manageableMemberIds(transaction(), context([PERMISSIONS.RECORDS_VIEW_ALL])))
+      .toEqual(["sales"])
+    expect(await manageableMemberIds(transaction(), context([PERMISSIONS.RECORDS_MANAGE_ALL])))
+      .toBeNull()
+    const salesAdmin = ROLE_TEMPLATES.find((role) => role.name === "Sales Admin")!
+    expect(salesAdmin.permissions).toContain(PERMISSIONS.RECORDS_MANAGE_ALL)
+    expect(await manageableMemberIds(transaction(), context(salesAdmin.permissions as string[])))
+      .toBeNull()
+    expect(await manageableMemberIds(transaction(), { ...context([], null), isSuperadmin: true }))
+      .toBeNull()
   })
 
 })

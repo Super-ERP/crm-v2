@@ -9,6 +9,15 @@ export function canTransitionPaymentMilestone(
   return from === to || (from === "pending_invoicing" && to === "invoiced")
 }
 
+/** Escape hatch for billing/finance reversal holders when no live finance document is linked. */
+export function canRevertInvoicedMilestone(input: {
+  status: string
+  hasActiveFinanceDocs: boolean
+  canReverse: boolean
+}): boolean {
+  return input.status === "invoiced" && !input.hasActiveFinanceDocs && input.canReverse
+}
+
 /** Eligibility is separate from invoicing state; rollback never rewrites history. */
 export function isPaymentMilestoneEligible(input: {
   stageCode: string | null | undefined

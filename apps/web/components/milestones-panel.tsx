@@ -15,6 +15,16 @@ import { EmptyState } from "@/components/empty-state"
 
 import { Button } from "@/components/ui/button"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { showActionError } from "@/lib/show-action-error"
 
 import { PaymentMilestoneTable, MilestoneAllocation } from "./payment-milestone-table"
@@ -100,6 +110,7 @@ export function MilestonesPanel({
   const showActions = canManage
   const router = useRouter()
   const [editingRow,setEditingRow] = React.useState<string|null>(null)
+  const [confirmInvoiceMilestone, setConfirmInvoiceMilestone] = React.useState<MilestoneItemBase | null>(null)
   const [adding, setAdding] = React.useState(false)
   const [newRows, setNewRows] = React.useState<BillingScheduleInput[]>([{ title: "", amount: "", expectedInvoiceMonth: "", expectedInvoiceYear: 0 }])
   const [splitRow, setSplitRow] = React.useState<MilestoneItemBase | null>(null)
@@ -204,7 +215,7 @@ export function MilestonesPanel({
           {!planHref ? <DropdownMenuItem disabled={pending} onClick={()=>setEditingRow(m.id)}>Edit milestone</DropdownMenuItem> : null}
           <DropdownMenuItem disabled={pending || index===0} onClick={()=>move(index,-1)}><ChevronUp/>Move up</DropdownMenuItem>
           <DropdownMenuItem disabled={pending || index===sortedMilestones.length-1} onClick={()=>move(index,1)}><ChevronDown/>Move down</DropdownMenuItem>
-          {m.status==='pending_invoicing' ? <DropdownMenuItem disabled={pending} onClick={()=>save(()=>onUpdate(m.id,{status:'invoiced'}))}>Mark invoiced</DropdownMenuItem> : null}
+          {m.status==='pending_invoicing' ? <DropdownMenuItem disabled={pending} onClick={()=>setConfirmInvoiceMilestone(m)}>Mark invoiced</DropdownMenuItem> : null}
           {onSplit && m.status!=='invoiced' && Number(m.amount)>0 ? <DropdownMenuItem disabled={pending} onClick={()=>setSplitRow(m)}>Split milestone</DropdownMenuItem> : null}
         </> : undefined}/>
 
@@ -238,6 +249,40 @@ export function MilestonesPanel({
             return res
           }}
         />
+      ) : null}
+      {confirmInvoiceMilestone ? (
+        <AlertDialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !pending) setConfirmInvoiceMilestone(null)
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Mark milestone as invoiced?</AlertDialogTitle>
+              <AlertDialogDescription>
+                This marks &ldquo;{confirmInvoiceMilestone.title}&rdquo; as invoiced and locks its amount and title. Only forecast month/year and product links remain editable unless reverted by Finance/Admin.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel className="min-h-11" disabled={pending}>
+                Cancel
+              </AlertDialogCancel>
+              <AlertDialogAction
+                className="min-h-11"
+                disabled={pending}
+                onClick={(event) => {
+                  event.preventDefault()
+                  const target = confirmInvoiceMilestone
+                  save(() => onUpdate(target.id, { status: "invoiced" }))
+                  setConfirmInvoiceMilestone(null)
+                }}
+              >
+                Mark invoiced
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       ) : null}
     </div>
   )

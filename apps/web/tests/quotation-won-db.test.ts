@@ -25,7 +25,7 @@ vi.mock("@/lib/action-result", () => ({
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
 
 import { undoQuotationWon, applyQuotationWon, getWonPreflight, markQuotationWon, pendingWonRequestFor, QUOTATION_WON, type MarkWonInput, type StoredFile } from "@/server/services/quotation-won"
-import { decideApproval } from "@/server/services/stage"
+import { decideApproval, requestStageAdvance } from "@/server/services/stage"
 import { sendQuotation, updateQuotation } from "@/app/(app)/quotations/actions"
 
 const url = process.env.TEST_DATABASE_ADMIN_URL
@@ -203,7 +203,7 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
     expect((await wonAudits(quote))[0].metadata).toMatchObject({ stageOutcome: "already_won" })
   })
 
-  it("Sales Admin marks a Draft below 4a Won without stage approval rights: request, milestone seeded first", async () => {
+  it("Sales Admin marks a Draft below 4a Won without stage approval rights: request defers milestone seeding until approval (Option A+)", async () => {
     const { funnel, quote } = await makeFunnel({ stage: s3, quoteStatus: "draft", primary: false, milestone: null })
     const result = await mark(saCtx, input(quote, {
       proof: null, noProofReason: "Backfill batch: old deals", projectCodeChoice: { mode: "new" },
@@ -211,11 +211,14 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
     expect(result.outcome).toBe("approval_requested")
     expect((await quoteRow(quote)).status).toBe("draft")
     expect((await funnelRow(funnel)).current_stage_id).toBe(s3)
-    // Ruling R2: the default 100% milestone is seeded before the request.
-    const rows = await pg`select amount::text, quotation_id from payment_milestones where funnel_id=${funnel} and deleted_at is null`
-    expect(rows).toEqual([{ amount: "100.00", quotation_id: quote }])
+    // Decision 2 Option A+: pending approval creates 0 orphan milestones until manager approves.
+    const rowsBeforeApproval = await pg`select amount::text, quotation_id from payment_milestones where funnel_id=${funnel} and deleted_at is null`
+    expect(rowsBeforeApproval).toEqual([])
     const [req] = await pg`select won_payload from stage_approval_requests where id=${result.approvalRequestId!}`
     expect(req.won_payload).toMatchObject({ previousStatus: "draft", noProofReason: "Backfill batch: old deals", attachmentId: null })
+    await decide(mgrCtx, result.approvalRequestId!, "approved")
+    const rowsAfterApproval = await pg`select amount::text, quotation_id from payment_milestones where funnel_id=${funnel} and deleted_at is null`
+    expect(rowsAfterApproval).toEqual([{ amount: "100.00", quotation_id: quote }])
   })
 
   it("a backfill or an already Closed Won Funnel seeds no milestone (R17)", async () => {
@@ -288,29 +291,33 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
     }).then((out: unknown) => { firstDone = true; return out })
     // Let the first transaction take the Funnel lock and write.
     await new Promise((r) => setTimeout(r, 300))
-    const secondRun = mark(mgrCtx, input(second))
+    const secondRun = mark(mgrCtx, input(second, { realisationKind: "full" }))
     const secondSettled = secondRun.then(() => "resolved", (e: Error) => e.message)
     await new Promise((r) => setTimeout(r, 300))
     expect(firstDone).toBe(false)
     release()
     await expect(first).resolves.toMatchObject({ outcome: "moved" })
     const message = await secondSettled
-    expect(message).toContain(`${number} is already Won for this Funnel`)
+    expect(message).toContain(number)
     expect((await quoteRow(second)).status).toBe("sent")
   })
 
-  it("a unique violation on quotations_won_uq becomes the friendly blocker and keeps the transaction usable", async () => {
+  it("blocks a second explicit full realisation via applyQuotationWon while allowing multi-realised partial", async () => {
     const { funnel, number } = await makeFunnel({ stage: sWon, funnelStatus: "won", quoteStatus: "won" })
     const second = randomUUID()
     await addQuote(funnel, second, `QM-${++seq}`, "sent")
     const after = await runtime.run(tenant, async (tx: Tx) => {
-      // Bypasses the checks, so only the index can stop the second Won.
       await expect(applyQuotationWon(tx, mgrCtx, second, {
-        acceptedOn: today, note: "", attachmentId: null, noProofReason: "x", lapsed: false, validUntil: null, previousStatus: "sent",
-      }, { source: "manual", stageOutcome: "already_won" })).rejects.toThrow(`${number} is already Won for this Funnel`)
+        acceptedOn: today, note: "", attachmentId: null, noProofReason: "x", lapsed: false, validUntil: null, previousStatus: "sent", realisationKind: "full",
+      }, { source: "manual", stageOutcome: "already_won" })).rejects.toThrow(number)
       return (await tx.execute<{ status: string }>(sql`select status::text from quotations where id=${second}`))[0].status
     })
     expect(after).toBe("sent")
+
+    // Multi-Realised with partial succeeds cleanly.
+    const partialRes = await mark(mgrCtx, input(second, { realisationKind: "partial" }))
+    expect(partialRes.outcome).toBe("already_won")
+    expect((await quoteRow(second)).status).toBe("won")
   })
 
   it("a Won request replaces a pending request to another stage", async () => {
@@ -395,7 +402,7 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
     const pre = await runtime.run(tenant, (tx: Tx) => getWonPreflight(tx, repCtx, { quotationId: quote, acceptedOn: today, hasProof: false, noProofReason: null })) as Awaited<ReturnType<typeof getWonPreflight>>
     expect(pre.outcome).toBe("approval")
     expect(pre.otherWon).toEqual({ id: other, quoteNumber: "QM-OTHER" })
-    expect(pre.checks.map((c) => c.code)).toEqual(expect.arrayContaining(["no_proof", "other_won", "needs_approval", "project_code"]))
+    expect(pre.checks.map((c) => c.code)).toEqual(expect.arrayContaining(["no_proof", "existing_realised", "needs_approval", "project_code"]))
     expect(pre.funnel).toMatchObject({ id: funnel, stageName: "3B Propose", status: "open" })
     expect((await quoteRow(quote)).status).toBe("sent")
     expect(await pg`select id from stage_approval_requests where funnel_id=${funnel}`).toHaveLength(0)
@@ -636,4 +643,75 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
 
   const pendingWonRequestForRun = (quote: string) =>
     runtime.run(tenant, (tx: Tx) => pendingWonRequestFor(tx, tenant, quote)) as ReturnType<typeof pendingWonRequestFor>
+
+  it("routes Sales Admin with null manager_member_id below 4a to the Funnel owner's manager", async () => {
+    const saTop = {
+      tenantId: tenant, memberId: "won-sa-top", userId: "won-sa-top", isSuperadmin: false,
+      can: (key: string) => key !== PERMISSIONS.STAGE_ADVANCE_APPROVE,
+    } as unknown as ServerContext
+    await pg`insert into "user"(id,name,email) values('won-sa-top','Top SA','top-sa@example.invalid') on conflict do nothing`
+    await pg`insert into member(id,organization_id,user_id) values('won-sa-top',${tenant},'won-sa-top') on conflict do nothing`
+    await pg`insert into membership_profiles(tenant_id,member_id,manager_member_id,status) values(${tenant},'won-sa-top',null,'active') on conflict do nothing`
+    const { funnel, quote } = await makeFunnel({ stage: s3 })
+    const result = await mark(saTop, input(quote, { proof: null, noProofReason: "Top SA Won", projectCodeChoice: { mode: "new" } }))
+    expect(result.outcome).toBe("approval_requested")
+    const [req] = await pg`select approver_member_id from stage_approval_requests where id=${result.approvalRequestId!}`
+    expect(req.approver_member_id).toBe("won-mgr")
+    expect(await decide(mgrCtx, result.approvalRequestId!, "approved")).toMatchObject({ status: "approved" })
+    expect(await funnelRow(funnel)).toMatchObject({ status: "won", current_stage_id: sWon })
+  })
+
+  it("blocks Mark as Won and Primary updateQuotation when currency mismatches the Funnel", async () => {
+    const { quote } = await makeFunnel({ stage: s4a, code: `ACME-${randomUUID().slice(0, 6)}` })
+    await pg`update quotations set currency='USD' where id=${quote}`
+    await expect(mark(repCtx, input(quote))).rejects.toThrow("currency (USD) must match the Funnel currency (MYR)")
+    await pg`update quotations set currency='MYR', status='draft' where id=${quote}`
+    await pg`update tenant_settings set currencies='["MYR","USD"]'::jsonb where organization_id=${tenant}`
+    runtime.ctx = saCtx
+    const edited = await updateQuotation(quote, { currency: "USD", taxSettingId: null, validUntil: null, notes: null, headerDiscount: "0", lines: [] } as Parameters<typeof updateQuotation>[1])
+    expect(edited.ok).toBe(false)
+    expect(!edited.ok && edited.error).toContain("Primary quotation currency (USD) must match the Funnel currency (MYR)")
+  })
+
+  it("blocks direct Closed Won -> 4a reopen while a won quotation exists", async () => {
+    const { funnel, quote, number } = await makeFunnel({ stage: s4a, code: `ACME-${randomUUID().slice(0, 6)}` })
+    await mark(repCtx, input(quote))
+    await expect(requestStageAdvance(mgrCtx, { funnelId: funnel, targetStageId: s4a, reason: "Bypass Undo Won" }))
+      .rejects.toThrow(`Use Undo Won on ${number} to reopen this Closed Won Funnel.`)
+    expect(await funnelRow(funnel)).toMatchObject({ status: "won", current_stage_id: sWon })
+  })
+
+  it("does not promote plain Reseller or channel Bill-To Reseller accounts on Closed Won", async () => {
+    const plainReseller = randomUUID()
+    const resellerProspect = randomUUID()
+    const endProspect = randomUUID()
+    await pg`insert into accounts(id,tenant_id,name,code,account_type,is_customer,owner_member_id) values
+      (${plainReseller},${tenant},'Plain Reseller',${`PR-${plainReseller.slice(0, 4)}`},'reseller',null,'won-rep'),
+      (${resellerProspect},${tenant},'Reseller Prospect',${`RP-${resellerProspect.slice(0, 4)}`},'reseller',false,'won-rep'),
+      (${endProspect},${tenant},'End User Prospect',${`EU-${endProspect.slice(0, 4)}`},'client',false,'won-rep')`
+
+    const funnel1 = randomUUID(), quote1 = randomUUID()
+    await pg`insert into funnels(id,tenant_id,opportunity_id,name,account_id,pipeline_id,current_stage_id,owner_member_id,currency,product_type_code,project_natures,project_code,status)
+      values(${funnel1},${tenant},${parent},'Channel 1',${plainReseller},${pipeline},${s4a},'won-rep','MYR','L','["L"]'::jsonb,${`C1-${randomUUID().slice(0, 6)}`},'open')`
+    await addQuote(funnel1, quote1, `QM-${++seq}`, "sent")
+    await pg`update funnels set primary_quotation_id=${quote1} where id=${funnel1}`
+    await pg`update quotations set is_primary=true, bill_to_account_id=${resellerProspect} where id=${quote1}`
+    await pg`insert into payment_milestones(tenant_id,funnel_id,quotation_id,title,amount,expected_invoice_month,expected_invoice_year,sort_order) values(${tenant},${funnel1},${quote1},'Full',100,'January',2027,0)`
+    await mark(repCtx, input(quote1))
+
+    const funnel2 = randomUUID(), quote2 = randomUUID()
+    await pg`insert into funnels(id,tenant_id,opportunity_id,name,account_id,pipeline_id,current_stage_id,owner_member_id,currency,product_type_code,project_natures,project_code,status)
+      values(${funnel2},${tenant},${parent},'Direct 2',${endProspect},${pipeline},${s4a},'won-rep','MYR','L','["L"]'::jsonb,${`C2-${randomUUID().slice(0, 6)}`},'open')`
+    await addQuote(funnel2, quote2, `QM-${++seq}`, "sent")
+    await pg`update funnels set primary_quotation_id=${quote2} where id=${funnel2}`
+    await pg`update quotations set is_primary=true where id=${quote2}`
+    await pg`insert into payment_milestones(tenant_id,funnel_id,quotation_id,title,amount,expected_invoice_month,expected_invoice_year,sort_order) values(${tenant},${funnel2},${quote2},'Full',100,'January',2027,0)`
+    await mark(repCtx, input(quote2))
+
+    const rows = await pg`select id, is_customer from accounts where id in (${plainReseller},${resellerProspect},${endProspect})`
+    const byId = new Map(rows.map((r) => [r.id, r.is_customer]))
+    expect(byId.get(plainReseller)).toBeNull()
+    expect(byId.get(resellerProspect)).toBe(false)
+    expect(byId.get(endProspect)).toBe(true)
+  })
 })

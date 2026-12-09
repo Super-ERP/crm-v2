@@ -6,6 +6,7 @@ import { db, runInTenant, type Tx } from "@/db"
 import { requireContext, assertCan, type ServerContext } from "@/lib/actions"
 import { type ActionResult, runAction } from "@/lib/action-result"
 import { writeAudit } from "@/server/audit"
+import { managerApproverQuery } from "@/server/services/approval-routing"
 import { PERMISSIONS, permLabel } from "@/lib/permissions"
 import {
   getEntitledModuleMap,
@@ -36,17 +37,19 @@ import {
  * Owner (which would orphan the tenant). Must run inside the tenant tx.
  */
 async function isLastOwner(tx: Tx, memberId: string): Promise<boolean> {
-  const owners = await tx
-    .select({ memberId: membershipProfiles.memberId })
-    .from(membershipProfiles)
-    .innerJoin(roles, eq(membershipProfiles.roleId, roles.id))
-    .where(
-      and(
-        eq(roles.name, "Owner"),
-        eq(roles.isSystem, true),
-        eq(membershipProfiles.status, "active")
+  const owners = await tx.execute<{ memberId: string }>(sql`
+    SELECT DISTINCT mp.member_id AS "memberId"
+    FROM membership_profiles mp
+    JOIN roles r ON r.name = 'Owner' AND r.is_system = true AND r.tenant_id = mp.tenant_id
+    WHERE mp.status = 'active'
+      AND (
+        EXISTS (SELECT 1 FROM member_roles mr WHERE mr.member_id = mp.member_id AND mr.role_id = r.id)
+        OR (
+          mp.role_id = r.id
+          AND NOT EXISTS (SELECT 1 FROM member_roles mr WHERE mr.member_id = mp.member_id)
+        )
       )
-    )
+  `)
   return owners.length === 1 && owners[0].memberId === memberId
 }
 
@@ -224,13 +227,26 @@ export async function listTeamRoles(): Promise<TeamRoleView[]> {
       .where(eq(roles.tenantId, ctx.tenantId))
       .orderBy(sql`${roles.defaultTierLevel} desc`, asc(roles.name))
 
-    const memberCounts = await tx
-      .select({
-        roleId: membershipProfiles.roleId,
-        count: sql<number>`count(*)::int`,
-      })
-      .from(membershipProfiles)
-      .groupBy(membershipProfiles.roleId)
+    const memberCounts =
+      typeof tx.execute === "function"
+        ? await tx.execute<{ roleId: string | null; count: number }>(sql`
+            SELECT role_id AS "roleId", count(DISTINCT member_id)::int AS count
+            FROM (
+              SELECT mr.member_id, mr.role_id FROM member_roles mr
+              UNION ALL
+              SELECT mp.member_id, mp.role_id FROM membership_profiles mp
+              WHERE mp.role_id IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM member_roles mr WHERE mr.member_id = mp.member_id)
+            ) combined
+            GROUP BY role_id
+          `)
+        : await tx
+            .select({
+              roleId: membershipProfiles.roleId,
+              count: sql<number>`count(*)::int`,
+            })
+            .from(membershipProfiles)
+            .groupBy(membershipProfiles.roleId)
 
     const permCounts = await tx
       .select({
@@ -311,12 +327,19 @@ export async function setRolePermissions(
         // You can't edit the permissions of the role you yourself hold
         // (would let you grant yourself anything indirectly).
         if (ctx.memberId) {
-          const [mine] = await tx
-            .select({ roleId: membershipProfiles.roleId })
-            .from(membershipProfiles)
-            .where(eq(membershipProfiles.memberId, ctx.memberId))
-            .limit(1)
-          if (mine?.roleId && mine.roleId === roleId) {
+          const [selfRole] = await tx.execute<{ hit: number }>(sql`
+            SELECT 1 AS hit FROM (
+              SELECT mr.role_id FROM member_roles mr WHERE mr.member_id = ${ctx.memberId}
+              UNION ALL
+              SELECT mp.role_id FROM membership_profiles mp
+              WHERE mp.member_id = ${ctx.memberId}
+                AND mp.role_id IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM member_roles mr2 WHERE mr2.member_id = ${ctx.memberId})
+            ) self_roles
+            WHERE self_roles.role_id = ${roleId}
+            LIMIT 1
+          `)
+          if (selfRole) {
             throw new Error("You can't edit your own role's permissions.")
           }
         }
@@ -505,11 +528,14 @@ export async function deleteRole(id: string): Promise<ActionResult<void>> {
     if (!role) throw new Error("Role not found.")
     if (role.isSystem) throw new Error("System roles can't be deleted.")
 
-    const [inUse] = await tx
-      .select({ id: membershipProfiles.id })
-      .from(membershipProfiles)
-      .where(eq(membershipProfiles.roleId, id))
-      .limit(1)
+    const [inUse] = await tx.execute<{ hit: number }>(sql`
+      SELECT 1 AS hit FROM member_roles WHERE role_id = ${id}
+      UNION ALL
+      SELECT 1 AS hit FROM membership_profiles mp
+      WHERE mp.role_id = ${id}
+        AND NOT EXISTS (SELECT 1 FROM member_roles mr WHERE mr.member_id = mp.member_id)
+      LIMIT 1
+    `)
     if (inUse) throw new Error("Role is in use")
 
     await tx.delete(roles).where(eq(roles.id, id))
@@ -663,6 +689,59 @@ export async function revokePendingInvite(
   })
 }
 
+async function resyncPendingStageApprovers(tx: Tx, tenantId: string) {
+  if (typeof (tx as { execute?: unknown }).execute !== "function") return
+  await tx.execute(sql`
+    UPDATE stage_approval_requests r
+    SET approver_member_id = COALESCE(
+      (${managerApproverQuery(sql`r.requester_member_id`, PERMISSIONS.STAGE_ADVANCE_APPROVE)}),
+      CASE WHEN r.won_quotation_id IS NOT NULL OR EXISTS (
+        SELECT 1 FROM membership_profiles req_profile
+        WHERE req_profile.member_id = r.requester_member_id
+          AND req_profile.status = 'active'
+          AND EXISTS (
+            SELECT 1 FROM role_permissions rp
+            JOIN permissions perm ON perm.id = rp.permission_id
+            WHERE perm.key = ${PERMISSIONS.QUOTATION_MANAGE_ANY}
+              AND rp.role_id IN (
+                SELECT mr.role_id FROM member_roles mr WHERE mr.member_id = req_profile.member_id
+                UNION ALL
+                SELECT req_profile.role_id WHERE NOT EXISTS (
+                  SELECT 1 FROM member_roles mr WHERE mr.member_id = req_profile.member_id
+                )
+              )
+          )
+      ) THEN (
+        SELECT COALESCE(
+          NULLIF((${managerApproverQuery(sql`f.owner_member_id`, PERMISSIONS.STAGE_ADVANCE_APPROVE)}), r.requester_member_id),
+          (
+            SELECT profile.member_id FROM membership_profiles profile
+            WHERE profile.member_id = f.owner_member_id
+              AND profile.status = 'active'
+              AND profile.member_id <> r.requester_member_id
+              AND EXISTS (
+                SELECT 1 FROM role_permissions rp
+                JOIN permissions perm ON perm.id = rp.permission_id
+                WHERE perm.key = ${PERMISSIONS.STAGE_ADVANCE_APPROVE}
+                  AND rp.role_id IN (
+                    SELECT mr.role_id FROM member_roles mr WHERE mr.member_id = profile.member_id
+                    UNION ALL
+                    SELECT profile.role_id WHERE NOT EXISTS (
+                      SELECT 1 FROM member_roles mr WHERE mr.member_id = profile.member_id
+                    )
+                  )
+              )
+            LIMIT 1
+          )
+        )
+        FROM funnels f WHERE f.id = r.funnel_id AND f.tenant_id = r.tenant_id
+      ) END
+    ),
+    updated_at = now()
+    WHERE r.tenant_id = ${tenantId} AND r.status = 'pending'
+  `)
+}
+
 export async function updateMember(
   memberId: string,
   input: {
@@ -800,6 +879,10 @@ export async function updateMember(
         .where(eq(membershipProfiles.memberId, memberId))
     }
 
+    if (input.roleIds !== undefined || input.managerMemberId !== undefined) {
+      await resyncPendingStageApprovers(tx, ctx.tenantId)
+    }
+
     await writeAudit(tx, ctx, {
       action: "member.updated",
       entityType: "member",
@@ -809,6 +892,7 @@ export async function updateMember(
   })
 
   revalidatePath("/team")
+  if (input.roleIds !== undefined || input.managerMemberId !== undefined) revalidatePath("/approvals")
   if (displayName) revalidatePath("/funnel")
   })
 }
@@ -868,7 +952,9 @@ export async function setMemberStatus(
     })
   }
 
+  await runInTenant(ctx.tenantId, (tx) => resyncPendingStageApprovers(tx, ctx.tenantId))
   revalidatePath("/team")
+  revalidatePath("/approvals")
   })
 }
 
@@ -881,13 +967,41 @@ export async function removeMember(memberId: string): Promise<ActionResult<void>
     throw new Error("You can't remove yourself.")
   }
 
-  await disableOrRemoveMembership({
-    tenantId: ctx.tenantId,
-    memberId,
-    remove: true,
-    actor: { userId: ctx.userId, memberId: ctx.memberId! },
+  await runInTenant(ctx.tenantId, async (tx) => {
+    const owned = await tx.execute<{ kind: string; n: number }>(sql`
+      SELECT 'account' AS kind, count(*)::int AS n FROM accounts WHERE tenant_id = ${ctx.tenantId} AND owner_member_id = ${memberId} AND deleted_at IS NULL
+      UNION ALL SELECT 'lead', count(*)::int FROM leads WHERE tenant_id = ${ctx.tenantId} AND owner_member_id = ${memberId} AND deleted_at IS NULL
+      UNION ALL SELECT 'opportunity', count(*)::int FROM opportunities WHERE tenant_id = ${ctx.tenantId} AND owner_member_id = ${memberId} AND deleted_at IS NULL
+      UNION ALL SELECT 'funnel', count(*)::int FROM funnels WHERE tenant_id = ${ctx.tenantId} AND owner_member_id = ${memberId} AND deleted_at IS NULL
+    `)
+    const holding = owned.filter((r) => r.n > 0)
+    if (holding.length > 0) {
+      const summary = holding.map((r) => `${r.n} ${r.kind}${r.n === 1 ? "" : "s"}`).join(", ")
+      throw new Error(
+        `This team member still owns active CRM records (${summary}). Reassign those records to another owner (or disable the member instead) before removing them.`
+      )
+    }
   })
 
+  try {
+    await disableOrRemoveMembership({
+      tenantId: ctx.tenantId,
+      memberId,
+      remove: true,
+      actor: { userId: ctx.userId, memberId: ctx.memberId! },
+    })
+  } catch (error) {
+    const err = error as { code?: string; cause?: { code?: string } }
+    if (err?.code === "23503" || err?.cause?.code === "23503") {
+      throw new Error(
+        "This member is still referenced by existing records or approvals. Reassign their records or disable them instead."
+      )
+    }
+    throw error
+  }
+
+  await runInTenant(ctx.tenantId, (tx) => resyncPendingStageApprovers(tx, ctx.tenantId))
   revalidatePath("/team")
+  revalidatePath("/approvals")
   })
 }

@@ -18,10 +18,8 @@ const keys = [
   "NODE_ENV",
   "DATABASE_URL",
   "BETTER_AUTH_SECRET",
-  "DEPLOYMENT_ID",
-  "AGENT_WEB_SECRET",
-  "APPLICATION_VERSION",
-  "MIGRATION_VERSION",
+  "DEPLOYMENT_ENV",
+  "ALLOW_UNRELEASED_MODULES",
 ] as const
 const originalEnvironment = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
 
@@ -31,10 +29,8 @@ function validProductionEnvironment(): void {
     NODE_ENV: "production",
     DATABASE_URL: "postgres://crm_app:test@db:5432/crm",
     BETTER_AUTH_SECRET: "production-test-secret-with-at-least-32-bytes",
-    DEPLOYMENT_ID: "11111111-1111-4111-8111-111111111111",
-    AGENT_WEB_SECRET: "A".repeat(43),
-    APPLICATION_VERSION: "2.3.4",
-    MIGRATION_VERSION: "0067",
+    DEPLOYMENT_ENV: "production",
+    ALLOW_UNRELEASED_MODULES: "false",
   })
 }
 
@@ -52,25 +48,20 @@ afterAll(() => {
 })
 
 describe("production startup deployment configuration", () => {
-  it("accepts canonical internal control identity and immutable release metadata", async () => {
+  it("accepts valid production configuration and verifies the non-superuser DB role", async () => {
     await expect(register()).resolves.toBeUndefined()
     expect(postgresMock.connect).toHaveBeenCalledOnce()
     expect(postgresMock.sql.end).toHaveBeenCalledOnce()
   })
 
-  it.each([
-    ["DEPLOYMENT_ID", "not-a-uuid"],
-    ["AGENT_WEB_SECRET", "not-a-secret"],
-    ["APPLICATION_VERSION", "latest"],
-    ["MIGRATION_VERSION", "6"],
-  ] as const)("refuses malformed %s without disclosing its value", async (key, malformed) => {
-    process.env[key] = malformed
-    await expect(register()).rejects.toThrow("Refusing to start in production")
-    try {
-      await register()
-    } catch (error) {
-      expect(String(error)).not.toContain(malformed)
-    }
+  it("refuses ALLOW_UNRELEASED_MODULES=true in production but allows it in staging", async () => {
+    process.env.ALLOW_UNRELEASED_MODULES = "true"
+    await expect(register()).rejects.toThrow(
+      "ALLOW_UNRELEASED_MODULES=true is forbidden when DEPLOYMENT_ENV is production."
+    )
+
+    process.env.DEPLOYMENT_ENV = "staging"
+    await expect(register()).resolves.toBeUndefined()
   })
 })
 
@@ -101,14 +92,14 @@ describe("module image startup invariants", () => {
   })
 
   it("rejects a standard production image that omits any module", async () => {
-    const original = COMPILED_MODULE_MAP.documentation
-    COMPILED_MODULE_MAP.documentation = false
+    const original = COMPILED_MODULE_MAP.audit
+    COMPILED_MODULE_MAP.audit = false
     try {
       await expect(register()).rejects.toThrow(
-        'Standard production image omits module "documentation".'
+        'Standard production image omits module "audit".'
       )
     } finally {
-      COMPILED_MODULE_MAP.documentation = original
+      COMPILED_MODULE_MAP.audit = original
     }
   })
 })

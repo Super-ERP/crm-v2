@@ -1,13 +1,29 @@
 "use client"
 
 import Link from "next/link"
+import { useRouter } from "next/navigation"
+import { toast } from "sonner"
+import { showActionError } from "@/lib/show-action-error"
+import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Input } from "@/components/ui/input"
 import { Select,SelectContent,SelectItem,SelectTrigger,SelectValue } from "@/components/ui/select"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog"
 import { CRM_TERMS } from "@/lib/crm-terminology"
 import { usePermissions } from "@/components/command-palette"
 import { PERMISSIONS } from "@/lib/permissions"
 import { BILLING_MONTHS } from "@/lib/billing-schedule"
+import { canRevertInvoicedMilestone } from "@/lib/payment-milestone-lifecycle"
 import * as React from "react"
 import { RecordHeaderActions } from "@/components/record-header-actions"
 import { useRecordEditor } from "@/hooks/use-record-editor"
@@ -27,6 +43,7 @@ import { StagePathView, type PathStep } from "@/components/stage-path-view"
 import { formatDate, formatMoney } from "@/lib/format"
 import { paymentMilestoneStatus } from "@/db/schema"
 import {
+  revertMilestoneInvoiced,
   updateFunnelMilestone,
   type FunnelMilestoneUpdateInput,
   type PaymentMilestoneDetail,
@@ -44,14 +61,18 @@ export function PaymentMilestoneDetailBody({
   funnelProducts = [],
   accountFamily = [],
   canManage,
+  canReverse,
 }: {
   milestone: PaymentMilestoneDetail
   funnelProducts?: { id: string; description: string; totalPrice: string }[]
   accountFamily?: { id: string; name: string; label?: string }[]
   canManage: boolean
+  canReverse?: boolean
 }) {
+  const router = useRouter()
   const permissions = usePermissions()
   const canViewQuote = permissions.has(PERMISSIONS.QUOTATION_VIEW)
+  const resolvedCanReverse = canReverse ?? permissions.has(PERMISSIONS.FINANCE_REVERSE)
   const editor = useRecordEditor({ initial, onSave: async (_draft, changes) => updateFunnelMilestone(initial.id, changes) })
   const milestone = editor.record
   const productOptions = funnelProducts.length ? funnelProducts : (milestone.funnelProducts ?? [])
@@ -85,6 +106,16 @@ export function PaymentMilestoneDetailBody({
     updateFunnelMilestone(milestone.id, patch)
   )
   const [pending, startTransition] = React.useTransition()
+  const [markInvoicedOpen, setMarkInvoicedOpen] = React.useState(false)
+  const [revertOpen, setRevertOpen] = React.useState(false)
+  const [revertReason, setRevertReason] = React.useState("")
+  const canRevert =
+    canManage &&
+    canRevertInvoicedMilestone({
+      status: milestone.status,
+      hasActiveFinanceDocs: !!milestone.hasFinanceHistory,
+      canReverse: resolvedCanReverse,
+    })
   const historyLocked = milestone.status === "invoiced" || !!milestone.hasFinanceHistory
   const editable = canManage && !historyLocked
   const canEditPeriod = canManage && editor.editing
@@ -145,7 +176,7 @@ export function PaymentMilestoneDetailBody({
               </div>
             )}
             {canViewQuote && milestone.quotationId ? <Link className="link text-sm" href={`/quotations/${milestone.quotationId}?tab=milestones`}>Edit payment plan</Link> : null}
-            {historyLocked ? <p className="text-xs text-muted-foreground">Finance history is locked. Only expected invoice month and year can be edited.</p> : null}
+            {historyLocked ? <p className="text-xs text-muted-foreground">Finance history is locked. Expected invoice month/year and Funnel product can still be updated.</p> : null}
           </CardContent>
         </Card>
 
@@ -173,7 +204,96 @@ export function PaymentMilestoneDetailBody({
             <StagePathView steps={steps} />
             <p className="mt-3 text-sm text-muted-foreground">This status records planning progress only; it does not create an invoice or record payment. Manage invoice and receipt evidence in Billing.</p>
             {canManage && milestone.status === "pending_invoicing" ? (
-              <Button className="mt-4" disabled={pending || editor.editing} onClick={() => startTransition(async () => { await saveStatus({ status: "invoiced" }) })}>Mark invoiced</Button>
+              <AlertDialog open={markInvoicedOpen} onOpenChange={setMarkInvoicedOpen}>
+                <AlertDialogTrigger
+                  render={
+                    <Button className="mt-4" disabled={pending || editor.editing}>
+                      Mark invoiced
+                    </Button>
+                  }
+                />
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Mark milestone as invoiced?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      This marks &ldquo;{milestone.title}&rdquo; ({plannedMoney(milestone.amount)}) as invoiced and locks its amount and title. Only forecast month/year and product links remain editable unless reverted by Finance/Admin.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel className="min-h-11" disabled={pending}>Cancel</AlertDialogCancel>
+                    <AlertDialogAction
+                      className="min-h-11"
+                      disabled={pending}
+                      onClick={(e) => {
+                        e.preventDefault()
+                        startTransition(async () => {
+                          await saveStatus({ status: "invoiced" })
+                          setMarkInvoicedOpen(false)
+                        })
+                      }}
+                    >
+                      Mark invoiced
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            ) : null}
+            {canRevert ? (
+              <AlertDialog open={revertOpen} onOpenChange={setRevertOpen}>
+                <AlertDialogTrigger
+                  render={
+                    <Button variant="outline" className="mt-4" disabled={pending || editor.editing}>
+                      Revert to pending invoicing
+                    </Button>
+                  }
+                />
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Revert milestone to pending invoicing?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      This unlocks &ldquo;{milestone.title}&rdquo; ({plannedMoney(milestone.amount)}) so it can be edited, split, or removed from the payment schedule.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <div className="grid gap-2">
+                    <Label htmlFor={`revert-reason-${milestone.id}`} required>
+                      Reason for reversal
+                    </Label>
+                    <Textarea
+                      id={`revert-reason-${milestone.id}`}
+                      value={revertReason}
+                      onChange={(e) => setRevertReason(e.target.value)}
+                      placeholder="Why is this invoiced marking being reversed?"
+                      maxLength={500}
+                      rows={3}
+                      disabled={pending}
+                    />
+                  </div>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel className="min-h-11" disabled={pending}>Back</AlertDialogCancel>
+                    <AlertDialogAction
+                      className="min-h-11"
+                      variant="destructive"
+                      disabled={pending || revertReason.trim().length < 3}
+                      onClick={(e) => {
+                        e.preventDefault()
+                        startTransition(async () => {
+                          const res = await revertMilestoneInvoiced(milestone.id, revertReason.trim())
+                          if (!res.ok) {
+                            showActionError(res)
+                            return
+                          }
+                          toast.success("Milestone reverted to pending invoicing")
+                          setRevertOpen(false)
+                          setRevertReason("")
+                          router.refresh()
+                        })
+                      }}
+                    >
+                      Revert to pending invoicing
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
             ) : null}
           </CardContent>
         </Card>
@@ -209,7 +329,7 @@ export function PaymentMilestoneDetailBody({
                     {canEditPeriod ? <InlineValue type="number" value={String(milestone.expectedInvoiceYear ?? "")} display={milestone.expectedInvoiceYear ?? "Not set"} onSave={year => saveField({ expectedInvoiceYear: Number(year) })} /> : milestone.expectedInvoiceYear || "Not set"}
                   </FieldRow>
                   <FieldRow label="Funnel product">
-                    {editable && editor.editing && productOptions.length > 0 ? (
+                    {canManage && editor.editing && productOptions.length > 0 ? (
                       <Select
                         value={milestone.opportunityProductId || "__none__"}
                         onValueChange={(value) => saveField({ opportunityProductId: value === "__none__" ? null : value })}

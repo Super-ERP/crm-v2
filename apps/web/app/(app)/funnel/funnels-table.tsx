@@ -57,14 +57,14 @@ const columns: ColumnDef<OpportunityListRow>[] = [
   },
   {
     id: "amount",
-    accessorFn: (row) => row.estimatedAmount ?? row.amount,
+    accessorFn: (row) => row.amount ?? row.estimatedAmount,
     header: ({ column }) => (
       <SortableHeader column={column} title="Deal value (excl. tax)" />
     ),
     cell: ({ row }) => <DealValue row={row.original} />,
     sortingFn: (a, b) =>
-      Number(a.original.estimatedAmount ?? a.original.amount ?? 0) -
-      Number(b.original.estimatedAmount ?? b.original.amount ?? 0),
+      Number(a.original.amount ?? a.original.estimatedAmount ?? 0) -
+      Number(b.original.amount ?? b.original.estimatedAmount ?? 0),
   },
   {
     accessorKey: "expectedCloseDate",

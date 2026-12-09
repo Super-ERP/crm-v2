@@ -11,7 +11,7 @@ import { DetailCardHeader } from "@/components/detail-page"
 import { useUnsavedChanges } from "@/hooks/use-unsaved-changes"
 
 import { canSetQuotationPrimary } from "@/lib/quotation-primary"
-import { toDateString } from "@/lib/dates"
+import { businessToday, toDateString } from "@/lib/dates"
 
 import { QuotationDuplicateDialog } from "@/components/quotation-duplicate-dialog"
 import { ProjectCodeLink } from "@/components/project-code-link"
@@ -91,6 +91,7 @@ import {
 } from "@/lib/quotation-content"
 import { quotationActionsFor } from "@/lib/quotation-transitions"
 import { canCreateQuotationRevision } from "@/lib/quotation-revision-policy"
+import { realisationKindLabel } from "@/lib/quotation-won"
 import { resolveQuotationPdfTemplate } from "@/lib/quotation-pdf-template"
 import {
   getQuotationFormMeta,
@@ -226,7 +227,7 @@ export function QuotationForm({
   const canEditDraft = isEditableStatus && perms.canUpdate && editing
   // Live totals while drafting or while Sales Admin edits an approved/sent quote.
   const isLive = isDraft || canEditDraft
-  const lapsed = isQuotationLapsed(quotation.validUntil, toDateString())
+  const lapsed = isQuotationLapsed(quotation.validUntil, businessToday())
   const createProjectHref = `/projects/new?funnelId=${quotation.funnelId}`
   const [busy, setBusy] = React.useState(false)
   const [approvalReason, setApprovalReason] = React.useState("")
@@ -964,7 +965,7 @@ export function QuotationForm({
                           return
                         }
                         if (res.data.length === 0) {
-                          toast.info("Funnel product list is empty.")
+                          toast.info("Deal Scope is empty.")
                           return
                         }
                         append(
@@ -980,11 +981,11 @@ export function QuotationForm({
                           }))
                         )
                         toast.success(
-                          `Imported ${res.data.length} item${res.data.length === 1 ? "" : "s"} from Funnel product list`
+                          `Imported ${res.data.length} item${res.data.length === 1 ? "" : "s"} from Deal Scope`
                         )
                       }}
                     >
-                      Import from Funnel Product List
+                      Import from Deal Scope
                     </Button>
                     <Button
                       type="button"
@@ -1247,15 +1248,24 @@ export function QuotationForm({
               label="Project nature"
               value={projectNatureName ?? "—"}
             />
-            {quotation.isPrimary ? (
-              <div className="mt-1 flex items-center gap-1.5">
-                <Badge variant="secondary" className="w-fit">
-                  Primary quotation
-                </Badge>
-                <InfoHint label="What is the primary quotation?">
-                  The primary quotation supplies the Funnel’s quoted net value.
-                  Manual estimates take precedence in Deal value; own forecast uses estimates.
-                </InfoHint>
+            {(quotation.isPrimary || quotation.status === "won") ? (
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                {quotation.isPrimary ? (
+                  <>
+                    <Badge variant="secondary" className="w-fit">
+                      Primary quotation
+                    </Badge>
+                    <InfoHint label="What is the primary quotation?">
+                      The primary quotation supplies the Funnel’s quoted net value.
+                      Manual estimates take precedence in Deal value; own forecast uses estimates.
+                    </InfoHint>
+                  </>
+                ) : null}
+                {quotation.status === "won" ? (
+                  <Badge variant="outline" className="w-fit">
+                    {realisationKindLabel(quotation.realisationKind)}
+                  </Badge>
+                ) : null}
               </div>
             ) : null}
           </CardContent>

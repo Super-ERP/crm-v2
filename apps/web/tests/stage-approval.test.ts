@@ -362,4 +362,40 @@ describe("stage approval lifecycle hardening", () => {
       decisionNote: expect.stringContaining("forward transition"),
     })
   })
+
+  it("lets an administrator cancel another user's pending request", async () => {
+    const request = {
+      id: "request-stuck",
+      funnelId: "funnel-1",
+      requesterMemberId: "rep",
+      approverMemberId: "old-manager",
+      status: "pending",
+    }
+    const { tx, updateCalls } = makeTx([[request]], [[{ id: request.id }]])
+    runInTenant.mockImplementation(async (_tenantId: string, work: (tx: unknown) => Promise<unknown>) => work(tx))
+    const adminCtx = {
+      ...ctx,
+      memberId: "admin-1",
+      isSuperadmin: false,
+      can: (p: string) => p === "records.manage_all",
+    } as unknown as ServerContext
+    await expect(decideApproval(adminCtx, { requestId: request.id, decision: "cancelled" })).resolves.toMatchObject({ status: "cancelled" })
+    expect(updateCalls[0].values).toMatchObject({ status: "cancelled", decisionNote: "Cancelled by administrator" })
+  })
+
+  it("lets a newly reassigned live manager reject or approve even if stored approverMemberId was stale", async () => {
+    const request = {
+      id: "request-reassigned",
+      funnelId: "funnel-1",
+      requesterMemberId: "rep",
+      approverMemberId: "old-manager",
+      status: "pending",
+    }
+    routing.findManagerApprover.mockResolvedValue("new-manager")
+    const { tx, updateCalls } = makeTx([[request]], [[{ id: request.id }]])
+    runInTenant.mockImplementation(async (_tenantId: string, work: (tx: unknown) => Promise<unknown>) => work(tx))
+    const newManagerCtx = { ...ctx, memberId: "new-manager", isSuperadmin: false, can: () => true } as unknown as ServerContext
+    await expect(decideApproval(newManagerCtx, { requestId: request.id, decision: "rejected", note: "Redirected" })).resolves.toMatchObject({ status: "rejected" })
+    expect(updateCalls[0].values).toMatchObject({ status: "rejected", approverMemberId: "new-manager" })
+  })
 })

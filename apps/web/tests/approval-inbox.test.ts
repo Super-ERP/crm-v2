@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock("@/db", () => ({ runInTenant: mocks.runInTenant }))
 vi.mock("@/lib/server-context", () => ({ requireContext: mocks.requireContext, assertCan: vi.fn() }))
-vi.mock("@/lib/access-scope", () => ({ canAccessAttachable: vi.fn() }))
+vi.mock("@/lib/access-scope", () => ({ canAccessAttachable: vi.fn(), canManageAllRecords: vi.fn(() => false) }))
 vi.mock("@/server/services/stage", () => ({ decideApproval: vi.fn() }))
 vi.mock("@/lib/action-result", () => ({ runAction: vi.fn() }))
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))

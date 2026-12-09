@@ -1,6 +1,6 @@
 # CRM staging and production
 
-There is one staging site and one production site, both on Internal-Ops-DB (10.1.10.26). Staging runs the same Docker images, bundle and `deploy.sh` as production, with its own Compose project, database, volumes, secrets and licence. It is where each release is rehearsed and where users test before it goes live.
+There is one staging site and one production site, both on Internal-Ops-DB (10.1.10.26). Staging runs the same Docker images, bundle and `deploy.sh` as production, with its own Compose project, database, volumes, secrets and local `deployment_settings`. It is where each release is rehearsed and where users test before it goes live.
 
 | Item | Staging | Production |
 | --- | --- | --- |
@@ -10,7 +10,8 @@ There is one staging site and one production site, both on Internal-Ops-DB (10.1
 | Gateway port | `10.1.10.26:18093` | `10.1.10.26:8081` |
 | Database port (loopback) | `127.0.0.1:15440` | `127.0.0.1:55433` |
 | Data | A copy of production, refreshed before each release | Live |
-| Licence | Its own staging deployment in the control plane | Production deployment |
+| Platform controls | Own `deployment_settings` row in Postgres (`/admin`) | Production `deployment_settings` (`/admin`) |
+| Unreleased modules | Allowed when `ALLOW_UNRELEASED_MODULES=true` | Locked off (`DEPLOYMENT_ENV=production`) |
 | Microsoft sign-in | Production's app registration, with the staging redirect URL added | Same registration |
 | Email, GitHub issues, offsite backup | Off (no settings) | On as configured |
 | Deploy | `SKIP_BACKUP_PREFLIGHT=true ./deploy.sh .env` | `./deploy.sh .env` with signed backup evidence |
@@ -47,21 +48,21 @@ Each cycle's own data steps and decisions go in that cycle's plan, for example `
 
 It refuses to run unless the target is `DEPLOYMENT_ENV=staging` in a different Compose project from production. Then it:
 1. Dumps production (read only) to `seed/`.
-2. Saves staging's own licence row.
+2. Saves staging's own `deployment_settings` row (if present).
 3. Stops the staging app and replaces the staging database with the dump.
-4. Removes production's licence row and every sign-in, and puts staging's licence back.
+4. Clears production's settings row (`deployment_settings` / legacy `deployment_control_state`) and every sign-in, and puts staging's `deployment_settings` back.
 5. Copies uploaded files (attachments and logos) from production's volume, mounted read only.
-6. Keeps the two newest dumps.
-7. Redeploys with `deploy.sh`, which runs migrations and checks health and the licence.
+6. Keeps the two newest dumps and settings snapshots.
+7. Redeploys with `deploy.sh`, which runs migrations and checks HTTP health.
 
 Production health is printed before and after.
 
-## One-time setup (status 7 Dec 2026)
+## One-time setup (status 9 Dec 2026)
 
-- Done: staging folder, own secrets generated on the server, v1.2.216 images (same digests as production), production copy loaded, `deploy.sh` configuration checked.
-- Waiting on the operator: in the control plane, open the Quandatics client → Add deployment `quandatics-staging`, environment Staging, Active → Issue install token. Put `DEPLOYMENT_ID` and `INSTALLATION_TOKEN` in the staging `.env`, then run `SKIP_BACKUP_PREFLIGHT=true ./deploy.sh .env`.
-- Waiting on IT (Din): DNS for `staging-app.quandatics.com` and an HTTPS route to `http://10.1.10.26:18093`, office/VPN only (the `*.quandatics.com` certificate covers it). Add the redirect URL `https://staging-app.quandatics.com/api/auth/oauth2/callback/microsoft-entra-id` to production's Microsoft app registration.
-- Not yet done: deploying staging automatically from CI after a successful release build, and requiring a passing staging deploy before production. Until then, steps 2–3 are run by hand.
+- Done: staging folder, own secrets generated on the server, images and production copy loaded, `deploy.sh` configuration checked.
+- Done (9 Dec 2026): Din provisioned internal DNS and HTTPS routing for `staging-app.quandatics.com` -> `http://10.1.10.26:18093` (office/VPN only, using `*.quandatics.com`) and added `https://staging-app.quandatics.com/api/auth/oauth2/callback/microsoft-entra-id` to production's Microsoft Entra app registration.
+- Done (9 Dec 2026): `.github/workflows/deploy-staging.yml` deploys verified signed bundles automatically to `https://staging-app.quandatics.com` (`~/crm-staging-app`), while `deploy-production` (`.github/workflows/deploy.yml`) remains strictly manual (`workflow_dispatch` on `main`).
+- Local controls: no external control-plane registration or install token is needed. A brand-new environment still needs a locally generated `DEPLOYMENT_ID` UUID (`uuidgen`) in `.env`, while `BACKUP_EVIDENCE_*` keys are skipped when `SKIP_BACKUP_PREFLIGHT=true`. Set `ALLOW_UNRELEASED_MODULES=true` in the staging `.env` if staging needs to test unreleased modules in `/admin`.
 
 ## Retired setups
 

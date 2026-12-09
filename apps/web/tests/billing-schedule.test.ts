@@ -20,6 +20,12 @@ describe("billing schedule validation", () => {
   expect(() => validateBillingSchedule([])).toThrow()
   for (const amount of ["NaN","-1","0","1.001"]) expect(() => validateBillingSchedule([{...row,amount}])).toThrow()
  })
+ it("allows legacy invoiced RM 0.00 rows only via lockedZeroIds while rejecting unlocked RM 0.00 or negative rows", () => {
+  expect(() => validateBillingSchedule([{ ...row, id: "inv-zero", amount: "0.00" }], { lockedZeroIds: new Set(["inv-zero"]) })).not.toThrow()
+  expect(() => validateBillingSchedule([{ ...row, id: "inv-zero", amount: "-1.00" }], { lockedZeroIds: new Set(["inv-zero"]) })).toThrow()
+  expect(() => validateBillingSchedule([{ ...row, id: "other-unlocked", amount: "0.00" }], { lockedZeroIds: new Set(["inv-zero"]) })).toThrow("positive amount")
+  expect(() => validateBillingSchedule([{ ...row, amount: "0.00" }], { lockedZeroIds: new Set(["inv-zero"]) })).toThrow("positive amount")
+ })
 })
 
 describe('quotation-item billing allocation',()=>{

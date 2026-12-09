@@ -8,7 +8,7 @@ import type { Tx } from '@/db'
 import type { ServerContext } from '@/lib/server-context'
 import { ALL_PERMISSION_KEYS,PERMISSIONS as P } from '@/lib/permissions'
 vi.mock('@/lib/modules.server',()=>({requireEntitledModule:vi.fn(),getEntitledModuleMap:vi.fn(async()=>({finance:false,projects:true,salesOrders:true}))}))
-import { getRecordVoidImpact,requestRecordVoid,decideRecordVoid } from '@/server/services/record-void'
+import { cancelRecordVoid, getRecordVoidImpact, requestRecordVoid, decideRecordVoid } from '@/server/services/record-void'
 import { VOID_ENTITY_TYPES } from '@/lib/record-void'
 const url=process.env.TEST_DATABASE_ADMIN_URL
 const integration=url?describe.sequential:describe.skip
@@ -171,6 +171,25 @@ integration('universal void with actual migrations and PostgreSQL lifecycle guar
   await pg.unsafe(migration)
   const grants=await pg`select p.key from role_permissions rp join permissions p on p.id=rp.permission_id where rp.role_id=${manager.id}`
   expect(grants.map(row=>row.key)).toEqual(['record.void.approve'])
+ })
+
+ it('blocks voiding a won quotation, marks invoiced cascades for finance.reverse, and allows admin cancel',async()=>{
+  const freshAccount=randomUUID(),freshOpp=randomUUID(),wonQuote=randomUUID(),pendingQuote=randomUUID(),invoicedFunnel=randomUUID(),invMilestone=randomUUID()
+  await pg`insert into accounts(id,tenant_id,name,owner_member_id) values (${freshAccount},${tenant},'Fresh Account','sales')`
+  await pg`insert into opportunities(id,tenant_id,account_id,owner_member_id,opportunity_year,opportunity_number,code,name) values (${freshOpp},${tenant},${freshAccount},'sales',2026,2,'OPP-26-2','Fresh Pursuit')`
+  await pg`insert into funnels(id,tenant_id,opportunity_id,name,account_id,pipeline_id,current_stage_id,owner_member_id,status,estimated_amount) values (${invoicedFunnel},${tenant},${freshOpp},'Invoiced funnel',${freshAccount},${pipeline},${stage},'sales','open',100)`
+  await pg`insert into quotations(id,tenant_id,funnel_id,quote_number,status) values (${wonQuote},${tenant},${invoicedFunnel},'Q-WON-1','won'),(${pendingQuote},${tenant},${invoicedFunnel},'Q-PEN-1','sent')`
+  await pg`insert into payment_milestones(id,tenant_id,funnel_id,quotation_id,title,amount,status) values (${invMilestone},${tenant},${invoicedFunnel},${pendingQuote},'Inv Row',100,'invoiced')`
+  const wonImpact=await work(tx=>getRecordVoidImpact(tx,rep,{type:'quotation',id:wonQuote}))
+  expect(wonImpact.blockers.some(b=>b.message.includes('Undo Won'))).toBe(true)
+  const qImpact=await work(tx=>getRecordVoidImpact(tx,rep,{type:'quotation',id:pendingQuote}))
+  expect(qImpact.requiredPermissions).toContain('finance.reverse')
+  const noReverse={...admin,can:(key:string)=>key!=='finance.reverse'&&admin.can(key)}
+  await expect(work(tx=>requestRecordVoid(tx,rep,{target:{type:'quotation',id:pendingQuote},reason:'Cancelled deal',fingerprint:qImpact.fingerprint}))).resolves.toBeTruthy()
+  const [req]=await pg`select id from record_void_requests where entity_id=${pendingQuote} and status='pending'`
+  await expect(work(tx=>decideRecordVoid(tx,noReverse,{requestId:req.id,approve:true,note:'',fingerprint:qImpact.fingerprint}))).rejects.toThrow(/permissions/)
+  await work(tx=>cancelRecordVoid(tx,admin,req.id,'Stuck void cleaned up'))
+  expect((await pg`select status::text,decision_note from record_void_requests where id=${req.id}`)[0]).toMatchObject({status:'cancelled',decision_note:'Stuck void cleaned up'})
  })
 
 })

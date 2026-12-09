@@ -2,7 +2,7 @@
 
 import { locationCountry } from "@/server/services/locations"
 
-import { and, asc, eq, isNull } from "drizzle-orm"
+import { and, asc, eq, isNull, sql } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
 import type {
   StageCode,
@@ -43,6 +43,7 @@ import {
   pipelines,
   pipelineStages,
   funnels,
+  opportunities,
   organization,
   products,
 } from "@/db/schema"
@@ -87,7 +88,7 @@ export type TenantSettingsView = {
   staleDealDays: number | null
   /** Auto "First contact" follow-up N days after lead creation (null = off). */
   leadFollowUpDays: number | null
-  /** Finance is present in the signed deployment entitlement. */
+  /** Finance is enabled in deployment settings. */
   financeEnabled: boolean
   /** In-app documentation switch (/documentation). */
   documentationModule: boolean
@@ -674,7 +675,7 @@ export async function updateSettings(
     input.subscriptionStartsAt !== undefined ||
     input.subscriptionEndsAt !== undefined
   if (subscriptionMutationRequested) {
-    throw new Error("Subscription licensing is controlled by the signed deployment entitlement.")
+    throw new Error("Deployment access and module settings are managed in Platform Admin.")
   }
 
   const currency = (input.defaultCurrency ?? "").trim().toUpperCase()
@@ -738,6 +739,16 @@ export async function updateSettings(
   }
 
   const view = await runInTenant(ctx.tenantId, async (tx) => {
+    if (!values.entityCode) {
+      const [existingOpp] = await tx
+        .select({ id: opportunities.id })
+        .from(opportunities)
+        .where(and(eq(opportunities.tenantId, ctx.tenantId), isNull(opportunities.deletedAt)))
+        .limit(1)
+      if (existingOpp) {
+        throw new Error("Entity code cannot be cleared once Opportunities exist.")
+      }
+    }
     if (values.defaultCountry && values.defaultCountry !== (await tx.select({value:tenantSettings.defaultCountry}).from(tenantSettings).where(eq(tenantSettings.organizationId,ctx.tenantId)).limit(1))[0]?.value && !await locationCountry(tx,values.defaultCountry)) throw new Error("Select a Country from the location catalogue.")
     // Rename the entity (organization). The name lives on the better-auth
     // `organization` row, not tenant_settings.
@@ -944,6 +955,39 @@ export async function updateProjectNatures(
   cleaned.sort((a, b) => a.code.localeCompare(b.code))
 
   const saved = await runInTenant(ctx.tenantId, async (tx) => {
+    const [current] = await tx
+      .select({ projectNatures: tenantSettings.projectNatures })
+      .from(tenantSettings)
+      .where(eq(tenantSettings.organizationId, ctx.tenantId))
+      .limit(1)
+    const removedCodes = (current?.projectNatures ?? [])
+      .map((n) => n.code)
+      .filter((code) => !seenCodes.has(code))
+    for (const removedCode of removedCodes) {
+      const [ref] = await tx.execute<{ hit: number }>(sql`
+        SELECT 1 AS hit FROM opportunities
+        WHERE tenant_id = ${ctx.tenantId} AND deleted_at IS NULL
+          AND (project_nature_code = ${removedCode} OR (project_natures IS NOT NULL AND project_natures ? ${removedCode}))
+        UNION ALL
+        SELECT 1 AS hit FROM funnels
+        WHERE tenant_id = ${ctx.tenantId} AND deleted_at IS NULL
+          AND (product_type_code = ${removedCode} OR (project_natures IS NOT NULL AND project_natures ? ${removedCode}))
+        UNION ALL
+        SELECT 1 AS hit FROM quotations
+        WHERE tenant_id = ${ctx.tenantId} AND deleted_at IS NULL AND product_type_code = ${removedCode}
+        UNION ALL
+        SELECT 1 AS hit FROM quotation_line_items
+        WHERE tenant_id = ${ctx.tenantId} AND project_nature_code = ${removedCode}
+        UNION ALL
+        SELECT 1 AS hit FROM opportunity_products
+        WHERE tenant_id = ${ctx.tenantId} AND project_nature_code = ${removedCode}
+        LIMIT 1
+      `)
+      if (ref) {
+        throw new Error(`Project nature "${removedCode}" is still used by existing records and cannot be deleted.`)
+      }
+    }
+
     const [updated] = await tx
       .insert(tenantSettings)
       .values({
@@ -1126,8 +1170,11 @@ export async function updateAutoJoin(input: {
           .filter((d) => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d))
       )
     )
-    const role =
-      input.role && AUTO_JOIN_ROLES.includes(input.role) ? input.role : null
+    const requestedRole = input.role?.trim() || null
+    if (requestedRole && !AUTO_JOIN_ROLES.includes(requestedRole)) {
+      throw new Error("Owner and Admin roles cannot be assigned via domain auto-join.")
+    }
+    const role = requestedRole
     const saved = await runInTenant(ctx.tenantId, async (tx) => {
       const [updated] = await tx
         .insert(tenantSettings)

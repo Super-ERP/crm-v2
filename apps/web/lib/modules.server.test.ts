@@ -1,4 +1,4 @@
-import { ModuleIdSchema } from "@crm/control-protocol"
+import { ModuleIdSchema } from "@/lib/deployment-control"
 import { describe, expect, it, vi } from "vitest"
 
 import {
@@ -30,23 +30,16 @@ function access(
   return {
     mode,
     reason: "test",
-    writeAllowed: mode !== "read_only",
+    maintenanceMessage: null,
+    writeAllowed: mode === "active",
     seatLimit: 25,
     moduleIds,
-    leaseExpiresAt: null,
-    graceUntil: null,
-    recoveryDeadline: null,
-    contractStartsAt: null,
-    contractEndsAt: null,
     revision: 1,
-    configurationVersion: "test",
-    subscriptionStatus: "active",
-    planId: "test",
   }
 }
 
 describe("module registry", () => {
-  it("matches the signed control-protocol catalog exactly", () => {
+  it("matches the deployment-control module schema exactly", () => {
     expect(MODULE_IDS).toEqual(ModuleIdSchema.options)
   })
 
@@ -95,9 +88,9 @@ describe("module registry", () => {
   })
 })
 
-describe("signed runtime module gate", () => {
-  it.each(["active", "grace", "read_only"] as const)(
-    "preserves signed ownership in %s mode",
+describe("runtime module gate", () => {
+  it.each(["active", "read_only", "maintenance"] as const)(
+    "preserves configured module ownership in %s mode",
     async (mode) => {
       const gate = createEntitledModuleGate(
         async () => access(["projects", "salesOrders"], mode),

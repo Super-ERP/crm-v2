@@ -1,16 +1,20 @@
 import "server-only"
-import { and, asc, eq, inArray, isNull } from "drizzle-orm"
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm"
 import type { Tx } from "@/db"
 import {
   accounts,
   funnels,
   opportunityProducts,
+  paymentMilestones,
   products,
   quotations,
 } from "@/db/schema"
 import type { ServerContext } from "@/lib/server-context"
-import { canManageAllRecords, ownsOrManages, visibleMemberIds } from "@/lib/access-scope"
+import { canManageAllRecords, ownsOrManages } from "@/lib/access-scope"
+import { manageableMemberIds } from "@/lib/write-scope"
+import { PERMISSIONS } from "@/lib/permissions"
 import { getAccountFamily, isAccountInFamily } from "./account-family"
+import { recomputeFunnelAmountFromDealScope, syncFunnelProductsFromQuote } from "./quote-sync"
 import { quoteNet } from "./value"
 import { writeAudit } from "@/server/audit"
 import { logActivity } from "./activity"
@@ -176,6 +180,7 @@ export async function saveFunnelProducts(
       accountId: funnels.accountId,
       ownerMemberId: funnels.ownerMemberId,
       primaryQuotationId: funnels.primaryQuotationId,
+      dealScopeMode: sql<string>`coalesce(to_jsonb(${funnels}) ->> 'deal_scope_mode', 'synced')`,
       status: funnels.status,
     })
     .from(funnels)
@@ -191,12 +196,15 @@ export async function saveFunnelProducts(
 
   if (!funnel) throw new Error("Funnel not found")
 
-  const visible = await visibleMemberIds(tx, ctx)
-  if (!canManageAllRecords(ctx) && !ownsOrManages(visible, funnel.ownerMemberId)) {
+  const manageable = await manageableMemberIds(tx, ctx)
+  if (!canManageAllRecords(ctx) && !ownsOrManages(manageable, funnel.ownerMemberId)) {
     throw new Error("FORBIDDEN: not permitted on this Funnel")
   }
-  if (funnel.status === "won" || funnel.status === "lost") {
-    throw new Error("Closed Funnels cannot modify the product list.")
+  if (funnel.status === "lost") {
+    throw new Error("Closed Lost Funnels cannot modify Deal Scope.")
+  }
+  if (funnel.status === "won" && funnel.dealScopeMode !== "independent") {
+    throw new Error("Unlock Deal Scope first before editing line items on a Closed Won Funnel.")
   }
 
   const normalized = rows.map((row, index) => {
@@ -265,8 +273,30 @@ export async function saveFunnelProducts(
     for (const p of prods) catalogById.set(p.id, p.productCode)
   }
 
-  // JIE-24: Once a primary quotation is set, enforce exact net total equality in whole cents.
-  if (funnel.primaryQuotationId) {
+  const sumCents = normalized.reduce((acc, r) => acc + r.totalCents, BigInt(0))
+  const [lockedAgg] = await tx.execute<{ total: string }>(sql`
+    select coalesce(sum(m.amount), 0)::text as total
+    from payment_milestones m
+    where m.funnel_id = ${funnel.id}
+      and m.tenant_id = ${ctx.tenantId}
+      and m.deleted_at is null
+      and (
+        m.status = 'invoiced'
+        or exists(
+          select 1 from finance_docs d
+          where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'
+        )
+      )
+  `)
+  const invoicedCents = toCents(lockedAgg?.total ?? "0")
+  if (sumCents < invoicedCents) {
+    throw new Error(
+      `Deal Scope total (${formatCents(sumCents)}) cannot be less than already invoiced milestones (${formatCents(invoicedCents)}).`
+    )
+  }
+
+  // JIE-24: In synced single-quotation mode, enforce exact net equality against the Primary quotation.
+  if (funnel.dealScopeMode !== "independent" && funnel.primaryQuotationId) {
     const [primaryQuote] = await tx
       .select({
         id: quotations.id,
@@ -285,10 +315,9 @@ export async function saveFunnelProducts(
       .for("update")
     if (primaryQuote) {
       const targetCents = toCents(quoteNet(primaryQuote))
-      const sumCents = normalized.reduce((acc, r) => acc + r.totalCents, BigInt(0))
       if (sumCents !== targetCents) {
         throw new Error(
-          `Funnel Product List total (${formatCents(sumCents)}) must equal the primary quotation net amount (${formatCents(targetCents)} excluding tax).`
+          `Deal Scope total (${formatCents(sumCents)}) must equal the primary quotation net amount (${formatCents(targetCents)} excluding tax).`
         )
       }
     }
@@ -333,6 +362,7 @@ export async function saveFunnelProducts(
     const productCategory = r.productId ? catalogById.get(r.productId) ?? null : null
     if (r.id && existingMap.has(r.id)) {
       const prev = existingMap.get(r.id)!
+      const isIndependent = funnel.dealScopeMode === "independent"
       await tx
         .update(opportunityProducts)
         .set({
@@ -347,8 +377,16 @@ export async function saveFunnelProducts(
           totalPrice: r.totalPrice,
           productCategory,
           sortOrder: r.sortOrder,
-          quotationId: funnel.primaryQuotationId ? (prev.quotationId ?? funnel.primaryQuotationId) : null,
-          quotationLineItemId: funnel.primaryQuotationId ? prev.quotationLineItemId : null,
+          quotationId: isIndependent
+            ? prev.quotationId
+            : funnel.primaryQuotationId
+              ? (prev.quotationId ?? funnel.primaryQuotationId)
+              : null,
+          quotationLineItemId: isIndependent
+            ? prev.quotationLineItemId
+            : funnel.primaryQuotationId
+              ? prev.quotationLineItemId
+              : null,
           updatedAt: new Date(),
         })
         .where(
@@ -362,7 +400,7 @@ export async function saveFunnelProducts(
         tenantId: ctx.tenantId,
         funnelId: funnel.id,
         accountId: r.accountId,
-        quotationId: funnel.primaryQuotationId ?? null,
+        quotationId: funnel.dealScopeMode === "independent" ? null : (funnel.primaryQuotationId ?? null),
         quotationLineItemId: null,
         productId: r.productId,
         projectNatureCode: r.projectNatureCode,
@@ -378,11 +416,32 @@ export async function saveFunnelProducts(
     }
   }
 
+  if (funnel.dealScopeMode === "independent") {
+    await recomputeFunnelAmountFromDealScope(tx, ctx.tenantId, funnel.id, ctx)
+    // Decision 2 Option A+: if exactly 1 unlocked milestone exists and 0 are locked, keep it synced automatically.
+    const liveMilestones = await tx
+      .select({ id: paymentMilestones.id, status: paymentMilestones.status })
+      .from(paymentMilestones)
+      .where(and(eq(paymentMilestones.tenantId, ctx.tenantId), eq(paymentMilestones.funnelId, funnel.id), isNull(paymentMilestones.deletedAt)))
+      .for("update")
+    if (liveMilestones.length === 1 && liveMilestones[0].status !== "invoiced" && sumCents > BigInt(0)) {
+      const hasFinance = await tx.execute<{ id: string }>(
+        sql`select 1 as id from finance_docs where milestone_id = ${liveMilestones[0].id} and tenant_id = ${ctx.tenantId} and status <> 'cancelled' limit 1`
+      )
+      if (!hasFinance.length) {
+        await tx
+          .update(paymentMilestones)
+          .set({ amount: formatCents(sumCents), updatedAt: new Date() })
+          .where(and(eq(paymentMilestones.id, liveMilestones[0].id), eq(paymentMilestones.tenantId, ctx.tenantId)))
+      }
+    }
+  }
+
   await logActivity(tx, ctx, {
     entityType: "opportunity",
     entityId: funnel.id,
     type: "system",
-    subject: `Funnel product list updated (${normalized.length} item${normalized.length === 1 ? "" : "s"})`,
+    subject: `Deal Scope updated (${normalized.length} item${normalized.length === 1 ? "" : "s"})`,
   })
 
   await writeAudit(tx, ctx, {
@@ -391,9 +450,89 @@ export async function saveFunnelProducts(
     entityId: funnel.id,
     after: {
       count: normalized.length,
-      total: formatCents(normalized.reduce((acc, r) => acc + r.totalCents, BigInt(0))),
+      total: formatCents(sumCents),
+      dealScopeMode: funnel.dealScopeMode,
     },
   })
 
   return listFunnelProducts(tx, ctx, funnel.id)
+}
+
+/** Switch Deal Scope between primary-synced and independent custom/multi-quotation mode. */
+export async function setFunnelDealScopeMode(
+  tx: Tx,
+  ctx: ServerContext,
+  funnelId: string,
+  mode: "synced" | "independent"
+): Promise<{ dealScopeMode: "synced" | "independent" }> {
+  const [funnel] = await tx
+    .select({
+      id: funnels.id,
+      tenantId: funnels.tenantId,
+      ownerMemberId: funnels.ownerMemberId,
+      primaryQuotationId: funnels.primaryQuotationId,
+      dealScopeMode: sql<string>`coalesce(to_jsonb(${funnels}) ->> 'deal_scope_mode', 'synced')`,
+      status: funnels.status,
+    })
+    .from(funnels)
+    .where(and(eq(funnels.id, funnelId), eq(funnels.tenantId, ctx.tenantId), isNull(funnels.deletedAt)))
+    .limit(1)
+    .for("update")
+  if (!funnel) throw new Error("Funnel not found")
+  const manageable = await manageableMemberIds(tx, ctx)
+  const allowed =
+    ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY) ||
+    canManageAllRecords(ctx) ||
+    ownsOrManages(manageable, funnel.ownerMemberId)
+  if (!allowed) throw new Error("FORBIDDEN: not permitted on this Funnel")
+  if (funnel.status === "lost") throw new Error("Closed Lost Funnels cannot change Deal Scope mode.")
+  if (funnel.dealScopeMode === mode) return { dealScopeMode: mode }
+
+  if (mode === "synced") {
+    if (!funnel.primaryQuotationId) {
+      throw new Error("Select a Primary quotation before re-syncing Deal Scope.")
+    }
+    const realisedRows = await tx
+      .select({ id: quotations.id })
+      .from(quotations)
+      .where(and(eq(quotations.tenantId, ctx.tenantId), eq(quotations.funnelId, funnel.id), eq(quotations.status, "won"), isNull(quotations.deletedAt)))
+    if (realisedRows.length > 1) {
+      throw new Error("Multiple Realised quotations exist on this Funnel, so Deal Scope must stay independent.")
+    }
+    const [pq] = await tx
+      .select({ subtotal: quotations.subtotal, discountTotal: quotations.discountTotal })
+      .from(quotations)
+      .where(and(eq(quotations.id, funnel.primaryQuotationId), eq(quotations.tenantId, ctx.tenantId), isNull(quotations.deletedAt)))
+      .limit(1)
+    if (!pq) throw new Error("Primary quotation not found.")
+    const [lockedAgg] = await tx.execute<{ total: string }>(sql`
+      select coalesce(sum(m.amount), 0)::text as total
+      from payment_milestones m
+      where m.funnel_id = ${funnel.id} and m.tenant_id = ${ctx.tenantId} and m.deleted_at is null
+        and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))
+    `)
+    if (toCents(quoteNet(pq)) < toCents(lockedAgg?.total ?? "0")) {
+      throw new Error("Primary quotation net is below already invoiced milestones, so Deal Scope must stay independent.")
+    }
+    await tx
+      .update(funnels)
+      .set({ dealScopeMode: "synced", updatedAt: new Date() })
+      .where(eq(funnels.id, funnel.id))
+    await syncFunnelProductsFromQuote(tx, ctx.tenantId, funnel.id, funnel.primaryQuotationId, { force: true })
+    await recomputeFunnelAmountFromDealScope(tx, ctx.tenantId, funnel.id, ctx)
+  } else {
+    await tx
+      .update(funnels)
+      .set({ dealScopeMode: "independent", updatedAt: new Date() })
+      .where(eq(funnels.id, funnel.id))
+  }
+
+  await writeAudit(tx, ctx, {
+    action: "funnel.deal_scope_mode_changed",
+    entityType: "opportunity",
+    entityId: funnel.id,
+    before: { dealScopeMode: funnel.dealScopeMode },
+    after: { dealScopeMode: mode },
+  })
+  return { dealScopeMode: mode }
 }

@@ -8,7 +8,8 @@ import { AppSidebar } from "@/components/app-sidebar"
 import { StatusCallout } from "@/components/status-callout"
 import { CreateFirstEntity } from "@/components/create-entity-dialog"
 import { HeaderActionsProvider } from "@/components/command-palette"
-import { getServerContext } from "@/lib/server-context"
+import Link from "next/link"
+import { getServerContext, MaintenanceModeError } from "@/lib/server-context"
 import { ensureBootstrap } from "@/lib/bootstrap"
 import { db } from "@/db"
 import { member, organization } from "@/db/schema"
@@ -21,7 +22,15 @@ export default async function AppLayout({
 }: {
   children: React.ReactNode
 }) {
-  const ctx = await getServerContext()
+  let ctx: Awaited<ReturnType<typeof getServerContext>>
+  try {
+    ctx = await getServerContext()
+  } catch (error) {
+    if (error instanceof MaintenanceModeError) {
+      redirect("/maintenance")
+    }
+    throw error
+  }
   if (!ctx) redirect("/sign-in")
 
   async function loadTenants(userId: string, isPlatformSuperadmin: boolean) {
@@ -55,8 +64,8 @@ export default async function AppLayout({
           <div>
             <h1 className="text-lg font-semibold">Create your first customer organization</h1>
             <p className="mt-1 max-w-md text-sm text-muted-foreground">
-              Set organization details and initial user roles. Commercial access
-              comes from vendor-issued entitlement.
+              Set organization details and initial user roles. Access limits and
+              modules are managed in Platform Admin.
             </p>
           </div>
           <CreateFirstEntity />
@@ -81,9 +90,7 @@ export default async function AppLayout({
     getEntitledModuleMap(),
     getDeploymentAccess(),
   ])
-  const showCommercialBanner =
-    deploymentAccess.mode !== "active" ||
-    deploymentAccess.subscriptionStatus === "past_due"
+  const showServiceBanner = deploymentAccess.mode !== "active"
 
   return (
     <SidebarProvider
@@ -114,22 +121,25 @@ export default async function AppLayout({
             Interactive demo · All companies, people and transactions are fictional.
           </StatusCallout>
         ) : null}
-        {showCommercialBanner ? (
+        {showServiceBanner ? (
           <StatusCallout
-            tone={deploymentAccess.mode === "read_only" ? "danger" : "warning"}
+            tone={deploymentAccess.mode === "maintenance" ? "warning" : "danger"}
             className="rounded-none border-x-0 border-t-0 px-4 py-2 text-sm"
           >
             <span className="font-medium">
-              {deploymentAccess.mode === "read_only"
-                ? "Commercial read-only mode"
-                : deploymentAccess.mode === "grace"
-                  ? "Offline grace mode"
-                  : "Subscription payment overdue"}
+              {deploymentAccess.mode === "maintenance"
+                ? "Maintenance mode active (Platform Admin bypass)"
+                : "Read-only mode"}
             </span>
             {` · ${deploymentAccess.reason}`}
-            {deploymentAccess.recoveryDeadline
-              ? ` · Recovery deadline ${deploymentAccess.recoveryDeadline}`
-              : null}
+            {deploymentAccess.mode === "maintenance" && ctx.isSuperadmin ? (
+              <>
+                {" · "}
+                <Link href="/admin" className="underline underline-offset-4">
+                  Open Platform Admin
+                </Link>
+              </>
+            ) : null}
           </StatusCallout>
         ) : null}
         <HeaderActionsProvider permissions={[...ctx.permissions]} modules={modules}>

@@ -12,6 +12,21 @@ import type { QuotationStatus } from "@/lib/quotation-transitions"
  * `stage_approval_requests.won_payload` and applied by decideApproval when the
  * Funnel's move to Closed Won is approved.
  */
+export type RealisationKind = "full" | "partial" | "addendum"
+
+export function realisationKindLabel(kind: string | null | undefined): string {
+  switch (kind) {
+    case "partial":
+      return "Realised · Subsidiary"
+    case "addendum":
+      return "Realised · Addendum"
+    case "full":
+      return "Realised · Full"
+    default:
+      return "Realised"
+  }
+}
+
 export type WonRequestPayload = {
   acceptedOn: string
   note: string
@@ -20,6 +35,7 @@ export type WonRequestPayload = {
   lapsed: boolean
   validUntil: string | null
   previousStatus: QuotationStatus
+  realisationKind?: RealisationKind
 }
 
 /** Shown when a quotation with a pending Won request is edited or changes status. */
@@ -62,8 +78,8 @@ export function classifyBackfill(input: {
 }
 
 export type WonCheckCode =
-  | "deleted" | "status" | "pending_approval" | "funnel_closed" | "lapsed" | "no_proof"
-  | "other_won" | "funnel_already_won" | "needs_approval" | "nature" | "project_code" | "account_code"
+  | "deleted" | "status" | "pending_approval" | "funnel_closed" | "currency_mismatch" | "lapsed" | "no_proof"
+  | "other_won" | "existing_realised" | "zero_value" | "funnel_already_won" | "needs_approval" | "nature" | "project_code" | "account_code"
   | "stage_fields" | "relink" | "billing_mismatch" | "seed_milestone" | "replace_pending" | "date"
   | "becomes_primary" | "funnel_only" | "no_won_stage" | "stage_permission"
 export type WonCheck = { code: WonCheckCode; level: "blocker" | "warning" | "info"; message: string }
@@ -80,6 +96,14 @@ export type WonCheckInput = {
   noProofReason: string | null
   funnelStatus: "open" | "won" | "lost" | "on_hold"
   otherWonQuoteNumber: string | null
+  /** Existing Realised quotations on the same Funnel (excluding this one). */
+  otherRealisedQuotes?: Array<{ id: string; quoteNumber: string; realisationKind: RealisationKind | null }>
+  /** Chosen or inferred realisation mode for this quotation. */
+  realisationKind?: RealisationKind
+  /** Net total ex-tax equals RM 0.00 (Decision 3: zero payment milestones needed). */
+  zeroValue?: boolean
+  /** Primary quotation currency mismatches the parent Funnel currency. */
+  currencyMismatch?: { quoteCurrency: string; funnelCurrency: string } | null
   /** Below 4a and the actor can't move the Funnel directly. */
   needsApproval: boolean
   missingNature: boolean
@@ -139,6 +163,13 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
   if (i.funnelStatus === "lost" || i.funnelStatus === "on_hold") {
     add("blocker", "funnel_closed", `This Funnel is ${i.funnelStatus === "lost" ? "Closed Lost" : "On Hold"}. Reopen the Funnel first.`)
   }
+  if (i.currencyMismatch) {
+    add(
+      "blocker",
+      "currency_mismatch",
+      `Quotation currency (${i.currencyMismatch.quoteCurrency}) must match the Funnel currency (${i.currencyMismatch.funnelCurrency}) before marking it as Won.`
+    )
+  }
 
   const dateError = funnelOnly ? null : acceptanceDateError(i.acceptedOn, i.today, i.quoteDate)
   if (dateError) add("blocker", "date", dateError)
@@ -153,8 +184,34 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
       : "Attach the customer’s Proof of Purchase (PO, signed quotation or acceptance email).")
   }
 
-  if (i.otherWonQuoteNumber) {
-    add("blocker", "other_won", `${i.otherWonQuoteNumber} is already Won for this Funnel. A VO or extra PO needs a new Funnel.`)
+  const realisationKind = i.realisationKind ?? "full"
+  const existingRealised = i.otherRealisedQuotes ?? (
+    i.otherWonQuoteNumber ? [{ id: "", quoteNumber: i.otherWonQuoteNumber, realisationKind: "full" as const }] : []
+  )
+  if (existingRealised.length > 0 && !funnelOnly) {
+    const names = existingRealised.map((q) => q.quoteNumber).join(", ")
+    const hasFull = existingRealised.find((q) => (q.realisationKind ?? "full") === "full")
+    if (realisationKind === "full") {
+      add(
+        "blocker",
+        "existing_realised",
+        `${names} is already Realised on this Funnel. Choose “Subsidiary / partial realisation” or “Additional scope (Addendum)”, or Undo Won on ${existingRealised[0].quoteNumber} first.`
+      )
+    } else if (realisationKind === "partial" && hasFull) {
+      add(
+        "warning",
+        "existing_realised",
+        `${hasFull.quoteNumber} is already marked Full Realised on this Funnel. Confirm this quotation is part of that Deal Scope (or Undo Won on ${hasFull.quoteNumber} if it was only an estimation).`
+      )
+    } else {
+      add(
+        "info",
+        "existing_realised",
+        `Joins existing Realised quotation${existingRealised.length > 1 ? "s" : ""}: ${names}.`
+      )
+    }
+  } else if (realisationKind === "addendum" && !funnelOnly) {
+    add("info", "existing_realised", "Adds this quotation’s line items to Deal Scope and grows the Funnel value.")
   }
 
   // Only an open Funnel moves; an already Closed Won one needs neither the stage nor the right.
@@ -167,32 +224,37 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
   if (i.missingStageFields.length > 0) {
     add("blocker", "stage_fields", `Fill in the required Funnel fields before Closed Won: ${i.missingStageFields.join(", ")}.`)
   }
-  if (i.milestones.count > 0 && !i.milestones.totalMatches) {
+  const allowZeroWithoutMilestones = !!i.zeroValue && i.milestones.count === 0
+  if (realisationKind !== "addendum" && !allowZeroWithoutMilestones && i.milestones.count > 0 && !i.milestones.totalMatches) {
     add("blocker", "billing_mismatch", i.milestones.plannedAgainst
       ? `Payment milestones are planned against ${i.milestones.plannedAgainst}. Adjust the milestones first.`
-      : "The billing schedule total doesn’t match this quotation. Adjust the payment milestones so they add up.")
+      : "The billing schedule total doesn’t match Deal Scope. Adjust the payment milestones so they add up.")
   }
-  if (i.productsFollowQuoteNumber) {
-    add("blocker", "billing_mismatch", `The Funnel products follow ${i.productsFollowQuoteNumber} and don’t add up to this quotation. Adjust the Funnel products first.`)
+  if (realisationKind === "full" && i.productsFollowQuoteNumber) {
+    add("blocker", "billing_mismatch", `Deal Scope follows ${i.productsFollowQuoteNumber} and doesn’t add up to this quotation. Adjust Deal Scope first.`)
   }
 
   if (lapsed && i.manageAny) {
     add("warning", "lapsed", `This quotation’s Valid Until date lapsed on ${i.validUntil}. Marking it as Won will be recorded in the audit log.`)
   }
   if (i.needsApproval && i.funnelStatus !== "won") {
-    add("warning", "needs_approval", "This skips stage 4a, so your manager must approve. The quotation becomes Won and the Funnel Closed Won together when approved.")
+    add("warning", "needs_approval", "This skips stage 4a, so your manager must approve. The quotation becomes Realised (Won) and the Funnel Closed Won together when approved.")
   }
 
-  if (funnelOnly) add("info", "funnel_only", "This quotation is already Won. Marking it again only moves the Funnel to Closed Won.")
-  if (i.funnelStatus === "won") add("info", "funnel_already_won", "The Funnel is already Closed Won; only the quotation changes.")
+  if (funnelOnly) add("info", "funnel_only", "This quotation is already Realised (Won). Marking it again only moves the Funnel to Closed Won.")
+  if (i.funnelStatus === "won") add("info", "funnel_already_won", "The Funnel is already Closed Won; only this quotation is marked Realised.")
   if (i.becomesPrimaryQuoteNumber) add("info", "becomes_primary", `${i.becomesPrimaryQuoteNumber} becomes the Primary quotation now.`)
   if (i.missingNature) add("info", "nature", "Choose the Project Nature below. It is needed to close the Funnel.")
   if (i.missingProjectCode) add("info", "project_code", "Enter the Project Code below. It is needed to close the Funnel.")
-  if (i.milestones.count > 0 && i.milestones.relinkable > 0 && i.milestones.totalMatches) {
+  if (realisationKind === "full" && i.milestones.count > 0 && i.milestones.relinkable > 0 && i.milestones.totalMatches) {
     add("info", "relink", "Payment milestones will be re-linked to this quotation.")
   }
-  // Ruling R17: a Funnel that is already Closed Won gets no default milestone.
-  if (i.milestones.count === 0 && i.funnelStatus !== "won") {
+  if (i.zeroValue && i.milestones.count === 0) {
+    add("info", "zero_value", "No payment milestones required for a zero-value quotation.")
+  } else if (realisationKind === "addendum" && !i.zeroValue && !funnelOnly) {
+    add("info", "seed_milestone", "Appends this quotation’s scope and a matching payment milestone to the Funnel.")
+  } else if (i.milestones.count === 0 && i.funnelStatus !== "won") {
+    // Ruling R17: a Funnel that is already Closed Won gets no default milestone for full/partial.
     add("info", "seed_milestone", "A single 100% milestone will be created. You can adjust it in Payment milestones.")
   }
   if (i.pendingRequestStageName) {

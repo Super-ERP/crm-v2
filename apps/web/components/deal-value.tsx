@@ -13,7 +13,7 @@ export function DealValue({ row }: { row: {
   return <span className="flex min-w-0 flex-col gap-0.5">
     <span className="tabular-nums">{value.amount === null ? "Not set" : formatMoney(value.amount, row.currency)}</span>
     {value.amount !== null ? <span className="text-xs font-normal text-muted-foreground">
-      {row.estimatedAmount === null && row.primaryQuotationId && row.primaryQuotationNumber ?
+      {row.amount !== null && row.primaryQuotationId && row.primaryQuotationNumber ?
         <Link href={`/quotations/${row.primaryQuotationId}`} className="link">{value.source}</Link> : value.source}
     </span> : null}
   </span>

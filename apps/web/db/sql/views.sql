@@ -21,22 +21,21 @@ SELECT
   o.currency,
   o.expected_close_date,
   (date_trunc('month', o.expected_close_date))::date AS forecast_month,
-  -- Forecast is driven by the Estimated Funnel Amount (the rep's estimate), NOT
-  -- the quoted amount. The quoted value stays on the funnel for display only.
-  COALESCE(o.estimated_amount, 0)::numeric(14, 2)
+  -- Pipeline value = Deal Scope / Primary Quotation net, falling back to Estimate.
+  COALESCE(o.amount, o.estimated_amount, 0)::numeric(14, 2)
                                              AS opportunity_value,
   ROUND(
-    COALESCE(o.estimated_amount, 0) * fs.probability / 100.0,
+    COALESCE(o.amount, o.estimated_amount, 0) * fs.probability / 100.0,
     2
   )                                          AS weighted_value,
   -- Appended last: CREATE OR REPLACE VIEW requires existing column order.
   o.recognized_percent,
   -- The tenant's OWN expected cut: on an intercompany middle-man deal only
   -- recognized_percent of the value is this entity's revenue (NULL = 100%,
-  -- a fully-owned deal). Same estimated basis as weighted_value so the two
-  -- columns stay comparable.
+  -- a fully-owned deal). Same Deal Scope / Estimate basis as weighted_value so
+  -- the two columns stay comparable.
   ROUND(
-    COALESCE(o.estimated_amount, 0)
+    COALESCE(o.amount, o.estimated_amount, 0)
       * fs.probability / 100.0
       * COALESCE(o.recognized_percent, 100) / 100.0,
     2
@@ -70,9 +69,9 @@ SELECT
   fs.kind        AS stage_kind,
   fs.sort_order,
   COUNT(*)                       AS opportunity_count,
-  -- Pipeline value = the Estimated Funnel Amount (consistent with the forecast).
-  COALESCE(SUM(o.estimated_amount), 0)     AS total_amount,
-  COALESCE(SUM(o.estimated_amount * fs.probability / 100.0), 0)::numeric(14, 2)
+  -- Pipeline value = Deal Scope / Primary Quotation net, falling back to Estimate.
+  COALESCE(SUM(COALESCE(o.amount, o.estimated_amount)), 0)     AS total_amount,
+  COALESCE(SUM(COALESCE(o.amount, o.estimated_amount) * fs.probability / 100.0), 0)::numeric(14, 2)
                                  AS weighted_amount,
   o.currency,
   o.owner_member_id

@@ -65,6 +65,7 @@ export function OpportunityDetailBody({
   documents,
   projectNatures,
   newFunnelButton,
+  reassignAccountButton,
   canCreateFunnel = false,
   persons,
   canEdit,
@@ -74,6 +75,7 @@ export function OpportunityDetailBody({
   documents: React.ComponentProps<typeof DocumentsSection>["documents"]
   projectNatures: { code: string; name: string }[]
   newFunnelButton?: React.ReactNode
+  reassignAccountButton?: React.ReactNode
   canCreateFunnel?: boolean
   /** For the Owner/Power Sponsor contact pickers — scoped to this opportunity's account. */
   persons: { id: string; name: string; accountId: string }[]
@@ -261,9 +263,12 @@ export function OpportunityDetailBody({
               <span className="font-medium">{o.name}</span>
             </FieldRow>
             <FieldRow inline label="End customer">
-              <Link href={`/accounts/${detail.accountId}`} className="font-medium link">
-                {detail.accountName}
-              </Link>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <Link href={`/accounts/${detail.accountId}`} className="font-medium link">
+                  {detail.accountName}
+                </Link>
+                {reassignAccountButton}
+              </div>
             </FieldRow>
             <FieldRow inline label="Project Codes"><ProjectCodeLinks codes={[...new Set(detail.funnels.flatMap(funnel=>funnel.projectCode?[funnel.projectCode]:[]))]} /></FieldRow>
             <FieldRow inline label="Account owner">{detail.accountOwnerName ?? "—"}</FieldRow>

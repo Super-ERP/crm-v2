@@ -68,7 +68,7 @@ describe.skipIf(!url)('commit setup transaction',()=>{
   await expect(requestStageAdvance(ctx,{funnelId:other,targetStageId:commit,projectCodeChoice:{mode:'new'}})).rejects.toThrow('Project Nature')
   await expect(drizzle(pg).transaction(tx=>assignFunnelProjectCode(tx as unknown as Tx,ctx,other,{mode:'existing',code:'NOT-FOUND'}))).rejects.toThrow('under this Funnel’s Account')
  })
- it('preserves product line identities through draft saves and rejects removing a billed source',async()=>{
+ it('preserves product line identities through draft saves, detaches uninvoiced links, and rejects removing an invoiced billed source',async()=>{
   const lineId=randomUUID()
   await pg`insert into quotation_line_items(id,tenant_id,quotation_id,description,quantity,unit_price,line_subtotal,line_total) values(${lineId},${tenant},${quote},'License',1,100,100,108)`
   await pg`update payment_milestones set quotation_line_item_id=${lineId} where funnel_id=${funnel} and deleted_at is null`
@@ -77,8 +77,14 @@ describe.skipIf(!url)('commit setup transaction',()=>{
   const save=(lines:typeof line[])=>drizzle(pg).transaction(tx=>updateQuotationLines(tx as unknown as Tx,tenant,quote,lines,totals,null))
   expect(await save([line])).toEqual([lineId])
   expect((await pg`select distinct quotation_line_item_id from payment_milestones where funnel_id=${funnel} and deleted_at is null`)[0].quotation_line_item_id).toBe(lineId)
-  await expect(save([])).rejects.toThrow('used by the billing schedule')
-  expect((await pg`select id from quotation_line_items where quotation_id=${quote}`)[0].id).toBe(lineId)
+  // Decision 2 Option A+: uninvoiced milestone detaches cleanly when removing its line item; invoiced milestone blocks removal.
+  const line2Id=randomUUID()
+  await pg`insert into quotation_line_items(id,tenant_id,quotation_id,description,quantity,unit_price,line_subtotal,line_total) values(${line2Id},${tenant},${quote},'Keep',1,100,100,108)`
+  await expect(save([{lineId:line2Id,description:'Keep',quantity:'1',unitPrice:'100',discountAmount:'0'}])).resolves.toEqual([line2Id])
+  expect((await pg`select distinct quotation_line_item_id from payment_milestones where funnel_id=${funnel} and deleted_at is null`)[0].quotation_line_item_id).toBeNull()
+  await pg`update payment_milestones set quotation_line_item_id=${line2Id}, status='invoiced' where funnel_id=${funnel} and deleted_at is null`
+  await expect(save([])).rejects.toThrow('invoiced or finance-locked')
+  expect((await pg`select id from quotation_line_items where quotation_id=${quote}`)[0].id).toBe(line2Id)
  })
 
  it('offers and links existing codes only from the Funnel account; Sales Admin may enter a code',async()=>{

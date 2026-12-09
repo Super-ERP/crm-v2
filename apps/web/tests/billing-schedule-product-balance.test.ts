@@ -2,6 +2,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import { BillingScheduleEditor } from "@/components/billing-schedule-editor"
+import { formatMoney } from "@/lib/format"
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }), useSearchParams: () => new URLSearchParams(), usePathname: () => "/funnel/demo" }))
 
@@ -12,18 +13,22 @@ const products = [
 const row = (id: string, title: string, amount: string, opportunityProductId: string | null, status = "pending_invoicing") => ({
   id, title, amount, opportunityProductId, status, expectedInvoiceMonth: "March", expectedInvoiceYear: 2027,
 })
-const render = (rows: ReturnType<typeof row>[]) =>
-  renderToStaticMarkup(createElement(BillingScheduleEditor, { rows, onChange: () => {}, products, currency: "MYR", targetNet: "110000.00" }))
+const render = (rows: ReturnType<typeof row>[], currency = "MYR") =>
+  renderToStaticMarkup(createElement(BillingScheduleEditor, { rows, onChange: () => {}, products, currency, targetNet: "110000.00" }))
 
 describe("payment plan editor optional product link", () => {
-  it('shows "PS RM 90,000.00 / RM 100,000.00" as a guide, not an error', () => {
+  it('shows per-product balance guide using the funnel currency, not an error', () => {
     const html = render([row("m1", "Training", "20000.00", "training"), row("m2", "PS", "90000.00", "ps")])
     expect(html).toContain("Per-Product Balance (excl. tax)")
-    expect(html).toContain("RM 90,000.00 / RM 100,000.00")
-    const ps = html.match(/<div[^>]*data-product-balance="ps"[^>]*>/)?.[0] ?? ""
-    expect(ps).not.toBe("")
-    expect(ps).not.toContain("aria-invalid")
-    expect(ps).not.toContain("destructive")
+    expect(html).toContain(`${formatMoney(90000, "MYR")} / ${formatMoney(100000, "MYR")}`)
+    const psd = html.match(/<div[^>]*data-product-balance="ps"[^>]*>/)?.[0] ?? ""
+    expect(psd).not.toBe("")
+    expect(psd).not.toContain("aria-invalid")
+    expect(psd).not.toContain("destructive")
+
+    const usdHtml = render([row("m1", "Training", "10000.00", "training"), row("m2", "PS", "100000.00", "ps")], "USD")
+    expect(usdHtml).toContain(formatMoney(100000, "USD"))
+    expect(usdHtml).not.toContain("RM 100,000.00")
   })
 
   it('offers "Whole deal (flexible)" and does not flag a row without a product', () => {

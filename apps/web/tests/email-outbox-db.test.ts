@@ -339,7 +339,7 @@ describe.skipIf(!url)("JIE-20 email outbox, Resend/SMTP routing & RLS in Postgre
     const delivered: OutboundEmailMessage[] = []
     const disabledResult = await drainDueEmailOutboxes({
       db: typedDb,
-      checkAccess: async () => ({ mode: "service_disabled" }),
+      checkAccess: async () => ({ mode: "maintenance" }),
       sendMail: async (msg) => {
         delivered.push(msg)
       },

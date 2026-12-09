@@ -1,16 +1,17 @@
 # JIE-113 Mark as Won: release notes and rollout
 
-Date: 3 Dec 2026. Spec: `docs/superpowers/specs/2026-12-03-quotation-won-flow-design.md`.
+Date: 3 Dec 2026 (Updated 8 Dec 2026 for Migration `0128` — Deal Scope & Multi-Realised Quotations). Spec: `docs/superpowers/specs/2026-12-03-quotation-won-flow-design.md`.
 
 ## What changes
 
 - Quotation status **Accepted** is renamed **Won** (database enum value, filters, saved views, reports, badge, documentation).
 - One **Mark as Won** action replaces **Accept** and **Record customer acceptance**. It records the Proof of Purchase and moves the Funnel to Closed Won in the same transaction. Blockers, warnings and info appear in the dialog before submit.
-- Below 4a, a Won request goes to the manager. The quotation shows "Won — waiting for approval" and is locked. Approval applies both changes together.
-- **Undo Won** (Sales Admin, Admin; reason required; migration `0124_sales_admin_won_undo` grants `quotation.acceptance_undo` to system Sales Admin roles) restores the quotation's previous status and reopens the Funnel at 4a if this Won closed it. Blocked while a Project is linked or a milestone is invoiced.
+- Below 4a, a Won request goes to the manager. The quotation shows "Won — waiting for approval" and is locked. **Option A+ (8 Dec):** default 100% milestone seeding is deferred until manager approval (leaving 0 orphan milestones while pending or if rejected/cancelled).
+- **Undo Won** (Sales Admin, Admin; reason required; migration `0124_sales_admin_won_undo` grants `quotation.acceptance_undo` to system Sales Admin roles) restores the quotation's previous status and reopens the Funnel at 4a only if no other Realised (`won`) quotations remain on the Funnel (`0128`). Blocked while a Project is linked or a milestone is invoiced.
 - Choosing Closed Won on a Funnel whose Primary quotation is not Won opens Mark as Won.
 - Sales Admin can Mark as Won on an open Funnel and close it: `quotation.manage_any` stands in for `stage.advance` on the Mark as Won path only (ordinary stage moves are unchanged).
-- Mark as Won creates a single 100% Planned milestone when the Funnel has none. The Won backfill and a Funnel that is already Closed Won get none.
+- **Multi-Realised Quotations (`0128`):** Multiple quotations on the same Funnel can now be marked Won (`realisation_kind`: **Full**, **Partial / Subsidiary**, or **Addendum**), keeping one Primary baseline alongside progressive POs or addenda.
+- **Milestone seeding & RM 0.00 FOC:** When approved/accepted on a non-zero Funnel with no payment milestones, Mark as Won creates a single 100% Planned milestone (or proportionally for `partial` realisations). **RM 0.00 / 100%-FOC** deals advance to `4a` and close Realised with `0` payment milestones.
 - Permission `quotation.record_acceptance` is removed. Labels: `quotation.accept` is "Mark quotations as Won", `quotation.acceptance_undo` is "Undo Won on a quotation" (keys unchanged).
 - Settings "Acceptance backfill" is now "Won backfill" (Mark old Closed Won Funnels as Won). Same feature and permission.
 - **API change (`/api/v1`):** quotation `status` value `accepted` becomes `won`. Integrations that filter on or read `accepted` must be updated.
@@ -21,11 +22,7 @@ Run the release outside office hours. The old web container keeps serving briefl
 
 ## Won request rejected or cancelled
 
-When a Won request is rejected or cancelled, the quotation status and the Funnel stage do not change. These stay:
-
-- a Primary switch made at request time (Sales Admin can switch Primary back);
-- a seeded 100% Planned milestone (Sales Admin can delete the Planned row);
-- any Project Nature or Project Code entered in the dialog.
+When a below-`4a` Won request is rejected or cancelled, the quotation status and Funnel stage do not change and **no orphan payment milestones are seeded** (Option A+ defers default milestone creation until Manager approval). Any Primary switch or Project Nature/Code selected in the dialog remains recorded and can be adjusted by Sales Admin.
 
 ## Production data to finish after release
 
@@ -54,4 +51,4 @@ The 344 legacy Closed Won Funnels without a quotation are untouched.
 
 ## Team notice (text)
 
-> Mark as Won is live. On a Sent quotation, choose **Mark as Won**, upload the Proof of Purchase (PO / LOA) and the Funnel moves to Closed Won in one step. Accept and Record customer acceptance are gone, and "Accepted" is now "Won". If the Funnel is below 4a, your manager is asked to approve and the quotation stays locked until they decide. A variation order or extra PO needs a new Funnel with the same Opportunity and Project Code. Sales Admin can Undo Won with a reason.
+> Mark as Won & **Deal Scope** are live. On a Sent quotation, choose **Mark as Won**, upload the Proof of Purchase (PO / LOA), pick **Full**, **Partial (Subsidiary)**, or **Addendum**, and the Funnel moves to Closed Won cleanly while keeping `Deal Scope = Payment Milestones = Funnel Contract Amount`. Accept and Record customer acceptance are gone, and "Accepted" is now "Won" (Realised). Multiple subsidiary/phased POs or addenda can be realised on the same Funnel (use **Unlock Deal Scope** when scope diverges from the Primary quote), or split into a separate Funnel if managed independently. Below 4a, your manager approves first (milestones seed only upon approval), RM 0.00 FOC deals close with zero milestones, and Sales Admin can Undo Won or Return Approved Primaries to Draft before invoicing begins.

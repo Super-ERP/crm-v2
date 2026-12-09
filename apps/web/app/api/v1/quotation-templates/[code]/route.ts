@@ -1,8 +1,8 @@
 import { and, eq } from "drizzle-orm"
 import { NextResponse } from "next/server"
 import { corsHeaders, preflight } from "@/lib/api-cors"
-import { enforceApiRateLimit } from "@/lib/api-rate-limit"
-import { getApiContext, withApiTenant } from "@/lib/api-auth"
+import { withApiTenant } from "@/lib/api-auth"
+import { authenticateV1Request } from "@/lib/api-v1-auth"
 import { PERMISSIONS } from "@/lib/permissions"
 import {
   clearTenantQuotationTemplateCode,
@@ -29,10 +29,9 @@ export async function GET(
   req: Request,
   { params }: { params: Promise<{ code: string }> }
 ) {
-  const ctx = await getApiContext(req)
-  if (!ctx) return err("unauthorized", "Missing or invalid API key", 401, req)
-  const limited = enforceApiRateLimit(req, ctx)
-  if (limited) return limited
+  const authResult = await authenticateV1Request(req)
+  if (!authResult.ok) return authResult.response
+  const { ctx } = authResult
 
   const { code } = await params
   const normalized = toNormalizedTemplateCode(code)
@@ -59,10 +58,9 @@ export async function PATCH(
   req: Request,
   { params }: { params: Promise<{ code: string }> }
 ) {
-  const ctx = await getApiContext(req)
-  if (!ctx) return err("unauthorized", "Missing or invalid API key", 401, req)
-  const limited = enforceApiRateLimit(req, ctx)
-  if (limited) return limited
+  const authResult = await authenticateV1Request(req)
+  if (!authResult.ok) return authResult.response
+  const { ctx } = authResult
 
   const { code } = await params
   const normalized = toNormalizedTemplateCode(code)
@@ -153,10 +151,9 @@ export async function DELETE(
   req: Request,
   { params }: { params: Promise<{ code: string }> }
 ) {
-  const ctx = await getApiContext(req)
-  if (!ctx) return err("unauthorized", "Missing or invalid API key", 401, req)
-  const limited = enforceApiRateLimit(req, ctx)
-  if (limited) return limited
+  const authResult = await authenticateV1Request(req)
+  if (!authResult.ok) return authResult.response
+  const { ctx } = authResult
 
   const { code } = await params
   const normalized = toNormalizedTemplateCode(code)

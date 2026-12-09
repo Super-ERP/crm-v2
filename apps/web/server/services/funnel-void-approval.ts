@@ -15,8 +15,11 @@ import { enqueueNotification, enqueueNotificationsForMembers, lookupMemberName }
 async function activeMembersWithPermissions(tx: Tx, ctx: ServerContext) {
   const rows = await tx.execute<{id:string;keys:string[]}>(sql`select m.id,array_agg(distinct p.key) as keys from member m
     join membership_profiles mp on mp.member_id=m.id and mp.tenant_id=m.organization_id
-    join member_roles mr on mr.member_id=m.id and mr.tenant_id=m.organization_id
-    join roles r on r.id=mr.role_id and r.tenant_id=m.organization_id
+    join roles r on r.tenant_id=m.organization_id and r.id in (
+      select mr.role_id from member_roles mr where mr.member_id=m.id and mr.tenant_id=m.organization_id
+      union all
+      select mp.role_id where not exists (select 1 from member_roles mr where mr.member_id=m.id and mr.tenant_id=m.organization_id)
+    )
     join role_permissions rp on rp.role_id=r.id and rp.tenant_id=m.organization_id
     join permissions p on p.id=rp.permission_id
     where m.organization_id=${ctx.tenantId} and mp.status='active' group by m.id`)
@@ -123,5 +126,21 @@ export async function decideFunnelVoid(tx: Tx, ctx: ServerContext, requestId: st
     ],
   })
   if (outboxId && outboxIds) outboxIds.push(outboxId)
+  return { funnelId: request.funnelId, retainedFunnelId: request.retainedFunnelId }
+}
+
+export async function cancelFunnelVoid(tx: Tx, ctx: ServerContext, requestId: string, note?: string) {
+  if (!ctx.memberId && !ctx.isSuperadmin) throw new Error("FORBIDDEN")
+  const [request] = await tx.select().from(funnelVoidRequests).where(and(eq(funnelVoidRequests.id, requestId), eq(funnelVoidRequests.tenantId, ctx.tenantId))).for("update")
+  if (!request) throw new Error("Request not available")
+  if (request.status !== "pending") throw new Error("Request already decided")
+  if (request.requesterMemberId !== ctx.memberId && !canManageAllRecords(ctx) && !ctx.isSuperadmin) {
+    throw new Error("Only the requester or an administrator can cancel this request")
+  }
+  const cancelledByAdmin = request.requesterMemberId !== ctx.memberId
+  const decisionNote = note?.trim() || (cancelledByAdmin ? "Cancelled by administrator" : null)
+  await tx.update(funnelVoidRequests).set({ status: "cancelled", decidedAt: new Date(), decidedByMemberId: ctx.memberId ?? null, decisionNote }).where(eq(funnelVoidRequests.id, request.id))
+  await writeAudit(tx, ctx, { action: "funnel.void_cancelled", entityType: "opportunity", entityId: request.funnelId, after: { requestId, cancelledByAdmin, decisionNote } })
+  await logActivity(tx, ctx, { entityType: "opportunity", entityId: request.funnelId, type: "system", subject: "Void request cancelled", body: decisionNote ?? undefined })
   return { funnelId: request.funnelId, retainedFunnelId: request.retainedFunnelId }
 }

@@ -56,6 +56,7 @@ function taxLabel(doc: QuotationDocument): string {
 }
 
 function CompanyHeader({ doc }: { doc: QuotationDocument }) {
+  const companyName = doc.company.legalName || doc.entityName
   const logoUrl = `/api/tenant-logo?v=${encodeURIComponent(doc.company.logoVersion ?? "none")}`
   return (
     <header className="grid grid-cols-[29%_1fr] items-start gap-6 pb-3">
@@ -64,14 +65,14 @@ function CompanyHeader({ doc }: { doc: QuotationDocument }) {
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={logoUrl}
-            alt={doc.entityName}
+            alt={companyName}
             className="h-[22mm] max-w-[55mm] object-contain object-left"
           />
         ) : null}
       </div>
       <div className="text-[10px] leading-[1.35]">
         <div className="text-[13px] font-bold uppercase">
-          {doc.entityName}
+          {companyName}
           {doc.company.registrationNo ? ` ${doc.company.registrationNo}` : ""}
         </div>
         {doc.company.address ? <div className="whitespace-pre-line uppercase">{doc.company.address}</div> : null}

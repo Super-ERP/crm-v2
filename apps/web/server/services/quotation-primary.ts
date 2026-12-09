@@ -1,5 +1,5 @@
 import "server-only"
-import { and, eq, ne, isNull, inArray, desc } from "drizzle-orm"
+import { and, eq, ne, isNull, inArray, desc, sql } from "drizzle-orm"
 import type { Tx } from "@/db"
 import { funnels, quotations, opportunityProducts } from "@/db/schema"
 import { PRIMARY_ELIGIBLE_STATUSES } from "@/lib/quotation-primary"
@@ -16,6 +16,7 @@ export async function reassignPrimaryAfterRemoval(
     .select({
       primaryQuotationId: funnels.primaryQuotationId,
       currency: funnels.currency,
+      dealScopeMode: funnels.dealScopeMode,
     })
     .from(funnels)
     .where(eq(funnels.id, funnelId))
@@ -34,7 +35,7 @@ export async function reassignPrimaryAfterRemoval(
         ...(opp.currency ? [eq(quotations.currency, opp.currency)] : [])
       )
     )
-    .orderBy(desc(quotations.createdAt), desc(quotations.id))
+    .orderBy(sql`case when ${quotations.status} = 'won' then 0 else 1 end`, desc(quotations.createdAt), desc(quotations.id))
     .limit(1)
 
   if (candidate) {
@@ -59,11 +60,15 @@ export async function reassignPrimaryAfterRemoval(
     // Opportunity Product behaviour).
     await syncFunnelProductsFromQuote(tx, ctx.tenantId, funnelId, candidate.id)
   } else {
-    // No eligible primary remains: clear the pointer AND reset the amount,
-    // while retaining the Funnel Product List as standalone records.
+    // No eligible primary remains: clear the pointer. In `synced` mode reset amount
+    // cleanly; in `independent` mode let syncOpportunityAmount recompute from Deal Scope.
     await tx
       .update(funnels)
-      .set({ primaryQuotationId: null, amount: null, updatedAt: new Date() })
+      .set({
+        primaryQuotationId: null,
+        ...(opp.dealScopeMode === "synced" ? { amount: null } : {}),
+        updatedAt: new Date(),
+      })
       .where(eq(funnels.id, funnelId))
     await tx
       .update(opportunityProducts)
@@ -75,7 +80,8 @@ export async function reassignPrimaryAfterRemoval(
       .where(
         and(
           eq(opportunityProducts.tenantId, ctx.tenantId),
-          eq(opportunityProducts.funnelId, funnelId)
+          eq(opportunityProducts.funnelId, funnelId),
+          eq(opportunityProducts.quotationId, removedQuotationId)
         )
       )
   }

@@ -41,6 +41,7 @@ import { AccountQuickCreate } from "@/components/quick-create-account"
 import { ContactQuickCreate } from "@/components/quick-create-contact"
 import { useOpenOnNewParam } from "@/hooks/use-open-on-new-param"
 import { getProjectNatureOptions } from "./commit-setup-actions"
+import { accountKindLabel, isPureResellerAccount } from "@/lib/account-kind"
 import type { Option, MemberOption, FunnelWithStages } from "@/lib/lookups"
 import { createOpportunity } from "./actions"
 
@@ -49,7 +50,7 @@ import { DEFAULT_CURRENCIES } from "@/lib/tenant-defaults"
 const schema = z.object({
   name: z.string().min(1, "Name is required"),
   projectNatureCode: z.string().optional(),
-  accountId: z.string().min(1, "Account is required"),
+  accountId: z.string().min(1, "End User Account is required"),
   primaryPersonId: z.string().optional(),
   pipelineId: z.string().min(1, "Funnel is required"),
   currentStageId: z.string().min(1, "Stage is required"),
@@ -104,18 +105,22 @@ export function OpportunityForm({
         .filter((s) => s.kind === "OPEN")
         .sort((a, b) => a.sortOrder - b.sortOrder)[0] ?? defaultFunnel.stages[0]
     : undefined
-  const initialAccount = accounts.find(
-    (account) => account.id === (opportunityId ? accounts[0]?.id : presetAccountId)
-  )
+  const presetAccount = !opportunityId && presetAccountId
+    ? accounts.find((account) => account.id === presetAccountId)
+    : undefined
+  const defaultAccountId = opportunityId
+    ? (accounts[0]?.id ?? "")
+    : presetAccount && !isPureResellerAccount(presetAccount)
+      ? presetAccount.id
+      : ""
+  const initialAccount = accounts.find((account) => account.id === defaultAccountId)
 
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: {
       name: "",
       projectNatureCode: "",
-      accountId: opportunityId
-        ? (accounts[0]?.id ?? "")
-        : (presetAccountId ?? ""),
+      accountId: defaultAccountId,
       primaryPersonId: "",
       pipelineId: defaultFunnel?.id ?? "",
       currentStageId: firstOpenStage?.id ?? "",
@@ -133,7 +138,12 @@ export function OpportunityForm({
   // Picker options become local state seeded from props so inline "+ Create"
   // can append the new record and have it be immediately selectable.
   const [accountOptions, setAccountOptions] = React.useState(accounts)
-  const selectedAccountOwnerId = accountOptions.find((account) => account.id === selectedAccountId)?.ownerMemberId
+  const selectableAccounts = React.useMemo(
+    () => (opportunityId ? accountOptions : accountOptions.filter((a) => !isPureResellerAccount(a))),
+    [opportunityId, accountOptions]
+  )
+  const selectedAccount = accountOptions.find((account) => account.id === selectedAccountId)
+  const selectedAccountOwnerId = selectedAccount?.ownerMemberId
   const selectedAccountOwnerName = members.find((member) => member.memberId === selectedAccountOwnerId)?.name ?? "No account owner assigned"
   const [allPersons, setAllPersons] = React.useState(persons)
 
@@ -237,7 +247,7 @@ export function OpportunityForm({
                 name="accountId"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel required>Account</FormLabel>
+                    <FormLabel required>End User Account</FormLabel>
                     <FormControl>
                       <Combobox
                         value={field.value}
@@ -254,13 +264,13 @@ export function OpportunityForm({
                           }
                         }}
                         disabled={!!opportunityId}
-                        options={accountOptions.map((a) => ({
+                        options={selectableAccounts.map((a) => ({
                           value: a.id,
-                          label: a.name,
+                          label: a.accountType === "reseller" ? `${a.name} (${accountKindLabel(a)})` : a.name,
                         }))}
-                        placeholder="Pick an account…"
-                        searchPlaceholder="Search accounts…"
-                        emptyMessage="No accounts found."
+                        placeholder="Pick an End User account…"
+                        searchPlaceholder="Search End User accounts…"
+                        emptyMessage="No eligible accounts found."
                         onCreate={(q) =>
                           setAccountCreate({ open: true, name: q })
                         }
@@ -270,6 +280,15 @@ export function OpportunityForm({
                       <FormDescription>
                         Inherited from the parent Opportunity.
                       </FormDescription>
+                    ) : (
+                      <FormDescription>
+                        Select the End User customer. For reseller deals, choose the Reseller later under Quotation → Bill To.
+                      </FormDescription>
+                    )}
+                    {!opportunityId && selectedAccount?.accountType === "reseller" ? (
+                      <p className="text-xs text-amber-700 dark:text-amber-400">
+                        This account is marked {accountKindLabel(selectedAccount)}. Confirm they are the true End User here — for channel deals, pick the End User customer instead.
+                      </p>
                     ) : null}
                     <FormMessage />
                   </FormItem>

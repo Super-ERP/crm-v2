@@ -35,7 +35,6 @@ jobs:
           labels="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${SOURCE_SHA}/pulls" --jq '.[0].labels[].name' 2>/dev/null || true)"
           if printf '%s\n' "$labels" | grep -qx 'release:none'; then
             echo "erp=false" >> "$GITHUB_OUTPUT"
-            echo "vendor=false" >> "$GITHUB_OUTPUT"
             echo "bump=none" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -89,7 +88,4 @@ jobs:
         if: steps.version.outputs.release == 'true'
         env:
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
-        run: gh workflow run release-images.yml --ref main -f ref="$RELEASE_TAG" -f deploy_vendor="${{ steps.scope.outputs.vendor }}"
-      - name: Deploy affected vendor service
-        if: steps.scope.outputs.vendor == 'true' && steps.scope.outputs.erp != 'true'
-        run: gh workflow run deploy-control-plane.yml --ref main -f environment=production -f source_sha="$SOURCE_SHA"
+        run: gh workflow run release-images.yml --ref main -f ref="$RELEASE_TAG"

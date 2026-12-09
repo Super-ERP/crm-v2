@@ -5,14 +5,10 @@
 		max_size 28MB
 	}
 
-	@internal_deployment path /api/internal/deployment/*
-	route {
-		respond @internal_deployment 404
-		reverse_proxy web:3000 {
-			transport http {
-				dial_timeout 10s
-				response_header_timeout 30s
-			}
+	reverse_proxy web:3000 {
+		transport http {
+			dial_timeout 10s
+			response_header_timeout 30s
 		}
 	}
 

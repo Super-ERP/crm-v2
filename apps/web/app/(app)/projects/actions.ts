@@ -1023,7 +1023,7 @@ export async function updateMilestone(
 
       if(input.expectedInvoiceMonth!==undefined || input.expectedInvoiceYear!==undefined) validateBillingSchedule([{title:input.title??existing.title,amount:nextAmount,expectedInvoiceMonth:input.expectedInvoiceMonth??existing.expectedInvoiceMonth??'',expectedInvoiceYear:input.expectedInvoiceYear??existing.expectedInvoiceYear??0}])
       if(input.amount!==undefined && cents(Number(nextAmount))!==cents(Number(existing.amount))) {
-        const linked=await tx.execute(sql`select 1 from finance_docs where milestone_id=${id} and tenant_id=${ctx.tenantId} limit 1`)
+        const linked=await tx.execute(sql`select 1 from finance_docs where milestone_id=${id} and tenant_id=${ctx.tenantId} and status<>'cancelled' limit 1`)
         if(existing.status==='invoiced' || linked.length) throw new Error('Amounts with invoice history cannot be changed.')
       }
       // Reconciliation: block edits that push the milestone total over the

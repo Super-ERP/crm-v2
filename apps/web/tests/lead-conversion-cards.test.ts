@@ -27,4 +27,10 @@ describe("lead conversion review cards", () => {
     expect(html).not.toContain(">Approve<")
     expect(renderToStaticMarkup(createElement(LeadConversionApprovalCard, { row: { ...row, status: "approved", canCancel: false }, incoming: false }))).not.toContain("Cancel request")
   })
+  it("shows only Cancel request for non-assigned Admin override on incoming view", () => {
+    const html = renderToStaticMarkup(createElement(LeadConversionApprovalCard, { row: { ...row, canDecide: false, canCancel: true }, incoming: true }))
+    expect(html).toContain("Cancel request")
+    expect(html).not.toContain("Confirm account")
+    expect(html).not.toContain(">Reject<")
+  })
 })

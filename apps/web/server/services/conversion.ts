@@ -31,12 +31,12 @@ import { writeAudit } from "@/server/audit"
 import { enqueueNotification, enqueueNotificationsForMembers, lookupMemberName } from "./notifications"
 import { scheduleOutboxDrain } from "./mailer"
 import {
-  visibleMemberIds,
   ownsOrManages,
   canManageAllRecords,
 } from "@/lib/access-scope"
+import { manageableMemberIds } from "@/lib/write-scope"
 import type { ServerContext } from "@/lib/server-context"
-import { convertedLeadAccountFields } from "@/lib/account-kind"
+import { convertedLeadAccountFields, isPureResellerAccount, PURE_RESELLER_DEAL_ERROR } from "@/lib/account-kind"
 
 export type ConversionResult = {
   accountId: string
@@ -92,7 +92,7 @@ export async function convertLead(ctx: ServerContext, input: LeadConversionInput
   const outcome = await runInTenant(ctx.tenantId, async tx => {
     const [lead] = await tx.select().from(leads).where(and(eq(leads.id, input.leadId), isNull(leads.deletedAt))).limit(1).for("update")
     if (!lead) throw new Error("Lead not found")
-    const visible = await visibleMemberIds(tx, ctx)
+    const visible = await manageableMemberIds(tx, ctx)
     if (!canManageAllRecords(ctx) && !ownsOrManages(visible, lead.ownerMemberId)) throw new Error("FORBIDDEN: not permitted on this lead")
     await validateLeadAndAccount(tx, ctx, lead, input)
     const pending = await tx.execute(sql`SELECT id FROM lead_conversion_approval_requests WHERE tenant_id = ${ctx.tenantId} AND lead_id = ${lead.id} AND status = 'pending'`)
@@ -155,11 +155,12 @@ async function validateLeadAndAccount(tx: Tx, ctx: ServerContext, lead: typeof l
       .limit(1)
       .for("share")
     if (!parent) throw new Error("Parent account not found")
-    const visible = await visibleMemberIds(tx, ctx)
+    const visible = await manageableMemberIds(tx, ctx)
     const family = await getAccountFamily(tx, ctx.tenantId, parent.id)
     const rootAccount = family?.rootAccount ?? parent
+    const isResellerParent = parent.accountType === "reseller" || rootAccount.accountType === "reseller"
     if (
-      parent.accountType !== "reseller" &&
+      !isResellerParent &&
       !canManageAllRecords(ctx) &&
       !ownsOrManages(visible, parent.ownerMemberId) &&
       !ownsOrManages(visible, rootAccount.ownerMemberId)
@@ -196,10 +197,12 @@ async function validateLeadAndAccount(tx: Tx, ctx: ServerContext, lead: typeof l
   if (input.existingAccountId) {
     const [account] = await tx.select().from(accounts).where(and(eq(accounts.id, input.existingAccountId), isNull(accounts.deletedAt))).limit(1).for("share")
     if (!account) throw new Error("Account not found")
-    const visible = await visibleMemberIds(tx, ctx)
+    const visible = await manageableMemberIds(tx, ctx)
     const family = await getAccountFamily(tx, ctx.tenantId, account.id)
     const rootAccount = family?.rootAccount ?? account
+    const isResellerAccount = account.accountType === "reseller" || rootAccount.accountType === "reseller"
     if (
+      !isResellerAccount &&
       !canManageAllRecords(ctx) &&
       !ownsOrManages(visible, account.ownerMemberId) &&
       !ownsOrManages(visible, rootAccount.ownerMemberId)
@@ -207,6 +210,9 @@ async function validateLeadAndAccount(tx: Tx, ctx: ServerContext, lead: typeof l
     if (!normalizeRegistrationNumber(account.registrationNumber)) throw new Error("Add the existing account SSM registration number before conversion")
     if (!account.code?.trim()) throw new Error("Assign the existing account code before conversion")
     if (!account.ownerMemberId) throw new Error("Assign an account owner before converting this lead.")
+    if (input.createOpportunity && !input.existingOpportunityId && isPureResellerAccount(account)) {
+      throw new Error(PURE_RESELLER_DEAL_ERROR)
+    }
     rootAccountId = rootAccount.id
     familyAccountIds = family?.allAccountIds ?? [account.id]
   }
@@ -224,7 +230,7 @@ async function validateLeadAndAccount(tx: Tx, ctx: ServerContext, lead: typeof l
     if (rootAccountId && existingOpp.accountId !== rootAccountId && !familyAccountIds.includes(existingOpp.accountId)) {
       throw new Error("Selected opportunity does not belong to the parent account")
     }
-    const visible = await visibleMemberIds(tx, ctx)
+    const visible = await manageableMemberIds(tx, ctx)
     if (!canManageAllRecords(ctx) && !ownsOrManages(visible, existingOpp.ownerMemberId)) {
       throw new Error("FORBIDDEN: not permitted on this opportunity")
     }
@@ -253,7 +259,12 @@ export async function decideLeadConversion(ctx: ServerContext, requestId: string
     const [request] = await tx.execute<{ id: string; lead_id: string; requester_member_id: string; status: string; account_confirmed_by: string | null; reviewed_account_code: string | null; input_snapshot: LeadConversionInput; lead_snapshot: unknown }>(sql`SELECT * FROM lead_conversion_approval_requests WHERE tenant_id = ${ctx.tenantId} AND id = ${requestId} FOR UPDATE`)
     if (!request || request.status !== "pending") throw new Error("Pending request not found")
     if (decision === "cancelled") {
-      if (ctx.memberId !== request.requester_member_id) throw new Error("Only the requester can cancel this request")
+      if (ctx.memberId !== request.requester_member_id && !canManageAllRecords(ctx) && !ctx.isSuperadmin) {
+        throw new Error("Only the requester or an administrator can cancel this request")
+      }
+      if (!reason?.trim() && ctx.memberId !== request.requester_member_id) {
+        reason = "Cancelled by administrator"
+      }
     } else if (request.account_confirmed_by) {
       if (decision === "confirmed") throw new Error("Account review already completed")
       if (!ctx.memberId || ctx.memberId === request.account_confirmed_by || ctx.memberId === request.requester_member_id ||
@@ -271,7 +282,7 @@ export async function decideLeadConversion(ctx: ServerContext, requestId: string
       if (ctx.memberId === request.requester_member_id) throw new Error("Cannot decide your own request")
       const [source] = await tx.select().from(leads).where(and(eq(leads.id, request.lead_id), isNull(leads.deletedAt))).limit(1).for("update")
       if (!source) throw new Error("Lead not found")
-      const visible = await visibleMemberIds(tx, ctx)
+      const visible = await manageableMemberIds(tx, ctx)
       if (!canManageAllRecords(ctx) && !ownsOrManages(visible, source.ownerMemberId)) throw new Error("FORBIDDEN: not permitted on this lead")
     }
     // A dry run checks the step the request is actually at; Sales Admin has not entered account details yet.
@@ -319,7 +330,7 @@ export async function decideLeadConversion(ctx: ServerContext, requestId: string
       const keys = new Set(permissions.map(p => p.key))
       const requesterCtx: ServerContext = { ...ctx, memberId: request.requester_member_id, userId: permissions[0]?.userId ?? "", isSuperadmin: false, permissions: keys, can: key => keys.has(key) }
       if (!requesterCtx.can(PERMISSIONS.LEAD_CONVERT)) throw new Error("Requester no longer has permission to convert leads")
-      const requesterVisible = await visibleMemberIds(tx, requesterCtx)
+      const requesterVisible = await manageableMemberIds(tx, requesterCtx)
       if (!canManageAllRecords(requesterCtx) && !ownsOrManages(requesterVisible, lead.ownerMemberId)) throw new Error("Requester no longer has access to this lead")
       await validateLeadAndAccount(tx, requesterCtx, lead, reviewedInput)
       await validateLeadAndAccount(tx, ctx, lead, reviewedInput)
@@ -370,7 +381,7 @@ export async function decideLeadConversion(ctx: ServerContext, requestId: string
       if (options.dryRun) throw new ReadinessPassed()
       result = await executeConversion(tx, ctx, reviewedInput, request.requester_member_id)
     }
-    await tx.execute(sql`UPDATE lead_conversion_approval_requests SET status = ${decision}, decision_note = ${reason?.trim() || null}, decided_at = now(), decided_by_member_id = ${ctx.memberId} WHERE tenant_id = ${ctx.tenantId} AND id = ${requestId}`)
+    await tx.execute(sql`UPDATE lead_conversion_approval_requests SET status = ${decision}, decision_note = ${reason?.trim() || null}, decided_at = now(), decided_by_member_id = ${ctx.memberId ?? null} WHERE tenant_id = ${ctx.tenantId} AND id = ${requestId}`)
     await writeAudit(tx, ctx, { action: `lead.conversion_${decision}`, entityType: "lead", entityId: request.lead_id, after: { requestId, reason: reason?.trim(), review: decision === "approved" ? review : undefined, result } })
     if (!options.dryRun && (decision === "approved" || decision === "rejected")) {
       const leadName = (request.lead_snapshot as { name?: string } | null)?.name ?? "Lead"
@@ -429,10 +440,12 @@ async function executeConversion(tx: Tx, ctx: ServerContext, input: LeadConversi
     let accountId = input.existingAccountId ?? null
     let rootAccountId = input.existingAccountId ?? null
     let accountOwnerMemberId: string | null = null
+    let isResellerFamily = false
+    const convertingOwnerMemberId = lead.ownerMemberId ?? initiatingMemberId ?? null
     if (accountId) {
-      const visible = await visibleMemberIds(tx, ctx)
+      const visible = await manageableMemberIds(tx, ctx)
       const [dest] = await tx
-        .select({ ownerMemberId: accounts.ownerMemberId })
+        .select({ ownerMemberId: accounts.ownerMemberId, accountType: accounts.accountType })
         .from(accounts)
         .where(and(eq(accounts.id, accountId), isNull(accounts.deletedAt)))
         .limit(1)
@@ -442,7 +455,9 @@ async function executeConversion(tx: Tx, ctx: ServerContext, input: LeadConversi
       const rootAccount = family?.rootAccount
       rootAccountId = rootAccount?.id ?? accountId
       accountOwnerMemberId = dest.ownerMemberId
+      isResellerFamily = dest.accountType === "reseller" || rootAccount?.accountType === "reseller"
       if (
+        !isResellerFamily &&
         !canManageAllRecords(ctx) &&
         !ownsOrManages(visible, dest.ownerMemberId) &&
         !(rootAccount && ownsOrManages(visible, rootAccount.ownerMemberId))
@@ -452,13 +467,14 @@ async function executeConversion(tx: Tx, ctx: ServerContext, input: LeadConversi
     }
     if (!accountId) {
       const parentAccountId = input.parentAccountId || null
-      let parentRow: { id: string; ownerMemberId: string | null; registrationNumber: string | null; currency: string } | null = null
+      let parentRow: { id: string; ownerMemberId: string | null; accountType: string | null; registrationNumber: string | null; currency: string } | null = null
       let rootOwnerMemberId: string | null = null
       if (parentAccountId) {
         const [parent] = await tx
           .select({
             id: accounts.id,
             ownerMemberId: accounts.ownerMemberId,
+            accountType: accounts.accountType,
             registrationNumber: accounts.registrationNumber,
             currency: accounts.currency,
           })
@@ -471,6 +487,7 @@ async function executeConversion(tx: Tx, ctx: ServerContext, input: LeadConversi
         const parentFamily = await getAccountFamily(tx, ctx.tenantId, parentAccountId)
         rootAccountId = parentFamily?.rootAccount.id ?? parent.id
         rootOwnerMemberId = parentFamily?.rootAccount.ownerMemberId ?? parent.ownerMemberId
+        isResellerFamily = parent.accountType === "reseller" || parentFamily?.rootAccount.accountType === "reseller"
       }
 
       // Company code is compulsory on the new-account path (used in project
@@ -508,10 +525,11 @@ async function executeConversion(tx: Tx, ctx: ServerContext, input: LeadConversi
         input.newAccount?.registrationNumber?.trim() ||
         parentRow?.registrationNumber?.trim() ||
         null
-      const newOwnerMemberId =
-        parentRow
-          ? (parentRow.ownerMemberId ?? rootOwnerMemberId ?? lead.ownerMemberId ?? initiatingMemberId)
-          : (lead.ownerMemberId ?? initiatingMemberId)
+      const newOwnerMemberId = isResellerFamily
+        ? convertingOwnerMemberId
+        : parentRow
+          ? (parentRow.ownerMemberId ?? rootOwnerMemberId ?? convertingOwnerMemberId)
+          : convertingOwnerMemberId
 
       const [acc] = await tx
         .insert(accounts)
@@ -533,6 +551,9 @@ async function executeConversion(tx: Tx, ctx: ServerContext, input: LeadConversi
       accountOwnerMemberId = acc.ownerMemberId
     }
     if (!accountOwnerMemberId) throw new Error("Assign an account owner before converting this lead.")
+    const recordOwnerMemberId = isResellerFamily
+      ? (convertingOwnerMemberId ?? accountOwnerMemberId)
+      : accountOwnerMemberId
 
     // Person under that account.
     const parts = (lead.name || "").trim().split(/\s+/)
@@ -543,7 +564,7 @@ async function executeConversion(tx: Tx, ctx: ServerContext, input: LeadConversi
       .values({
         tenantId: ctx.tenantId,
         accountId,
-        ownerMemberId: accountOwnerMemberId,
+        ownerMemberId: recordOwnerMemberId,
         firstName,
         lastName,
         email: lead.email,
@@ -599,7 +620,9 @@ async function executeConversion(tx: Tx, ctx: ServerContext, input: LeadConversi
         undefined,
         rootAcc?.currency
       )
-      const ownerMemberId = rootAcc?.ownerMemberId ?? accountOwnerMemberId
+      const ownerMemberId = isResellerFamily
+        ? (convertingOwnerMemberId ?? rootAcc?.ownerMemberId ?? accountOwnerMemberId)
+        : (rootAcc?.ownerMemberId ?? accountOwnerMemberId)
       if (input.existingOpportunityId) {
         const [existingOpp] = await tx
           .select({

@@ -52,7 +52,7 @@ function templateContext(doc: QuotationDocument) {
   const contactName = doc.contact?.name ?? "—"
 
   return {
-    entityName: doc.entityName,
+    entityName: doc.company.legalName || doc.entityName,
     entityRegistrationNo: doc.company.registrationNo ?? "",
     companyAddress: doc.company.address ?? "",
     companyPhone: formatMalaysianPhone(doc.company.phone),

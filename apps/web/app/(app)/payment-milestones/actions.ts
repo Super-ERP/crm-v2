@@ -39,11 +39,13 @@ import {
   ownsOrManages,
   canManageAllRecords,
 } from "@/lib/access-scope"
+import { manageableMemberIds } from "@/lib/write-scope"
 import { logActivity } from "@/server/services/activity"
 import { writeAudit } from "@/server/audit"
 import { opportunityNetValue } from "@/server/services/value"
 import { milestoneName } from "@/lib/so-milestones"
 import {
+  canRevertInvoicedMilestone,
   canTransitionPaymentMilestone,
   type PaymentMilestoneStatus,
 } from "@/lib/payment-milestone-lifecycle"
@@ -200,7 +202,7 @@ export async function getPaymentMilestone(
     const [row] = await tx
       .select({
         m: paymentMilestones,
-        hasFinanceHistory: sql<boolean>`exists(select 1 from finance_docs d where d.milestone_id=${paymentMilestones.id} and d.tenant_id=${ctx.tenantId})`,
+        hasFinanceHistory: sql<boolean>`exists(select 1 from finance_docs d where d.milestone_id=${paymentMilestones.id} and d.tenant_id=${ctx.tenantId} and d.status<>'cancelled')`,
         currency: milestoneCurrency,
         funnelName: funnels.name,
         quoteNumber: quotations.quoteNumber,
@@ -311,7 +313,7 @@ export async function createFunnelMilestone(
           .limit(1)
           .for("update", { of: funnels })
         if (!funnel) throw new Error("Funnel not found")
-        const visible = await visibleMemberIds(tx, ctx)
+        const visible = await manageableMemberIds(tx, ctx)
         if (
           !canManageAllRecords(ctx) &&
           !ownsOrManages(visible, funnel.ownerMemberId)
@@ -443,7 +445,7 @@ export async function updateFunnelMilestone(
           .for("update")
 
         if (!funnel) throw new Error("Funnel not found")
-        const visible = await visibleMemberIds(tx, ctx)
+        const visible = await manageableMemberIds(tx, ctx)
         if (
           !canManageAllRecords(ctx) &&
           !ownsOrManages(visible, funnel?.ownerMemberId ?? null)
@@ -484,7 +486,7 @@ export async function updateFunnelMilestone(
         if (input.soNumber != null && (typeof input.soNumber !== "string" || input.soNumber.trim().length > 100)) throw new Error("Enter an SO number of up to 100 characters")
         const rewriting = Object.keys(input).some(key => key !== "status")
         if (rewriting) {
-          const linked = await tx.execute(sql`select 1 from finance_docs where milestone_id = ${id} and tenant_id = ${ctx.tenantId} limit 1`)
+          const linked = await tx.execute(sql`select 1 from finance_docs where milestone_id = ${id} and tenant_id = ${ctx.tenantId} and status <> 'cancelled' limit 1`)
           // The product link is classification, so locked rows may change it alongside the forecast period.
           const { opportunityProductId: _productLink, ...financeFields } = input
           void _productLink
@@ -608,7 +610,7 @@ export async function reorderFunnelMilestones(
         .limit(1)
       if (!funnel) throw new Error("Funnel not found")
 
-      const visible = await visibleMemberIds(tx, ctx)
+      const visible = await manageableMemberIds(tx, ctx)
       if (!canManageAllRecords(ctx) && !ownsOrManages(visible, funnel.ownerMemberId)) {
         throw new Error("FORBIDDEN: not permitted on this Funnel")
       }
@@ -685,7 +687,7 @@ export async function splitFunnelMilestones(
         .for("update", { of: funnels })
       if (!funnel) throw new Error("Funnel not found")
 
-      const visible = await visibleMemberIds(tx, ctx)
+      const visible = await manageableMemberIds(tx, ctx)
       if (!canManageAllRecords(ctx) && !ownsOrManages(visible, funnel.ownerMemberId)) {
         throw new Error("FORBIDDEN: not permitted on this Funnel")
       }
@@ -706,6 +708,7 @@ export async function splitFunnelMilestones(
       const linkedFinance = await tx.execute(sql`select 1 from finance_docs d
         join payment_milestones m on m.id = d.milestone_id and m.tenant_id = d.tenant_id
         where m.tenant_id = ${ctx.tenantId} and m.funnel_id = ${funnelId}
+        and d.status <> 'cancelled'
         and m.deleted_at is null limit 1`)
       if (linkedFinance.length) throw new Error("Milestones with finance history cannot be split. Use Void to request reviewed cancellation")
       const sources = await tx.select().from(paymentMilestones).where(and(eq(paymentMilestones.funnelId, funnelId), isNull(paymentMilestones.deletedAt)))
@@ -759,9 +762,9 @@ export async function splitPaymentMilestone(id: string, parts: SplitMilestonePar
       const [row] = await tx.select().from(paymentMilestones).where(and(eq(paymentMilestones.id, id), isNull(paymentMilestones.deletedAt))).for("update")
       if (!row?.funnelId) throw new Error("Milestone not found")
       const [funnel] = await tx.select().from(funnels).where(and(eq(funnels.id, row.funnelId), isNull(funnels.deletedAt))).for("update")
-      const visible = await visibleMemberIds(tx, ctx)
+      const visible = await manageableMemberIds(tx, ctx)
       if (!funnel || (!canManageAllRecords(ctx) && !ownsOrManages(visible, funnel.ownerMemberId))) throw new Error("FORBIDDEN: not permitted on this Funnel")
-      const linked = await tx.execute(sql`select 1 from finance_docs where milestone_id = ${id} and tenant_id = ${ctx.tenantId} limit 1`)
+      const linked = await tx.execute(sql`select 1 from finance_docs where milestone_id = ${id} and tenant_id = ${ctx.tenantId} and status <> 'cancelled' limit 1`)
       if (row.status === "invoiced" || linked.length) throw new Error("Invoiced milestones or milestones with finance history cannot be split.")
       validateBillingSchedule(parts.map(part => ({ ...part, expectedInvoiceMonth: part.expectedInvoiceMonth ?? row.expectedInvoiceMonth ?? "", expectedInvoiceYear: part.expectedInvoiceYear ?? row.expectedInvoiceYear ?? 0 })))
       if (parts.length < 2 || parts.some(p => !p.title.trim() || !Number.isFinite(Number(p.amount)) || Number(p.amount) <= 0) || parts.reduce((sum,p) => sum + cents(Number(p.amount)),0) !== cents(Number(row.amount))) throw new Error("At least two positive parts must sum exactly to the original amount.")
@@ -771,6 +774,78 @@ export async function splitPaymentMilestone(id: string, parts: SplitMilestonePar
     })
     revalidateMilestoneViews()
     revalidatePath(`/payment-milestones/${id}`)
+  })
+}
+
+/**
+ * Finance-reversal escape hatch for mistaken `invoiced` markings or legacy
+ * RM 0.00 / cent-drift rows when no active finance document exists.
+ */
+export async function revertMilestoneInvoiced(
+  id: string,
+  reason: string
+): Promise<ActionResult<void>> {
+  return runAction(async () => {
+    const trimmed = reason.trim()
+    if (trimmed.length < 3) {
+      throw new Error("Enter a reason for reverting this invoiced milestone.")
+    }
+    const result = await withTenant(PERMISSIONS.PAYMENT_MILESTONE_MANAGE, async (tx, ctx) => {
+      if (!ctx.can(PERMISSIONS.FINANCE_REVERSE)) {
+        throw new Error("FORBIDDEN: finance reversal permission required")
+      }
+      await lockRecordVoidGraph(tx, ctx.tenantId)
+      const [existing] = await tx
+        .select()
+        .from(paymentMilestones)
+        .where(and(eq(paymentMilestones.id, id), isNull(paymentMilestones.deletedAt)))
+        .limit(1)
+        .for("update")
+      if (!existing || !existing.funnelId) throw new Error("Milestone not found")
+
+      const [funnel] = await tx
+        .select({ ownerMemberId: funnels.ownerMemberId })
+        .from(funnels)
+        .where(and(eq(funnels.id, existing.funnelId), isNull(funnels.deletedAt)))
+        .limit(1)
+        .for("update")
+      const visible = await manageableMemberIds(tx, ctx)
+      if (!funnel || (!canManageAllRecords(ctx) && !ownsOrManages(visible, funnel.ownerMemberId))) {
+        throw new Error("FORBIDDEN: not permitted on this Funnel")
+      }
+      const linked = await tx.execute(
+        sql`select 1 from finance_docs where milestone_id = ${id} and tenant_id = ${ctx.tenantId} and status <> 'cancelled' limit 1`
+      )
+      if (!canRevertInvoicedMilestone({ status: existing.status, hasActiveFinanceDocs: linked.length > 0, canReverse: true })) {
+        if (existing.status !== "invoiced") {
+          throw new Error("Only invoiced milestones can be reverted.")
+        }
+        throw new Error("Reverse or cancel linked finance documents before reverting this milestone.")
+      }
+      await tx
+        .update(paymentMilestones)
+        .set({ status: "pending_invoicing", updatedAt: new Date() })
+        .where(and(eq(paymentMilestones.id, id), isNull(paymentMilestones.deletedAt)))
+      await logActivity(tx, ctx, {
+        entityType: "opportunity",
+        entityId: existing.funnelId,
+        type: "system",
+        subject: `Milestone ${existing.title} reverted to pending invoicing`,
+        body: trimmed,
+      })
+      await writeAudit(tx, ctx, {
+        action: "milestone.invoiced_reverted",
+        entityType: "opportunity",
+        entityId: existing.funnelId,
+        before: { milestoneId: id, status: "invoiced", amount: existing.amount },
+        after: { milestoneId: id, status: "pending_invoicing", reason: trimmed },
+      })
+      return { funnelId: existing.funnelId, quotationId: existing.quotationId }
+    })
+    revalidatePath(`/funnel/${result.funnelId}`)
+    if (result.quotationId) revalidatePath(`/quotations/${result.quotationId}`)
+    revalidatePath(`/payment-milestones/${id}`)
+    revalidateMilestoneViews()
   })
 }
 
@@ -786,15 +861,15 @@ export async function saveFunnelBillingScheduleAction(
         .from(funnels)
         .where(and(eq(funnels.id, funnelId), isNull(funnels.deletedAt)))
         .for("update")
-      const visible = await visibleMemberIds(tx, ctx)
+      const visible = await manageableMemberIds(tx, ctx)
       if (!funnel || (!canManageAllRecords(ctx) && !ownsOrManages(visible, funnel.ownerMemberId))) {
         throw new Error("FORBIDDEN: not permitted on this Funnel")
       }
-      if (!funnel.primaryQuotationId) {
+      if (funnel.dealScopeMode !== "independent" && !funnel.primaryQuotationId) {
         throw new Error("Select a primary quotation before saving payment milestones.")
       }
       const { saveBillingSchedule } = await import("@/server/services/billing-schedule")
-      await saveBillingSchedule(tx, { funnelId: funnel.id, quotationId: funnel.primaryQuotationId, rows })
+      await saveBillingSchedule(tx, { funnelId: funnel.id, quotationId: funnel.primaryQuotationId ?? undefined, rows })
       await writeAudit(tx, ctx, {
         action: "milestone.schedule",
         entityType: "opportunity",
@@ -816,7 +891,7 @@ export async function prepareQuotationBillingSchedule(quotationId: string, rows:
       const [quote] = await tx.select().from(quotations).where(and(eq(quotations.id, quotationId), isNull(quotations.deletedAt)))
       if (!quote) throw new Error("Quotation not found")
       const [funnel] = await tx.select().from(funnels).where(and(eq(funnels.id, quote.funnelId), isNull(funnels.deletedAt))).for("update")
-      const visible = await visibleMemberIds(tx, ctx)
+      const visible = await manageableMemberIds(tx, ctx)
       if (!funnel || (!canManageAllRecords(ctx) && !ownsOrManages(visible, funnel.ownerMemberId))) throw new Error("FORBIDDEN: not permitted on this Funnel")
       const { saveBillingSchedule } = await import("@/server/services/billing-schedule")
       await saveBillingSchedule(tx, { funnelId: funnel.id, quotationId, rows })

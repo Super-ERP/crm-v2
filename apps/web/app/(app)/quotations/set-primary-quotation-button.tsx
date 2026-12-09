@@ -40,7 +40,7 @@ export function SetPrimaryQuotationButton({
         <TooltipProvider>
           <Tooltip>
             <TooltipTrigger render={<button type="button" aria-label="What does setting a primary quotation do?" className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"><HelpCircleIcon className="size-3.5" aria-hidden="true" /></button>} />
-            <TooltipContent>Uses this quotation’s net amount for the Funnel’s quoted value and syncs the Funnel Product List. Manual estimates still take precedence in Deal value; own forecast uses estimates. This help control does not change the primary quotation.</TooltipContent>
+            <TooltipContent>Uses this quotation’s net amount for the Funnel’s quoted value and syncs the Deal Scope. Manual estimates still take precedence in Deal value; own forecast uses estimates. This help control does not change the primary quotation.</TooltipContent>
           </Tooltip>
         </TooltipProvider>
       </div>
@@ -55,7 +55,7 @@ export function SetPrimaryQuotationButton({
               {hasExistingPrimary
                 ? "This will replace the current primary quotation on this Funnel, update the Funnel’s quoted value"
                 : "This will set this quotation as the primary quotation on the Funnel, update the Funnel’s quoted value"}
-              {netLabel ? ` (${netLabel} excl. tax)` : ""}, and sync the Funnel Product List to match its line items.
+              {netLabel ? ` (${netLabel} excl. tax)` : ""}, and sync the Deal Scope to match its line items.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -1,7 +1,5 @@
 import {
   bigint,
-  bigserial,
-  char,
   index,
   integer,
   pgEnum,
@@ -12,19 +10,8 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core"
+import { sql } from "drizzle-orm"
 import { user } from "./auth"
-
-export const deploymentSubscriptionStatus = pgEnum("deployment_subscription_status", [
-  "active",
-  "past_due",
-  "suspended",
-  "cancelled",
-])
-
-export const entitlementApplicationOutcome = pgEnum("entitlement_application_outcome", [
-  "accepted",
-  "rejected",
-])
 
 export const deploymentSeatReservationStatus = pgEnum("deployment_seat_reservation_status", [
   "reserved",
@@ -33,41 +20,23 @@ export const deploymentSeatReservationStatus = pgEnum("deployment_seat_reservati
   "expired",
 ])
 
-/** One deployment-scoped, last-known-good signed entitlement. */
-export const deploymentControlState = pgTable("deployment_control_state", {
+/** Singleton deployment-wide access, seat limit, and enabled feature modules. */
+export const deploymentSettings = pgTable("deployment_settings", {
   singleton: smallint("singleton").primaryKey().default(1),
-  deploymentId: text("deployment_id").unique(),
-  currentRevision: bigint("current_revision", { mode: "number" }).notNull().default(0),
-  canonicalEnvelope: text("canonical_envelope"),
-  canonicalPayload: text("canonical_payload"),
-  envelopeDigest: char("envelope_digest", { length: 64 }),
-  keyId: text("key_id"),
-  signature: text("signature"),
-  issuedAt: timestamp("issued_at", { withTimezone: true }),
-  leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
-  contractStartsAt: timestamp("contract_starts_at", { withTimezone: true }),
-  contractEndsAt: timestamp("contract_ends_at", { withTimezone: true }),
-  graceUntil: timestamp("grace_until", { withTimezone: true }),
-  subscriptionStatus: deploymentSubscriptionStatus("subscription_status"),
+  serviceMode: text("service_mode")
+    .$type<"active" | "read_only" | "maintenance">()
+    .notNull()
+    .default("active"),
+  maintenanceMessage: text("maintenance_message"),
   seatLimit: integer("seat_limit"),
-  moduleIds: text("module_ids").array(),
-  greatestTrustedAt: timestamp("greatest_trusted_at", { withTimezone: true }),
-  acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+  moduleIds: text("module_ids")
+    .array()
+    .notNull()
+    .default(sql`ARRAY['advancedRoles', 'documentation']::text[]`),
+  revision: bigint("revision", { mode: "number" }).notNull().default(1),
+  updatedBy: text("updated_by").references(() => user.id, { onDelete: "set null" }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 })
-
-/** Bounded metadata only; invalid raw envelopes are never retained. */
-export const deploymentEntitlementHistory = pgTable(
-  "deployment_entitlement_history",
-  {
-    id: bigserial("id", { mode: "number" }).primaryKey(),
-    outcome: entitlementApplicationOutcome("outcome").notNull(),
-    reason: text("reason").notNull(),
-    envelopeDigest: char("envelope_digest", { length: 64 }).notNull(),
-    revision: bigint("revision", { mode: "number" }),
-    receivedAt: timestamp("received_at", { withTimezone: true }).notNull(),
-  },
-  (table) => [index("deployment_entitlement_history_received_idx").on(table.receivedAt)],
-)
 
 /** One row per invitation; duplicate identities consume one deployment seat. */
 export const deploymentSeatReservations = pgTable(

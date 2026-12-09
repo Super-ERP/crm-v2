@@ -11,6 +11,8 @@ import { FolderPlusIcon, ClockIcon, FileTextIcon } from "lucide-react"
 
 import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
+import { canManageAllRecords } from "@/lib/access-scope"
+import { CancelPendingStageButton } from "../cancel-pending-stage-button"
 import { getEntitledModuleMap } from "@/lib/modules.server"
 import {
   listAccountOptions,
@@ -133,10 +135,26 @@ export default async function OpportunityDetailPage({
   // Funnel completeness — drives the per-stage entry-requirement gate. Presets
   // read real columns; custom fields read opp.customFields against the tenant's
   // custom field definitions.
+  const dealScopeMode = (opp.dealScopeMode ?? "synced") as "synced" | "independent"
+  const isZeroValueDeal =
+    opp.amount != null &&
+    Number(opp.amount) === 0 &&
+    (!!opp.primaryQuotationId || dealScopeMode === "independent")
+  const dealScopeTotal =
+    relatedProducts.length > 0
+      ? (
+          relatedProducts.reduce(
+            (sum, item) => sum + Math.round(Number(item.totalPrice ?? 0) * 100),
+            0
+          ) / 100
+        ).toFixed(2)
+      : null
+
   const gate = buildStageGate(
     {
       hasEstimate:
-        opp.estimatedAmount != null && Number(opp.estimatedAmount) > 0,
+        (opp.estimatedAmount != null && Number(opp.estimatedAmount) > 0) ||
+        isZeroValueDeal,
       hasCloseDate: !!opp.expectedCloseDate,
       hasContact: !!opp.primaryPersonId,
       hasNature: projectNatureNames.length > 0,
@@ -158,7 +176,10 @@ export default async function OpportunityDetailPage({
       hasProcurementStage: !!opp.procurementStage?.trim(),
       hasNegotiationDone: !!opp.negotiationDone,
       hasNegotiationDate: !!opp.negotiationDate,
-      hasExpectedInvoice: !!opp.expectedInvoiceMonth && !!opp.expectedInvoiceYear,
+      hasExpectedInvoice:
+        isZeroValueDeal ||
+        (!!opp.expectedInvoiceMonth && !!opp.expectedInvoiceYear) ||
+        milestones.some((m) => !!m.expectedInvoiceMonth && !!m.expectedInvoiceYear),
       hasProjectYear: opp.projectYear != null,
       hasAwardDate: !!opp.awardDate,
       hasPurchaseOrderNumber: !!opp.purchaseOrderNumber?.trim(),
@@ -197,24 +218,51 @@ export default async function OpportunityDetailPage({
     funnelStatus: opp.status,
     quotationStatus: acceptedQuotation?.status,
   })
-  const lockedMilestoneIds =
-    ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW) && milestones.length > 0
+  const { lockedMilestoneIds, primaryLineIds } =
+    ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW) && (milestones.length > 0 || primaryQuotation)
       ? await withTenant(PERMISSIONS.PAYMENT_MILESTONE_VIEW, async (tx, tctx) => {
-          const rows = await tx.execute<{ id: string }>(
-            sql`select m.id from payment_milestones m where m.funnel_id = ${id} and m.tenant_id = ${tctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id))`
-          )
-          return rows.map((r) => r.id)
+          const [lockedRows, lineRows] = await Promise.all([
+            milestones.length > 0
+              ? tx.execute<{ id: string }>(
+                  sql`select m.id from payment_milestones m where m.funnel_id = ${id} and m.tenant_id = ${tctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))`
+                )
+              : Promise.resolve([]),
+            primaryQuotation && milestones.some((m) => !!m.quotationLineItemId)
+              ? tx.execute<{ id: string }>(
+                  sql`select id from quotation_line_items where quotation_id = ${primaryQuotation.id}`
+                )
+              : Promise.resolve([]),
+          ])
+          return {
+            lockedMilestoneIds: lockedRows.map((r) => r.id),
+            primaryLineIds: new Set(lineRows.map((r) => r.id)),
+          }
         })
-      : []
+      : { lockedMilestoneIds: [], primaryLineIds: new Set<string>() }
+  const lockedMilestoneSet = new Set(lockedMilestoneIds)
   const inlineBillingSchedule =
     ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW) &&
-    primaryQuotation &&
-    isPrimaryEligibleStatus(primaryQuotation.status) ? (
+    (dealScopeMode === "independent" ||
+      (primaryQuotation && isPrimaryEligibleStatus(primaryQuotation.status))) ? (
       <QuotationBillingSchedule
         funnelId={id}
-        quotationId={primaryQuotation.id}
-        currency={primaryQuotation.currency}
-        netValue={primaryQuotation.netValue}
+        quotationId={primaryQuotation?.id}
+        currency={primaryQuotation?.currency ?? opp.currency}
+        netValue={
+          dealScopeMode === "independent" && dealScopeTotal !== null
+            ? dealScopeTotal
+            : (primaryQuotation?.netValue ?? "0.00")
+        }
+        dealScopeMode={dealScopeMode}
+        quotations={detail.quotations
+          .filter((q) => !q.deletedAt)
+          .map((q) => ({
+            id: q.id,
+            quoteNumber: q.quoteNumber,
+            status: q.status,
+            isPrimary: q.isPrimary,
+            realisationKind: q.realisationKind,
+          }))}
         lockedIds={lockedMilestoneIds}
         fallbackAccountName={accountName}
         products={relatedProducts.map((p) => ({
@@ -235,13 +283,22 @@ export default async function OpportunityDetailPage({
           description: row.description,
           dueDate: row.dueDate,
           status: row.status,
-          quotationLineItemId: row.quotationLineItemId,
+          quotationId: row.quotationId,
+          quotationLineItemId:
+            lockedMilestoneSet.has(row.id) ||
+            (row.quotationLineItemId && primaryLineIds.has(row.quotationLineItemId))
+              ? row.quotationLineItemId
+              : null,
           opportunityProductId: row.opportunityProductId,
           accountId: row.accountId,
           expectedInvoiceMonth: row.expectedInvoiceMonth ?? "",
           expectedInvoiceYear: row.expectedInvoiceYear ?? 0,
         }))}
-        canManage={canManageMilestones && opp.status !== "won" && opp.status !== "lost"}
+        canManage={
+          canManageMilestones &&
+          opp.status !== "lost" &&
+          (opp.status !== "won" || dealScopeMode === "independent")
+        }
       />
     ) : null
   const canCreateProject =
@@ -344,6 +401,12 @@ export default async function OpportunityDetailPage({
             <Link href="/approvals" className="font-medium underline">
               View in Approvals
             </Link>
+            {pendingApproval.requesterMemberId === ctx.memberId || canManageAllRecords(ctx) || ctx.isSuperadmin ? (
+              <CancelPendingStageButton
+                requestId={pendingApproval.id}
+                targetStageName={pendingApproval.targetStageName}
+              />
+            ) : null}
           </StatusCallout>
         ) : null}
 
@@ -430,8 +493,13 @@ export default async function OpportunityDetailPage({
           milestones={milestones}
           billingSchedule={inlineBillingSchedule}
           canManageMilestones={canManageMilestones}
-          milestoneValueCeiling={primaryQuotation?.netValue ?? opp.estimatedAmount ?? null}
+          milestoneValueCeiling={
+            dealScopeMode === "independent" && dealScopeTotal !== null
+              ? dealScopeTotal
+              : (primaryQuotation?.netValue ?? opp.estimatedAmount ?? null)
+          }
           milestoneEligible={milestoneEligible}
+          dealScopeMode={dealScopeMode}
           canViewMilestones={ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW)}
         />
 

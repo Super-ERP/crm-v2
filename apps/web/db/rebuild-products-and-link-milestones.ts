@@ -42,14 +42,24 @@ const notes: FunnelNote[] = []
 const money = (cents: number) => (cents / 100).toFixed(2)
 
 async function rebuildTenant(tx: Tx, tenant: string, sfIndex: Map<string, string[]>) {
-  const funnels = await tx.execute<{ id: string; name: string; status: string; primary_quotation_id: string | null }>(sql`
-    select f.id, f.name, f.status::text as status, f.primary_quotation_id
+  const funnels = await tx.execute<{ id: string; name: string; status: string; primary_quotation_id: string | null; deal_scope_mode: string | null }>(sql`
+    select f.id, f.name, f.status::text as status, f.primary_quotation_id, coalesce(to_jsonb(f) ->> 'deal_scope_mode', 'synced') as deal_scope_mode
     from funnels f
     where f.tenant_id = ${tenant} and f.deleted_at is null
       and not exists (select 1 from record_void_requests r where r.tenant_id = f.tenant_id and r.entity_type = 'funnel' and r.entity_id = f.id and r.status = 'approved')
     order by f.created_at`)
 
   for (const funnel of funnels) {
+    if (funnel.deal_scope_mode === "independent") {
+      notes.push({
+        tenant,
+        funnel: funnel.id,
+        funnelName: funnel.name,
+        note: "independent-deal-scope",
+        detail: "deal_scope_mode = independent; existing Deal Scope rows preserved",
+      })
+      continue
+    }
     const quotes = await tx.execute<{ id: string; status: string; is_primary: boolean; net: string }>(sql`
       select id, status::text as status, is_primary, (coalesce(subtotal,0) - coalesce(discount_total,0))::text as net
       from quotations where tenant_id = ${tenant} and funnel_id = ${funnel.id} and deleted_at is null`)

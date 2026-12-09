@@ -40,6 +40,7 @@ import { logActivity } from "@/server/services/activity"
 import { enqueueNotification, lookupMemberName } from "@/server/services/notifications"
 import { scheduleOutboxDrain } from "@/server/services/mailer"
 import { getEntitledModuleMap } from "@/lib/modules.server"
+import { canManageAllRecords } from "@/lib/access-scope"
 import type { ServerContext } from "@/lib/server-context"
 import { normalizeCustomFieldValue } from "@/lib/input-validation"
 import { WON_STARTABLE_STATUSES, wonStageMoveBlockedMessage, type WonRequestPayload } from "@/lib/quotation-won"
@@ -49,7 +50,7 @@ import type { QuotationStatus } from "@/lib/quotation-transitions"
 // the date consistent with the `closedAt` timestamptz instead of rolling a day
 // early for tenants east of UTC. (No per-tenant timezone field exists yet; the
 // reporting layer remains the place to re-localize if needed.)
-import { toDateString } from "@/lib/dates"
+import { businessToday } from "@/lib/dates"
 
 type StageRow = typeof pipelineStages.$inferSelect
 type OppRow = typeof funnels.$inferSelect
@@ -224,7 +225,10 @@ function stageGateState(
 ): StageGateState {
   return {
     hasEstimate:
-      opp.estimatedAmount != null && Number(opp.estimatedAmount) > 0,
+      (opp.estimatedAmount != null && Number(opp.estimatedAmount) > 0) ||
+      (opp.amount != null &&
+        Number(opp.amount) === 0 &&
+        (!!opp.primaryQuotationId || opp.dealScopeMode === "independent")),
     hasCloseDate: !!opp.expectedCloseDate,
     hasContact: !!opp.primaryPersonId,
     hasNature:
@@ -305,7 +309,7 @@ async function applyStageMove(
       status,
       closedAt: closeTs,
       actualCloseDate: closeTs
-        ? opp.actualCloseDate ?? toDateString(closeTs)
+        ? opp.actualCloseDate ?? businessToday(closeTs)
         : null,
       ...remarksSet,
     })
@@ -329,23 +333,35 @@ async function applyStageMove(
     // Award Date → Estimated Funnel Close Date.
     if (opp.awardDate) wonSet.expectedCloseDate = opp.awardDate
     // Quoted Amount → Estimated Funnel Amount (the won deal's value is the quote).
-    if (opp.amount != null && Number(opp.amount) > 0) wonSet.estimatedAmount = opp.amount
+    if (opp.amount != null && Number(opp.amount) >= 0) wonSet.estimatedAmount = opp.amount
     if (Object.keys(wonSet).length > 0) {
       await tx.update(funnels).set(wonSet).where(eq(funnels.id, opp.id))
     }
-    // Account type Prospect → Customer (parent account + any subaccounts billed on the primary quotation).
+    // Account type Prospect → Customer (parent account + end-client bill-to/line accounts, without promoting plain Resellers).
     const customerAccountIds = new Set<string>([opp.accountId])
-    if (opp.primaryQuotationId) {
-      const [primaryQuote] = await tx
-        .select({ billToAccountId: quotations.billToAccountId })
+    const quoteIdsToPromote = new Set<string>(
+      [opp.primaryQuotationId, wonQuotationId].filter((id): id is string => Boolean(id))
+    )
+    for (const qId of quoteIdsToPromote) {
+      const [quoteRow] = await tx
+        .select({
+          billToAccountId: quotations.billToAccountId,
+          billToAccountType: accounts.accountType,
+        })
         .from(quotations)
-        .where(and(eq(quotations.id, opp.primaryQuotationId), isNull(quotations.deletedAt)))
+        .leftJoin(accounts, eq(quotations.billToAccountId, accounts.id))
+        .where(and(eq(quotations.id, qId), isNull(quotations.deletedAt)))
         .limit(1)
-      if (primaryQuote?.billToAccountId) customerAccountIds.add(primaryQuote.billToAccountId)
+      if (
+        quoteRow?.billToAccountId &&
+        (quoteRow.billToAccountId === opp.accountId || quoteRow.billToAccountType !== "reseller")
+      ) {
+        customerAccountIds.add(quoteRow.billToAccountId)
+      }
       const lineAccounts = await tx
         .select({ accountId: quotationLineItems.accountId })
         .from(quotationLineItems)
-        .where(eq(quotationLineItems.quotationId, opp.primaryQuotationId))
+        .where(eq(quotationLineItems.quotationId, qId))
       for (const line of lineAccounts) {
         if (line.accountId) customerAccountIds.add(line.accountId)
       }
@@ -353,7 +369,18 @@ async function applyStageMove(
     await tx
       .update(accounts)
       .set({ isCustomer: true })
-      .where(and(inArray(accounts.id, [...customerAccountIds]), or(eq(accounts.isCustomer, false), isNull(accounts.isCustomer))))
+      .where(
+        and(
+          inArray(accounts.id, [...customerAccountIds]),
+          or(
+            and(
+              or(eq(accounts.accountType, "client"), isNull(accounts.accountType)),
+              or(eq(accounts.isCustomer, false), isNull(accounts.isCustomer))
+            ),
+            and(eq(accounts.accountType, "reseller"), eq(accounts.isCustomer, false))
+          )
+        )
+      )
     // Estimated amount may have changed → refresh the container rollup.
     await recomputeOpportunityTotal(tx, ctx.tenantId, opp.opportunityId)
 
@@ -445,29 +472,77 @@ export type AdvanceInput = {
   wonRequest?: WonRequestPayload
   /** Mark as Won seeded the default 100% milestone for this request (recorded in its audit). */
   wonSeededMilestone?: boolean
+  /** Authorized Won reopen path (`undoQuotationWon`) bypassing direct Won → open guards. */
+  allowWonReopen?: boolean
 }
 
 /** The public stage-move input: never carries the Mark as Won fields. */
-export type StageAdvanceRequest = Omit<AdvanceInput, "source" | "wonQuotationId" | "wonRequest" | "wonSeededMilestone">
+export type StageAdvanceRequest = Omit<AdvanceInput, "source" | "wonQuotationId" | "wonRequest" | "wonSeededMilestone" | "allowWonReopen">
 
-/** Approvers with no superior act directly; everyone else routes to their reporting manager. */
+/** Approvers with no superior act directly; everyone else routes to their reporting manager (with Sales Admin fallback to Funnel owner's line). */
+async function findActiveApproverMember(tx: Tx, memberId: string, permission: string): Promise<string | null> {
+  const rows = await tx.execute<{ memberId: string }>(sql`
+    SELECT profile.member_id AS "memberId"
+    FROM membership_profiles profile
+    WHERE profile.member_id = ${memberId} AND profile.status = 'active' AND EXISTS (
+      SELECT 1 FROM role_permissions rp
+      JOIN permissions perm ON perm.id = rp.permission_id
+      WHERE perm.key = ${permission} AND rp.role_id IN (
+        SELECT mr.role_id FROM member_roles mr WHERE mr.member_id = profile.member_id
+        UNION ALL
+        SELECT profile.role_id WHERE NOT EXISTS (
+          SELECT 1 FROM member_roles mr WHERE mr.member_id = profile.member_id
+        )
+      )
+    )
+    LIMIT 1
+  `)
+  return rows[0]?.memberId ?? null
+}
+
 async function stageApprovalRoute(
   tx: Tx,
   ctx: ServerContext,
   from: StageRow,
   target: StageRow,
-  allStages: StageRow[]
+  allStages: StageRow[],
+  funnelOwnerMemberId?: string | null
 ): Promise<{ direct: boolean; approverMemberId: string | null }> {
-  return requiresApprovalForTransition(from, target, allStages)
-    ? await resolveApprovalRoute(tx, ctx, PERMISSIONS.STAGE_ADVANCE_APPROVE)
-    : { direct: true, approverMemberId: null }
+  if (!requiresApprovalForTransition(from, target, allStages)) {
+    return { direct: true, approverMemberId: null }
+  }
+  try {
+    return await resolveApprovalRoute(tx, ctx, PERMISSIONS.STAGE_ADVANCE_APPROVE)
+  } catch (error) {
+    if (
+      ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY) &&
+      funnelOwnerMemberId &&
+      funnelOwnerMemberId !== ctx.memberId
+    ) {
+      const ownerManager = await findManagerApprover(
+        tx,
+        funnelOwnerMemberId,
+        PERMISSIONS.STAGE_ADVANCE_APPROVE
+      )
+      if (ownerManager && ownerManager !== ctx.memberId) {
+        return { direct: false, approverMemberId: ownerManager }
+      }
+      const ownerSelf = await findActiveApproverMember(
+        tx,
+        funnelOwnerMemberId,
+        PERMISSIONS.STAGE_ADVANCE_APPROVE
+      )
+      if (ownerSelf) return { direct: false, approverMemberId: ownerSelf }
+    }
+    throw error
+  }
 }
 
 /** Same route decision advanceStageInTx makes; used by the Won preflight. */
 export async function wouldNeedStageApproval(
   tx: Tx,
   ctx: ServerContext,
-  funnel: { currentStageId: string; pipelineId: string },
+  funnel: { currentStageId: string; pipelineId: string; ownerMemberId?: string | null },
   targetStageId: string
 ): Promise<boolean> {
   const allStages = await tx
@@ -478,7 +553,7 @@ export async function wouldNeedStageApproval(
   if (!from) throw new Error("Current stage not found")
   const target = allStages.find((s) => s.id === targetStageId)
   if (!target) throw new Error("Stage not found")
-  return !(await stageApprovalRoute(tx, ctx, from, target, allStages)).direct
+  return !(await stageApprovalRoute(tx, ctx, from, target, allStages, funnel.ownerMemberId)).direct
 }
 
 /**
@@ -490,7 +565,8 @@ export async function missingStageEntryFields(
   tx: Tx,
   ctx: ServerContext,
   opp: OppRow,
-  targetStageId: string
+  targetStageId: string,
+  opts?: { willSeedMilestone?: boolean }
 ): Promise<string[]> {
   const allStages = await tx
     .select()
@@ -512,7 +588,24 @@ export async function missingStageEntryFields(
     .limit(1)
   const defs = settings?.customFunnelFields ?? []
   const gate = buildStageGate(stageGateState(opp, container), (opp.customFields ?? {}) as Record<string, unknown>, defs)
-  return missingFromKeys(requiredKeysForTransition(allStages, from, target, defs), gate).map((m) => m.label)
+  const missing = missingFromKeys(requiredKeysForTransition(allStages, from, target, defs), gate)
+  if (missing.some((m) => m.key === "expectedInvoice")) {
+    let satisfied = !!opts?.willSeedMilestone
+    if (!satisfied) {
+      const [earliest] = await tx.execute<{ id: string }>(sql`
+        select id from payment_milestones
+        where funnel_id = ${opp.id} and tenant_id = ${ctx.tenantId} and deleted_at is null
+          and expected_invoice_month is not null and expected_invoice_year is not null
+        limit 1
+      `)
+      satisfied = !!earliest
+    }
+    if (!satisfied && Number(opp.amount ?? 0) === 0 && (!!opp.primaryQuotationId || opp.dealScopeMode === "independent")) {
+      satisfied = true
+    }
+    if (satisfied) return missing.filter((m) => m.key !== "expectedInvoice").map((m) => m.label)
+  }
+  return missing.map((m) => m.label)
 }
 
 /** Cancel pending requests on the Funnel that target a different stage (a Won request replaces them). */
@@ -523,6 +616,60 @@ export async function cancelOtherPendingApprovalRequests(
   keepTargetStageId: string
 ): Promise<void> {
   await cancelPendingApprovalRequests(tx, ctx, funnelId, "Funnel was marked as Won", keepTargetStageId)
+}
+
+async function assertWonReopenAllowed(
+  tx: Tx,
+  tenantId: string,
+  funnelId: string
+): Promise<string | null> {
+  const rows = await tx.execute<{
+    won_quote: string | null
+    has_invoiced_or_finance: boolean
+    has_project: boolean
+  }>(sql`
+    select
+      (select q.quote_number from quotations q
+       where q.tenant_id = ${tenantId} and q.funnel_id = ${funnelId}
+         and q.deleted_at is null and q.status = 'won'
+       limit 1) as won_quote,
+      exists(
+        select 1 from payment_milestones m
+        where m.tenant_id = ${tenantId} and m.funnel_id = ${funnelId}
+          and m.deleted_at is null
+          and (
+            m.status = 'invoiced'
+            or exists(
+              select 1 from finance_docs d
+              where d.tenant_id = m.tenant_id and d.milestone_id = m.id
+                and d.status <> 'cancelled'
+            )
+          )
+      ) as has_invoiced_or_finance,
+      exists(
+        select 1 from projects p
+        where p.tenant_id = ${tenantId} and p.deleted_at is null
+          and (
+            p.funnel_id = ${funnelId}
+            or p.quotation_id in (
+              select q.id from quotations q
+              where q.tenant_id = ${tenantId} and q.funnel_id = ${funnelId}
+            )
+          )
+      ) as has_project
+  `)
+  const row = rows[0]
+  if (!row) return null
+  if (row.won_quote) {
+    return `Use Undo Won on ${row.won_quote} to reopen this Closed Won Funnel.`
+  }
+  if (row.has_invoiced_or_finance) {
+    return "Cannot reopen this Closed Won Funnel because it has invoiced milestones or active finance documents."
+  }
+  if (row.has_project) {
+    return "Cannot reopen this Closed Won Funnel because a delivery Project is linked. Archive or unlink the Project first."
+  }
+  return null
 }
 
 /**
@@ -570,6 +717,10 @@ export async function advanceStageInTx(
 
   // Enforce the stage state machine before anything else.
   assertTransitionAllowed(from, target)
+  if (from.kind === "WON" && !input.allowWonReopen) {
+    const reopenBlocker = await assertWonReopenAllowed(tx, ctx.tenantId, opp.id)
+    if (reopenBlocker) throw new Error(reopenBlocker)
+  }
   const rollback = isRollbackTransition(from, target)
   if (!rollback && requiresCommitSetup(from, target, allStages)) {
     await assertCommitNature(tx, ctx, opp)
@@ -579,7 +730,13 @@ export async function advanceStageInTx(
       if (!ctx.can(PERMISSIONS.PAYMENT_MILESTONE_MANAGE)) throw new Error("FORBIDDEN: missing payment_milestone.manage")
       await saveBillingSchedule(tx, { funnelId: opp.id, rows: input.billingSchedule })
     }
-    await assertBillingScheduleForFunnel(tx, opp.id, { quotationId: input.wonQuotationId })
+    const skipPreSeedBillingCheck = Boolean(input.wonRequest && input.wonSeededMilestone)
+    if (!skipPreSeedBillingCheck) {
+      await assertBillingScheduleForFunnel(tx, opp.id, {
+        quotationId: input.wonQuotationId,
+        realisationKind: input.wonRequest?.realisationKind,
+      })
+    }
     // Compatibility fields summarize the earliest scheduled invoice, while the
     // schedule remains the authoritative per-row forecast.
     const rows = await tx.execute<{month:string;year:number}>(sql`select expected_invoice_month as month, expected_invoice_year as year from payment_milestones where funnel_id=${opp.id} and tenant_id=${ctx.tenantId} and deleted_at is null order by expected_invoice_year, array_position(ARRAY['January','February','March','April','May','June','July','August','September','October','November','December'],expected_invoice_month),sort_order limit 1`)
@@ -624,7 +781,46 @@ export async function advanceStageInTx(
     customFieldDefs,
     input.skipPpvvc
   )
-  const missing = rollback ? [] : missingFromKeys(requiredKeys, stageGate)
+  let missing = rollback ? [] : missingFromKeys(requiredKeys, stageGate)
+  if (!rollback && missing.some((m) => m.key === "expectedInvoice")) {
+    const [earliest] = await tx.execute<{ month: string; year: number }>(sql`
+      select expected_invoice_month as month, expected_invoice_year as year
+      from payment_milestones
+      where funnel_id = ${opp.id} and tenant_id = ${ctx.tenantId} and deleted_at is null
+        and expected_invoice_month is not null and expected_invoice_year is not null
+      order by expected_invoice_year,
+        array_position(ARRAY['January','February','March','April','May','June','July','August','September','October','November','December'], expected_invoice_month),
+        sort_order
+      limit 1
+    `)
+    if (earliest) {
+      opp.expectedInvoiceMonth = earliest.month
+      opp.expectedInvoiceYear = earliest.year
+      await tx
+        .update(funnels)
+        .set({ expectedInvoiceMonth: earliest.month, expectedInvoiceYear: earliest.year })
+        .where(eq(funnels.id, opp.id))
+      missing = missing.filter((m) => m.key !== "expectedInvoice")
+    } else {
+      let expectedInvoiceCovered = Boolean(input.wonRequest && input.wonSeededMilestone)
+      if (!expectedInvoiceCovered && Number(opp.amount ?? 0) === 0 && (!!opp.primaryQuotationId || opp.dealScopeMode === "independent")) {
+        expectedInvoiceCovered = true
+      }
+      if (!expectedInvoiceCovered && input.wonQuotationId) {
+        const [wq] = await tx
+          .select({ subtotal: quotations.subtotal, discountTotal: quotations.discountTotal })
+          .from(quotations)
+          .where(and(eq(quotations.id, input.wonQuotationId), eq(quotations.tenantId, ctx.tenantId)))
+          .limit(1)
+        if (wq && Math.round((Number(wq.subtotal ?? 0) - Number(wq.discountTotal ?? 0)) * 100) === 0) {
+          expectedInvoiceCovered = true
+        }
+      }
+      if (expectedInvoiceCovered) {
+        missing = missing.filter((m) => m.key !== "expectedInvoice")
+      }
+    }
+  }
   if (!rollback && missing.length > 0) {
     throw new Error(
       `Add ${missing.map((m) => m.label).join(", ")} before moving to ${target.name}.`
@@ -646,7 +842,7 @@ export async function advanceStageInTx(
   }
 
   if (!ctx.memberId && !ctx.isSuperadmin) throw new Error("An active member is required to change stage")
-  const route = await stageApprovalRoute(tx, ctx, from, target, allStages)
+  const route = await stageApprovalRoute(tx, ctx, from, target, allStages, opp.ownerMemberId)
 
   if (route.direct) {
     await cancelPendingApprovalRequests(tx, ctx, opp.id, rollback ? "funnel moved back" : "funnel moved directly")
@@ -802,13 +998,15 @@ export async function decideApproval(
     if (req.status !== "pending") throw new Error("Request already decided")
 
     if (input.decision === "cancelled") {
-      if (req.requesterMemberId !== ctx.memberId && !ctx.isSuperadmin)
-        throw new Error("Only the requester can cancel")
+      if (req.requesterMemberId !== ctx.memberId && !canManageAllRecords(ctx) && !ctx.isSuperadmin)
+        throw new Error("Only the requester or an administrator can cancel")
+      const cancelledByAdmin = req.requesterMemberId !== ctx.memberId
+      const decisionNote = input.note?.trim() || (cancelledByAdmin ? "Cancelled by administrator" : null)
       // Conditional update guarded by status so a racing decision can't be
       // overwritten; rowCount of 0 means it was already decided.
       const cancelled = await tx
         .update(stageApprovalRequests)
-        .set({ status: "cancelled", decidedAt: new Date(), decisionNote: input.note ?? null })
+        .set({ status: "cancelled", decidedAt: new Date(), decisionNote })
         .where(
           and(
             eq(stageApprovalRequests.id, req.id),
@@ -821,29 +1019,57 @@ export async function decideApproval(
         action: "approval.cancelled",
         entityType: "stage_approval_request",
         entityId: req.id,
+        after: { cancelledByAdmin, decisionNote },
       })
       return { status: "cancelled", message: "Request cancelled" } as const
     }
 
-    const assertAssignedApprover = () => {
+    const assertCanDecideBasic = () => {
       if (req.requesterMemberId === ctx.memberId)
         throw new Error("Cannot approve your own request")
       if (ctx.isSuperadmin) return
-      if (!ctx.memberId || req.approverMemberId !== ctx.memberId ||
-          !ctx.can(PERMISSIONS.STAGE_ADVANCE_APPROVE))
+      if (!ctx.memberId || !ctx.can(PERMISSIONS.STAGE_ADVANCE_APPROVE))
         throw new Error("Not authorized to decide this request")
     }
-    const assertCurrentApprover = async () => {
-      assertAssignedApprover()
-      if (!ctx.isSuperadmin &&
-          await findManagerApprover(tx, req.requesterMemberId, PERMISSIONS.STAGE_ADVANCE_APPROVE) !== ctx.memberId)
+    const assertCurrentApprover = async (funnelOwnerMemberId?: string | null) => {
+      assertCanDecideBasic()
+      if (ctx.isSuperadmin) return
+      let liveApprover = await findManagerApprover(
+        tx,
+        req.requesterMemberId,
+        PERMISSIONS.STAGE_ADVANCE_APPROVE
+      )
+      if (
+        !liveApprover &&
+        (req.wonQuotationId ||
+          (await findActiveApproverMember(tx, req.requesterMemberId, PERMISSIONS.QUOTATION_MANAGE_ANY)))
+      ) {
+        const ownerId =
+          funnelOwnerMemberId !== undefined
+            ? funnelOwnerMemberId
+            : (
+                await tx
+                  .select({ ownerMemberId: funnels.ownerMemberId })
+                  .from(funnels)
+                  .where(eq(funnels.id, req.funnelId))
+                  .limit(1)
+              )[0]?.ownerMemberId ?? null
+        if (ownerId && ownerId !== req.requesterMemberId) {
+          const ownerManager = await findManagerApprover(tx, ownerId, PERMISSIONS.STAGE_ADVANCE_APPROVE)
+          liveApprover =
+            (ownerManager && ownerManager !== req.requesterMemberId ? ownerManager : null) ??
+            (ownerId === ctx.memberId && ctx.can(PERMISSIONS.STAGE_ADVANCE_APPROVE) ? ownerId : null)
+        }
+      }
+      if (liveApprover !== ctx.memberId) {
         throw new Error("Not authorized to decide this request")
+      }
     }
     // Reject already holds the request row; approval locks funnel then request.
     // Delay the recursive route read until after those locks so it is current
     // and successful approvals need only one route query.
     if (input.decision === "rejected") await assertCurrentApprover()
-    else assertAssignedApprover()
+    else assertCanDecideBasic()
 
     if (input.decision === "rejected") {
       const rejected = await tx
@@ -925,7 +1151,7 @@ export async function decideApproval(
       throw new Error("Request already decided")
     req = lockedReq
     // A reporting-line or role change may have committed while locks waited.
-    await assertCurrentApprover()
+    await assertCurrentApprover(opp.ownerMemberId)
     const [from] = await tx
       .select()
       .from(pipelineStages)
@@ -964,6 +1190,14 @@ export async function decideApproval(
       return resolveApprovalAsObsolete(tx, ctx, req.id, note)
     }
 
+    if (from.kind === "WON") {
+      const reopenBlocker = await assertWonReopenAllowed(tx, ctx.tenantId, opp.id)
+      if (reopenBlocker) {
+        const note = input.note?.trim() ? `${input.note.trim()} — ${reopenBlocker}` : reopenBlocker
+        return resolveApprovalAsObsolete(tx, ctx, req.id, note)
+      }
+    }
+
     const [container] = await tx
       .select()
       .from(opportunities)
@@ -999,7 +1233,7 @@ export async function decideApproval(
       target,
       customFieldDefs
     )
-    const missing = missingFromKeys(
+    let missing = missingFromKeys(
       requiredKeys,
       buildStageGate(
         stageGateState(opp, container),
@@ -1007,6 +1241,39 @@ export async function decideApproval(
         customFieldDefs
       )
     )
+    if (missing.some((m) => m.key === "expectedInvoice")) {
+      const [earliest] = await tx.execute<{ month: string; year: number }>(sql`
+        select expected_invoice_month as month, expected_invoice_year as year
+        from payment_milestones
+        where funnel_id = ${opp.id} and tenant_id = ${ctx.tenantId} and deleted_at is null
+          and expected_invoice_month is not null and expected_invoice_year is not null
+        order by expected_invoice_year,
+          array_position(ARRAY['January','February','March','April','May','June','July','August','September','October','November','December'], expected_invoice_month),
+          sort_order
+        limit 1
+      `)
+      if (earliest) {
+        opp.expectedInvoiceMonth = earliest.month
+        opp.expectedInvoiceYear = earliest.year
+        await tx
+          .update(funnels)
+          .set({ expectedInvoiceMonth: earliest.month, expectedInvoiceYear: earliest.year })
+          .where(eq(funnels.id, opp.id))
+        missing = missing.filter((m) => m.key !== "expectedInvoice")
+      } else if (req.wonQuotationId && req.wonPayload) {
+        const [anyMilestone] = await tx.execute<{ id: string }>(sql`
+          select id from payment_milestones
+          where funnel_id = ${opp.id} and tenant_id = ${ctx.tenantId} and deleted_at is null
+          limit 1
+        `)
+        if (!anyMilestone) {
+          // 0 milestones on a Won request will be seeded on approval (Decision 2) or is an RM 0.00 FOC deal (Decision 3).
+          missing = missing.filter((m) => m.key !== "expectedInvoice")
+        }
+      } else if (Number(opp.amount ?? 0) === 0 && (!!opp.primaryQuotationId || opp.dealScopeMode === "independent")) {
+        missing = missing.filter((m) => m.key !== "expectedInvoice")
+      }
+    }
     if (missing.length > 0) {
       const closeNote = `Current requirements are no longer satisfied: ${missing
         .map((field) => field.label)
@@ -1018,30 +1285,33 @@ export async function decideApproval(
     }
 
     // A Won request (JIE-113) also needs its quotation to still be startable
-    // (or already Won, ruling R9) with no other Won quotation on the Funnel.
-    // Valid Until is not re-checked: the date accepted was judged at request time.
+    // (or already Won, ruling R9). Full realisations close as obsolete if
+    // another Realised quotation appeared in the meantime; Partial/Addendum
+    // realisations coexist cleanly with existing Realised quotations.
     const won = req.wonQuotationId && req.wonPayload
       ? { quotationId: req.wonQuotationId, payload: req.wonPayload }
       : null
     if (won) {
-      // Funnel → quotation lock order, shared with Mark as Won.
       const [quote] = await tx
         .select({ status: quotations.status, funnelId: quotations.funnelId, deletedAt: quotations.deletedAt })
         .from(quotations)
         .where(and(eq(quotations.id, won.quotationId), eq(quotations.tenantId, ctx.tenantId)))
         .limit(1)
         .for("update")
-      const [otherWon] = await tx
-        .select({ id: quotations.id })
-        .from(quotations)
-        .where(and(
-          eq(quotations.tenantId, ctx.tenantId),
-          eq(quotations.funnelId, opp.id),
-          ne(quotations.id, won.quotationId),
-          isNull(quotations.deletedAt),
-          eq(quotations.status, "won")
-        ))
-        .limit(1)
+      const requestKind = won.payload.realisationKind ?? "full"
+      const [otherWon] = requestKind === "full"
+        ? await tx
+            .select({ id: quotations.id })
+            .from(quotations)
+            .where(and(
+              eq(quotations.tenantId, ctx.tenantId),
+              eq(quotations.funnelId, opp.id),
+              ne(quotations.id, won.quotationId),
+              isNull(quotations.deletedAt),
+              eq(quotations.status, "won")
+            ))
+            .limit(1)
+        : []
       const startable = !!quote && !quote.deletedAt && quote.funnelId === opp.id &&
         (quote.status === "won" || WON_STARTABLE_STATUSES.includes(quote.status as QuotationStatus))
       if (!startable || otherWon) {

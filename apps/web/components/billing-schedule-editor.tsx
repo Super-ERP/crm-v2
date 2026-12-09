@@ -18,7 +18,6 @@ import {
   milestonePresetRows,
   summarizeMilestonesByAccount,
   summarizeMilestonesByProduct,
-  formatRinggit,
   type BillingScheduleInput,
   type MilestonePreset,
 } from "@/lib/billing-schedule"
@@ -46,6 +45,8 @@ export function BillingScheduleEditor({
   lines = [],
   products = [],
   accounts = [],
+  quotations = [],
+  dealScopeMode = "synced",
   lockedIds = [],
   targetNet = null,
   disabled = false,
@@ -63,6 +64,8 @@ export function BillingScheduleEditor({
   lines?: { id: string; description: string; billingAmount?: string }[]
   products?: { id: string; description: string; accountId?: string | null; totalPrice: string }[]
   accounts?: { id: string; name: string; label?: string }[]
+  quotations?: { id: string; quoteNumber: string; status: string; isPrimary?: boolean; realisationKind?: string | null }[]
+  dealScopeMode?: "synced" | "independent"
   lockedIds?: string[]
   targetNet?: string | null
   disabled?: boolean
@@ -92,8 +95,16 @@ export function BillingScheduleEditor({
 
   const hasProducts = products.length > 0
   const hasAccounts = accounts.length > 1
+  const showQuotations = quotations.length > 0 && (quotations.length > 1 || dealScopeMode === "independent")
   const showQuotationLines = !hasProducts && lines.length > 0
   const showItemColumn = hasProducts || showQuotationLines
+  const formatQuotationOption = (qId: string | null | undefined) => {
+    if (!qId) return "Planned (unlinked)"
+    const found = quotations.find(item => item.id === qId)
+    if (!found) return "Linked quotation"
+    const tag = found.status === "won" ? "Realised" : found.isPrimary ? "Primary" : found.status.replace("_", " ")
+    return `${found.quoteNumber} (${tag})`
+  }
 
   const effectiveNet =
     targetNet != null
@@ -183,6 +194,7 @@ export function BillingScheduleEditor({
             <col className="w-10" />
             <col className="w-[22%]" />
             {showItemColumn ? <col className="w-[20%]" /> : null}
+            {showQuotations ? <col className="w-[16%]" /> : null}
             {hasAccounts ? <col className="w-[16%]" /> : null}
             <col className="w-56" />
             {showPercent && !readOnly ? <col className="w-20" /> : null}
@@ -196,6 +208,7 @@ export function BillingScheduleEditor({
               <TableHead className="sticky left-0 z-10 bg-card">Milestone</TableHead>
               {hasProducts ? <TableHead>Product (optional)</TableHead> : null}
               {showQuotationLines ? <TableHead>Quotation item</TableHead> : null}
+              {showQuotations ? <TableHead>Quotation</TableHead> : null}
               {hasAccounts ? <TableHead>Subaccount</TableHead> : null}
               <TableHead>Expected invoice</TableHead>
               {showPercent && !readOnly ? <TableHead className="text-right">%</TableHead> : null}
@@ -219,6 +232,7 @@ export function BillingScheduleEditor({
               const colSpan =
                 6 +
                 (showItemColumn ? 1 : 0) +
+                (showQuotations ? 1 : 0) +
                 (hasAccounts ? 1 : 0) +
                 (showPercent && !readOnly ? 1 : 0)
 
@@ -330,6 +344,40 @@ export function BillingScheduleEditor({
                               {lines.map((line, i) => (
                                 <SelectItem key={line.id} value={line.id}>
                                   <span className="whitespace-normal">{i + 1}. {line.description}</span>
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        )}
+                      </TableCell>
+                    ) : null}
+
+                    {showQuotations ? (
+                      <TableCell>
+                        {readOnly ? (
+                          row.quotationId ? (
+                            <Link className="link text-xs" href={`/quotations/${row.quotationId}`}>
+                              {formatQuotationOption(row.quotationId)}
+                            </Link>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">Planned (unlinked)</span>
+                          )
+                        ) : (
+                          <Select
+                            disabled={rowLocked}
+                            value={row.quotationId || NONE_OPTION}
+                            onValueChange={value =>
+                              update(index, { quotationId: value === NONE_OPTION ? null : value })
+                            }
+                          >
+                            <SelectTrigger width="full" aria-label={`Billing row ${index + 1} quotation`}>
+                              <SelectValue>{formatQuotationOption(row.quotationId)}</SelectValue>
+                            </SelectTrigger>
+                            <SelectContent alignItemWithTrigger={false}>
+                              <SelectItem value={NONE_OPTION}>Planned (unlinked)</SelectItem>
+                              {quotations.map(q => (
+                                <SelectItem key={q.id} value={q.id}>
+                                  {formatQuotationOption(q.id)}
                                 </SelectItem>
                               ))}
                             </SelectContent>
@@ -595,8 +643,8 @@ export function BillingScheduleEditor({
                                   <ExternalLinkIcon className="size-3" aria-hidden="true" />
                                 </Link>
                               ) : null}
-                              {quotationId ? (
-                                <Link className="link inline-flex items-center gap-1" href={`/quotations/${quotationId}`}>
+                              {(row.quotationId || quotationId) ? (
+                                <Link className="link inline-flex items-center gap-1" href={`/quotations/${row.quotationId || quotationId}`}>
                                   Open quotation
                                   <ExternalLinkIcon className="size-3" aria-hidden="true" />
                                 </Link>
@@ -664,7 +712,8 @@ export function BillingScheduleEditor({
                 >
                   <span className="truncate font-medium">{item.description}</span>
                   <span className={off ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}>
-                    {formatRinggit(item.milestoneCents)} / {formatRinggit(item.productCents)}
+                    {formatMoney((item.milestoneCents / 100).toFixed(2), currency || "MYR")} /{" "}
+                    {formatMoney((item.productCents / 100).toFixed(2), currency || "MYR")}
                   </span>
                 </div>
               )

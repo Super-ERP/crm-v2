@@ -284,9 +284,22 @@ function ReadinessNotice({ readiness }: { readiness: Readiness }) {
 }
 
 function conversionDecisionActions(row: LeadConversionApprovalRow, incoming: boolean, readiness?: Readiness) {
-  return incoming && row.status === "pending"
-    ? <><ConversionDecision row={row} decision="rejected"/><ConversionDecision row={row} decision="approved" unavailable={!!readiness && (readiness.checking || !!readiness.problem)}/></>
-    : row.canCancel ? <ConversionDecision row={row} decision="cancelled"/> : null
+  if (row.status !== "pending") return null
+  if (incoming) {
+    const canDecide = row.canDecide !== false
+    return (
+      <>
+        {row.canCancel && !canDecide ? <ConversionDecision row={row} decision="cancelled" /> : null}
+        {canDecide ? (
+          <>
+            <ConversionDecision row={row} decision="rejected" />
+            <ConversionDecision row={row} decision="approved" unavailable={!!readiness && (readiness.checking || !!readiness.problem)} />
+          </>
+        ) : null}
+      </>
+    )
+  }
+  return row.canCancel ? <ConversionDecision row={row} decision="cancelled" /> : null
 }
 
 function ConversionDetails({ row }: { row: LeadConversionApprovalRow }) {
@@ -330,7 +343,8 @@ function ConversionDetails({ row }: { row: LeadConversionApprovalRow }) {
 
 /** Compact status for the Lead page: progress, outcome and the next action, without repeating the Lead header. */
 export function LeadConversionStatus({ row, incoming }: { row: LeadConversionApprovalRow; incoming: boolean }) {
-  const readiness = useConversionReadiness(row, incoming && row.status === "pending")
+  const canDecide = incoming && row.canDecide !== false
+  const readiness = useConversionReadiness(row, canDecide && row.status === "pending")
   const actions = conversionDecisionActions(row, incoming, readiness)
   return <section aria-label="Conversion request" className="grid gap-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -339,7 +353,7 @@ export function LeadConversionStatus({ row, incoming }: { row: LeadConversionApp
     </div>
     <ApprovalProgress steps={conversionSteps(row)} label="Conversion progress"/>
     <ApprovalOutcome label={row.status === "cancelled" ? "Cancellation note" : "Rejection reason"} text={row.rejectionReason} tone="danger"/>
-    {incoming ? <ReadinessNotice readiness={readiness}/> : null}
+    {canDecide ? <ReadinessNotice readiness={readiness}/> : null}
     {row.status === "pending" ? <details className="group rounded-md border">
       <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 px-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">Submitted details<ChevronDown className="size-4 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden/></summary>
       <div className="space-y-6 border-t p-3"><ConversionDetails row={row}/></div>
@@ -351,10 +365,11 @@ export function LeadConversionStatus({ row, incoming }: { row: LeadConversionApp
 
 export function LeadConversionApprovalCard({ row, incoming }: { row: LeadConversionApprovalRow; incoming: boolean }) {
   const confirmed = !!row.accountConfirmedBy
-  const readiness = useConversionReadiness(row, incoming && row.status === "pending")
+  const canDecide = incoming && row.canDecide !== false
+  const readiness = useConversionReadiness(row, canDecide && row.status === "pending")
   return <ApprovalReviewFrame kind="lead" title={row.leadName} subtitle={row.companyName} status={row.status} statusLabel={leadConversionStatusLabel(row)} recordHref={`/leads/${row.leadId}`} recordLabel="View lead" actions={conversionDecisionActions(row, incoming, readiness)}>
     <ApprovalProgress steps={conversionSteps(row)} label="Conversion progress"/>
-    {incoming ? <ReadinessNotice readiness={readiness}/> : null}
+    {canDecide ? <ReadinessNotice readiness={readiness}/> : null}
     {row.status === "pending" ? <ApprovalSection title="What approval does">
       <p className="text-sm text-muted-foreground">{confirmed
         ? "Converts the Lead and creates its Account, Opportunity and first Funnel. Nothing is created until you approve."

@@ -245,7 +245,7 @@ function WonDetails({ won }: { won: NonNullable<ApprovalRow["won"]> }) {
 }
 
 export function StageApprovalReview({row,incoming}:{row:ApprovalRow;incoming:boolean}) {
- return <ApprovalReviewFrame kind="stage" title={row.opportunityName} subtitle={<StagePath row={row}/>} status={row.status} recordHref={`/funnel/${row.funnelId}`} recordLabel="View funnel" actions={row.status==='pending'?(incoming?<><DecisionDialog row={row} decision="rejected"/><DecisionDialog row={row} decision="approved"/></>:<CancelDialog row={row}/>):null}>
+ return <ApprovalReviewFrame kind="stage" title={row.opportunityName} subtitle={<StagePath row={row}/>} status={row.status} recordHref={`/funnel/${row.funnelId}`} recordLabel="View funnel" actions={row.status==='pending'?(incoming?<>{row.canCancel?<CancelDialog row={row}/>:null}{row.canApprove!==false?<><DecisionDialog row={row} decision="rejected"/><DecisionDialog row={row} decision="approved"/></>:null}</>:<CancelDialog row={row}/>):null}>
   {row.status==='pending'?<ApprovalSection title="What approval does"><p className="text-sm text-muted-foreground">Moves this Funnel to {row.targetStageName}. Rejection keeps it at its current stage.</p></ApprovalSection>:null}
   {row.won?<WonDetails won={row.won}/>:null}
   <ApprovalSection title="Reason for request"><p className="whitespace-pre-wrap text-sm">{row.reason||'No reason provided.'}</p></ApprovalSection>

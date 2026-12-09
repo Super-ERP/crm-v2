@@ -5,6 +5,7 @@ import type { Tx } from '@/db'
 import { accounts, funnels, opportunities, tenantSettings } from '@/db/schema'
 import type { ServerContext } from '@/lib/server-context'
 import { visibleMemberIds, ownerScope, canManageAllRecords, ownsOrManages } from '@/lib/access-scope'
+import { manageableMemberIds } from '@/lib/write-scope'
 import { normalizeProjectCode, type ProjectCodeChoice } from '@/lib/commit-stage'
 import { getAccountFamily } from './account-family'
 import { nextProjectCode } from './numbering'
@@ -15,8 +16,8 @@ export async function assertFunnelCodeAccess(tx: Tx, ctx: ServerContext, funnelI
   const query = tx.select().from(funnels).where(and(eq(funnels.id,funnelId),eq(funnels.tenantId,ctx.tenantId),isNull(funnels.deletedAt)))
   const [funnel] = options.lock === false ? await query : await query.for('update')
   if (!funnel) throw new Error('Funnel not found')
-  const visible = await visibleMemberIds(tx,ctx)
-  if (!canManageAllRecords(ctx) && !ownsOrManages(visible,funnel.ownerMemberId)) throw new Error('FORBIDDEN: not permitted on this Funnel')
+  const scope = options.lock === false ? await visibleMemberIds(tx,ctx) : await manageableMemberIds(tx,ctx)
+  if (!canManageAllRecords(ctx) && !ownsOrManages(scope,funnel.ownerMemberId)) throw new Error('FORBIDDEN: not permitted on this Funnel')
   return funnel
 }
 /** A picker returns codes only from already accessible, nondeleted Funnels/parents. */

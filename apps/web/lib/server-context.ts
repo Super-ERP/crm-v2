@@ -22,6 +22,19 @@ import {
   SUPERADMIN_TENANT_COOKIE,
 } from "@/lib/superadmin-tenant-access"
 
+export class MaintenanceModeError extends Error {
+  readonly maintenanceMessage: string | null
+
+  constructor(maintenanceMessage: string | null = null) {
+    super(
+      maintenanceMessage ||
+        "Service is currently in maintenance mode. Contact your administrator."
+    )
+    this.name = "MaintenanceModeError"
+    this.maintenanceMessage = maintenanceMessage
+  }
+}
+
 export type ServerContext = {
   userId: string
   userName: string
@@ -81,9 +94,6 @@ function createTenantlessContext(
 export async function getServerContext(): Promise<ServerContext | null> {
   // Establish request-time rendering before consulting the deployment database.
   const requestHeaders = await headers()
-  if ((await getDeploymentAccess()).mode === "service_disabled") {
-    throw new Error("SERVICE_DISABLED: Service is disabled. Contact your service provider.")
-  }
   const session = await auth.api.getSession({ headers: requestHeaders })
   if (!session) return null
 
@@ -95,7 +105,8 @@ export async function getServerContext(): Promise<ServerContext | null> {
   }
   const activeOrgId = session.session.activeOrganizationId ?? null
 
-  // is_superadmin lives on our user table extension.
+  // is_superadmin lives on our user table extension. Resolve before
+  // checking maintenance mode so the Platform Master can never be locked out.
   const [u] = await db
     .select({
       isSuperadmin: userTable.isSuperadmin,
@@ -104,7 +115,12 @@ export async function getServerContext(): Promise<ServerContext | null> {
     .from(userTable)
     .where(eq(userTable.id, sessionUser.id))
     .limit(1)
-  const isSuperadmin = u?.isSuperadmin ?? false
+  const isSuperadmin = Boolean(u?.isSuperadmin && !u?.isVendorSupport)
+
+  const access = await getDeploymentAccess()
+  if (access.mode === "maintenance" && !isSuperadmin) {
+    throw new MaintenanceModeError(access.maintenanceMessage)
+  }
 
   const memberRows = await db
     .select()

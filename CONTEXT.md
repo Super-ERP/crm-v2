@@ -43,3 +43,15 @@ A manager's decision that authorizes a Quotation to be sent. It is separate from
 
 **Customer acceptance**:
 The customer's agreement to a sent Quotation; the Funnel is marked Won through a separate stage change.
+
+## Deal Scope and Realised Quotations
+
+**Deal Scope**:
+The commercial scope and deliverable breakdown of a Funnel (stored in `opportunity_products`; previously called "Funnel Product List"). In `synced` mode, Deal Scope mirrors the Primary Quotation; in `independent` mode, Deal Scope is edited directly or appended by addenda and drives the Funnel Contract Amount.
+_Avoid_: Funnel Product List in user-facing labels
+
+**Primary Quotation**:
+The optional baseline/master Quotation on a Funnel (at most one per Funnel) used as the template for Deal Scope and payment plans while in `synced` mode.
+
+**Realised Quotation**:
+A Quotation marked as `won` representing an accepted customer commitment (PO / LOA / signed quote). A Funnel may hold multiple Realised Quotations tagged by `realisation_kind`: `full` (whole deal), `partial` (subsidiary / progressive call-off keeping the baseline Primary & Deal Scope), or `addendum` (additional scope appended to Deal Scope and milestones).

@@ -12,9 +12,6 @@ For every new or modified Country, State/Province or City/Town input, use `Locat
 
 - **Monorepo packages**:
   - `apps/web` — Next.js 16 CRM web app, Drizzle PostgreSQL schema & migrations (`db/migrations/`), API `/api/v1/*`, and migrator (`scripts/build-migrator.mjs`).
-  - `apps/control-plane` — Cloudflare Worker + D1 operator/entitlement control plane.
-  - `apps/deployment-agent` — Client-hosted deployment agent container.
-  - `packages/control-protocol` — Shared signed protocol & Zod contracts used by control-plane, agent, and web.
   - `deploy/client` — Signed production Compose bundle (`compose.yaml`, `Caddyfile`, `deploy.sh`).
 - **`apps/web` layer rules**:
   - `app/(app)/<feature>/` — App Router pages, client components, and thin `"use server"` actions; cross-module server actions live in `app/(app)/_shared/`.
@@ -26,5 +23,5 @@ For every new or modified Country, State/Province or City/Town input, use `Locat
 ## Verification commands
 
 - Fast unit check: `pnpm run test:unit` (~25s parallel).
-- Pre-push monorepo check: `pnpm run check` (all `typecheck`, strict `lint --max-warnings=0`, protocol/agent/control-plane tests, `web` unit suite, workflow tests).
+- Pre-push monorepo check: `pnpm run check` (all `typecheck`, strict `lint --max-warnings=0`, `web` unit suite, workflow tests).
 - Full PostgreSQL DB suite: `pnpm run test:db` (`TEST_DATABASE_ADMIN_URL` / `TEST_DATABASE_URL` against a clean `db:migrate` database; run `pnpm run test:all` for every package + DB + workflow suite).

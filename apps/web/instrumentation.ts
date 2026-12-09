@@ -46,12 +46,12 @@ export async function register() {
 
   const errors: string[] = []
 
-  try {
-    const { loadInternalDeploymentEnv } = await import("@/lib/internal-agent-auth")
-    loadInternalDeploymentEnv(process.env)
-  } catch {
+  if (
+    (process.env.DEPLOYMENT_ENV ?? "production") === "production" &&
+    process.env.ALLOW_UNRELEASED_MODULES === "true"
+  ) {
     errors.push(
-      "DEPLOYMENT_ID, AGENT_WEB_SECRET, APPLICATION_VERSION, or MIGRATION_VERSION is missing or malformed."
+      "ALLOW_UNRELEASED_MODULES=true is forbidden when DEPLOYMENT_ENV is production."
     )
   }
 

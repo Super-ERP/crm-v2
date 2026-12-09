@@ -9,8 +9,8 @@ import { runAction, type ActionResult } from "@/lib/action-result"
 import { requireContext, assertCan } from "@/lib/server-context"
 import { storage } from "@/lib/storage"
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_LABEL } from "@/lib/attachment-limits"
-import { toDateString } from "@/lib/dates"
-import { backfillAcceptanceDate, classifyBackfill, type BackfillAction } from "@/lib/quotation-won"
+import { businessToday } from "@/lib/dates"
+import { backfillAcceptanceDate, classifyBackfill, type BackfillAction, type RealisationKind } from "@/lib/quotation-won"
 import type { QuotationStatus } from "@/lib/quotation-transitions"
 import { getWonPreflight, markQuotationWon, switchToWonPrimary, undoQuotationWon, type MarkWonResult, type StoredFile, type WonPreflight } from "@/server/services/quotation-won"
 import type { ProjectCodeChoice } from "@/lib/commit-stage"
@@ -25,17 +25,34 @@ function revalidateQuotation(quotationId: string, funnelId: string) {
 
 const text = (value: unknown, max: number) => (typeof value === "string" ? value : "").slice(0, max)
 
+const REALISATION_KINDS = new Set<RealisationKind>(["full", "partial", "addendum"])
+
+function parseRealisationKind(raw: unknown): RealisationKind | undefined {
+  if (typeof raw !== "string" || !raw.trim()) return undefined
+  const v = raw.trim() as RealisationKind
+  if (!REALISATION_KINDS.has(v)) throw new Error("Invalid realisation mode.")
+  return v
+}
+
 /** What the Mark as Won dialog shows: every check, the outcome and the inline fields it needs. Writes nothing. */
-export async function getWonPreflightAction(input: { quotationId: string; acceptedOn: string; hasProof: boolean; noProofReason: string | null }): Promise<ActionResult<WonPreflight>> {
+export async function getWonPreflightAction(input: {
+  quotationId: string
+  acceptedOn: string
+  hasProof: boolean
+  noProofReason: string | null
+  realisationKind?: RealisationKind
+}): Promise<ActionResult<WonPreflight>> {
   return runAction(() => {
     const quotationId = text(input?.quotationId, 100)
     if (!quotationId) throw new Error("Quotation not found")
     const noProofReason = text(input.noProofReason, 2000) || null
+    const realisationKind = parseRealisationKind(input.realisationKind)
     return withTenant(PERMISSIONS.QUOTATION_ACCEPT, (tx, ctx) => getWonPreflight(tx, ctx, {
       quotationId,
       acceptedOn: text(input.acceptedOn, 20),
       hasProof: input.hasProof === true,
       noProofReason,
+      realisationKind,
     }))
   })
 }
@@ -71,6 +88,7 @@ export async function markQuotationWonAction(formData: FormData): Promise<Action
     const noProofReason = String(formData.get("noProofReason") ?? "").trim() || null
     const projectNatureCode = String(formData.get("projectNatureCode") ?? "").trim() || undefined
     const projectCodeChoice = projectCodeChoiceFrom(formData)
+    const realisationKind = parseRealisationKind(formData.get("realisationKind"))
     const file = formData.get("file")
     let proof: StoredFile | null = null
     if (file instanceof File && file.size > 0) {
@@ -81,7 +99,7 @@ export async function markQuotationWonAction(formData: FormData): Promise<Action
     }
     const result = await withTenant(PERMISSIONS.QUOTATION_ACCEPT, async (tx, tctx) => ({
       ...(await markQuotationWon(tx, tctx, {
-        quotationId, acceptedOn, note, proof, noProofReason, projectNatureCode, projectCodeChoice, source: "manual",
+        quotationId, acceptedOn, note, proof, noProofReason, projectNatureCode, projectCodeChoice, realisationKind, source: "manual",
       })),
       tenantId: tctx.tenantId,
     }))
@@ -115,7 +133,7 @@ export type BackfillRow = {
 }
 
 async function loadBackfillRows(tx: Parameters<Parameters<typeof withTenant>[1]>[0], tenantId: string): Promise<BackfillRow[]> {
-  const today = toDateString()
+  const today = businessToday()
   const rows = await tx.execute<{
     funnel_id: string; funnel_name: string; project_code: string | null; close_date: string | null
     quotation_id: string | null; quote_number: string | null; quote_status: string | null; quote_date: string | null; accepted_other: string | null

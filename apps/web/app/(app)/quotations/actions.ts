@@ -27,10 +27,10 @@ import {
   ownsOrManages,
   canManageAllRecords,
 } from "@/lib/access-scope"
+import { manageableMemberIds } from "@/lib/write-scope"
 import {
   quotations,
   quotationLineItems,
-  paymentMilestones,
   funnels,
   projects,
   taxSettings,
@@ -54,7 +54,7 @@ import { logActivity } from "@/server/services/activity"
 import { writeAudit } from "@/server/audit"
 import { enqueueNotification, lookupMemberName } from "@/server/services/notifications"
 import { scheduleOutboxDrain } from "@/server/services/mailer"
-import { toDateString } from "@/lib/dates"
+import { businessToday, toDateString } from "@/lib/dates"
 import { parseQuotationDate } from "@/lib/quotation-date"
 import { getEntitledModuleMap } from "@/lib/modules.server"
 import {
@@ -795,7 +795,7 @@ export async function createQuotation(input: {
 }): Promise<ActionResult<QuotationRow>> {
   return runAction(async () => {
   const row = await withTenant(PERMISSIONS.QUOTATION_CREATE, async (tx, ctx) => {
-    const visible = await visibleMemberIds(tx, ctx)
+    const visible = await manageableMemberIds(tx, ctx)
     const [opp] = await tx
       .select({
         id: funnels.id,
@@ -978,12 +978,13 @@ export async function updateQuotation(
       .limit(1)
       .for("update")
     if (!existing) throw new Error("Quotation not found")
-    const visible = await visibleMemberIds(tx, ctx)
+    const visible = await manageableMemberIds(tx, ctx)
     const [opp] = await tx
       .select({
         ownerMemberId: funnels.ownerMemberId,
         currency: funnels.currency,
         accountId: funnels.accountId,
+        dealScopeMode: sql<string>`coalesce(to_jsonb(${funnels}) ->> 'deal_scope_mode', 'synced')`,
       })
       .from(funnels)
       .where(eq(funnels.id, existing.funnelId))
@@ -1000,6 +1001,11 @@ export async function updateQuotation(
       input.currency,
       existing.currency
     )
+    if (existing.isPrimary && opp?.currency && resolvedCurrency !== opp.currency) {
+      throw new Error(
+        `Primary quotation currency (${resolvedCurrency}) must match the Funnel currency (${opp.currency}).`
+      )
+    }
 
     const ratePercent = await resolveTaxRate(tx, input.taxSettingId)
     const taxInclusive = await loadTaxInclusive(tx, ctx.tenantId)
@@ -1078,13 +1084,16 @@ export async function updateQuotation(
       .where(eq(quotations.id, id))
       .returning()
 
-    const lineIds = await updateQuotationLines(tx, ctx.tenantId, id, input.lines, totals, input.taxSettingId)
+    const lineIds = await updateQuotationLines(tx, ctx.tenantId, id, input.lines, totals, input.taxSettingId, {
+      isPrimary: existing.isPrimary,
+      dealScopeMode: opp?.dealScopeMode,
+      funnelId: existing.funnelId,
+    })
 
-    // If this quote is the opportunity's primary, keep amount == its net, and
-    // keep opportunity products in step with the lines just replaced.
+    // If this quote is the opportunity's primary, keep amount == its net (synced mode) or Deal Scope sum.
     if (existing.isPrimary) {
-      await syncOpportunityAmount(tx, ctx, existing.funnelId)
       await syncFunnelProductsFromQuote(tx, ctx.tenantId, existing.funnelId, id)
+      await syncOpportunityAmount(tx, ctx, existing.funnelId)
     }
 
     await writeAudit(tx, ctx, {
@@ -1136,7 +1145,7 @@ async function assertQuotationAccess(
   ctx: Parameters<typeof visibleMemberIds>[1],
   quotation: QuotationRow
 ): Promise<string | null> {
-  const visible = await visibleMemberIds(tx, ctx)
+  const visible = await manageableMemberIds(tx, ctx)
   const [funnel] = await tx
     .select({ ownerMemberId: funnels.ownerMemberId })
     .from(funnels)
@@ -1156,7 +1165,7 @@ async function isQuotationApprover(tx: Tx, ctx: Parameters<typeof visibleMemberI
       AND entity_id = ${quotation.id} AND action = 'quotation.submitted_for_approval'
       AND outcome = 'success' ORDER BY created_at DESC, id DESC LIMIT 1
   `)
-  const requesterId = submission ? submission.memberId : ownerId
+  const requesterId = submission?.memberId ?? ownerId
   if ((ctx.memberId && requesterId === ctx.memberId) || submission?.userId === ctx.userId) return false
   if (ctx.isSuperadmin) return true
   if (!requesterId || !ctx.memberId || !ctx.can(PERMISSIONS.QUOTATION_APPROVE)) return false
@@ -1247,7 +1256,7 @@ async function createQuotationCopy(
         .for("update")
       if (!funnel) throw new Error("Destination funnel not found")
       const crossFunnel = destinationFunnelId !== source.funnelId
-      const visible = await visibleMemberIds(tx, ctx)
+      const visible = await manageableMemberIds(tx, ctx)
       if (crossFunnel && !canAccessAnyQuotation(ctx) && !ownsOrManages(visible, funnel.ownerMemberId)) {
         throw new Error("FORBIDDEN: not permitted on destination funnel")
       }
@@ -1697,20 +1706,23 @@ async function returnQuotationToDraft(
       }
 
       if (quotation.isPrimary) {
-        const [linkedMilestone] = await tx
-          .select({ id: paymentMilestones.id })
-          .from(paymentMilestones)
-          .where(
-            and(
-              eq(paymentMilestones.tenantId, ctx.tenantId),
-              eq(paymentMilestones.quotationId, id),
-              isNull(paymentMilestones.deletedAt)
+        const [lockedMilestone] = await tx.execute<{ id: string }>(sql`
+          select m.id from payment_milestones m
+          where m.tenant_id = ${ctx.tenantId}
+            and m.quotation_id = ${id}
+            and m.deleted_at is null
+            and (
+              m.status = 'invoiced'
+              or exists(
+                select 1 from finance_docs d
+                where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'
+              )
             )
-          )
-          .limit(1)
-        if (linkedMilestone) {
+          limit 1
+        `)
+        if (lockedMilestone) {
           throw new Error(
-            "Remove or reassign payment milestones before returning the primary quotation to Draft."
+            "Invoiced or finance-locked payment milestones exist on this quotation, so it cannot be returned to Draft."
           )
         }
       }
@@ -1728,6 +1740,22 @@ async function returnQuotationToDraft(
         .where(eq(quotations.id, id))
       if (quotation.isPrimary) {
         await reassignPrimaryAfterRemoval(tx, ctx, quotation.funnelId, id)
+        // Detach any remaining unlocked milestones that pointed at the returned draft if no replacement primary claimed them.
+        await tx.execute(sql`
+          update payment_milestones m
+          set quotation_id = null,
+              quotation_line_item_id = null,
+              updated_at = now()
+          where m.tenant_id = ${ctx.tenantId}
+            and m.funnel_id = ${quotation.funnelId}
+            and m.quotation_id = ${id}
+            and m.deleted_at is null
+            and m.status <> 'invoiced'
+            and not exists (
+              select 1 from finance_docs d
+              where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'
+            )
+        `)
       }
       await writeAudit(tx, ctx, {
         action: expectedStatus === "pending_approval" ? "quotation.recalled" : "quotation.returned_to_draft",
@@ -1783,7 +1811,7 @@ export async function sendQuotation(id: string): Promise<ActionResult<void>> {
       .limit(1)
       .for("update")
     if (!q) throw new Error("Quotation not found")
-    const visible = await visibleMemberIds(tx, ctx)
+    const visible = await manageableMemberIds(tx, ctx)
     const [opp] = await tx
       .select({
         ownerMemberId: funnels.ownerMemberId,
@@ -1796,7 +1824,7 @@ export async function sendQuotation(id: string): Promise<ActionResult<void>> {
       throw new Error("FORBIDDEN: not permitted on this quotation")
     await assertNoPendingWonRequest(tx, ctx.tenantId, id)
     assertQuotationTransition(q.status, "sent")
-    const sendLapsedBlocker = lapsedQuotationBlocker(q.validUntil, toDateString(), ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY), "sent")
+    const sendLapsedBlocker = lapsedQuotationBlocker(q.validUntil, businessToday(), ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY), "sent")
     if (sendLapsedBlocker) throw new Error(sendLapsedBlocker)
     // Allow sending on open and Closed Won funnels; block closed lost / on hold.
     if (opp && opp.status !== "open" && opp.status !== "won")
@@ -1870,7 +1898,7 @@ export async function sendQuotation(id: string): Promise<ActionResult<void>> {
       action: "quotation.sent",
       entityType: "quotation",
       entityId: id,
-      ...(isQuotationLapsed(q.validUntil, toDateString()) ? { metadata: { lapsed: true, validUntil: q.validUntil } } : {}),
+      ...(isQuotationLapsed(q.validUntil, businessToday()) ? { metadata: { lapsed: true, validUntil: q.validUntil } } : {}),
     })
   })
   revalidatePath("/quotations")
@@ -1889,15 +1917,34 @@ export async function rejectCustomerQuotation(id: string): Promise<ActionResult<
       .limit(1)
       .for("update")
     if (!q) throw new Error("Quotation not found")
-    const visible = await visibleMemberIds(tx, ctx)
+    const visible = await manageableMemberIds(tx, ctx)
     const [opp] = await tx
-      .select({ ownerMemberId: funnels.ownerMemberId })
+      .select({
+        ownerMemberId: funnels.ownerMemberId,
+        status: funnels.status,
+        primaryQuotationId: funnels.primaryQuotationId,
+      })
       .from(funnels)
       .where(eq(funnels.id, q.funnelId))
       .limit(1)
     if (!canAccessAnyQuotation(ctx) && !ownsOrManages(visible, opp?.ownerMemberId ?? null))
       throw new Error("FORBIDDEN: not permitted on this quotation")
+    if (opp?.status === "won" && (q.isPrimary || opp.primaryQuotationId === q.id)) {
+      throw new Error("Cannot mark the primary quotation as rejected on a Closed Won Funnel.")
+    }
     await assertNoPendingWonRequest(tx, ctx.tenantId, id)
+    const [linkedInvoice] = await tx.execute<{ id: string }>(sql`
+      select m.id from payment_milestones m
+      where m.tenant_id = ${ctx.tenantId} and m.quotation_id = ${id} and m.deleted_at is null
+        and (
+          m.status = 'invoiced'
+          or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled')
+        )
+      limit 1
+    `)
+    if (linkedInvoice) {
+      throw new Error("Cannot reject a quotation with invoiced milestones or active finance documents.")
+    }
     assertQuotationTransition(q.status, "rejected")
     await tx
       .update(quotations)
@@ -1943,13 +1990,14 @@ export async function setPrimaryQuotation(
     if (!isPrimaryEligibleStatus(q.status)) {
       throw new Error("Only approved, sent or Won quotations can be set as primary.")
     }
-    const visible = await visibleMemberIds(tx, ctx)
+    const visible = await manageableMemberIds(tx, ctx)
     const [opp] = await tx
       .select({
         ownerMemberId: funnels.ownerMemberId,
         primaryQuotationId: funnels.primaryQuotationId,
         currency: funnels.currency,
         status: funnels.status,
+        dealScopeMode: sql<string>`coalesce(to_jsonb(${funnels}) ->> 'deal_scope_mode', 'synced')`,
       })
       .from(funnels)
       .where(and(eq(funnels.id, q.funnelId), eq(funnels.tenantId, ctx.tenantId), isNull(funnels.deletedAt)))
@@ -1990,10 +2038,35 @@ export async function setPrimaryQuotation(
       .update(funnels)
       .set({ primaryQuotationId: id, updatedAt: new Date() })
       .where(eq(funnels.id, q.funnelId))
-    await syncOpportunityAmount(tx, ctx, q.funnelId)
-    // Synced quote -> opportunity products (Salesforce Quote Line Item ->
-    // Opportunity Product behaviour).
+    // Synced quote -> Deal Scope (Salesforce Quote Line Item behavior; no-op in independent mode).
     await syncFunnelProductsFromQuote(tx, ctx.tenantId, q.funnelId, id)
+    await syncOpportunityAmount(tx, ctx, q.funnelId)
+    if (opp.dealScopeMode !== "independent") {
+      await tx.execute(sql`
+        update payment_milestones m
+        set quotation_id = ${id},
+            quotation_line_item_id = null,
+            updated_at = now()
+        where m.tenant_id = ${ctx.tenantId}
+          and m.funnel_id = ${q.funnelId}
+          and m.deleted_at is null
+          and m.status <> 'invoiced'
+          and not exists (
+            select 1 from finance_docs d
+            where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'
+          )
+          and (
+            m.quotation_id is distinct from ${id}
+            or (
+              m.quotation_line_item_id is not null
+              and not exists (
+                select 1 from quotation_line_items li
+                where li.id = m.quotation_line_item_id and li.quotation_id = ${id}
+              )
+            )
+          )
+      `)
+    }
     await writeAudit(tx, ctx, {
       action: "quotation.set_primary",
       entityType: "quotation",

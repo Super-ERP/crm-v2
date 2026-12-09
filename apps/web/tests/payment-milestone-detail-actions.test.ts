@@ -7,7 +7,7 @@ import type { PaymentMilestoneDetail } from "@/app/(app)/payment-milestones/acti
 const state = vi.hoisted(() => ({ editing: false, saving: false }))
 vi.mock("@/hooks/use-record-editor", () => ({ useRecordEditor: ({ initial }: { initial: object }) => ({ record: initial, editing: state.editing, saving: state.saving, session: 0, stage: vi.fn(), start: vi.fn(), save: vi.fn(), cancel: vi.fn() }) }))
 vi.mock("@/components/record-header-actions", () => ({ RecordHeaderActions: ({ canEdit, voidTarget }: { canEdit: boolean; voidTarget?: { type: string } }) => createElement("div", { "data-record-actions": true }, canEdit ? "Edit record" : "", voidTarget ? "Void record" : "") }))
-vi.mock("@/app/(app)/payment-milestones/actions", () => ({ updateFunnelMilestone: vi.fn() }))
+vi.mock("@/app/(app)/payment-milestones/actions", () => ({ updateFunnelMilestone: vi.fn(), revertMilestoneInvoiced: vi.fn() }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 const milestone = { id: "m1", title: "Deposit", amount: "100", currency: "USD", status: "pending_invoicing", dueDate: null, description: null } as PaymentMilestoneDetail
 function render(status = "pending_invoicing", canManage = true) {

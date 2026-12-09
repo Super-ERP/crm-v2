@@ -40,6 +40,8 @@ export function QuotationBillingSchedule({
   lines = [],
   products = [],
   accounts = [],
+  quotations = [],
+  dealScopeMode = "synced",
   lockedIds = [],
   canManage,
   currency,
@@ -53,6 +55,8 @@ export function QuotationBillingSchedule({
   lines?: { id: string; description: string; lineSubtotal: string | null }[]
   products?: { id: string; description: string; accountId?: string | null; totalPrice: string }[]
   accounts?: { id: string; name: string; label?: string }[]
+  quotations?: { id: string; quoteNumber: string; status: string; isPrimary?: boolean; realisationKind?: string | null }[]
+  dealScopeMode?: "synced" | "independent"
   lockedIds?: string[]
   canManage: boolean
   currency: string
@@ -75,6 +79,11 @@ export function QuotationBillingSchedule({
   const effectiveLockedIds = lockedIds.length
     ? lockedIds
     : initial.filter(r => r.status === "invoiced").flatMap(r => (r.id ? [r.id] : []))
+  const lockedZeroIds = new Set(
+    initial
+      .filter(r => r.id && effectiveLockedIds.includes(r.id) && Math.round(Number(r.amount || 0) * 100) === 0)
+      .map(r => r.id!)
+  )
   const allRowsLocked =
     dateOnly || (initial.length > 0 && initial.every(r => r.status === "invoiced" || (!!r.id && effectiveLockedIds.includes(r.id))))
   const hasLockedSubset = effectiveLockedIds.length > 0 && !allRowsLocked
@@ -92,7 +101,12 @@ export function QuotationBillingSchedule({
     rows.forEach((row, index) => {
       const issues: ScheduleErrors[number] = {}
       if (!row.title.trim()) issues.title = `Row ${index + 1}: enter a milestone title.`
-      if (!Number.isFinite(Number(row.amount)) || !/^\d+(\.\d{1,2})?$/.test(row.amount) || Number(row.amount) <= 0) {
+      const allowLockedZero = Boolean(row.id && lockedZeroIds.has(row.id))
+      if (
+        !Number.isFinite(Number(row.amount)) ||
+        !/^\d+(\.\d{1,2})?$/.test(row.amount) ||
+        (allowLockedZero ? Number(row.amount) < 0 : Number(row.amount) <= 0)
+      ) {
         issues.amount = `Row ${index + 1}: enter a positive amount in cents.`
       }
       if (
@@ -143,11 +157,15 @@ export function QuotationBillingSchedule({
   function save() {
     setError("")
     setSubmitted(true)
+    const targetCents = Math.round(Number(netValue) * 100)
     try {
-      validateBillingSchedule(rows)
+      validateBillingSchedule(rows, {
+        allowEmpty: targetCents === 0 && effectiveLockedIds.length === 0,
+        lockedZeroIds,
+      })
       if (remaining !== 0) {
         throw new Error(
-          `Milestones must equal the quotation net. ${formatMoney(Math.abs(remaining), currency)} is ${
+          `Milestones must equal ${dealScopeMode === "independent" ? "the Deal Scope total" : "the quotation net"}. ${formatMoney(Math.abs(remaining), currency)} is ${
             remaining > 0 ? "still unallocated" : "over allocated"
           }.`
         )
@@ -215,7 +233,22 @@ export function QuotationBillingSchedule({
         ) : null}
       </div>
 
-      <MilestoneAllocation total={netValue} scheduled={scheduled} currency={currency} totalLabel="Quotation net" />
+      <MilestoneAllocation
+        total={netValue}
+        scheduled={scheduled}
+        currency={currency}
+        totalLabel={dealScopeMode === "independent" ? "Deal Scope total" : "Quotation net"}
+      />
+      {!editing && initial.length > 0 && remaining !== 0 ? (
+        <p
+          role="status"
+          className="rounded-md border border-amber-300/60 bg-amber-50/70 px-3 py-2 text-sm text-amber-900 dark:border-amber-700/50 dark:bg-amber-950/30 dark:text-amber-200"
+        >
+          {remaining > 0
+            ? `Payment milestones are short by ${formatMoney(remaining, currency)} against ${dealScopeMode === "independent" ? "Deal Scope" : "the quotation net"}. Edit the payment plan to allocate the difference.`
+            : `Payment milestones exceed ${dealScopeMode === "independent" ? "Deal Scope" : "the quotation net"} by ${formatMoney(Math.abs(remaining), currency)}. Edit the payment plan or unlock Deal Scope to align.`}
+        </p>
+      ) : null}
       {editing && remaining !== 0 ? (
         <p role="status" className="text-sm text-warning">
           {remaining > 0 ? "Allocate the remaining amount to save." : "Reduce the allocation to save."}
@@ -244,6 +277,8 @@ export function QuotationBillingSchedule({
             lines={items}
             products={products}
             accounts={accounts}
+            quotations={quotations}
+            dealScopeMode={dealScopeMode}
             lockedIds={effectiveLockedIds}
             targetNet={netValue}
             disabled={pending}

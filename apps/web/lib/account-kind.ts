@@ -42,3 +42,14 @@ export function accountKindFields(kind: string): { accountType: "client" | "rese
 export function convertedLeadAccountFields(requestedType: string | null | undefined): { accountType: "client" | "reseller"; isCustomer: boolean | null } {
   return accountKindFields(requestedType === "reseller" ? "reseller" : "prospect")
 }
+
+export const PURE_RESELLER_DEAL_ERROR =
+  "Pure Reseller accounts cannot own Opportunities or Funnels. Select the End User Account here and choose the Reseller under Quotation → Bill To (or mark the account Reseller + Client if buying directly)."
+
+/** True when the account is a pure channel Reseller (not Reseller + Client / Prospect). */
+export function isPureResellerAccount(account: {
+  accountType?: string | null
+  isCustomer?: boolean | null
+}): boolean {
+  return accountKindOf(account) === "reseller"
+}

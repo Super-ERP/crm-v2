@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
   PAYMENT_MILESTONE_STATUSES,
+  canRevertInvoicedMilestone,
   canTransitionPaymentMilestone,
   isPaymentMilestoneEligible,
 } from "@/lib/payment-milestone-lifecycle"
@@ -22,5 +23,11 @@ describe("payment milestone lifecycle", () => {
   })
   it.each(["lost", "on_hold"])("blocks eligibility for %s funnels", (funnelStatus) => {
     expect(isPaymentMilestoneEligible({ stageCode: "4a", stageKind: "OPEN", funnelStatus, quotationStatus: "won" })).toBe(false)
+  })
+  it("allows invoiced revert only for finance.reverse holders with no live finance documents", () => {
+    expect(canRevertInvoicedMilestone({ status: "invoiced", hasActiveFinanceDocs: false, canReverse: true })).toBe(true)
+    expect(canRevertInvoicedMilestone({ status: "invoiced", hasActiveFinanceDocs: true, canReverse: true })).toBe(false)
+    expect(canRevertInvoicedMilestone({ status: "invoiced", hasActiveFinanceDocs: false, canReverse: false })).toBe(false)
+    expect(canRevertInvoicedMilestone({ status: "pending_invoicing", hasActiveFinanceDocs: false, canReverse: true })).toBe(false)
   })
 })

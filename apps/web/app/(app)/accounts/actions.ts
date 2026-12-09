@@ -21,6 +21,7 @@ import {
   ownsOrManages,
   canManageAllRecords,
 } from "@/lib/access-scope"
+import { manageableMemberIds } from "@/lib/write-scope"
 import { writeAudit } from "@/server/audit"
 import { getEntitledModuleMap } from "@/lib/modules.server"
 import { logActivity } from "@/server/services/activity"
@@ -182,9 +183,9 @@ export async function getAccount(id: string) {
   return withTenant(PERMISSIONS.ACCOUNT_VIEW, async (tx, ctx) => {
     const data = await accountsGet(tx, ctx, id)
     if (!data) return null
-    const visible = await visibleMemberIds(tx, ctx)
+    const manageable = await manageableMemberIds(tx, ctx)
     return { ...data, canEdit: ctx.can(PERMISSIONS.ACCOUNT_UPDATE) &&
-      (canManageAllRecords(ctx) || ownsOrManages(visible, data.account.ownerMemberId)) }
+      (canManageAllRecords(ctx) || ownsOrManages(manageable, data.account.ownerMemberId)) }
   })
 }
 
@@ -410,8 +411,8 @@ async function assertEndUserValid(
     .where(and(eq(accounts.id, endUserAccountId), isNull(accounts.deletedAt)))
     .limit(1)
   if (!endUser) throw new Error("End-user account not found")
-  const visible = await visibleMemberIds(tx, ctx)
-  if (!canManageAllRecords(ctx) && !ownsOrManages(visible, endUser.ownerMemberId)) {
+  const manageable = await manageableMemberIds(tx, ctx)
+  if (!canManageAllRecords(ctx) && !ownsOrManages(manageable, endUser.ownerMemberId)) {
     throw new Error("FORBIDDEN: not permitted on the chosen end-user account")
   }
 }
@@ -572,8 +573,8 @@ export async function updateAccount(
         .for("update")
       if (!before) throw new Error("Account not found.")
 
-      const visible = await visibleMemberIds(tx, ctx)
-      if (!canManageAllRecords(ctx) && !ownsOrManages(visible, before.ownerMemberId)) {
+      const manageable = await manageableMemberIds(tx, ctx)
+      if (!canManageAllRecords(ctx) && !ownsOrManages(manageable, before.ownerMemberId)) {
         throw new Error("FORBIDDEN: not permitted on this account")
       }
 

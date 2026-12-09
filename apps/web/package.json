@@ -7,7 +7,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "pnpm --filter @crm/control-protocol run build && next dev",
+    "dev": "next dev",
     "build": "next build",
     "build:migrator": "node ../../scripts/build-migrator.mjs",
     "start": "next start",
@@ -30,7 +30,6 @@
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",
-    "@crm/control-protocol": "workspace:*",
     "@dnd-kit/core": "^6.3.1",
     "@hookform/resolvers": "^5.4.0",
     "@tanstack/react-table": "^8.21.3",

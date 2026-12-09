@@ -11,6 +11,12 @@ import { normalizeRecordListQuery } from "@/lib/record-list-query"
 import type { ServerTableQuery } from "@/lib/table-pagination"
 import { opportunities } from "@/db/schema"
 import { updateOpportunityContainerInTransaction, type OpportunityContainerUpdateInput } from "@/server/services/update-opportunity-container"
+import {
+  getOpportunityReassignImpact,
+  reassignOpportunityAccount,
+  type OpportunityReassignImpact,
+  type ReassignOpportunityAccountResult,
+} from "@/server/services/opportunity-account-reassign"
 
 /** A resolved contact for display: name + derived "Designation" (persons.title). */
 export type ContactRef = { id: string; name: string; designation: string | null }
@@ -109,5 +115,37 @@ export async function updateOpportunityContainer(
       await updateOpportunityContainerInTransaction(tx, ctx, id, input)
     })
     revalidatePath(`/opportunities/${id}`)
+  })
+}
+
+export async function getOpportunityReassignImpactAction(
+  opportunityId: string
+): Promise<ActionResult<OpportunityReassignImpact>> {
+  return runAction(async () => {
+    return withTenant(PERMISSIONS.RECORDS_MANAGE_ALL, async (tx, ctx) =>
+      getOpportunityReassignImpact(tx, ctx, opportunityId)
+    )
+  })
+}
+
+export async function reassignOpportunityAccountAction(input: {
+  opportunityId: string
+  targetAccountId: string
+  reason: string
+  preserveBillToOnQuotes?: boolean
+  acknowledgeProjectCode?: boolean
+}): Promise<ActionResult<ReassignOpportunityAccountResult>> {
+  return runAction(async () => {
+    const res = await withTenant(PERMISSIONS.RECORDS_MANAGE_ALL, async (tx, ctx) =>
+      reassignOpportunityAccount(tx, ctx, input)
+    )
+    revalidatePath("/opportunities")
+    revalidatePath(`/opportunities/${input.opportunityId}`)
+    revalidatePath("/funnel")
+    revalidatePath("/accounts")
+    revalidatePath(`/accounts/${res.oldAccountId}`)
+    revalidatePath(`/accounts/${res.newAccountId}`)
+    revalidatePath("/quotations")
+    return res
   })
 }

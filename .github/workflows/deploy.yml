@@ -83,7 +83,7 @@ jobs:
             .event == "workflow_dispatch" and
             .path == ".github/workflows/release-images.yml" and
             (.head_branch == "main" or .head_branch == $tag)
-          ' >/dev/null || { echo "release bundle did not come from a successful vendor tag workflow" >&2; exit 1; }
+          ' >/dev/null || { echo "release bundle did not come from a successful release-images workflow" >&2; exit 1; }
 
           TEMP_DIR="$(mktemp -d)"
           echo "TEMP_DIR=$TEMP_DIR" >> "$GITHUB_ENV"
@@ -109,19 +109,20 @@ jobs:
           [ -f "$BUNDLE_DIR/deploy.sh" ] || { echo "invalid release bundle" >&2; exit 1; }
           if [ -f "$CLIENT_DIR/deployed-release.env" ]; then
             current_migration=$(sed -n 's/^MIGRATION_VERSION=//p' "$CLIENT_DIR/deployed-release.env")
+            if [ -z "$current_migration" ] && [ -f "$CLIENT_DIR/release-manifest.json" ]; then
+              current_migration=$(jq -er '.migration_version' "$CLIENT_DIR/release-manifest.json")
+            fi
             target_migration=$(jq -er '.migration_version' "$BUNDLE_DIR/release-manifest.json")
-            if [ "$current_migration" != "$target_migration" ] && [ "$target_migration" \< "$current_migration" ]; then
+            if [ -n "$current_migration" ] && [ "$current_migration" != "$target_migration" ] && [ "$target_migration" \< "$current_migration" ]; then
               echo "Rollback crosses database migrations; use the tested database restore procedure." >&2
               exit 1
             fi
           fi
           install -d -m 0700 "$CLIENT_DIR" "$CLIENT_DIR/ops"
           install -m 0700 "$BUNDLE_DIR"/*.sh "$CLIENT_DIR/"
-          install -m 0700 "$BUNDLE_DIR"/ops/*.sh "$CLIENT_DIR/ops/"
           install -m 0644 "$BUNDLE_DIR/compose.yaml" "$BUNDLE_DIR/Caddyfile" "$CLIENT_DIR/"
           install -m 0600 "$BUNDLE_DIR/release-manifest.json" "$CLIENT_DIR/release-manifest.json"
           echo "SOURCE_SHA=$(jq -er '.source_commit' "$CLIENT_DIR/release-manifest.json")" >> "$GITHUB_ENV"
-          echo "DEPLOY_VENDOR=$(jq -r '.deploy_vendor // false' "$CLIENT_DIR/release-manifest.json")" >> "$GITHUB_ENV"
 
 
       - name: Apply manifest and deploy signed digests
@@ -137,16 +138,13 @@ jobs:
           "$CLIENT_DIR/apply-release-manifest.sh" "$CLIENT_DIR/.env" "$CLIENT_DIR/release-manifest.json" "$RELEASE_TAG"
           "$CLIENT_DIR/deploy.sh" "$CLIENT_DIR/.env"
 
-      - name: Deploy affected vendor service after ERP
-        if: env.DEPLOY_VENDOR == 'true' && inputs.operation != 'Roll back'
-        run: gh workflow run deploy-control-plane.yml --ref main -f environment=production -f source_sha="$SOURCE_SHA"
       - name: Deployment result
         if: always()
         env:
           DEPLOY_RESULT: ${{ job.status }}
         run: |
           echo "Release: $RELEASE_TAG — result: $DEPLOY_RESULT" >> "$GITHUB_STEP_SUMMARY"
-          echo "Production: Quandatics. Successful deployment includes health and entitlement checks." >> "$GITHUB_STEP_SUMMARY"
+          echo "Production: Quandatics. Successful deployment includes health and release identity checks." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean temporary bundle
         if: always()

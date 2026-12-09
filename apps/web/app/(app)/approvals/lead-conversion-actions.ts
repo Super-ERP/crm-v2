@@ -9,7 +9,7 @@ import { accounts } from "@/db/schema"
 import { requireContext } from "@/lib/server-context"
 import { withTenant } from "@/lib/actions"
 import { PERMISSIONS } from "@/lib/permissions"
-import { accountReadScope, visibleMemberIds } from "@/lib/access-scope"
+import { accountReadScope, canManageAllRecords, visibleMemberIds } from "@/lib/access-scope"
 import { managerApproverQuery } from "@/server/services/approval-routing"
 import { leadConversionReviewPoolQuery } from "@/server/services/lead-conversion-review-pool"
 import { checkLeadConversionReadiness, decideLeadConversion } from "@/server/services/conversion"
@@ -25,7 +25,7 @@ export type LeadConversionApprovalRow = ApprovalQueueMeta & {
   id: string; leadId: string; leadName: string; companyName: string | null
   registrationNumber: string | null; status: string; requesterName: string | null; approverName: string | null
   requestedAt: string | null; decidedAt: string | null; rejectionReason: string | null
-  canCancel: boolean; accountName: string | null; opportunityName: string | null
+  canDecide?: boolean; canCancel: boolean; accountName: string | null; opportunityName: string | null
 }
 export type LeadConversionApprovalPage = { rows: LeadConversionApprovalRow[]; pageIndex: number; hasNextPage: boolean; total?: number }
 
@@ -33,25 +33,28 @@ export async function listLeadConversionApprovals(tab: "incoming" | "mine", page
   const ctx = await requireContext()
   const pageIndex = normalizeApprovalPage(page)
   const empty = { rows: [], pageIndex, hasNextPage: false }
-  if (!ctx.can(PERMISSIONS.LEAD_VIEW) || (!ctx.memberId && !ctx.isSuperadmin) || (tab === "incoming" && (!ctx.can(PERMISSIONS.LEAD_CONVERT_APPROVE) || !ctx.can(PERMISSIONS.ACCOUNT_CODE_MANAGE)) && !ctx.can(PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE))) return empty
+  const adminCancelOverride = ctx.isSuperadmin || (canManageAllRecords(ctx) && ctx.can(PERMISSIONS.TENANT_MANAGE_USERS))
+  if (!ctx.can(PERMISSIONS.LEAD_VIEW) || (!ctx.memberId && !ctx.isSuperadmin) || (tab === "incoming" && !adminCancelOverride && (!ctx.can(PERMISSIONS.LEAD_CONVERT_APPROVE) || !ctx.can(PERMISSIONS.ACCOUNT_CODE_MANAGE)) && !ctx.can(PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE))) return empty
   return runInTenant(ctx.tenantId, async tx => {
     const visible = await visibleMemberIds(tx, ctx)
     if (visible?.length === 0) return empty
     const scope = visible === null ? sql`true` : sql`l.owner_member_id IN (${sql.join(visible.map(id => sql`${id}`), sql`, `)})`
+    const canDecideSql = sql`(r.status = 'pending' AND r.requester_member_id IS DISTINCT FROM ${ctx.memberId} AND (
+      (r.account_confirmed_by IS NULL AND EXISTS (SELECT 1 FROM (${leadConversionReviewPoolQuery(ctx.tenantId)}) pool WHERE pool."memberId" = ${ctx.memberId})
+        AND (${managerApproverQuery(sql`r.requester_member_id`, PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE)}) IS DISTINCT FROM ${ctx.memberId})
+      OR (r.account_confirmed_by IS NOT NULL AND r.account_confirmed_by <> ${ctx.memberId}
+        AND (${managerApproverQuery(sql`r.requester_member_id`, PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE)}) = ${ctx.memberId})
+    ))`
     const filter = tab === "incoming"
-      ? sql`r.status = 'pending' AND r.requester_member_id IS DISTINCT FROM ${ctx.memberId} AND (
-          (r.account_confirmed_by IS NULL AND EXISTS (SELECT 1 FROM (${leadConversionReviewPoolQuery(ctx.tenantId)}) pool WHERE pool."memberId" = ${ctx.memberId})
-            AND (${managerApproverQuery(sql`r.requester_member_id`, PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE)}) IS DISTINCT FROM ${ctx.memberId})
-          OR (r.account_confirmed_by IS NOT NULL AND r.account_confirmed_by <> ${ctx.memberId}
-            AND (${managerApproverQuery(sql`r.requester_member_id`, PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE)}) = ${ctx.memberId})
-        )`
+      ? (adminCancelOverride ? sql`r.status = 'pending'` : canDecideSql)
       : sql`r.requester_member_id = ${ctx.memberId}`
     const source = sql`
       SELECT floor(extract(epoch from r.requested_at)*1000000)::bigint::text AS "queueSortKey",
         concat_ws(' ',r.lead_snapshot->>'name',r.lead_snapshot->>'companyName',a.name,requester.name) AS "queueSearch", r.input_snapshot AS "inputSnapshot", r.lead_snapshot->>'email' AS email, r.lead_snapshot->>'phone' AS phone, r.id, l.id AS "leadId", r.lead_snapshot->>'name' AS "leadName", r.lead_snapshot->>'companyName' AS "companyName",
         r.account_confirmed_by AS "accountConfirmedBy", r.reviewed_account_code AS "reviewedAccountCode", reviewer.name AS "accountReviewerName", r.account_confirmed_at AS "accountConfirmedAt", (r.status = 'approved' AND r.decided_by_member_id = r.account_confirmed_by) AS "managerStepSkipped", a.registration_number AS "registrationNumber", r.status, requester.name AS "requesterName", approver.name AS "approverName",
         r.requested_at AS "requestedAt", r.decided_at AS "decidedAt", r.decision_note AS "rejectionReason",
-        (r.requester_member_id = ${ctx.memberId} AND r.status = 'pending') AS "canCancel",
+        ${tab === "incoming" ? canDecideSql : sql`false`} AS "canDecide",
+        (r.status = 'pending' AND (r.requester_member_id = ${ctx.memberId} OR ${Boolean(canManageAllRecords(ctx) || ctx.isSuperadmin)})) AS "canCancel",
         coalesce(a.name, r.lead_snapshot->>'companyName', r.lead_snapshot->>'name') AS "accountName",
         pa.name AS "parentAccountName",
         eo.name AS "existingOpportunityName",

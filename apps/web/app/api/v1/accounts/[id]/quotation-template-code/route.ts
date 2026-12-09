@@ -1,9 +1,10 @@
 import { and, eq, isNull } from "drizzle-orm"
 import { NextResponse } from "next/server"
-import { visibleMemberIds, ownsOrManages, canManageAllRecords } from "@/lib/access-scope"
+import { ownsOrManages, canManageAllRecords } from "@/lib/access-scope"
+import { manageableMemberIds } from "@/lib/write-scope"
 import { corsHeaders, preflight } from "@/lib/api-cors"
-import { enforceApiRateLimit } from "@/lib/api-rate-limit"
-import { getApiContext, withApiTenant } from "@/lib/api-auth"
+import { withApiTenant } from "@/lib/api-auth"
+import { authenticateV1Request } from "@/lib/api-v1-auth"
 import { PERMISSIONS } from "@/lib/permissions"
 import { type Tx } from "@/db"
 import {
@@ -39,10 +40,9 @@ export async function GET(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const ctx = await getApiContext(req)
-  if (!ctx) return err("unauthorized", "Missing or invalid API key", 401, req)
-  const limited = enforceApiRateLimit(req, ctx)
-  if (limited) return limited
+  const authResult = await authenticateV1Request(req)
+  if (!authResult.ok) return authResult.response
+  const { ctx } = authResult
 
   const { id } = await params
 
@@ -60,8 +60,8 @@ export async function GET(
 
       if (!account) return null
 
-      const visible = await visibleMemberIds(tx, ctx)
-      if (!canManageAllRecords(ctx) && !ownsOrManages(visible, account.ownerMemberId)) {
+      const manageable = await manageableMemberIds(tx, ctx)
+      if (!canManageAllRecords(ctx) && !ownsOrManages(manageable, account.ownerMemberId)) {
         return null
       }
 
@@ -83,10 +83,9 @@ export async function PATCH(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const ctx = await getApiContext(req)
-  if (!ctx) return err("unauthorized", "Missing or invalid API key", 401, req)
-  const limited = enforceApiRateLimit(req, ctx)
-  if (limited) return limited
+  const authResult = await authenticateV1Request(req)
+  if (!authResult.ok) return authResult.response
+  const { ctx } = authResult
 
   const { id } = await params
 
@@ -112,8 +111,8 @@ export async function PATCH(
       const account = await getAccountOwnerContext(tx, id)
       if (!account) return null
 
-      const visible = await visibleMemberIds(tx, ctx)
-      if (!canManageAllRecords(ctx) && !ownsOrManages(visible, account.ownerMemberId)) {
+      const manageable = await manageableMemberIds(tx, ctx)
+      if (!canManageAllRecords(ctx) && !ownsOrManages(manageable, account.ownerMemberId)) {
         return null
       }
 

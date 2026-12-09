@@ -452,7 +452,7 @@ export async function drainDueEmailOutboxes(options?: {
     return empty
   }
   const access = await (options?.checkAccess ?? (() => getDeploymentAccess()))()
-  if (access.mode === "service_disabled") {
+  if (access.mode === "maintenance") {
     return empty
   }
 

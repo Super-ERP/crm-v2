@@ -80,6 +80,48 @@ export async function visibleMemberIds(
 }
 
 /**
+ * Member ids whose records `ctx` may MUTATE: self, plus transitive reports
+ * with `records.view_team`. Unlike `visibleMemberIds`, holding `records.view_all`
+ * without `records.manage_all` keeps write scope restricted to own (+ team).
+ */
+export async function manageableMemberIds(
+  tx: Tx,
+  ctx: ServerContext
+): Promise<string[] | null> {
+  if (canManageAllRecords(ctx)) return null
+  if (!ctx.memberId) return []
+  if (!ctx.can(PERMISSIONS.RECORDS_VIEW_TEAM)) return [ctx.memberId]
+
+  const rows = await tx
+    .select({
+      memberId: membershipProfiles.memberId,
+      managerId: membershipProfiles.managerMemberId,
+    })
+    .from(membershipProfiles)
+
+  const childrenOf = new Map<string, string[]>()
+  for (const r of rows) {
+    if (!r.managerId) continue
+    const arr = childrenOf.get(r.managerId)
+    if (arr) arr.push(r.memberId)
+    else childrenOf.set(r.managerId, [r.memberId])
+  }
+
+  const manageable = new Set<string>([ctx.memberId])
+  const stack = [ctx.memberId]
+  while (stack.length) {
+    const cur = stack.pop() as string
+    for (const child of childrenOf.get(cur) ?? []) {
+      if (!manageable.has(child)) {
+        manageable.add(child)
+        stack.push(child)
+      }
+    }
+  }
+  return [...manageable]
+}
+
+/**
  * A WHERE predicate restricting `ownerColumn` to the visible member set:
  * `undefined` for view-all (no filter), an `inArray`, or a fail-closed `false`
  * when the user may see nothing. Compose with `and(...)` alongside existing
@@ -259,6 +301,8 @@ export async function canAccessAttachable(
   if (mode === "view" && canViewAllRecords(ctx)) return true
   if (mode === "manage" && canManageAllRecords(ctx)) return true
   const owner = await attachableOwner(tx, type, id)
-  const visible = await visibleMemberIds(tx, ctx)
-  return ownsOrManages(visible, owner)
+  const scope = mode === "manage"
+    ? await manageableMemberIds(tx, ctx)
+    : await visibleMemberIds(tx, ctx)
+  return ownsOrManages(scope, owner)
 }

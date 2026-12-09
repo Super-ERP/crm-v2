@@ -1,41 +1,96 @@
-import { NextResponse, type NextRequest } from "next/server"
-import { getDeploymentAccess } from "@/lib/deployment-control"
+import { eq } from "drizzle-orm"
 import { getSessionCookie } from "better-auth/cookies"
+import { NextResponse, type NextRequest } from "next/server"
+import { db } from "@/db"
+import { user } from "@/db/schema"
+import { auth } from "@/lib/auth"
+import { getDeploymentAccess } from "@/lib/deployment-control"
+
+async function isPlatformMasterRequest(request: NextRequest): Promise<boolean> {
+  try {
+    const session = await auth.api.getSession({ headers: request.headers })
+    if (!session?.user?.id) return false
+    const [u] = await db
+      .select({
+        isSuperadmin: user.isSuperadmin,
+        isVendorSupport: user.isVendorSupport,
+      })
+      .from(user)
+      .where(eq(user.id, session.user.id))
+      .limit(1)
+    return Boolean(u?.isSuperadmin && !u?.isVendorSupport)
+  } catch {
+    return false
+  }
+}
 
 /**
- * Enforce the vendor service switch before customer routes, then perform
- * optimistic session redirects. Auth + RBAC and service access are also
- * enforced at server/API data boundaries. (Next 16: proxy.ts)
+ * Enforce local maintenance mode for non-Platform-Master requests and REST API routes,
+ * then perform optimistic session redirects. Full superadmin differentiation
+ * and RBAC enforcement run inside Server Components and API boundaries.
+ * (Next 16: proxy.ts)
  */
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname
-  // Signed internal agent endpoints retain their own authentication and must
-  // stay reachable so a disabled service can receive its next enabled lease.
-  if (path === "/api/health" || path.startsWith("/api/internal/")) return NextResponse.next()
-  const access = await getDeploymentAccess()
-  if (access.mode === "service_disabled") {
-    const message = "Service is disabled. Contact your service provider."
-    return path.startsWith("/api/")
-      ? NextResponse.json({ error: { code: "SERVICE_DISABLED", message } }, { status: 403 })
-      : new NextResponse(message, { status: 403, headers: { "content-type": "text/plain; charset=utf-8" } })
+
+  if (path === "/api/health") return NextResponse.next()
+
+  const isPublicRoute = path === "/sign-in" || path === "/maintenance"
+  const isAuthOrAdminApi =
+    path.startsWith("/api/auth/") || path.startsWith("/api/superadmin/")
+  const sessionCookie = getSessionCookie(request)
+
+  if (!isPublicRoute && !isAuthOrAdminApi) {
+    const access = await getDeploymentAccess()
+    if (access.mode === "maintenance") {
+      const message =
+        access.maintenanceMessage || "Service is currently in maintenance mode."
+
+      if (path.startsWith("/api/v1/")) {
+        return NextResponse.json(
+          { error: { code: "SERVICE_MAINTENANCE", message } },
+          { status: 503 }
+        )
+      }
+
+      if (path.startsWith("/api/")) {
+        if (sessionCookie && (await isPlatformMasterRequest(request))) {
+          return NextResponse.next()
+        }
+        return NextResponse.json(
+          { error: { code: "SERVICE_MAINTENANCE", message } },
+          { status: 503 }
+        )
+      }
+
+      if (!sessionCookie) {
+        return NextResponse.redirect(new URL("/sign-in", request.url))
+      }
+
+      if (!(await isPlatformMasterRequest(request))) {
+        if (!request.headers.has("next-action")) {
+          return NextResponse.redirect(new URL("/maintenance", request.url))
+        }
+      }
+
+      return NextResponse.next()
+    }
   }
+
   if (path.startsWith("/api/")) return NextResponse.next()
 
-  const sessionCookie = getSessionCookie(request)
-  const { pathname } = request.nextUrl
-  const isAuthRoute = pathname === "/sign-in"
-
-  if (!sessionCookie && !isAuthRoute) {
+  if (!sessionCookie && !isPublicRoute) {
     return NextResponse.redirect(new URL("/sign-in", request.url))
   }
   // Cookie presence does not prove that the session still exists. Allow the
-  // sign-in page to load so an expired/revoked cookie cannot cause a loop with
-  // the dashboard's authenticated server components.
+  // sign-in and maintenance pages to load without a session cookie.
   return NextResponse.next()
 }
 
 export const config = {
   // Exclude only framework assets and known public files. A dot in a customer
-  // route (or API export filename) must never bypass the service switch.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico$|prefs-init.js$|file.svg$|globe.svg$|vercel.svg$|next.svg$|window.svg$).*)"],
+  // route (or API export filename) must never bypass the maintenance boundary.
+  matcher: [
+    "/((?!_next/static|_next/image|favicon.ico$|prefs-init.js$|file.svg$|globe.svg$|vercel.svg$|next.svg$|window.svg$).*)",
+  ],
 }

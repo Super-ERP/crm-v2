@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { acceptanceDateError, backfillAcceptanceDate, canSeeMarkAsWon, classifyBackfill, evaluateWonChecks, hasWonBlocker, wonSuccessTitle, type WonCheckInput } from "@/lib/quotation-won"
 import { lapsedQuotationBlocker } from "@/lib/quotation-role-rules"
+import { businessToday } from "@/lib/dates"
 
 describe("acceptanceDateError", () => {
   it("accepts dates between the quotation date and today, ignoring validity", () => {
@@ -65,11 +66,18 @@ describe("evaluateWonChecks", () => {
     expect(find({ hasProof: false, manageAny: true, noProofReason: null }, "no_proof")?.level).toBe("blocker")
     expect(find({ hasProof: false, manageAny: true, noProofReason: "Verbal PO, email lost" }, "no_proof")).toBeUndefined()
   })
-  it("blocks a second Won quotation and points to a new Funnel", () => {
-    const c = find({ otherWonQuoteNumber: "QM-12" }, "other_won")
+  it("blocks another Full Realised quotation when an active Realised quotation exists, and allows partial/addendum", () => {
+    const c = find({ otherWonQuoteNumber: "QM-12", realisationKind: "full" }, "existing_realised")
     expect(c?.level).toBe("blocker")
-    expect(c?.message).toContain("QM-12 is already Won for this Funnel")
-    expect(c?.message).toContain("new Funnel")
+    expect(c?.message).toContain("QM-12")
+    expect(c?.message).toContain("Subsidiary / partial")
+
+    const partialInfo = find(
+      { otherRealisedQuotes: [{ id: "q12", quoteNumber: "QM-12", realisationKind: "full" }], realisationKind: "partial" },
+      "existing_realised"
+    )
+    expect(partialInfo?.level).toBe("warning")
+    expect(partialInfo?.message).toContain("QM-12")
   })
   it("blocks Lost and On Hold funnels", () => {
     for (const funnelStatus of ["lost", "on_hold"] as const) {
@@ -127,7 +135,7 @@ describe("evaluateWonChecks", () => {
   it("names the cause when a Won request can't take over the milestones or products", () => {
     const m = find({ milestones: { count: 1, relinkable: 1, totalMatches: false, plannedAgainst: "QM-7" } }, "billing_mismatch")
     expect(m).toMatchObject({ level: "blocker", message: "Payment milestones are planned against QM-7. Adjust the milestones first." })
-    expect(find({ productsFollowQuoteNumber: "QM-7" }, "billing_mismatch")?.message).toContain("Funnel products follow QM-7")
+    expect(find({ productsFollowQuoteNumber: "QM-7" }, "billing_mismatch")?.message).toContain("Deal Scope follows QM-7")
     expect(find({ becomesPrimaryQuoteNumber: "QM-8" }, "becomes_primary")).toMatchObject({ level: "info", message: "QM-8 becomes the Primary quotation now." })
   })
   it("blocks when the pipeline has no Closed Won stage", () => {
@@ -152,6 +160,20 @@ describe("evaluateWonChecks", () => {
   it("orders blockers, then warnings, then info", () => {
     const levels = evaluateWonChecks(base({ hasProof: false, needsApproval: true, missingNature: true })).map((c) => c.level)
     expect(levels).toEqual(["blocker", "warning", "info"])
+  })
+  it("blocks when quotation currency mismatches funnel currency", () => {
+    const c = find({ currencyMismatch: { quoteCurrency: "USD", funnelCurrency: "MYR" } }, "currency_mismatch")
+    expect(c).toMatchObject({
+      level: "blocker",
+      message: "Quotation currency (USD) must match the Funnel currency (MYR) before marking it as Won.",
+    })
+  })
+})
+
+describe("businessToday MYT boundary", () => {
+  it("resolves Asia/Kuala_Lumpur calendar date across UTC midnight boundary", () => {
+    expect(businessToday(new Date("2026-12-07T15:59:59Z"), "Asia/Kuala_Lumpur")).toBe("2026-12-07")
+    expect(businessToday(new Date("2026-12-07T16:30:00Z"), "Asia/Kuala_Lumpur")).toBe("2026-12-08")
   })
 })
 

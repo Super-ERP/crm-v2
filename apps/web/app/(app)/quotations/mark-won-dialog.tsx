@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { showActionError } from "@/lib/show-action-error"
 import { attachmentSizeError, formatUploadError, MAX_ATTACHMENT_LABEL } from "@/lib/attachment-limits"
-import { hasWonBlocker, wonSuccessTitle, type WonCheck } from "@/lib/quotation-won"
+import { hasWonBlocker, wonSuccessTitle, type RealisationKind, type WonCheck } from "@/lib/quotation-won"
 import type { ProjectCodeChoice } from "@/lib/commit-stage"
 import type { StatusTone } from "@/components/status-badge"
 import type { WonPreflight } from "@/server/services/quotation-won"
@@ -35,10 +35,25 @@ export function wonEffects(pre: WonPreflight): string[] {
   const quote = pre.quotation.quoteNumber
   const funnelOnly = pre.quotation.status === "won"
   const has = (code: WonCheck["code"]) => pre.checks.some((check) => check.code === code)
+  const kind = pre.realisationKind ?? "full"
   const milestones = [
     ...(has("relink") ? ["Re-link the payment milestones to this quotation."] : []),
-    ...(has("seed_milestone") ? ["Create a single 100% payment milestone."] : []),
+    ...(has("seed_milestone")
+      ? [
+          kind === "addendum"
+            ? "Create an additional payment milestone for this addendum."
+            : kind === "partial"
+              ? "Link or create payment milestones preserving Deal Scope total."
+              : "Create a single 100% payment milestone.",
+        ]
+      : []),
   ]
+  const wonActionLine =
+    kind === "partial"
+      ? `Mark ${quote} as Realised (subsidiary / partial), keeping the existing Primary quotation and Deal Scope total.`
+      : kind === "addendum"
+        ? `Mark ${quote} as Realised (Addendum) and add its scope to the Funnel total.`
+        : `Mark ${quote} as Won and make it the Primary quotation.`
   if (pre.outcome === "approval") {
     return [
       `Ask your manager to approve moving the Funnel from ${pre.funnel.stageName} to Closed Won.`,
@@ -50,10 +65,10 @@ export function wonEffects(pre: WonPreflight): string[] {
     ]
   }
   if (pre.outcome === "already_won") {
-    return [`Mark ${quote} as Won and make it the Primary quotation.`, "Keep the Funnel at Closed Won.", ...milestones]
+    return [wonActionLine, "Keep the Funnel at Closed Won.", ...milestones]
   }
   return [
-    ...(funnelOnly ? [] : [`Mark ${quote} as Won and make it the Primary quotation.`]),
+    ...(funnelOnly ? [] : [wonActionLine]),
     `Move the Funnel from ${pre.funnel.stageName} to Closed Won.`,
     ...milestones,
     "Make the Funnel’s accounts Clients.",
@@ -90,6 +105,7 @@ export function MarkWonDialog({
   const [noProofReason, setNoProofReason] = React.useState("")
   const [nature, setNature] = React.useState("")
   const [codeChoice, setCodeChoice] = React.useState<ProjectCodeChoice | null>(null)
+  const [realisationKind, setRealisationKind] = React.useState<RealisationKind | undefined>(undefined)
   const [preflight, setPreflight] = React.useState<WonPreflight | null>(null)
   const [preflightError, setPreflightError] = React.useState("")
   /** The inputs the shown preflight answers; while they differ from the current ones a check is running. */
@@ -101,7 +117,7 @@ export function MarkWonDialog({
   const usingNoProof = manageAny && noProof
   const reasonForCheck = usingNoProof ? noProofReason.trim() || null : null
   const hasProof = !usingNoProof && !!file
-  const checkKey = JSON.stringify([acceptedOn, hasProof, reasonForCheck, refreshKey])
+  const checkKey = JSON.stringify([acceptedOn, hasProof, reasonForCheck, realisationKind ?? "", refreshKey])
   const checking = checkedKey !== checkKey
 
   // Re-check on open and whenever the date, file or no-proof reason changes (debounced).
@@ -109,7 +125,13 @@ export function MarkWonDialog({
     if (!open) return
     const request = ++requestRef.current
     const timer = setTimeout(() => {
-      getWonPreflightAction({ quotationId, acceptedOn, hasProof, noProofReason: reasonForCheck })
+      getWonPreflightAction({
+        quotationId,
+        acceptedOn,
+        hasProof,
+        noProofReason: reasonForCheck,
+        ...(realisationKind ? { realisationKind } : {}),
+      })
         .then((res) => {
           if (request !== requestRef.current) return
           if (res.ok) {
@@ -127,7 +149,7 @@ export function MarkWonDialog({
         })
     }, 300)
     return () => clearTimeout(timer)
-  }, [open, quotationId, acceptedOn, hasProof, reasonForCheck, checkKey])
+  }, [open, quotationId, acceptedOn, hasProof, reasonForCheck, realisationKind, checkKey])
 
   // Coming back from a fix in another tab (milestones, Funnel fields, account) re-checks.
   React.useEffect(() => {
@@ -146,6 +168,7 @@ export function MarkWonDialog({
     setNoProofReason("")
     setNature("")
     setCodeChoice(null)
+    setRealisationKind(undefined)
     setPreflight(null)
     setPreflightError("")
     setCheckedKey("")
@@ -199,6 +222,8 @@ export function MarkWonDialog({
       form.set("quotationId", quotationId)
       form.set("acceptedOn", acceptedOn)
       form.set("note", note)
+      const selectedKind = realisationKind ?? preflight?.realisationKind
+      if (selectedKind) form.set("realisationKind", selectedKind)
       if (!funnelOnly && !usingNoProof && file) form.set("file", file)
       if (!funnelOnly && usingNoProof) form.set("noProofReason", noProofReason)
       if (askNature && nature) form.set("projectNatureCode", nature)
@@ -238,12 +263,15 @@ export function MarkWonDialog({
       case "lapsed":
         return canCreateRevision ? <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onCreateRevision}>Create revision</Button> : null
       case "other_won":
+      case "existing_realised": {
+        const firstOther = preflight.otherRealised?.[0] ?? preflight.otherWon
         return (
           <>
             <CloneFunnelDialog sourceFunnelId={preflight.funnel.id} sourceFunnelName={preflight.funnel.name} label="Create Funnel for VO" />
-            {manageAny && preflight.otherWon ? <Link className="link text-sm" href={`/quotations/${preflight.otherWon.id}`} target="_blank">Undo Won on {preflight.otherWon.quoteNumber} ↗</Link> : null}
+            {manageAny && firstOther ? <Link className="link text-sm" href={`/quotations/${firstOther.id}`} target="_blank">Undo Won on {firstOther.quoteNumber} ↗</Link> : null}
           </>
         )
+      }
       case "billing_mismatch":
         return <Link className="link text-sm" href={`${funnelHref}?tab=milestones`} target="_blank">Adjust milestones ↗</Link>
       case "stage_fields":
@@ -289,6 +317,26 @@ export function MarkWonDialog({
 
           {preflight && !funnelOnly ? (
             <>
+              {(!preflight.quotation.isPrimary || preflight.otherRealised.length > 0 || preflight.funnel.dealScopeMode === "independent") ? (
+                <div className="grid gap-2">
+                  <Label htmlFor="won-realisation-kind">Realisation type</Label>
+                  <Select
+                    value={realisationKind ?? preflight.realisationKind}
+                    onValueChange={(value) => setRealisationKind(value as RealisationKind)}
+                  >
+                    <SelectTrigger id="won-realisation-kind" width="full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {preflight.otherRealised.length === 0 ? (
+                        <SelectItem value="full">Full deal — replace Primary and close full Funnel</SelectItem>
+                      ) : null}
+                      <SelectItem value="partial">Subsidiary / partial realisation — keep Primary &amp; Deal Scope</SelectItem>
+                      <SelectItem value="addendum">Additional scope (Addendum) — add to Deal Scope</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              ) : null}
               <div className="grid gap-2">
                 <Label htmlFor="won-accepted-on" required>Date accepted</Label>
                 <Input id="won-accepted-on" type="date" value={acceptedOn} max={today} min={preflight.quotation.quoteDate ?? undefined} onChange={(event) => setAcceptedOn(event.target.value)} />

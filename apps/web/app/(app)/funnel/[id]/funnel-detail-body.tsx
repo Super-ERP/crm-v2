@@ -71,7 +71,8 @@ import {
   type MilestoneItemBase,
 } from "@/components/milestones-panel"
 import { FunnelProductsPanel } from "@/components/funnel-products-panel"
-import { updateOpportunity, saveFunnelProductsAction } from "../actions"
+import { realisationKindLabel } from "@/lib/quotation-won"
+import { updateOpportunity, saveFunnelProductsAction, setFunnelDealScopeModeAction } from "../actions"
 import {
   type OpportunityContainerUpdateInput,
 } from "@/app/(app)/opportunities/actions"
@@ -134,8 +135,8 @@ export type FunnelDetailData = {
   name: string
   accountId: string
   accountName: string | null
-  /** Every account, for the inline Account picker. */
-  accountOptions: Option[]
+  /** Every account, retained for type compatibility. */
+  accountOptions?: Option[]
   container: OpportunityDetail["container"]
   ownerName: string | null
   personId: string | null
@@ -226,6 +227,7 @@ export type FunnelDetailData = {
   /** Gates the milestones panel's add/edit/reorder affordances. */
   milestoneValueCeiling: string | null
   milestoneEligible: boolean
+  dealScopeMode?: "synced" | "independent"
   canViewMilestones?: boolean
   canManageMilestones: boolean
 }
@@ -250,7 +252,6 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     name,
     accountId,
     accountName,
-    accountOptions,
     container,
     ownerName,
     personId,
@@ -307,6 +308,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     milestones,
     canManageMilestones,
   } = editor.record.funnel
+  const dealScopeMode = props.dealScopeMode ?? "synced"
   const canEdit = props.canEdit && editor.editing && !editor.saving
 
   function saveField(patch: Partial<OpportunityInput>) {
@@ -321,7 +323,6 @@ export function FunnelDetailBody(props: FunnelDetailData) {
       funnel.projectNatureNames = props.projectNatureCatalog.filter(nature => patch.projectNatures?.includes(nature.code)).map(nature => nature.name)
       funnel.projectNatureName = funnel.projectNatureNames.join(", ") || null
     }
-    if (patch.accountId) funnel.accountName = props.accountOptions.find(option => option.id === patch.accountId)?.name ?? null
     if ("primaryPersonId" in patch) funnel.personName = props.persons.find(person => person.id === patch.primaryPersonId)?.name ?? null
     editor.stage({ funnel, patch: { ...editor.record.patch, ...patch } })
   }
@@ -401,7 +402,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     }
     const previousId = res.data.previousPrimaryId
     toast.success(`Set ${quote.quoteNumber} as primary quotation`, {
-      description: "Funnel quoted value and product list synced.",
+      description: "Funnel quoted value and Deal Scope synced.",
       ...(previousId
         ? {
             action: {
@@ -488,7 +489,16 @@ export function FunnelDetailBody(props: FunnelDetailData) {
       {
         accessorKey: "status",
         header: "Status",
-        cell: ({ row }) => <StatusBadge status={row.original.status} />,
+        cell: ({ row }) => (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <StatusBadge status={row.original.status} />
+            {row.original.status === "won" ? (
+              <Badge variant="secondary" className="text-xs">
+                {realisationKindLabel(row.original.realisationKind)}
+              </Badge>
+            ) : null}
+          </div>
+        ),
       },
       {
         accessorKey: "total",
@@ -922,26 +932,16 @@ export function FunnelDetailBody(props: FunnelDetailData) {
             {/* Salesforce "Opportunity Information" section (SPEC §4). */}
             <h3 className="text-sm font-semibold">Opportunity Information</h3>
             <FieldRow label="End customer">
-              {canEdit ? (
-                <InlineCombobox
-                  value={accountId}
-                  display={accountName ?? "—"}
-                  options={accountOptions.map((a) => ({ value: a.id, label: a.name }))}
-                  onSave={(next) => saveField({ accountId: next, primaryPersonId: null })}
-                  searchPlaceholder="Search accounts…"
-                  emptyMessage="No accounts found."
-                  title="Click to change account"
-                />
-              ) : accountName ? (
-                <Link
-                  href={`/accounts/${accountId}`}
-                  className="font-medium link"
-                >
-                  {accountName}
-                </Link>
-              ) : (
-                "—"
-              )}
+              <div className="flex flex-col items-end gap-0.5 text-right">
+                {accountName ? (
+                  <Link href={`/accounts/${accountId}`} className="font-medium link">
+                    {accountName}
+                  </Link>
+                ) : (
+                  "—"
+                )}
+                <span className="text-[11px] text-muted-foreground">Managed on parent Opportunity</span>
+              </div>
             </FieldRow>
             <FieldRow label="Parent Opportunity">
               {container ? (
@@ -1081,7 +1081,15 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                 </span>
               )}
             </FieldRow>
-            <FieldRow label={primaryQuotationId ? "Primary quote net (excl. tax)" : "Stored deal value (excl. tax)"}>
+            <FieldRow
+              label={
+                dealScopeMode === "independent"
+                  ? "Contract amount (Deal Scope, excl. tax)"
+                  : primaryQuotationId
+                    ? "Primary quote net (excl. tax)"
+                    : "Stored deal value (excl. tax)"
+              }
+            >
               {quotedAmount ? (
                 <span className="tabular-nums">
                   {formatMoney(quotedAmount, currency)}
@@ -1409,6 +1417,60 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         </Card>
 
         <TabsCard value={tab} onValueChange={setTab}>
+              <div className="mb-4 grid grid-cols-2 gap-2 rounded-lg border bg-muted/30 px-3 py-2.5 text-xs sm:grid-cols-4">
+                <div>
+                  <span className="block text-muted-foreground">Deal Scope</span>
+                  <strong className="text-sm font-semibold text-foreground tabular-nums">
+                    {formatMoney(
+                      (
+                        (products.length > 0
+                          ? products.reduce((sum, p) => sum + Math.round(Number(p.totalPrice || 0) * 100), 0)
+                          : Math.round(Number(quotedAmount ?? 0) * 100)) / 100
+                      ).toFixed(2),
+                      currency
+                    )}
+                  </strong>
+                </div>
+                <div>
+                  <span className="block text-muted-foreground">Realised</span>
+                  <strong className="text-sm font-semibold text-foreground tabular-nums">
+                    {formatMoney(
+                      (
+                        quotations
+                          .filter((q) => !q.deletedAt && q.status === "won")
+                          .reduce((sum, q) => sum + Math.round(Number(q.netValue || 0) * 100), 0) / 100
+                      ).toFixed(2),
+                      currency
+                    )}
+                  </strong>
+                </div>
+                <div>
+                  <span className="block text-muted-foreground">Planned</span>
+                  <strong className="text-sm font-semibold text-foreground tabular-nums">
+                    {formatMoney(
+                      (
+                        milestones
+                          .filter((m) => m.status !== "invoiced")
+                          .reduce((sum, m) => sum + Math.round(Number(m.amount || 0) * 100), 0) / 100
+                      ).toFixed(2),
+                      currency
+                    )}
+                  </strong>
+                </div>
+                <div>
+                  <span className="block text-muted-foreground">Invoiced</span>
+                  <strong className="text-sm font-semibold text-foreground tabular-nums">
+                    {formatMoney(
+                      (
+                        milestones
+                          .filter((m) => m.status === "invoiced")
+                          .reduce((sum, m) => sum + Math.round(Number(m.amount || 0) * 100), 0) / 100
+                      ).toFixed(2),
+                      currency
+                    )}
+                  </strong>
+                </div>
+              </div>
               <TabsList>
 
                 <CountTab value="activity">Activity</CountTab>
@@ -1416,7 +1478,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   Quotations
                 </CountTab>
                 <CountTab value="products" count={products.length}>
-                  Products
+                  Deal Scope
                 </CountTab>
                 {availableTabs.includes("milestones") ? (
                   <CountTab value="milestones" count={milestones.length}>Payment Milestones</CountTab>
@@ -1478,17 +1540,29 @@ export function FunnelDetailBody(props: FunnelDetailData) {
 
               <TabsContent value="products" className="mt-4">
                 <FunnelProductsPanel
+                  key={`${dealScopeMode}-${products.map((p) => `${p.id}:${p.totalPrice}`).join(",")}`}
                   funnelId={funnelId}
                   initialRows={products}
                   currency={currency}
-                  canEdit={props.canEdit && status !== "won" && status !== "lost"}
+                  canEdit={
+                    props.canEdit &&
+                    status !== "lost" &&
+                    (status !== "won" || dealScopeMode === "independent")
+                  }
                   primaryQuotationId={primaryQuotationId}
                   primaryQuoteNumber={quoteNumber}
                   primaryQuoteNet={props.primaryQuoteNet ?? null}
+                  dealScopeMode={dealScopeMode}
+                  canToggleMode={props.canEdit && status !== "lost"}
                   catalogProducts={props.catalogProducts ?? []}
                   projectNatures={props.projectNatureCatalog}
                   accountFamily={props.productAccountFamily ?? []}
                   onSave={saveFunnelProductsAction}
+                  onToggleMode={async (mode) => {
+                    const res = await setFunnelDealScopeModeAction(funnelId, mode)
+                    if (res.ok) router.refresh()
+                    return res
+                  }}
                 />
               </TabsContent>
 
@@ -1515,7 +1589,13 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   milestones={milestones as MilestoneItemBase[]}
                   planHref={primaryQuotationId ? `/quotations/${primaryQuotationId}?tab=milestones` : undefined}
                   valueCeiling={milestoneValueCeiling}
-                  valueCeilingLabel={primaryQuotationId ? "Quotation net" : "Funnel estimate"}
+                  valueCeilingLabel={
+                    dealScopeMode === "independent"
+                      ? "Deal Scope total"
+                      : primaryQuotationId
+                        ? "Quotation net"
+                        : "Funnel estimate"
+                  }
                   currency={currency}
                   canEditPlan={canManageMilestones}
                   canManage={canManageMilestones && props.milestoneEligible}
@@ -1614,7 +1694,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
             {pendingPrimaryQuote
               ? ` (${formatMoney(pendingPrimaryQuote.netValue, pendingPrimaryQuote.currency)} excl. tax)`
               : ""}
-            , and sync the Funnel Product List to match its line items.
+            , and sync the Deal Scope to match its line items.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

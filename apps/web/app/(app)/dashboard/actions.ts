@@ -327,7 +327,7 @@ export async function getDashboardData(): Promise<DashboardData> {
         .select({
           currency: valueCurrency,
           count: sql<number>`count(*)::int`,
-          total: sql<string>`coalesce(sum(${funnels.amount}), 0)`,
+          total: sql<string>`coalesce(sum(coalesce(${funnels.amount}, ${funnels.estimatedAmount})), 0)`,
         })
         .from(funnels)
         .leftJoin(quotations, and(
@@ -377,7 +377,7 @@ export async function getDashboardData(): Promise<DashboardData> {
           stageId: pipelineStages.id,
           stageName: pipelineStages.name,
           stageSort: pipelineStages.sortOrder,
-          amount: sql<string>`coalesce(sum(${funnels.estimatedAmount}), 0)`,
+          amount: sql<string>`coalesce(sum(coalesce(${funnels.amount}, ${funnels.estimatedAmount})), 0)`,
         })
         .from(funnels)
         .innerJoin(pipelineStages, eq(funnels.currentStageId, pipelineStages.id))

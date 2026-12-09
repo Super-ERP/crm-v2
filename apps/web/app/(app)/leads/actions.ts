@@ -22,11 +22,11 @@ import { logActivity } from "@/server/services/activity"
 import { recordChanges } from "@/server/services/changes/record"
 import { runAction, type ActionResult } from "@/lib/action-result"
 import {
-  visibleMemberIds,
   ownsOrManages,
   ownerScope,
   canManageAllRecords,
 } from "@/lib/access-scope"
+import { manageableMemberIds } from "@/lib/write-scope"
 import { clean, normalizeLeadInput, type LeadInput } from "@/lib/lead-rules"
 
 export type Lead = typeof leads.$inferSelect
@@ -171,8 +171,8 @@ export async function updateLead(
         .limit(1)
       if (!before) throw new Error("Lead not found")
 
-      const visible = await visibleMemberIds(tx, ctx)
-      if (!canManageAllRecords(ctx) && !ownsOrManages(visible, before.ownerMemberId))
+      const manageable = await manageableMemberIds(tx, ctx)
+      if (!canManageAllRecords(ctx) && !ownsOrManages(manageable, before.ownerMemberId))
         throw new Error("FORBIDDEN: not permitted on this lead")
 
       if (before.status === "converted") throw new Error("Converted leads cannot be edited")
@@ -232,8 +232,8 @@ export async function setLeadStage(
         .limit(1)
       if (!before) throw new Error("Lead not found")
 
-      const visible = await visibleMemberIds(tx, ctx)
-      if (!canManageAllRecords(ctx) && !ownsOrManages(visible, before.ownerMemberId))
+      const manageable = await manageableMemberIds(tx, ctx)
+      if (!canManageAllRecords(ctx) && !ownsOrManages(manageable, before.ownerMemberId))
         throw new Error("FORBIDDEN: not permitted on this lead")
 
       const [stage] = await tx
@@ -301,8 +301,8 @@ export async function setLeadStatus(
         .limit(1)
       if (!before) throw new Error("Lead not found")
 
-      const visible = await visibleMemberIds(tx, ctx)
-      if (!canManageAllRecords(ctx) && !ownsOrManages(visible, before.ownerMemberId))
+      const manageable = await manageableMemberIds(tx, ctx)
+      if (!canManageAllRecords(ctx) && !ownsOrManages(manageable, before.ownerMemberId))
         throw new Error("FORBIDDEN: not permitted on this lead")
 
       if (before.status === "converted")
@@ -365,8 +365,8 @@ export async function disqualifyLead(
         .limit(1)
       if (!before) throw new Error("Lead not found")
 
-      const visible = await visibleMemberIds(tx, ctx)
-      if (!canManageAllRecords(ctx) && !ownsOrManages(visible, before.ownerMemberId))
+      const manageable = await manageableMemberIds(tx, ctx)
+      if (!canManageAllRecords(ctx) && !ownsOrManages(manageable, before.ownerMemberId))
         throw new Error("FORBIDDEN: not permitted on this lead")
 
       if (before.status === "converted")
@@ -445,7 +445,7 @@ export async function listOpportunitiesForAccount(
 ): Promise<{ id: string; code: string | null; name: string }[]> {
   if (!accountId) return []
   return withTenant(PERMISSIONS.OPPORTUNITY_VIEW, async (tx, ctx) => {
-    const visible = await visibleMemberIds(tx, ctx)
+    const visible = await manageableMemberIds(tx, ctx)
     const family = await getAccountFamily(tx, ctx.tenantId, accountId)
     const rootAccountId = family?.rootAccount.id ?? accountId
     return tx
@@ -475,14 +475,14 @@ export async function convertLeadAction(input: ConvertLeadInput) {
 
     // Record-level gate: only convert a lead the caller owns/manages (or is elevated).
     await withTenant(PERMISSIONS.LEAD_CONVERT, async (tx, gateCtx) => {
-      const visible = await visibleMemberIds(tx, gateCtx)
+      const manageable = await manageableMemberIds(tx, gateCtx)
       const [src] = await tx
         .select({ ownerMemberId: leads.ownerMemberId })
         .from(leads)
         .where(and(eq(leads.id, input.leadId), isNull(leads.deletedAt)))
         .limit(1)
       if (!src) throw new Error("Lead not found")
-      if (!canManageAllRecords(gateCtx) && !ownsOrManages(visible, src.ownerMemberId))
+      if (!canManageAllRecords(gateCtx) && !ownsOrManages(manageable, src.ownerMemberId))
         throw new Error("FORBIDDEN: not permitted on this lead")
     })
 
