@@ -34,13 +34,25 @@ const deploymentEnvironment: Record<string, string> = {
   EMAIL_PROVIDER: "auto",
 }
 
-function composeConfig(overrides: Record<string, string | undefined> = {}) {
+type ComposeConfig = {
+  services: {
+    migrate: { environment: Record<string, string> }
+    web: { environment: Record<string, string> }
+  }
+  networks: Record<string, unknown>
+  volumes: Record<string, unknown>
+}
+
+let cachedDefaultConfig: ComposeConfig | undefined
+
+function composeConfig(overrides: Record<string, string | undefined> = {}): ComposeConfig {
+  if (Object.keys(overrides).length === 0 && cachedDefaultConfig) return cachedDefaultConfig
   const env: NodeJS.ProcessEnv = { ...process.env, ...deploymentEnvironment }
   for (const [key, value] of Object.entries(overrides)) {
     if (value === undefined) delete env[key]
     else env[key] = value
   }
-  return JSON.parse(
+  const config = JSON.parse(
     execFileSync(
       "docker",
       [
@@ -57,10 +69,12 @@ function composeConfig(overrides: Record<string, string | undefined> = {}) {
       ],
       { cwd: repositoryRoot, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
     )
-  )
+  ) as ComposeConfig
+  if (Object.keys(overrides).length === 0) cachedDefaultConfig = config
+  return config
 }
 
-describe("production Compose configuration", () => {
+describe("production Compose configuration", { timeout: 15_000 }, () => {
   it("passes reserved-character-safe derived database URLs through unchanged", () => {
     const config = composeConfig()
     expect(config.services.migrate.environment.DATABASE_ADMIN_URL).toBe(
