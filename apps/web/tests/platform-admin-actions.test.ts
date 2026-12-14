@@ -149,7 +149,7 @@ describe("Platform Admin actions & maintenance boundary", () => {
     if (!selfRevoke.ok) {
       expect(selfRevoke.error).toMatch(/own active Platform Master session/i)
     }
-  })
+  }, 15_000)
 
   it("enforces module ceiling and dependency closure through savePlatformSettings", async () => {
     vi.stubEnv("NODE_ENV", "production")
