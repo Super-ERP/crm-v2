@@ -1,6 +1,6 @@
 # Cycle 1 data migration plan: production v1.2.216 to Cycle 1 (`0117`–`0129`)
 
-Updated: 15 Dec 2026. Extended Cycle 1 window: **Tue 22 Dec 2026 (evening)** + **Wed 23 – Thu 31 Dec hypercare buffer** *(safety-valve fallback if Mon 21 Dec Go/No-Go slips: **Tue 5 Jan 2027**, pushing Cycle 2 to **Mon 11 Jan 2027**)*. Cycle 2 pushed to **Mon 4 Jan 2027**.
+Updated: 15 Dec 2026. Schedule as re-planned on 10 Dec (`JIE-126`, `JIE-150`): Rehearsal #1 **Wed 16 – Thu 17 Dec**, user testing **Fri 18 – Wed 23 Dec**, fix buffer and Rehearsal #2 **Thu 24 – Tue 29 Dec** with Go/No-Go **Tue 29 Dec**, production cutover **Wed 30 Dec 2026 (evening)**, hypercare to **Fri 8 Jan 2027**. Fallback if No-Go: **Tue 5 Jan 2027**. Cycle 2 starts **Mon 11 Jan 2027**.
 Production baseline audited read-only on 4 Dec 2026 and **re-audited against live `crm-v2-db-1` on 8 Dec 2026** — see the complete deadlock & `0117`–`0129` migration inventory in [2026-12-08-cycle1-production-audit-and-migrations.md](2026-12-08-cycle1-production-audit-and-migrations.md).
 
 ## Status on 15 Dec 2026
@@ -14,10 +14,12 @@ This section is the current state. The 4 and 8 Dec counts further down are kept 
 | Staging | v1.2.218, migration `0128`, production data from 9 Dec. One-time data steps **not run**. Nobody has signed in yet |
 | Microsoft sign-in on staging | **Blocked**, waiting for Din (see [crm-environments.md](crm-environments.md)) |
 | Data decisions | **Open** (list below) |
-| Staging Rehearsal #1 and user testing | **Not started.** S2 (11–14 Dec) was missed and S3 (15–17 Dec) can't start until the two blockers above clear |
+| Staging Rehearsal #1 and user testing | **Not started.** Rehearsal #1 is planned for 16–17 Dec and user testing for 18–23 Dec; user testing can't start until the two blockers above clear |
 | Local rehearsal on today's production data | **Passed 15 Dec**, results in step 5b |
 
-**Release date:** Tue 22 Dec stands only if testing can start by Thu 17 Dec (proposed cut-off). Otherwise use the existing fallback, **Tue 5 Jan 2027**.
+**Release date:** **Wed 30 Dec 2026, evening**, if Go/No-Go passes on Tue 29 Dec. Fallback **Tue 5 Jan 2027**.
+
+**All open data decisions are collected for the meeting in `JIE-170`**, with newer counts than the table below. The RM 0.00 question is answered: keep them, they are FOC items (Ms Choo, 14 Dec). The payment plan still rejects a pending RM 0.00 row on save, so that needs a code change.
 
 ### Decisions still open (live counts, 15 Dec)
 
@@ -144,7 +146,7 @@ Why 518 Deal Scopes didn't match: production's quote sync copied each line's **t
 | 4 fully invoiced deals off by RM 0.01–1.00 | Left as is (known issue) | `JIE-140` |
 | 51 project codes shared by several deals | Fine as they are | `JIE-139` |
 | 572 invoiced milestones with no invoice doc | Ignored until Finance module is turned on | `JIE-131` |
-| 154 overdue milestones, 131 stale deals, 100 lapsed quotes | Owners clean up; reminder emails skip pre-cutoff items (pushed to **Cycle 2: 4 Jan 2027**) | `JIE-133` |
+| 154 overdue milestones, 131 stale deals, 100 lapsed quotes | Owners clean up; reminder emails skip pre-cutoff items (**Cycle 2: from 11 Jan 2027**) | `JIE-133` |
 | 12 milestones of RM 0.00 | **Open decision:** Ms Choo sign-off by **Thu 10 Dec** | `JIE-138` |
 | 10 wrong-total deals, 5 older-quote deals, 2 missing months, 4 missing project codes | Owners fix in app post-release | `JIE-135`–`137`, `139` |
 
@@ -153,11 +155,11 @@ Why 518 Deal Scopes didn't match: production's quote sync copied each line's **t
 See [crm-environments.md](crm-environments.md) for staging/production host configuration and refresh procedures.
 
 - **S1 — Code Freeze & Ops Unblock (Tue 8 – Thu 10 Dec, `C1.1`):** Merge PR to `main`, build signed client deploy bundle; Din finishes DNS/HTTPS route (`10.1.10.26:18093`), Microsoft Entra staging redirect URL, and staging licence; Ms Choo & Zafirah confirm `JIE-138` (6 pending QM RM 0.00 rows), Step 3 cases, the 22 `QM` Reseller (`is_customer = false`) accounts with live deals (`Reseller + Client` vs post-release `Reassign End User Account`), and cancelling the 2 legacy `payment_milestone` void requests. *(Public API key check already closed 8 Dec: only 1 unused key exists in `QM`; Oct-2026 `CC`/`QAR` keys are revoked & expired.)*
-- **S2 — Staging Refresh & Rehearsal #1 (Fri 11 – Mon 14 Dec, `C1.2`, `JIE-132`):** Run `refresh-from-production.sh`, deploy signed Cycle 1 bundle (`0117`–`0129`, `EMAIL_ENABLED=false`), rehearse steps 6–10 & 9a against staging with timings, pass Dev smoke tests (`C1-01`–`C1-04`, `C1-68`), and populate UAT test logins.
-- **S3 — Staging UAT (Tue 15 – Thu 17 Dec, `C1.3`):** Full 72-case UAT pass (`C1-01`–`C1-72`) in [2026-12-05-cycle1-uat-test-cases.xlsx](2026-12-05-cycle1-uat-test-cases.xlsx) across **Zafirah** (`47` primary + `8` paired cases, `JIE-147`) and **Ms Choo** (`19` cases = `13` primary + `6` paired for Manager / Multi-Realised / Deal Scope / Rollup / Reassign End User Account / `JIE-131` spot-check, `JIE-148`).
-- **S4 — UAT Fix Buffer, Retest & Rehearsal #2 + Go/No-Go (Fri 18 – Mon 21 Dec, `C1.4`, `JIE-126`):** Fix High/Medium UAT findings, redeploy & retest on staging; Mon 21 Dec PM refresh staging from fresh prod copy and run **Rehearsal #2** to generate current release counts and `JIE-131` fix lists → **Go/No-Go Sign-Off** *(if No-Go, hold cutover until **Tue 5 Jan 2027**, pushing Cycle 2 to **Mon 11 Jan 2027**)*.
+- **S2 — Staging Refresh & Rehearsal #1 (Wed 16 – Thu 17 Dec, `C1.2`, `JIE-132`):** Run `refresh-from-production.sh`, deploy signed Cycle 1 bundle (`0117`–`0129`, `EMAIL_ENABLED=false`), rehearse steps 6–10 & 9a against staging with timings, pass Dev smoke tests (`C1-01`–`C1-04`, `C1-68`), and populate UAT test logins.
+- **S3 — Staging UAT (Fri 18 – Wed 23 Dec, `C1.3`):** Full 72-case UAT pass (`C1-01`–`C1-72`) in [2026-12-05-cycle1-uat-test-cases.xlsx](2026-12-05-cycle1-uat-test-cases.xlsx) across **Zafirah** (`47` primary + `8` paired cases, `JIE-147`) and **Ms Choo** (`19` cases = `13` primary + `6` paired for Manager / Multi-Realised / Deal Scope / Rollup / Reassign End User Account / `JIE-131` spot-check, `JIE-148`).
+- **S4 — UAT Fix Buffer, Retest & Rehearsal #2 + Go/No-Go (Thu 24 – Tue 29 Dec, `C1.4`, `JIE-126`):** Fix High/Medium UAT findings, redeploy & retest on staging; before Go/No-Go, refresh staging from fresh prod copy and run **Rehearsal #2** to generate current release counts and `JIE-131` fix lists → **Go/No-Go Sign-Off** *(if No-Go, hold cutover until **Tue 5 Jan 2027**)*.
 
-### In the release window (Tue 22 Dec Evening + 23–31 Dec Hypercare Buffer)
+### In the release window (Wed 30 Dec Evening + Hypercare to Fri 8 Jan)
 
 6. **Freeze:** Ms Choo notifies team of ~30-min CRM freeze outside working hours; back up production (`~/crm-backups/crm-before-cycle1-<ts>.dump`).
 7. **Deploy Cycle 1 (`JIE-150`):** Migrations `0117–0129` run automatically (keep **Projects / Finance / Intercompany** locked OFF; `EMAIL_ENABLED=false` until SMTP/Resend ready):
@@ -169,7 +171,7 @@ See [crm-environments.md](crm-environments.md) for staging/production host confi
 9. **Apply approved step 3 cases.**
 9a. **Run `db/cycle1-release-data-steps.ts`** (dry run → verify counts → `--apply`) and save both CSVs alongside backups.
 10. **Run verification SQL queries** (all `0` below) and take post-release backup (`crm-after-cycle1-<ts>.dump`).
-11. **Notice, Email Smoke & Hypercare (Wed 23 – Thu 31 Dec):** Ms Choo sends rollout notice and per-owner fix lists from live `--apply` CSVs (`review.csv`, `product-mismatch.csv`, `close-dates.csv`) covering **Deal Scope** (`synced` vs `independent`), multi-**Realised Quotations** (`Full` / `Partial` / `Addendum`), Return to Draft (0-invoiced guard), manual Set as Primary, 24 cleared Draft Primaries, Option A+ / RM 0.00 FOC, step 4 owners, and `owner fills close date`. Verify email delivery on 1 internal test deal once enabled; hold hotfix-only hypercare through Thu 31 Dec ahead of **Cycle 2 on Mon 4 Jan 2027**.
+11. **Notice, Email Smoke & Hypercare (Thu 31 Dec – Fri 8 Jan):** Ms Choo sends rollout notice and per-owner fix lists from live `--apply` CSVs (`review.csv`, `product-mismatch.csv`, `close-dates.csv`) covering **Deal Scope** (`synced` vs `independent`), multi-**Realised Quotations** (`Full` / `Partial` / `Addendum`), Return to Draft (0-invoiced guard), manual Set as Primary, 24 cleared Draft Primaries, Option A+ / RM 0.00 FOC, step 4 owners, and `owner fills close date`. Verify email delivery on 1 internal test deal once enabled; hold hotfix-only hypercare through Thu 31 Dec ahead of **Cycle 2 on Mon 4 Jan 2027**.
 
 ## Verification queries (all should return 0)
 
@@ -235,4 +237,4 @@ Restore `crm-before-cycle1-<ts>.dump` and redeploy v1.2.216. Changes entered aft
 
 - The Cycle 2 branch has its own `0125_email_rules.sql`. Renumber it to `0130` or later when it is rebased on Cycle 1.
 - Fixing the 35 deals whose product milestones don't add up, or the 16 milestones needing a manual product link (owners may refine in-app after release for guidance).
-- Cycle 2 automated reminder emails & `JIE-133` pre-email cleanup cutoff (**pushed to Mon 4 Jan 2027**).
+- Cycle 2 automated reminder emails & `JIE-133` pre-email cleanup cutoff (**from Mon 11 Jan 2027**).
