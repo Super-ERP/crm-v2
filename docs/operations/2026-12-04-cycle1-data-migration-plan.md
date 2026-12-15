@@ -1,6 +1,6 @@
 # Cycle 1 data migration plan: production v1.2.216 to Cycle 1 (`0117`–`0129`)
 
-Updated: 15 Dec 2026. Schedule as re-planned on 10 Dec (`JIE-126`, `JIE-150`): Rehearsal #1 **Wed 16 – Thu 17 Dec**, user testing **Fri 18 – Wed 23 Dec**, fix buffer and Rehearsal #2 **Thu 24 – Tue 29 Dec** with Go/No-Go **Tue 29 Dec**, production cutover **Wed 30 Dec 2026 (evening)**, hypercare to **Fri 8 Jan 2027**. Fallback if No-Go: **Tue 5 Jan 2027**. Cycle 2 starts **Mon 11 Jan 2027**.
+Updated: 15 Dec 2026. Schedule as re-planned on 10 Dec (`JIE-126`, `JIE-150`): Rehearsal #1 **Wed 16 – Thu 17 Dec**, user testing **18, 21, 23 and 24 Dec**, fix buffer and Rehearsal #2 **Mon 28 – Tue 29 Dec** with Go/No-Go **Tue 29 Dec**, production cutover **Wed 30 Dec 2026 (evening)**, hypercare to **Fri 8 Jan 2027**. Fallback if No-Go: **Tue 5 Jan 2027**. Cycle 2 starts **Mon 11 Jan 2027**.
 Production baseline audited read-only on 4 Dec 2026 and **re-audited against live `crm-v2-db-1` on 8 Dec 2026** — see the complete deadlock & `0117`–`0129` migration inventory in [2026-12-08-cycle1-production-audit-and-migrations.md](2026-12-08-cycle1-production-audit-and-migrations.md).
 
 ## Status on 15 Dec 2026
@@ -14,30 +14,27 @@ This section is the current state. The 4 and 8 Dec counts further down are kept 
 | Staging | v1.2.218, migration `0128`, production data from 9 Dec. One-time data steps **not run**. Nobody has signed in yet |
 | Microsoft sign-in on staging | **Blocked**, waiting for Din (see [crm-environments.md](crm-environments.md)) |
 | Data decisions | **Open** (list below) |
-| Staging Rehearsal #1 and user testing | **Not started.** Rehearsal #1 is planned for 16–17 Dec and user testing for 18–23 Dec; user testing can't start until the two blockers above clear |
+| Staging Rehearsal #1 and user testing | **Not started.** Rehearsal #1 is planned for 16–17 Dec and user testing for 18, 21, 23 and 24 Dec. The rehearsal needs `0129` merged and staging refreshed; user testing also needs the Microsoft sign-in |
 | Local rehearsal on today's production data | **Passed 15 Dec**, results in step 5b |
 
 **Release date:** **Wed 30 Dec 2026, evening**, if Go/No-Go passes on Tue 29 Dec. Fallback **Tue 5 Jan 2027**.
 
 **All open data decisions are collected for the meeting in `JIE-170`**, with newer counts than the table below. The RM 0.00 question is answered: keep them, they are FOC items (Ms Choo, 14 Dec). The payment plan still rejects a pending RM 0.00 row on save, so that needs a code change.
 
-### Decisions still open (live counts, 15 Dec)
+### Blockers and open decisions
 
-| # | Decision | Who | Cases |
-|---|---|---|---|
-| 1 | Link pending milestones to the quotation | Ms Choo | Kobelco (1), Sandisk (1), PDRM ASN (9, once its quotation is Won). Bursa DQ was moved to Q10286-4 on 15 Dec; SICPA is resolved |
-| 2 | Keep or remove RM 0.00 pending milestones (`JIE-138`) | Ms Choo | 5 in QM: ABM PTVA EKYC ×2, MCMC IAAS & PAAS ×2, PDRM ASN ×1 |
-| 3 | Reseller accounts with live opportunities: also a Client? | Zafirah / Ms Choo | 16 in QM: ABYRES, AMALAN FOKUS, CYBER VILLAGE, IGS PROTECH, KUMPULAN ABEX, PSMB, PSDC, POS DIGICERT, QUANDATICS ACADEMY, QUANDATICS OMNITECH, SARAWAK INFORMATION SYSTEMS, SOCOE, STATWORKS, SZAR, THETA, ZEN COMPUTER |
-| 4 | Pending void requests | Zafirah / Ms Choo | 3: QAR funnel "double entry", CC opportunity, one Demo milestone (cancel) |
-| 5 | Won deals whose quotation isn't accepted | Zafirah | 8 to settle: Q-0626, Q-0628, Q-0645, Q10615-1 (Approved), Q-0635 (Sent), Q10613-1 and TT Dotcom ×2 (Draft). Any left over can use **Won backfill** after release, except Drafts |
+`JIE-170` is the single list: blockers A–F with owners, then every data decision with deal links and live counts (15 Dec, evening). Don't keep a second copy here.
 
-Owners fix after release (not blockers): plans that don't match the quotation, now 6 in QM: TM Renewal, UMB Coaching, Zurich Training, KPKT Tableau, Kobelco, Sandisk. No QM milestone is missing its invoice month any more. Two opportunities still differ from their funnel's account: `QMOPP-2027-0364` and `CCOPP-2026-0006`.
+- **Rehearsal:** needs `0129` merged. It doesn't need the data decisions or the Microsoft sign-in.
+- **User testing:** also needs staging refreshed with the data steps run, the test logins filled in, and the Microsoft sign-in (`JIE-154`).
+- **Go-live:** also needs the Reseller / Client answers (Reseller-only accounts can't get new funnels after `0120` + `JIE-151`) and the final PDRM ASN quotation.
+- **After go-live is fine:** plans that don't add up, two milestones without an invoice month (BIR 26 PGM, BIR 262 EPSON, `JIE-137`), void requests, unaccepted Won quotations, unlinked old milestones. Two opportunities also differ from their funnel's account: `QMOPP-2027-0364` and `CCOPP-2026-0006`.
 
 ### Next steps, in order
 
-1. Din fixes Microsoft sign-in; Ms Choo and Zafirah answer decisions 1–4.
-2. Push and merge the `0129` branch (needs the user's go). This builds a new release and deploys it to staging.
-3. Refresh staging, run step 2 and step 9a on it with `--apply`, and check the verification queries.
+1. Push and merge the `0129` branch (needs the user's go). This builds a new release and deploys it to staging.
+2. Refresh staging, run step 2 and step 9a on it with `--apply`, and check the verification queries (Rehearsal #1).
+3. Din fixes the Microsoft sign-in; the meeting settles the decisions in `JIE-170`.
 4. User testing, then Go/No-Go.
 
 ## The setup Cycle 1 enforces (`0117`–`0129`)
@@ -156,8 +153,8 @@ See [crm-environments.md](crm-environments.md) for staging/production host confi
 
 - **S1 — Code Freeze & Ops Unblock (Tue 8 – Thu 10 Dec, `C1.1`):** Merge PR to `main`, build signed client deploy bundle; Din finishes DNS/HTTPS route (`10.1.10.26:18093`), Microsoft Entra staging redirect URL, and staging licence; Ms Choo & Zafirah confirm `JIE-138` (6 pending QM RM 0.00 rows), Step 3 cases, the 22 `QM` Reseller (`is_customer = false`) accounts with live deals (`Reseller + Client` vs post-release `Reassign End User Account`), and cancelling the 2 legacy `payment_milestone` void requests. *(Public API key check already closed 8 Dec: only 1 unused key exists in `QM`; Oct-2026 `CC`/`QAR` keys are revoked & expired.)*
 - **S2 — Staging Refresh & Rehearsal #1 (Wed 16 – Thu 17 Dec, `C1.2`, `JIE-132`):** Run `refresh-from-production.sh`, deploy signed Cycle 1 bundle (`0117`–`0129`, `EMAIL_ENABLED=false`), rehearse steps 6–10 & 9a against staging with timings, pass Dev smoke tests (`C1-01`–`C1-04`, `C1-68`), and populate UAT test logins.
-- **S3 — Staging UAT (Fri 18 – Wed 23 Dec, `C1.3`):** Full 72-case UAT pass (`C1-01`–`C1-72`) in [2026-12-05-cycle1-uat-test-cases.xlsx](2026-12-05-cycle1-uat-test-cases.xlsx) across **Zafirah** (`47` primary + `8` paired cases, `JIE-147`) and **Ms Choo** (`19` cases = `13` primary + `6` paired for Manager / Multi-Realised / Deal Scope / Rollup / Reassign End User Account / `JIE-131` spot-check, `JIE-148`).
-- **S4 — UAT Fix Buffer, Retest & Rehearsal #2 + Go/No-Go (Thu 24 – Tue 29 Dec, `C1.4`, `JIE-126`):** Fix High/Medium UAT findings, redeploy & retest on staging; before Go/No-Go, refresh staging from fresh prod copy and run **Rehearsal #2** to generate current release counts and `JIE-131` fix lists → **Go/No-Go Sign-Off** *(if No-Go, hold cutover until **Tue 5 Jan 2027**)*.
+- **S3 — Staging UAT (18, 21, 23 and 24 Dec, `C1.3`):** Full 72-case UAT pass (`C1-01`–`C1-72`) in [2026-12-05-cycle1-uat-test-cases.xlsx](2026-12-05-cycle1-uat-test-cases.xlsx) across **Zafirah** (`47` primary + `8` paired cases, `JIE-147`) and **Ms Choo** (`19` cases = `13` primary + `6` paired for Manager / Multi-Realised / Deal Scope / Rollup / Reassign End User Account / `JIE-131` spot-check, `JIE-148`).
+- **S4 — UAT Fix Buffer, Retest & Rehearsal #2 + Go/No-Go (Mon 28 – Tue 29 Dec, `C1.4`, `JIE-126`):** Fix High/Medium UAT findings, redeploy & retest on staging; before Go/No-Go, refresh staging from fresh prod copy and run **Rehearsal #2** to generate current release counts and `JIE-131` fix lists → **Go/No-Go Sign-Off** *(if No-Go, hold cutover until **Tue 5 Jan 2027**)*.
 
 ### In the release window (Wed 30 Dec Evening + Hypercare to Fri 8 Jan)
 
