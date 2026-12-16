@@ -57,7 +57,7 @@ for package_pin in \
   libncursesw=6.5_p20251123-r0 \
   lz4-libs=1.10.0-r0 \
   ncurses-terminfo-base=6.5_p20251123-r0 \
-  postgresql-common=1.2-r2 \
+  postgresql-common=1.2-r3 \
   postgresql17-client=17.12-r0 \
   readline=8.3.1-r0 \
   rsync=3.5.2-r1 \
