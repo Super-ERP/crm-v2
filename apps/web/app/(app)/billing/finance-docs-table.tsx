@@ -10,7 +10,7 @@ import { FileStackIcon, PlusIcon } from "lucide-react"
 import type { ColumnDef } from "@tanstack/react-table"
 
 import { DataTable, SortableHeader } from "@/components/data-table"
-import { StatusBadge } from "@/components/status-badge"
+import { StatusBadge, statusLabel } from "@/components/status-badge"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -193,8 +193,8 @@ export function CreateDocDialog({
           ) : null}
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <p className="text-xs text-muted-foreground">Enter the total shown on the document. Tax basis is not separately recorded; do not compare this total as a percentage of net project value.</p>
-            {selectedOrder ? <p className="text-xs text-muted-foreground">End customer: {selectedOrder.accountName ?? "Not set"} · Bill To: {selectedOrder.billToName ?? selectedOrder.accountName ?? "Not set"} · Invoice attention: {selectedOrder.attentionName ?? "Not set"}. An entered customer overrides the default.</p> : null}
+            <p className="text-xs text-muted-foreground sm:col-span-2">Enter the total shown on the document. Tax basis is not separately recorded; do not compare this total as a percentage of net project value.</p>
+            {selectedOrder ? <p className="text-xs text-muted-foreground sm:col-span-2">End customer: {selectedOrder.accountName ?? "Not set"} · Bill To: {selectedOrder.billToName ?? selectedOrder.accountName ?? "Not set"} · Invoice attention: {selectedOrder.attentionName ?? "Not set"}. An entered customer overrides the default.</p> : null}
             <div className="grid gap-2">
               <Label htmlFor="fd-amount">Document total (as recorded){documentCurrency ? ` (${documentCurrency})` : " — select a source for currency"}</Label>
               <Input
@@ -435,7 +435,7 @@ export function FinanceDocsTable({
         tableId={`finance-${direction}`}
         filters={[
           { type: "enum", columnId: "kind", title: "Type", options: kindsForDirection(direction).map((value) => ({ value, label: FINANCE_KINDS[value].label })) },
-          { type: "enum", columnId: "status", title: "Status", options: Object.keys(FINANCE_STATUS_NEXT).map((value) => ({ value, label: value })) },
+          { type: "enum", columnId: "status", title: "Status", options: Object.keys(FINANCE_STATUS_NEXT).map((value) => ({ value, label: statusLabel(value) })) },
         ]}
         searchColumn="number"
         searchPlaceholder="Search by number…"

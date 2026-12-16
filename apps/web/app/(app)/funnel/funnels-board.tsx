@@ -406,7 +406,11 @@ export function OpportunitiesBoard({
       {pipelines.length > 1 ? (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-muted-foreground">Pipeline</span>
-          <Select value={defaultFunnel.id} onValueChange={(value) => setSelectedPipelineId(value ?? "")}>
+          <Select
+            value={defaultFunnel.id}
+            onValueChange={(value) => setSelectedPipelineId(value ?? "")}
+            items={pipelines.map((pipeline) => ({ value: pipeline.id, label: pipeline.name }))}
+          >
             <SelectTrigger className="w-[min(18rem,100%)]"><SelectValue /></SelectTrigger>
             <SelectContent>{pipelines.map((pipeline) => <SelectItem key={pipeline.id} value={pipeline.id}>{pipeline.name}</SelectItem>)}</SelectContent>
           </Select>

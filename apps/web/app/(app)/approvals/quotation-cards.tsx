@@ -34,8 +34,8 @@ function QuotationDecision({ row, action }: { row: QuotationApprovalRow; action:
         <Textarea id={`reject-${row.id}`} value={reason} onChange={e => setReason(e.target.value)} rows={3} />
       </div> : null}
       <AlertDialogFooter>
-        <AlertDialogCancel className="min-h-11" disabled={pending}>Back</AlertDialogCancel>
-        <AlertDialogAction className="min-h-11" variant={action === "reject" ? "destructive" : "default"} disabled={pending || (action === "reject" && !reason.trim())} onClick={e => {
+        <AlertDialogCancel disabled={pending}>Back</AlertDialogCancel>
+        <AlertDialogAction variant={action === "reject" ? "destructive" : "default"} disabled={pending || (action === "reject" && !reason.trim())} onClick={e => {
           e.preventDefault()
           startTransition(async () => {
             const result = action === "approve" ? await approveQuotation(row.id)

@@ -233,7 +233,7 @@ export function DeclineSalesOrderDialog({
           resubmit.
         </p>
         <div className="grid gap-2">
-          <Label htmlFor="decline-reason">Reason</Label>
+          <Label htmlFor="decline-reason" required>Reason</Label>
           <Textarea
             id="decline-reason"
             value={reason}
@@ -254,7 +254,7 @@ export function DeclineSalesOrderDialog({
             type="button"
             variant="destructive"
             onClick={onReject}
-            disabled={submitting}
+            disabled={submitting || !reason.trim()}
           >
             <XIcon className="size-4" />
             {submitting ? "Declining…" : "Decline"}

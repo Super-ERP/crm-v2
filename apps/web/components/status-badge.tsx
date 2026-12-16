@@ -68,7 +68,8 @@ export function statusTone(status: string): StatusTone {
 /** Rounded-full pill shape so solid-tone badges read as pills, not filled cells. */
 const PILL_CLASS = "rounded-full"
 
-function defaultLabel(status: string) {
+/** Humanized label for raw status/slug values (replaces underscores and capitalizes). */
+export function statusLabel(status: string) {
   if (status === "pending_invoicing") return "Not yet invoiced"
   if (!status) return status
   return status
@@ -94,7 +95,7 @@ export function StatusBadge({
   const resolved = tone ?? statusTone(status)
   return (
     <Badge title={title} aria-label={title} className={cn(TONE_CLASSES[resolved], PILL_CLASS, className)}>
-      {label ?? defaultLabel(status)}
+      {label ?? statusLabel(status)}
     </Badge>
   )
 }

@@ -8,7 +8,7 @@ import type { ColumnDef } from "@tanstack/react-table"
 import { DataTable, SortableHeader, linkCell } from "@/components/data-table"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { StatusBadge } from "@/components/status-badge"
+import { StatusBadge, statusLabel } from "@/components/status-badge"
 import { realisationKindLabel } from "@/lib/quotation-won"
 import { Plus } from "lucide-react"
 import { formatMoney, formatDate } from "@/lib/format"
@@ -212,7 +212,7 @@ export function QuotationsTable({
           type: "enum",
           columnId: "status",
           title: "Status",
-          options: QUOTATION_STATUSES.map((value) => ({ value, label: value.replaceAll("_", " ") })),
+          options: QUOTATION_STATUSES.map((value) => ({ value, label: statusLabel(value) })),
         },
       ]}
       searchColumn="quoteNumber"

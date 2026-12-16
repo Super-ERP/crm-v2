@@ -27,6 +27,7 @@ export function AcceptanceBackfillClient({ rows }: { rows: BackfillRow[] }) {
   const [selected, setSelected] = React.useState<Set<string>>(() => new Set(actionable.map(row => row.funnelId)))
   const [note, setNote] = React.useState("Backfill: legacy import — quotation marked Won for a Closed Won Funnel.")
   const [busy, setBusy] = React.useState(false)
+  const [confirmOpen, setConfirmOpen] = React.useState(false)
   const [outcome, setOutcome] = React.useState<BackfillOutcome | null>(null)
 
   const toggle = (id: string, on: boolean) => setSelected(prev => { const next = new Set(prev); if (on) next.add(id); else next.delete(id); return next })
@@ -40,6 +41,7 @@ export function AcceptanceBackfillClient({ rows }: { rows: BackfillRow[] }) {
     setBusy(true)
     const res = await runAcceptanceBackfill([...selected], note)
     setBusy(false)
+    setConfirmOpen(false)
     if (!res.ok) return showActionError(res)
     setOutcome(res.data)
     toast.success(`Won backfill done: ${res.data.accepted} marked Won, ${res.data.switched} primary switched`)
@@ -99,7 +101,7 @@ export function AcceptanceBackfillClient({ rows }: { rows: BackfillRow[] }) {
             </Table>
           </div>
           <div className="flex justify-end">
-            <AlertDialog>
+            <AlertDialog open={confirmOpen} onOpenChange={(next) => !busy && setConfirmOpen(next)}>
               <AlertDialogTrigger render={<Button disabled={busy || selected.size === 0 || !note.trim()}>{busy ? "Applying…" : `Apply to ${selected.size} Funnel(s)`}</Button>} />
               <AlertDialogContent>
                 <AlertDialogHeader>
@@ -109,8 +111,10 @@ export function AcceptanceBackfillClient({ rows }: { rows: BackfillRow[] }) {
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
-                  <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction onClick={run}>Apply</AlertDialogAction>
+                  <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+                  <AlertDialogAction disabled={busy} onClick={(e) => { e.preventDefault(); void run() }}>
+                    {busy ? "Applying…" : "Apply"}
+                  </AlertDialogAction>
                 </AlertDialogFooter>
               </AlertDialogContent>
             </AlertDialog>

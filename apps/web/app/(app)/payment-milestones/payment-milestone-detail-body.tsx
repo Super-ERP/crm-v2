@@ -214,9 +214,8 @@ export function PaymentMilestoneDetailBody({
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
-                    <AlertDialogCancel className="min-h-11" disabled={pending}>Cancel</AlertDialogCancel>
+                    <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
                     <AlertDialogAction
-                      className="min-h-11"
                       disabled={pending}
                       onClick={(e) => {
                         e.preventDefault()
@@ -232,7 +231,7 @@ export function PaymentMilestoneDetailBody({
                         })
                       }}
                     >
-                      Mark invoiced
+                      {pending ? "Saving…" : "Mark invoiced"}
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </AlertDialogContent>
@@ -269,9 +268,8 @@ export function PaymentMilestoneDetailBody({
                     />
                   </div>
                   <AlertDialogFooter>
-                    <AlertDialogCancel className="min-h-11" disabled={pending}>Back</AlertDialogCancel>
+                    <AlertDialogCancel disabled={pending}>Back</AlertDialogCancel>
                     <AlertDialogAction
-                      className="min-h-11"
                       variant="destructive"
                       disabled={pending || revertReason.trim().length < 3}
                       onClick={(e) => {
@@ -289,7 +287,7 @@ export function PaymentMilestoneDetailBody({
                         })
                       }}
                     >
-                      Undo invoiced
+                      {pending ? "Undoing…" : "Undo invoiced"}
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </AlertDialogContent>
@@ -323,7 +321,7 @@ export function PaymentMilestoneDetailBody({
                   </FieldRow>
 </> : null}
                   <FieldRow label="Expected invoice month">
-                    {canEditPeriod ? <Select value={milestone.expectedInvoiceMonth || null} onValueChange={month=>saveField({expectedInvoiceMonth:month || ""})}><SelectTrigger width="full" aria-label="Expected invoice month"><SelectValue placeholder="Select month"/></SelectTrigger><SelectContent alignItemWithTrigger={false}>{BILLING_MONTHS.map(month=><SelectItem key={month} value={month}>{month}</SelectItem>)}</SelectContent></Select> : milestone.expectedInvoiceMonth || "Not set"}
+                    {canEditPeriod ? <Select value={milestone.expectedInvoiceMonth || null} onValueChange={month=>saveField({expectedInvoiceMonth:month || ""})} items={BILLING_MONTHS.map(month=>({value:month,label:month}))}><SelectTrigger width="full" aria-label="Expected invoice month"><SelectValue placeholder="Select month"/></SelectTrigger><SelectContent alignItemWithTrigger={false}>{BILLING_MONTHS.map(month=><SelectItem key={month} value={month}>{month}</SelectItem>)}</SelectContent></Select> : milestone.expectedInvoiceMonth || "Not set"}
                   </FieldRow>
                   <FieldRow label="Expected invoice year">
                     {canEditPeriod ? <InlineValue type="number" value={String(milestone.expectedInvoiceYear ?? "")} display={milestone.expectedInvoiceYear ?? "Not set"} onSave={year => saveField({ expectedInvoiceYear: Number(year) })} /> : milestone.expectedInvoiceYear || "Not set"}
@@ -333,6 +331,10 @@ export function PaymentMilestoneDetailBody({
                       <Select
                         value={milestone.opportunityProductId || "__none__"}
                         onValueChange={(value) => saveField({ opportunityProductId: value === "__none__" ? null : value })}
+                        items={[
+                          { value: "__none__", label: "Whole deal (flexible)" },
+                          ...productOptions.map((prod) => ({ value: prod.id, label: prod.description })),
+                        ]}
                       >
                         <SelectTrigger width="full" aria-label="Deal Scope item">
                           <SelectValue placeholder="Whole deal (flexible)" />
@@ -356,6 +358,10 @@ export function PaymentMilestoneDetailBody({
                         <Select
                           value={milestone.accountId || "__none__"}
                           onValueChange={(value) => saveField({ accountId: value === "__none__" ? null : value })}
+                          items={[
+                            { value: "__none__", label: "Default customer" },
+                            ...familyOptions.map((acc) => ({ value: acc.id, label: acc.label ?? acc.name })),
+                          ]}
                         >
                           <SelectTrigger width="full" aria-label="Subaccount">
                             <SelectValue placeholder="Default customer" />

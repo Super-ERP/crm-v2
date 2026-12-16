@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import { CopyPlus, Loader2 } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
+import { Combobox } from "@/components/ui/combobox"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Switch } from "@/components/ui/switch"
@@ -15,6 +16,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DIALOG_FORM_BODY_CLASS,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -31,6 +33,8 @@ import type { FunnelClonePrefill } from "@/lib/funnel-clone"
 import type { CustomFunnelField } from "@/lib/stage-gate"
 import { cloneFunnel, getCloneFunnelPrefill } from "./actions"
 
+const NONE = "__none__"
+
 export function CloneFunnelDialog({
   sourceFunnelId,
   sourceFunnelName,
@@ -44,6 +48,7 @@ export function CloneFunnelDialog({
   label?: string
 }) {
   const router = useRouter()
+  const formId = React.useId()
   const [open, setOpen] = React.useState(false)
   const [loading, setLoading] = React.useState(false)
   const [submitting, setSubmitting] = React.useState(false)
@@ -121,6 +126,31 @@ export function CloneFunnelDialog({
     }
   }
 
+  const contactOptions = React.useMemo(
+    () => [
+      { value: NONE, label: "None" },
+      ...contacts.map((c) => ({ value: c.id, label: c.name })),
+    ],
+    [contacts]
+  )
+
+  const currencyItems = React.useMemo(
+    () => currencies.map((c) => ({ value: c, label: c })),
+    [currencies]
+  )
+
+  const inheritedSummary = React.useMemo(() => {
+    if (!draft) return ""
+    return [
+      draft.currency || null,
+      draft.projectYear.trim() || null,
+      draft.isRenewal ? "Renewal" : null,
+      customFieldDefs.length > 0 ? `${customFieldDefs.length} custom` : null,
+    ]
+      .filter(Boolean)
+      .join(" · ")
+  }, [draft, customFieldDefs.length])
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger
@@ -143,7 +173,7 @@ export function CloneFunnelDialog({
           )
         }
       />
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+      <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>Clone Funnel</DialogTitle>
           <DialogDescription>
@@ -154,180 +184,242 @@ export function CloneFunnelDialog({
         </DialogHeader>
 
         {loading ? (
-          <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" />
-            Loading funnel settings…
-          </div>
+          <>
+            <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" />
+              Loading funnel settings…
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+                Close
+              </Button>
+            </DialogFooter>
+          </>
         ) : !draft ? (
-          <p className="text-sm text-destructive">{error || "Unable to load funnel."}</p>
+          <>
+            <p className="text-sm text-destructive">{error || "Unable to load funnel."}</p>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+                Close
+              </Button>
+            </DialogFooter>
+          </>
         ) : (
-          <form onSubmit={onSubmit} className="grid gap-4">
-            <div className="grid gap-1.5">
-              <Label htmlFor="clone-funnel-name">Funnel name *</Label>
-              <Input
-                id="clone-funnel-name"
-                required
-                value={draft.name}
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-              />
-            </div>
-
-            <div className="grid gap-1.5">
-              <Label>Project nature *</Label>
-              <div className="flex flex-wrap gap-1.5">
-                {projectNatures.map((n) => {
-                  const selected = draft.projectNatures.includes(n.code)
-                  return (
-                    <ChoiceChip
-                      key={n.code}
-                      selected={selected}
-                      onClick={() =>
-                        setDraft({
-                          ...draft,
-                          projectNatures: selected ? [] : [n.code],
-                          projectNatureCode: selected ? "" : n.code,
-                        })
-                      }
-                    >
-                      {n.name}
-                    </ChoiceChip>
-                  )
-                })}
-              </div>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="grid gap-1.5">
-                <Label>Currency</Label>
-                <Select
-                  value={draft.currency}
-                  onValueChange={(value) => value && setDraft({ ...draft, currency: value })}
-                >
-                  <SelectTrigger width="full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent alignItemWithTrigger={false}>
-                    {currencies.map((c) => (
-                      <SelectItem key={c} value={c}>
-                        {c}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+          <>
+            <form id={formId} onSubmit={onSubmit} className={DIALOG_FORM_BODY_CLASS}>
+              <div className="grid min-w-0 gap-1.5">
+                <Label htmlFor={`${formId}-name`} required>
+                  Funnel name
+                </Label>
+                <Input
+                  id={`${formId}-name`}
+                  required
+                  value={draft.name}
+                  onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                />
               </div>
 
-              <div className="grid gap-1.5">
-                <Label>Primary contact</Label>
-                <Select
-                  value={draft.primaryPersonId || "__none__"}
-                  onValueChange={(value) =>
-                    setDraft({ ...draft, primaryPersonId: !value || value === "__none__" ? "" : value })
+              <div className="grid min-w-0 gap-1.5">
+                <Label required>Project nature</Label>
+                <div className="flex flex-wrap gap-1.5">
+                  {projectNatures.map((n) => {
+                    const selected = draft.projectNatures.includes(n.code)
+                    return (
+                      <ChoiceChip
+                        key={n.code}
+                        selected={selected}
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            projectNatures: selected ? [] : [n.code],
+                            projectNatureCode: selected ? "" : n.code,
+                          })
+                        }
+                      >
+                        {n.name}
+                      </ChoiceChip>
+                    )
+                  })}
+                </div>
+              </div>
+
+              <div className="grid min-w-0 gap-1.5">
+                <Label htmlFor={`${formId}-contact`}>Primary contact</Label>
+                <Combobox
+                  id={`${formId}-contact`}
+                  value={draft.primaryPersonId || NONE}
+                  onChange={(value) =>
+                    setDraft({
+                      ...draft,
+                      primaryPersonId: !value || value === NONE ? "" : value,
+                    })
                   }
-                >
-                  <SelectTrigger width="full">
-                    <SelectValue placeholder="None" />
-                  </SelectTrigger>
-                  <SelectContent alignItemWithTrigger={false}>
-                    <SelectItem value="__none__">None</SelectItem>
-                    {contacts.map((c) => (
-                      <SelectItem key={c.id} value={c.id}>
-                        {c.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="grid gap-1.5">
-                <Label htmlFor="clone-funnel-year">Project / license year</Label>
-                <Input
-                  id="clone-funnel-year"
-                  type="number"
-                  min="1900"
-                  max="2100"
-                  value={draft.projectYear}
-                  onChange={(e) => setDraft({ ...draft, projectYear: e.target.value })}
+                  options={contactOptions}
+                  placeholder="None"
+                  searchPlaceholder="Search contacts…"
+                  emptyMessage="No contacts found."
                 />
               </div>
 
-              <div className="grid gap-1.5">
-                <Label htmlFor="clone-funnel-rec">Recognized %</Label>
-                <Input
-                  id="clone-funnel-rec"
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="0.01"
-                  value={draft.recognizedPercent}
-                  onChange={(e) => setDraft({ ...draft, recognizedPercent: e.target.value })}
-                />
-              </div>
-            </div>
+              <details className="min-w-0 rounded-lg border px-3 py-2">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
+                  <span>More options (inherited)</span>
+                  {inheritedSummary ? (
+                    <span className="truncate text-xs font-normal text-muted-foreground">
+                      {inheritedSummary}
+                    </span>
+                  ) : null}
+                </summary>
 
-            <div className="flex items-center justify-between rounded-md border px-3 py-2">
-              <Label htmlFor="clone-funnel-renewal" className="text-sm font-normal">
-                Renewal deal
-              </Label>
-              <Switch
-                id="clone-funnel-renewal"
-                checked={draft.isRenewal}
-                onCheckedChange={(checked) => setDraft({ ...draft, isRenewal: checked })}
-              />
-            </div>
+                <div className="grid min-w-0 gap-3 pt-3">
+                  <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                    <div className="grid min-w-0 gap-1.5">
+                      <Label htmlFor={`${formId}-currency`}>Currency</Label>
+                      <Select
+                        value={draft.currency}
+                        onValueChange={(value) => value && setDraft({ ...draft, currency: value })}
+                        items={currencyItems}
+                      >
+                        <SelectTrigger id={`${formId}-currency`} width="full">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent alignItemWithTrigger={false}>
+                          {currencies.map((c) => (
+                            <SelectItem key={c} value={c}>
+                              {c}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
 
-            <div className="grid gap-1.5">
-              <Label htmlFor="clone-funnel-desc">Description</Label>
-              <Textarea
-                id="clone-funnel-desc"
-                rows={3}
-                value={draft.description}
-                onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-              />
-            </div>
-
-            {customFieldDefs.length > 0 ? (
-              <div className="grid gap-3 rounded-md border p-3 sm:grid-cols-2">
-                {customFieldDefs.map((def) => (
-                  <div key={def.key} className="grid gap-1">
-                    <Label className="text-xs">{def.label}</Label>
-                    {def.type === "checkbox" ? (
-                      <Switch
-                        checked={draft.customFields[def.key] === "true"}
-                        onCheckedChange={(checked) =>
-                          setDraft({
-                            ...draft,
-                            customFields: { ...draft.customFields, [def.key]: checked ? "true" : "false" },
-                          })
-                        }
-                      />
-                    ) : (
+                    <div className="grid min-w-0 gap-1.5">
+                      <Label htmlFor={`${formId}-year`}>Project / license year</Label>
                       <Input
-                        value={draft.customFields[def.key] ?? ""}
-                        type={def.type === "number" ? "number" : def.type === "date" ? "date" : "text"}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            customFields: { ...draft.customFields, [def.key]: e.target.value },
-                          })
-                        }
+                        id={`${formId}-year`}
+                        type="number"
+                        min="1900"
+                        max="2100"
+                        value={draft.projectYear}
+                        onChange={(e) => setDraft({ ...draft, projectYear: e.target.value })}
                       />
-                    )}
+                    </div>
                   </div>
-                ))}
-              </div>
-            ) : null}
 
-            {error ? <p className="text-sm text-destructive">{error}</p> : null}
+                  <div className="flex items-center justify-between rounded-md border px-3 py-2">
+                    <Label htmlFor={`${formId}-renewal`} className="text-sm font-normal">
+                      Renewal deal
+                    </Label>
+                    <Switch
+                      id={`${formId}-renewal`}
+                      checked={draft.isRenewal}
+                      onCheckedChange={(checked) => setDraft({ ...draft, isRenewal: checked })}
+                    />
+                  </div>
+
+                  <div className="grid min-w-0 gap-1.5">
+                    <Label htmlFor={`${formId}-desc`}>Description</Label>
+                    <Textarea
+                      id={`${formId}-desc`}
+                      rows={3}
+                      value={draft.description}
+                      onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+                    />
+                  </div>
+
+                  {customFieldDefs.length > 0 ? (
+                    <div className="grid min-w-0 gap-3 rounded-md border p-3 sm:grid-cols-2">
+                      {customFieldDefs.map((def) => {
+                        const fieldId = `${formId}-cf-${def.key}`
+                        const selectItems = [
+                          { value: NONE, label: "None" },
+                          ...(def.options ?? []).map((o) => ({ value: o, label: o })),
+                        ]
+                        return (
+                          <div key={def.key} className="grid min-w-0 gap-1">
+                            <Label htmlFor={fieldId} className="text-xs">
+                              {def.label}
+                            </Label>
+                            {def.type === "checkbox" ? (
+                              <Switch
+                                id={fieldId}
+                                checked={draft.customFields[def.key] === "true"}
+                                onCheckedChange={(checked) =>
+                                  setDraft({
+                                    ...draft,
+                                    customFields: {
+                                      ...draft.customFields,
+                                      [def.key]: checked ? "true" : "false",
+                                    },
+                                  })
+                                }
+                              />
+                            ) : def.type === "select" ? (
+                              <Select
+                                value={draft.customFields[def.key] || NONE}
+                                onValueChange={(value) =>
+                                  setDraft({
+                                    ...draft,
+                                    customFields: {
+                                      ...draft.customFields,
+                                      [def.key]: !value || value === NONE ? "" : value,
+                                    },
+                                  })
+                                }
+                                items={selectItems}
+                              >
+                                <SelectTrigger id={fieldId} width="full">
+                                  <SelectValue placeholder="None" />
+                                </SelectTrigger>
+                                <SelectContent alignItemWithTrigger={false}>
+                                  {selectItems.map((opt) => (
+                                    <SelectItem key={opt.value} value={opt.value}>
+                                      {opt.label}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            ) : (
+                              <Input
+                                id={fieldId}
+                                value={draft.customFields[def.key] ?? ""}
+                                type={def.type === "number" ? "number" : def.type === "date" ? "date" : "text"}
+                                onChange={(e) =>
+                                  setDraft({
+                                    ...draft,
+                                    customFields: {
+                                      ...draft.customFields,
+                                      [def.key]: e.target.value,
+                                    },
+                                  })
+                                }
+                              />
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+              </details>
+
+              {error ? <p className="text-sm text-destructive">{error}</p> : null}
+            </form>
 
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={submitting}>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setOpen(false)}
+                disabled={submitting}
+              >
                 Cancel
               </Button>
-              <Button type="submit" disabled={submitting}>
+              <Button type="submit" form={formId} disabled={submitting}>
                 {submitting ? "Cloning…" : "Create cloned funnel"}
               </Button>
             </DialogFooter>
-          </form>
+          </>
         )}
       </DialogContent>
     </Dialog>

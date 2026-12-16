@@ -6,7 +6,7 @@ import { RecordReference } from "@/components/record-reference"
 import type { ColumnDef } from "@tanstack/react-table"
 
 import { DataTable, SortableHeader, linkCell } from "@/components/data-table"
-import { StatusBadge } from "@/components/status-badge"
+import { StatusBadge, statusLabel } from "@/components/status-badge"
 import { formatDate } from "@/lib/format"
 import { StageBadge } from "./stage-badge"
 import { listFunnelPage, type OpportunityListRow } from "./actions"
@@ -126,7 +126,7 @@ export function OpportunitiesTable({
         { type: "enum", columnId: "expectedCloseDate", title: "Expected close year", options: filterOptions.expectedCloseYears },
         { type: "relation", columnId: "accountOwnerMemberId", title: "Account owner", options: filterOptions.accountOwners },
         { type: "relation", columnId: "stageId", title: "Stage", options: filterOptions.stages },
-        { type: "enum", columnId: "status", title: "Status", options: ["open", "won", "lost", "on_hold"].map((value) => ({ value, label: value })) },
+        { type: "enum", columnId: "status", title: "Status", options: ["open", "won", "lost", "on_hold"].map((value) => ({ value, label: statusLabel(value) })) },
       ]}
     />
   )

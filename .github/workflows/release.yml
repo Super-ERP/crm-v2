@@ -178,8 +178,6 @@ jobs:
           tags: |
             ${{ env.IMAGE_NAMESPACE }}/crm-web:${{ steps.plan.outputs.tag }}
             ${{ env.IMAGE_NAMESPACE }}/crm-web:sha-${{ steps.plan.outputs.source_commit }}
-          cache-from: type=gha,scope=crm-app,ghtoken=${{ secrets.GITHUB_TOKEN }},repository=${{ github.repository }}
-          cache-to: type=gha,mode=max,scope=crm-app,timeout=20m,ignore-error=true
 
       - name: Build and push migrator image
         id: build-migrator
@@ -196,7 +194,6 @@ jobs:
           tags: |
             ${{ env.IMAGE_NAMESPACE }}/crm-migrator:${{ steps.plan.outputs.tag }}
             ${{ env.IMAGE_NAMESPACE }}/crm-migrator:sha-${{ steps.plan.outputs.source_commit }}
-          cache-from: type=gha,scope=crm-app,ghtoken=${{ secrets.GITHUB_TOKEN }},repository=${{ github.repository }}
 
       - name: Reuse unchanged backup image
         id: backup-reuse
@@ -237,8 +234,6 @@ jobs:
           tags: |
             ${{ env.IMAGE_NAMESPACE }}/crm-backup:${{ steps.plan.outputs.tag }}
             ${{ env.IMAGE_NAMESPACE }}/crm-backup:sha-${{ steps.plan.outputs.source_commit }}
-          cache-from: type=gha,scope=backup,ghtoken=${{ secrets.GITHUB_TOKEN }},repository=${{ github.repository }}
-          cache-to: type=gha,mode=max,scope=backup,timeout=20m,ignore-error=true
 
       - name: Publish release manifest and GitHub Release
         id: publish

@@ -14,8 +14,19 @@ import {
 } from "@/app/(app)/_shared/saved-view-actions"
 import type { SavedView, SavedViewPayload } from "@/lib/saved-views"
 import { showActionError } from "@/lib/show-action-error"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import {
   Dialog,
   DialogContent,
@@ -53,11 +64,13 @@ export function SavedViewMenu({
   onApply: (payload: SavedViewPayload) => void
   onReset: () => void
 }) {
+  const formId = React.useId()
   const [views, setViews] = React.useState<SavedView[]>([])
   const [selectedId, setSelectedId] = React.useState("")
   const [menuOpen, setMenuOpen] = React.useState(false)
   const [dialogMode, setDialogMode] = React.useState<DialogMode | null>(null)
   const [dialogName, setDialogName] = React.useState("")
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
   const onApplyRef = React.useRef(onApply)
   const loadedListKey = React.useRef<string | null>(null)
@@ -163,7 +176,7 @@ export function SavedViewMenu({
   }
 
   async function removeSelected() {
-    if (!selected || !window.confirm(`Delete “${selected.name}”?`)) return
+    if (!selected) return
     setBusy(true)
     try {
       const result = await deleteView(selected.id)
@@ -173,6 +186,7 @@ export function SavedViewMenu({
       }
       setViews((current) => current.filter((view) => view.id !== selected.id))
       setSelectedId("")
+      setDeleteConfirmOpen(false)
       toast.success("View deleted")
     } finally {
       setBusy(false)
@@ -228,7 +242,14 @@ export function SavedViewMenu({
               <DropdownMenuItem disabled={busy || selected.isDefault} onClick={() => void makeDefault()}>
                 <Star /> Set as default
               </DropdownMenuItem>
-              <DropdownMenuItem variant="destructive" disabled={busy} onClick={() => void removeSelected()}>
+              <DropdownMenuItem
+                variant="destructive"
+                disabled={busy}
+                onClick={() => {
+                  setMenuOpen(false)
+                  setDeleteConfirmOpen(true)
+                }}
+              >
                 <Trash2 /> Delete
               </DropdownMenuItem>
             </>
@@ -245,7 +266,7 @@ export function SavedViewMenu({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <Dialog open={dialogMode !== null} onOpenChange={(open) => !open && setDialogMode(null)}>
+      <Dialog open={dialogMode !== null} onOpenChange={(open) => !open && !busy && setDialogMode(null)}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
@@ -253,25 +274,56 @@ export function SavedViewMenu({
             </DialogTitle>
             <DialogDescription>Give this table configuration a name.</DialogDescription>
           </DialogHeader>
-          <form onSubmit={submitDialog} className="space-y-4">
+          <form id={formId} onSubmit={submitDialog} className="grid gap-2">
+            <Label htmlFor={`${formId}-name`} required>View name</Label>
             <Input
+              id={`${formId}-name`}
               autoFocus
               value={dialogName}
               onChange={(event) => setDialogName(event.target.value)}
               placeholder="e.g. Open accounts"
               maxLength={100}
+              disabled={busy}
             />
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setDialogMode(null)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={busy || !dialogName.trim()}>
-                {dialogMode === "duplicate" ? "Duplicate" : "Save"}
-              </Button>
-            </DialogFooter>
           </form>
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => setDialogMode(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" form={formId} disabled={busy || !dialogName.trim()}>
+              {busy
+                ? dialogMode === "duplicate" ? "Duplicating…" : "Saving…"
+                : dialogMode === "duplicate" ? "Duplicate" : "Save"}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog
+        open={deleteConfirmOpen && !!selected}
+        onOpenChange={(open) => {
+          if (!open && !busy) setDeleteConfirmOpen(false)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete saved view?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {selected ? `“${selected.name}” will be permanently removed.` : "This view will be removed."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={busy}
+              onClick={() => void removeSelected()}
+            >
+              {busy ? "Deleting…" : "Delete"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   )
 }

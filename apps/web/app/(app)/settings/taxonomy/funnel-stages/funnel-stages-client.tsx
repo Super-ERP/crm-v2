@@ -33,6 +33,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DIALOG_FORM_BODY_CLASS,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -450,15 +451,15 @@ function StageDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
       {trigger}
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>{initial ? "Edit stage" : "New stage"}</DialogTitle>
           <DialogDescription>Configure this funnel stage.</DialogDescription>
         </DialogHeader>
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="grid gap-4">
+          <form id="stage-form" onSubmit={form.handleSubmit(onSubmit)} className={DIALOG_FORM_BODY_CLASS}>
             <div className="grid gap-4 sm:grid-cols-2">
               <FormField
                 control={form.control}
@@ -546,7 +547,7 @@ function StageDialog({
               name="name"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Name</FormLabel>
+                  <FormLabel required>Name</FormLabel>
                   <FormControl>
                     <Input placeholder="e.g. Proposal Sent" {...field} />
                   </FormControl>
@@ -654,13 +655,16 @@ function StageDialog({
               )}
             />
 
-            <DialogFooter>
-              <Button type="submit" disabled={saving}>
-                {saving ? "Saving…" : initial ? "Save changes" : "Create stage"}
-              </Button>
-            </DialogFooter>
           </form>
         </Form>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
+            Cancel
+          </Button>
+          <Button type="submit" form="stage-form" disabled={saving}>
+            {saving ? "Saving…" : initial ? "Save changes" : "Create stage"}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )
@@ -749,7 +753,7 @@ function StageRowActions({
         nextSortOrder={nextSortOrder}
         customFields={customFields}
       />
-      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+      <AlertDialog open={confirmOpen} onOpenChange={(next) => !busy && setConfirmOpen(next)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete stage?</AlertDialogTitle>
@@ -760,11 +764,11 @@ function StageRowActions({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              variant="destructive"
               onClick={onDelete}
               disabled={busy}
-              className="bg-destructive text-white hover:bg-destructive/90"
             >
               {busy ? "Deleting…" : "Delete"}
             </AlertDialogAction>

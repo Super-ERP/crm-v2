@@ -26,7 +26,7 @@ export function SubmitSalesOrderDialog({
       <DialogTrigger
         render={trigger ?? <Button size="sm">Submit sales order</Button>}
       />
-      <DialogContent>
+      <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>Submit sales order</DialogTitle>
         </DialogHeader>

@@ -16,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { DocumentViewerButton } from "@/components/document-viewer"
+import { statusLabel } from "@/components/status-badge"
 import { SalesOrderStatusBadge } from "./status-badge"
 import { GlobalSubmitSalesOrderDialog } from "./global-submit-dialog"
 import { formatDate } from "@/lib/format"
@@ -251,7 +252,7 @@ export function SalesOrdersTable({
           type: "enum",
           columnId: "status",
           title: "Status",
-          options: ["submitted", "approved", "rejected", "void"].map((value) => ({ value, label: value })),
+          options: ["submitted", "approved", "rejected", "void"].map((value) => ({ value, label: value === "submitted" ? "Pending review" : statusLabel(value) })),
         }]}
         searchColumn="projectName"
         searchPlaceholder="Search by project…"

@@ -54,9 +54,8 @@ export function CancelPendingStageButton({
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel className="min-h-11" disabled={pending}>Keep request</AlertDialogCancel>
+          <AlertDialogCancel disabled={pending}>Keep request</AlertDialogCancel>
           <AlertDialogAction
-            className="min-h-11"
             variant="destructive"
             disabled={pending}
             onClick={(event) => {
@@ -65,7 +64,7 @@ export function CancelPendingStageButton({
             }}
           >
             {pending ? <Loader2 className="size-4 animate-spin" /> : null}
-            Cancel request
+            {pending ? "Cancelling…" : "Cancel request"}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

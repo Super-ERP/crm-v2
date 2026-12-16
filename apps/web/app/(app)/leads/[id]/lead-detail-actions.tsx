@@ -105,7 +105,7 @@ function DisqualifyDialog({
           <DialogTitle>Disqualify lead</DialogTitle>
         </DialogHeader>
         <div className="grid gap-2">
-          <Label htmlFor="disqualify-reason">Reason</Label>
+          <Label htmlFor="disqualify-reason" required>Reason</Label>
           <Input
             id="disqualify-reason"
             value={reason}
@@ -126,7 +126,7 @@ function DisqualifyDialog({
             type="button"
             variant="destructive"
             onClick={handleDisqualify}
-            disabled={submitting}
+            disabled={submitting || !reason.trim()}
           >
             {submitting ? "Saving…" : "Disqualify"}
           </Button>

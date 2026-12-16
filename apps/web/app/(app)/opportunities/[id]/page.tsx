@@ -2,7 +2,9 @@
 import { notFound } from "next/navigation"
 import { PageBody } from "@/components/page-header"
 import { requireContext } from "@/lib/server-context"
-import { canManageAllRecords } from "@/lib/access-scope"
+import { withTenant } from "@/lib/actions"
+import { canManageAllRecords, ownsOrManages } from "@/lib/access-scope"
+import { manageableMemberIds } from "@/lib/write-scope"
 import { PERMISSIONS } from "@/lib/permissions"
 import {
   listAccountOptions,
@@ -61,6 +63,24 @@ export default async function OpportunityDetailPage({
   ])
   const canUpdate = ctx.can(PERMISSIONS.OPPORTUNITY_UPDATE)
   const canCreateFunnel = ctx.can(PERMISSIONS.OPPORTUNITY_CREATE)
+  const canCloneAnyOrForOwner =
+    canManageAllRecords(ctx) || ctx.can(PERMISSIONS.FUNNEL_CREATE_FOR_OWNER)
+  const manageableForClone =
+    canCreateFunnel &&
+    !canCloneAnyOrForOwner &&
+    detail.funnels.some((f) => f.ownerMemberId !== ctx.memberId)
+      ? await withTenant(PERMISSIONS.OPPORTUNITY_CREATE, (tx, tctx) => manageableMemberIds(tx, tctx))
+      : null
+  const cloneableFunnelIds = !canCreateFunnel
+    ? []
+    : detail.funnels
+        .filter(
+          (f) =>
+            canCloneAnyOrForOwner ||
+            f.ownerMemberId === ctx.memberId ||
+            ownsOrManages(manageableForClone, f.ownerMemberId ?? null)
+        )
+        .map((f) => f.id)
   const canReassignAccount = ctx.can(PERMISSIONS.OPPORTUNITY_VIEW) && canManageAllRecords(ctx)
   const accountOptions = canReassignAccount ? await listAccountOptions() : []
   const reassignAccountButton = canReassignAccount ? (
@@ -103,6 +123,7 @@ export default async function OpportunityDetailPage({
           newFunnelButton={newFunnelButton}
           reassignAccountButton={reassignAccountButton}
           canCreateFunnel={canCreateFunnel}
+          cloneableFunnelIds={cloneableFunnelIds}
           persons={persons}
           accountFamily={accountFamily.map((m) => ({
             id: m.id,

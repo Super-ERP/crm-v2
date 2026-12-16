@@ -69,6 +69,7 @@ export function DocumentsSection({
 }) {
   const router = useRouter()
   const [busy, setBusy] = React.useState(false)
+  const [deleting, setDeleting] = React.useState(false)
   const [deleteTarget, setDeleteTarget] = React.useState<SectionDocument | null>(
     null
   )
@@ -113,14 +114,19 @@ export function DocumentsSection({
   }
 
   async function onDelete(id: string) {
-    const res = await deleteEntityAttachment(id, revalidate)
-    if (res.ok) {
-      toast.success("File removed")
-      router.refresh()
-    } else {
-      showActionError(res)
+    setDeleting(true)
+    try {
+      const res = await deleteEntityAttachment(id, revalidate)
+      if (res.ok) {
+        toast.success("File removed")
+        router.refresh()
+        setDeleteTarget(null)
+      } else {
+        showActionError(res)
+      }
+    } finally {
+      setDeleting(false)
     }
-    setDeleteTarget(null)
   }
 
   return (
@@ -182,7 +188,7 @@ export function DocumentsSection({
       <AlertDialog
         open={!!deleteTarget}
         onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null)
+          if (!open && !deleting) setDeleteTarget(null)
         }}
       >
         <AlertDialogContent>
@@ -194,12 +200,13 @@ export function DocumentsSection({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              onClick={() => deleteTarget && onDelete(deleteTarget.id)}
-              className="bg-destructive text-white hover:bg-destructive/90"
+              variant="destructive"
+              disabled={deleting}
+              onClick={() => deleteTarget && void onDelete(deleteTarget.id)}
             >
-              Remove
+              {deleting ? "Removing…" : "Remove"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

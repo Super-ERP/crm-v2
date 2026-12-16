@@ -353,7 +353,7 @@ export function BillingScheduleEditor({
                           >
                             <SelectTrigger width="full" aria-label={`Billing row ${index + 1} quotation item`}>
                               <SelectValue>
-                                {lines.find(line => line.id === row.quotationLineItemId)?.description || "Whole quotation"}
+                                {lines.find(line => line.id === row.quotationLineItemId)?.description || "Whole quotation (flexible)"}
                               </SelectValue>
                             </SelectTrigger>
                             <SelectContent alignItemWithTrigger={false}>
@@ -419,9 +419,11 @@ export function BillingScheduleEditor({
                           >
                             <SelectTrigger width="full" aria-label={`Billing row ${index + 1} subaccount`}>
                               <SelectValue>
-                                {accounts.find(a => a.id === row.accountId)?.label ??
-                                  accounts.find(a => a.id === row.accountId)?.name ??
-                                  fallbackAccountName}
+                                {(() => {
+                                  const effectiveAccountId = row.accountId || defaultOption
+                                  const matched = accounts.find(a => a.id === effectiveAccountId)
+                                  return matched?.label ?? matched?.name ?? fallbackAccountName
+                                })()}
                               </SelectValue>
                             </SelectTrigger>
                             <SelectContent alignItemWithTrigger={false}>

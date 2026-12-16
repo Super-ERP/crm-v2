@@ -54,6 +54,7 @@ export function AccountQuickCreate({
   defaultName?: string
   onCreated: (rec: { id: string; name: string; ownerMemberId: string | null }) => void
 }) {
+  const formId = React.useId()
   const canManageCode = usePermissions().has(PERMISSIONS.ACCOUNT_CODE_MANAGE)
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -77,8 +78,10 @@ export function AccountQuickCreate({
     onOpenChange(false)
   }
 
+  const busy = form.formState.isSubmitting
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>New account</DialogTitle>
@@ -87,36 +90,59 @@ export function AccountQuickCreate({
           </DialogDescription>
         </DialogHeader>
 
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="grid gap-4">
-            <FormField
-              control={form.control}
-              name="name"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel required>Name</FormLabel>
-                  <FormControl>
-                    <Input placeholder="Acme Corp" autoFocus {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            {canManageCode ? <FormField control={form.control} name="code" render={({ field }) => <FormItem><FormLabel required>Account code</FormLabel><FormControl><Input {...field} maxLength={6} className="uppercase" /></FormControl><FormMessage /></FormItem>} /> : null}
+        {canManageCode ? (
+          <>
+            <Form {...form}>
+              <form id={formId} onSubmit={form.handleSubmit(onSubmit)} className="grid gap-4">
+                <FormField
+                  control={form.control}
+                  name="name"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel required>Name</FormLabel>
+                      <FormControl>
+                        <Input placeholder="Acme Corp" autoFocus {...field} disabled={busy} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="code"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel required>Account code</FormLabel>
+                      <FormControl>
+                        <Input {...field} maxLength={6} className="uppercase" disabled={busy} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </form>
+            </Form>
             <DialogFooter>
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => onOpenChange(false)}
+                disabled={busy}
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={!canManageCode || form.formState.isSubmitting}>
-                Create account
+              <Button type="submit" form={formId} disabled={busy}>
+                {busy ? "Creating…" : "Create account"}
               </Button>
             </DialogFooter>
-          </form>
-        </Form>
+          </>
+        ) : (
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              Close
+            </Button>
+          </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   )

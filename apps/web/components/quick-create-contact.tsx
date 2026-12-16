@@ -55,6 +55,7 @@ export function ContactQuickCreate({
   defaultName?: string
   onCreated: (rec: { id: string; name: string }) => void
 }) {
+  const formId = React.useId()
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: { name: defaultName ?? "" },
@@ -81,8 +82,10 @@ export function ContactQuickCreate({
     onOpenChange(false)
   }
 
+  const busy = form.formState.isSubmitting
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>New contact</DialogTitle>
@@ -93,7 +96,7 @@ export function ContactQuickCreate({
         </DialogHeader>
 
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="grid gap-4">
+          <form id={formId} onSubmit={form.handleSubmit(onSubmit)} className="grid gap-4">
             <FormField
               control={form.control}
               name="name"
@@ -101,26 +104,27 @@ export function ContactQuickCreate({
                 <FormItem>
                   <FormLabel required>Name</FormLabel>
                   <FormControl>
-                    <Input placeholder="Jane Doe" autoFocus {...field} />
+                    <Input placeholder="Jane Doe" autoFocus {...field} disabled={busy} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
               )}
             />
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => onOpenChange(false)}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={form.formState.isSubmitting}>
-                Create contact
-              </Button>
-            </DialogFooter>
           </form>
         </Form>
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => onOpenChange(false)}
+            disabled={busy}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" form={formId} disabled={busy}>
+            {busy ? "Creating…" : "Create contact"}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

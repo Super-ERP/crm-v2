@@ -68,6 +68,7 @@ export function OpportunityDetailBody({
   newFunnelButton,
   reassignAccountButton,
   canCreateFunnel = false,
+  cloneableFunnelIds,
   persons,
   accountFamily,
   canEdit,
@@ -82,6 +83,7 @@ export function OpportunityDetailBody({
   newFunnelButton?: React.ReactNode
   reassignAccountButton?: React.ReactNode
   canCreateFunnel?: boolean
+  cloneableFunnelIds?: string[]
   /** For the Owner/Power Sponsor contact pickers — scoped to this opportunity's account family. */
   persons: { id: string; name: string; accountId: string }[]
   accountFamily?: { id: string; name: string; label?: string }[]
@@ -121,6 +123,12 @@ export function OpportunityDetailBody({
     saveField({ projectNatures: selectedNatures.includes(code) ? [] : [code] })
   }
 
+  const cloneableSet = React.useMemo(
+    () => (cloneableFunnelIds ? new Set(cloneableFunnelIds) : null),
+    [cloneableFunnelIds]
+  )
+  const showCloneColumn = canCreateFunnel && (!cloneableSet || cloneableSet.size > 0)
+
   const funnelColumns = React.useMemo<ColumnDef<FunnelRow>[]>(
     () => [
       {
@@ -156,26 +164,27 @@ export function OpportunityDetailBody({
         header: ({ column }) => <SortableHeader column={column} title="Deal value (excl. tax)" />,
         cell: ({ row }) => <DealValue row={row.original} />,
       },
-      ...(canCreateFunnel
+      ...(showCloneColumn
         ? [
             {
               id: "actions",
               header: "",
               enableSorting: false,
-              cell: ({ row }: { row: { original: FunnelRow } }) => (
-                <div className="flex justify-end">
-                  <CloneFunnelDialog
-                    sourceFunnelId={row.original.id}
-                    sourceFunnelName={row.original.name}
-                    compact
-                  />
-                </div>
-              ),
+              cell: ({ row }: { row: { original: FunnelRow } }) =>
+                !cloneableSet || cloneableSet.has(row.original.id) ? (
+                  <div className="flex justify-end">
+                    <CloneFunnelDialog
+                      sourceFunnelId={row.original.id}
+                      sourceFunnelName={row.original.name}
+                      compact
+                    />
+                  </div>
+                ) : null,
             } satisfies ColumnDef<FunnelRow>,
           ]
         : []),
     ],
-    [canCreateFunnel]
+    [showCloneColumn, cloneableSet]
   )
 
   const quoteColumns = React.useMemo<ColumnDef<QuoteRow>[]>(

@@ -48,8 +48,8 @@ export function RecordVoidReview({row,incoming}:{row:UniversalVoidRow;incoming:b
     <AlertDialogDescription>{row.impact.target.label} will remain active. This cannot be undone.</AlertDialogDescription>
    </AlertDialogHeader>
    <AlertDialogFooter>
-    <AlertDialogCancel className="min-h-11" disabled={busy}>Keep request</AlertDialogCancel>
-    <AlertDialogAction className="min-h-11" variant="destructive" disabled={busy} onClick={e=>{e.preventDefault();void cancel()}}>{busy?'Saving…':'Cancel request'}</AlertDialogAction>
+    <AlertDialogCancel disabled={busy}>Keep request</AlertDialogCancel>
+    <AlertDialogAction variant="destructive" disabled={busy} onClick={e=>{e.preventDefault();void cancel()}}>{busy?'Saving…':'Cancel request'}</AlertDialogAction>
    </AlertDialogFooter>
   </AlertDialogContent>
  </AlertDialog>:null

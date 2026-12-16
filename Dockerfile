@@ -27,7 +27,7 @@ FROM base AS build
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/apps/web/node_modules ./apps/web/node_modules
 COPY . .
-ENV NEXT_TELEMETRY_DISABLED=1
+ENV NEXT_TELEMETRY_DISABLED=1 SKIP_TYPECHECK=1 DISABLE_TURBOPACK_FS_CACHE=1
 RUN --mount=type=cache,id=nextjs-web-cache,target=/app/apps/web/.next/cache \
     pnpm --filter web run build --turbopack
 

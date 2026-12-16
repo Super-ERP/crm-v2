@@ -11,7 +11,9 @@ import { useDialogOpen } from "@/hooks/use-dialog-open"
 
 import {
   Dialog,
+  DialogClose,
   DialogContent,
+  DialogFooter,
   DIALOG_FORM_BODY_CLASS,
   DialogHeader,
   DialogTitle,
@@ -94,6 +96,7 @@ export function ProductForm({
   onSaved?: () => void
 }) {
   const [open, setOpen] = useDialogOpen(controlledOpen, onOpenChange)
+  const formId = React.useId()
   const editing = !!product
 
   const form = useForm<FormValues>({
@@ -173,8 +176,10 @@ export function ProductForm({
     onSaved?.()
   }
 
+  const busy = form.formState.isSubmitting
+
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
       {trigger ? <DialogTrigger render={trigger as React.ReactElement} /> : null}
       <DialogContent size="wide">
         <DialogHeader>
@@ -183,6 +188,7 @@ export function ProductForm({
 
         <Form {...form}>
           <form
+            id={formId}
             onSubmit={form.handleSubmit(onSubmit)}
             className={DIALOG_FORM_BODY_CLASS}
           >
@@ -347,17 +353,17 @@ export function ProductForm({
                 </FormItem>
               )}
             />
-
-            <div className="flex justify-end gap-2 border-t pt-4">
-              <Button type="button" variant="outline" onClick={() => setOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={form.formState.isSubmitting}>
-                {editing ? "Save" : "Create product"}
-              </Button>
-            </div>
           </form>
         </Form>
+
+        <DialogFooter>
+          <DialogClose render={<Button type="button" variant="outline" disabled={busy} />}>
+            Cancel
+          </DialogClose>
+          <Button type="submit" form={formId} disabled={busy}>
+            {busy ? "Saving…" : editing ? "Save" : "Create product"}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

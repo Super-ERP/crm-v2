@@ -124,11 +124,10 @@ export function MilestoneRowActions({
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel className="min-h-11" disabled={pending}>
+              <AlertDialogCancel disabled={pending}>
                 Cancel
               </AlertDialogCancel>
               <AlertDialogAction
-                className="min-h-11"
                 disabled={pending}
                 onClick={event => {
                   event.preventDefault()
@@ -139,7 +138,7 @@ export function MilestoneRowActions({
                   )
                 }}
               >
-                Mark invoiced
+                {pending ? "Saving…" : "Mark invoiced"}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>

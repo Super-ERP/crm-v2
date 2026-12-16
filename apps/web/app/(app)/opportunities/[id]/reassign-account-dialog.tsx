@@ -14,6 +14,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DIALOG_FORM_BODY_CLASS,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
@@ -38,6 +39,7 @@ export function ReassignOpportunityAccountDialog({
   accounts: Option[]
 }) {
   const router = useRouter()
+  const formId = React.useId()
   const [open, setOpen] = React.useState(false)
   const [loading, setLoading] = React.useState(false)
   const [submitting, setSubmitting] = React.useState(false)
@@ -129,8 +131,8 @@ export function ReassignOpportunityAccountDialog({
         <ArrowLeftRight className="size-3" />
         Reassign
       </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-lg">
+      <Dialog open={open} onOpenChange={(next) => !submitting && setOpen(next)}>
+        <DialogContent size="md">
           <DialogHeader>
             <DialogTitle>Reassign End User Account</DialogTitle>
             <DialogDescription>
@@ -139,13 +141,28 @@ export function ReassignOpportunityAccountDialog({
           </DialogHeader>
 
           {loading ? (
-            <p className="py-4 text-sm text-muted-foreground">Checking downstream records…</p>
+            <>
+              <p className="py-4 text-sm text-muted-foreground">Checking downstream records…</p>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+                  Close
+                </Button>
+              </DialogFooter>
+            </>
           ) : loadError ? (
-            <p role="alert" className="py-2 text-sm text-destructive">
-              {loadError}
-            </p>
+            <>
+              <p role="alert" className="py-2 text-sm text-destructive">
+                {loadError}
+              </p>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+                  Close
+                </Button>
+              </DialogFooter>
+            </>
           ) : impact ? (
-            <form onSubmit={handleSubmit} className="grid gap-4">
+            <>
+              <form id={formId} onSubmit={handleSubmit} className={DIALOG_FORM_BODY_CLASS}>
               <div className="rounded-md border bg-muted/30 p-3 text-sm grid gap-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-muted-foreground">Current Account</span>
@@ -180,7 +197,7 @@ export function ReassignOpportunityAccountDialog({
               ) : (
                 <>
                   <div className="grid gap-2">
-                    <Label>New End User Account</Label>
+                    <Label required>New End User Account</Label>
                     <Combobox
                       value={targetAccountId}
                       onChange={setTargetAccountId}
@@ -231,7 +248,7 @@ export function ReassignOpportunityAccountDialog({
                   ) : null}
 
                   <div className="grid gap-2">
-                    <Label htmlFor="reassign-reason">Reason</Label>
+                    <Label htmlFor="reassign-reason" required>Reason</Label>
                     <Textarea
                       id="reassign-reason"
                       rows={2}
@@ -243,18 +260,19 @@ export function ReassignOpportunityAccountDialog({
                   </div>
                 </>
               )}
+              </form>
 
               <DialogFooter>
-                <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+                <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={submitting}>
                   Cancel
                 </Button>
                 {impact.blockers.length === 0 ? (
-                  <Button type="submit" disabled={!canSubmit}>
+                  <Button type="submit" form={formId} disabled={!canSubmit}>
                     {submitting ? "Reassigning…" : "Confirm reassignment"}
                   </Button>
                 ) : null}
               </DialogFooter>
-            </form>
+            </>
           ) : null}
         </DialogContent>
       </Dialog>

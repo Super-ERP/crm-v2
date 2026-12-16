@@ -67,6 +67,7 @@ export type OpportunityContainerDetail = {
     crossDealProjectCode?: string | null
     id: string
     name: string
+    ownerMemberId?: string | null
     stageName: string | null
     stageKind: string | null
     status: string

@@ -1,6 +1,7 @@
 "use client"
 
-import { ACCOUNT_KINDS, accountKindFields, accountKindLabel, accountKindOf } from "@/lib/account-kind"
+import { accountKindFields, accountKindLabel, accountKindOf } from "@/lib/account-kind"
+import { AccountKindToggle } from "@/components/account-kind-toggle"
 import { LocationField } from "@/components/location-fields"
 
 import * as React from "react"
@@ -179,16 +180,19 @@ export function AccountDetailBody(props: AccountDetailData) {
   const revalidate = `/accounts/${accountId}`
   const saveField = async (patch: Partial<AccountInput>): Promise<void> => { editor.stage(patch) }
 
-  const typeEditor = () => <InlineCombobox
-    value={accountKindOf(record)}
-    display={<Badge variant="outline">{accountKindLabel(record)}</Badge>}
-    options={ACCOUNT_KINDS.map(kind => ({ value: kind.value, label: kind.label }))}
-    onSave={(next) => {
-      const fields = accountKindFields(next)
-      return saveField({ ...fields, ...(fields.accountType === "client" ? { endUserAccountId: null } : {}) })
-    }}
-    title="Click to change account type"
-  />
+  const typeEditor = () => (
+    <AccountKindToggle
+      value={accountKindOf(record)}
+      title="Click to change account type"
+      onChange={(next) => {
+        const fields = accountKindFields(next)
+        void saveField({
+          ...fields,
+          ...(fields.accountType === "client" ? { endUserAccountId: null } : {}),
+        })
+      }}
+    />
+  )
 
   const industryOptions = React.useMemo(
     () => industries.map((i) => ({ value: i, label: i })),
