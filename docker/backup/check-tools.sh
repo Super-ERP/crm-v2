@@ -61,7 +61,7 @@ for package_pin in \
   postgresql17-client=17.12-r0 \
   readline=8.3.1-r0 \
   rsync=3.5.2-r1 \
-  openssh-client-default=10.2_p1-r1 \
+  openssh-client-default=10.2_p1-r2 \
   tzdata=2026f-r0 \
   zstd-libs=1.6.0-r1
 do
