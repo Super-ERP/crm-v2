@@ -66,18 +66,20 @@ export function PaymentPlanLedger({ rows, net, netLabel, currency, itemLabel, qu
   const netCents = toCents(net)
   const scheduled = rows.reduce((sum, row) => sum + toCents(row.amount), 0)
   const share = (cents: number) => (netCents > 0 ? `${((cents / netCents) * 100).toFixed(2)}%` : "—")
-  // Below sm the invoice month and status move under the milestone title.
-  const wide = "hidden sm:table-cell"
+  // Sized by the panel, not the screen: the deal page shows this beside a
+  // sidebar. Narrow panels move the month and status under the title.
+  const wide = "hidden @xl:table-cell"
+  const widest = "hidden @3xl:table-cell"
   const numeric = "text-right whitespace-nowrap tabular-nums"
 
   const totalRow = (label: string, cents: number, options: { rule?: boolean; tone?: string; percent?: boolean } = {}) => (
     <TableRow className="border-0 hover:bg-transparent">
       <TableCell className={`${wide} py-2`} />
       <TableCell className="py-2">{label}</TableCell>
-      {quotationCell ? <TableCell className={`${wide} py-2`} /> : null}
+      {quotationCell ? <TableCell className={`${widest} py-2`} /> : null}
       <TableCell className={`${wide} py-2`} />
       <TableCell className={`${wide} py-2`} />
-      <TableCell className={`${wide} ${numeric} py-2 text-muted-foreground`}>{options.percent ? share(cents) : null}</TableCell>
+      <TableCell className={`${widest} ${numeric} py-2 text-muted-foreground`}>{options.percent ? share(cents) : null}</TableCell>
       <TableCell className={`${numeric} py-2 ${options.tone ?? ""}`}>
         <span className={options.rule ? "border-b-3 border-double border-foreground/60 pb-0.5" : undefined}>
           {formatAccounting(cents)}
@@ -88,16 +90,16 @@ export function PaymentPlanLedger({ rows, net, netLabel, currency, itemLabel, qu
   )
 
   return (
-    <div className="min-w-0 overflow-hidden rounded-md border">
-      <Table className="sm:min-w-[720px]">
+    <div className="@container min-w-0 overflow-hidden rounded-md border">
+      <Table>
         <TableHeader>
           <TableRow>
             <TableHead className={`${wide} w-12 whitespace-nowrap`}>No.</TableHead>
             <TableHead>Milestone</TableHead>
-            {quotationCell ? <TableHead className={wide}>Quotation</TableHead> : null}
+            {quotationCell ? <TableHead className={widest}>Quotation</TableHead> : null}
             <TableHead className={`${wide} whitespace-nowrap`}>Expected invoice</TableHead>
             <TableHead className={wide}>Status</TableHead>
-            <TableHead className={`${wide} text-right whitespace-nowrap`}>% of total</TableHead>
+            <TableHead className={`${widest} text-right whitespace-nowrap`}>% of total</TableHead>
             <TableHead className="text-right whitespace-nowrap">Amount ({currency})</TableHead>
             {rowActions ? <TableHead className="w-12"><span className="sr-only">Row actions</span></TableHead> : null}
           </TableRow>
@@ -116,7 +118,7 @@ export function PaymentPlanLedger({ rows, net, netLabel, currency, itemLabel, qu
             return (
               <TableRow key={row.id ?? index} className="align-top">
                 <TableCell className={`${wide} text-muted-foreground tabular-nums`}>{index + 1}</TableCell>
-                <TableCell className="whitespace-normal sm:min-w-64">
+                <TableCell className="whitespace-normal">
                   {row.id ? (
                     <Link className="link font-medium" href={`/payment-milestones/${row.id}`}>{row.title}</Link>
                   ) : (
@@ -124,16 +126,16 @@ export function PaymentPlanLedger({ rows, net, netLabel, currency, itemLabel, qu
                   )}
                   {details.map(detail => <p key={detail} className="mt-0.5 text-xs text-muted-foreground">{detail}</p>)}
                   {row.description ? <p className="mt-0.5 line-clamp-2 text-xs whitespace-pre-wrap text-muted-foreground">{row.description}</p> : null}
-                  <div className="mt-1.5 grid justify-items-start gap-1 text-xs sm:hidden">
-                    {quotationCell ? quotationCell(index) : null}
+                  {quotationCell ? <div className="mt-1 text-xs @3xl:hidden">{quotationCell(index)}</div> : null}
+                  <div className="mt-1.5 grid justify-items-start gap-1 text-xs @xl:hidden">
                     <span>Expected invoice: {invoiceMonth}</span>
                     {status}
                   </div>
                 </TableCell>
-                {quotationCell ? <TableCell className={wide}>{quotationCell(index)}</TableCell> : null}
+                {quotationCell ? <TableCell className={widest}>{quotationCell(index)}</TableCell> : null}
                 <TableCell className={`${wide} whitespace-nowrap`}>{invoiceMonth}</TableCell>
                 <TableCell className={wide}>{status}</TableCell>
-                <TableCell className={`${wide} ${numeric} text-muted-foreground`}>{share(toCents(row.amount))}</TableCell>
+                <TableCell className={`${widest} ${numeric} text-muted-foreground`}>{share(toCents(row.amount))}</TableCell>
                 <TableCell className={numeric}>{formatAccounting(toCents(row.amount))}</TableCell>
                 {rowActions ? <TableCell className="py-1 text-right">{rowActions(index)}</TableCell> : null}
               </TableRow>

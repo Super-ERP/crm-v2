@@ -358,6 +358,9 @@ export function FunnelDetailBody(props: FunnelDetailData) {
   // primary quotation exists its net IS the deal's real value, so the quoted
   // amount becomes the basis; before any quote, the rep's estimate is all we
   // have. The label states which basis applied.
+  // "Primary quote net" must be the quotation's own net, not the stored deal value.
+  const quoteNetShown =
+    dealScopeMode !== "independent" && primaryQuotationId ? (props.primaryQuoteNet ?? quotedAmount) : quotedAmount
   const recognizedBasis = quotedAmount ?? estimatedAmount
   const recognizedBasisLabel = quotedAmount ? "quoted" : "estimated"
   // Exact recognized money: when handling partners are authored, derive it from
@@ -1099,9 +1102,9 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                     : "Stored deal value (excl. tax)"
               }
             >
-              {quotedAmount ? (
+              {quoteNetShown ? (
                 <span className="tabular-nums">
-                  {formatMoney(quotedAmount, currency)}
+                  {formatMoney(quoteNetShown, currency)}
                   {quoteNumber ? (
                     <span className="ml-1 text-xs text-muted-foreground">
                       <Link href={`/quotations/${primaryQuotationId}`} className="link">from {quoteNumber}</Link>
@@ -1427,6 +1430,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
 
         <TabsCard value={tab} onValueChange={setTab}>
               <div className="mb-4 grid grid-cols-2 gap-2 rounded-lg border bg-muted/30 px-3 py-2.5 text-xs sm:grid-cols-4">
+                <p className="col-span-full text-muted-foreground">All amounts excl. tax</p>
                 <div>
                   <span className="block text-muted-foreground">Deal Scope</span>
                   <strong className="text-sm font-semibold text-foreground tabular-nums">
@@ -1454,7 +1458,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   </strong>
                 </div>
                 <div>
-                  <span className="block text-muted-foreground">Planned</span>
+                  <span className="block text-muted-foreground">To invoice</span>
                   <strong className="text-sm font-semibold text-foreground tabular-nums">
                     {formatMoney(
                       (
