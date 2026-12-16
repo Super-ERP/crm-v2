@@ -8,7 +8,11 @@ import { PlatformAdminClient } from "./platform-admin-client"
 
 export const dynamic = "force-dynamic"
 
-export default async function PlatformAdminPage() {
+export default async function PlatformAdminPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>
+}) {
   let ctx: Awaited<ReturnType<typeof getServerContext>>
   try {
     ctx = await getServerContext()
@@ -21,7 +25,10 @@ export default async function PlatformAdminPage() {
   if (!ctx) redirect("/sign-in")
   if (!ctx.isSuperadmin) redirect("/dashboard")
 
-  const snapshot = await getPlatformAdminData()
+  const [snapshot, resolvedParams] = await Promise.all([
+    getPlatformAdminData(),
+    searchParams,
+  ])
 
   return (
     <>
@@ -31,6 +38,7 @@ export default async function PlatformAdminPage() {
           initialSnapshot={snapshot}
           currentUserId={ctx.userId}
           currentUserEmail={ctx.userEmail}
+          initialTab={resolvedParams.tab}
         />
       </PageBody>
     </>

@@ -57,7 +57,9 @@ COPY scripts/strip-runtime-package-managers.sh /tmp/strip-runtime-package-manage
 RUN /tmp/strip-runtime-package-managers.sh / --container-root \
     && rm /tmp/strip-runtime-package-managers.sh \
     && addgroup -g 1001 -S nodejs \
-    && adduser -S nextjs -u 1001
+    && adduser -S nextjs -u 1001 \
+    && addgroup -g 10001 -S backup \
+    && addgroup nextjs backup
 COPY --from=build /app/apps/web/public ./apps/web/public
 COPY --from=build --chown=nextjs:nodejs /app/apps/web/.next/standalone ./
 COPY --from=build --chown=nextjs:nodejs /app/apps/web/.next/static ./apps/web/.next/static

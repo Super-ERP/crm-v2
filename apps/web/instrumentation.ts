@@ -1,3 +1,5 @@
+import type { Instrumentation } from "next"
+
 /**
  * Next.js startup instrumentation. `register()` runs once per server instance
  * and must complete before the server handles requests. We use it ONLY for
@@ -18,6 +20,26 @@
 export async function register() {
   // Only the Node.js runtime can open a TCP Postgres connection (skip Edge).
   if (process.env.NEXT_RUNTIME !== "nodejs") return
+
+  if (
+    process.env.VITEST !== "true" &&
+    process.env.NEXT_PHASE !== "phase-production-build"
+  ) {
+    const { installConsoleLogCapture, pushServerLog } = await import(
+      "@/lib/server-log-buffer"
+    )
+    if (installConsoleLogCapture()) {
+      pushServerLog({
+        level: "info",
+        source: "system",
+        message: "Server log buffer initialized",
+        meta: {
+          env: process.env.DEPLOYMENT_ENV ?? process.env.NODE_ENV ?? "unknown",
+          releaseTag: process.env.RELEASE_TAG || null,
+        },
+      })
+    }
+  }
 
   // Module registry invariants — cheap, pure, and a bug in ANY environment, so
   // this runs before the production-only early return below.
@@ -111,5 +133,39 @@ export async function register() {
   ) {
     const { startEmailOutboxSweeper } = await import("@/server/services/mailer")
     startEmailOutboxSweeper()
+  }
+}
+
+export const onRequestError: Instrumentation.onRequestError = async (
+  err,
+  request,
+  context
+) => {
+  if (process.env.NEXT_RUNTIME !== "nodejs") return
+  try {
+    const { pushServerLog } = await import("@/lib/server-log-buffer")
+    const message =
+      err instanceof Error
+        ? err.stack || `${err.name}: ${err.message}`
+        : String(err)
+    const digest =
+      typeof err === "object" && err !== null && "digest" in err
+        ? String((err as { digest?: unknown }).digest ?? "")
+        : ""
+
+    pushServerLog({
+      level: "error",
+      source: "request_error",
+      message,
+      meta: {
+        method: request.method,
+        path: request.path,
+        routePath: context.routePath,
+        routeType: context.routeType,
+        digest: digest || null,
+      },
+    })
+  } catch {
+    // Observability must never shadow the primary error response
   }
 }

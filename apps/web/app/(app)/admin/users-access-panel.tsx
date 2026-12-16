@@ -1,11 +1,31 @@
 "use client"
 
 import * as React from "react"
-import { KeyIcon, LogOutIcon, MailPlusIcon, SearchIcon, Trash2Icon } from "lucide-react"
+import {
+  EyeIcon,
+  KeyIcon,
+  LogOutIcon,
+  MailPlusIcon,
+  RefreshCwIcon,
+  SearchIcon,
+  ShieldAlertIcon,
+  ShieldOffIcon,
+  Trash2Icon,
+} from "lucide-react"
 import { toast } from "sonner"
 
 import { EmptyState } from "@/components/empty-state"
-import { StatusBadge } from "@/components/status-badge"
+import { StatusBadge, statusLabel } from "@/components/status-badge"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -15,6 +35,14 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import {
   Table,
@@ -30,32 +58,82 @@ import type {
   PlatformPendingInviteRow,
   PlatformUserRow,
 } from "@/server/services/platform-admin"
+import type {
+  PlatformRateLimitRow,
+  PlatformUserSessionRow,
+} from "@/server/services/platform-admin-types"
 import {
+  clearRateLimitsAction,
+  getUserSessionsAction,
+  listRateLimitsAction,
+  resetUserTwoFactorAction,
   revokePlatformApiKeyAction,
   revokePlatformInvitationAction,
   revokePlatformUserSessions,
+  revokeSingleSessionAction,
 } from "./actions"
-
-function formatDate(value: Date | string | null): string {
-  if (!value) return "Never"
-  return new Date(value).toLocaleString()
-}
+import { formatAdminDate } from "./format-utils"
 
 export function UsersAccessPanel({
   users,
   pendingInvites,
   apiKeys,
   currentUserId,
+  rateLimitCount,
   onChanged,
 }: {
   users: PlatformUserRow[]
   pendingInvites: PlatformPendingInviteRow[]
   apiKeys: PlatformApiKeyRow[]
   currentUserId: string
+  rateLimitCount: number
   onChanged: () => void
 }) {
   const [query, setQuery] = React.useState("")
+  const [inviteQuery, setInviteQuery] = React.useState("")
+  const [keyQuery, setKeyQuery] = React.useState("")
   const [busyId, setBusyId] = React.useState<string | null>(null)
+
+  // Per-user session inspector modal
+  const [sessionUser, setSessionUser] = React.useState<PlatformUserRow | null>(null)
+  const [userSessions, setUserSessions] = React.useState<PlatformUserSessionRow[]>([])
+  const [sessionsLoading, setSessionsLoading] = React.useState(false)
+
+  // Reset 2FA confirmation modal
+  const [reset2faUser, setReset2faUser] = React.useState<PlatformUserRow | null>(null)
+
+  // Auth rate-limit buckets
+  const [rateLimits, setRateLimits] = React.useState<PlatformRateLimitRow[]>([])
+  const [rateLimitsLoading, setRateLimitsLoading] = React.useState(false)
+
+  const loadRateLimits = React.useCallback(async () => {
+    setRateLimitsLoading(true)
+    const res = await listRateLimitsAction()
+    setRateLimitsLoading(false)
+    if (!res.ok) {
+      showActionError(res)
+      return
+    }
+    setRateLimits(res.data)
+  }, [])
+
+  React.useEffect(() => {
+    if (rateLimitCount <= 0) return
+    let cancelled = false
+    void listRateLimitsAction().then((res) => {
+      if (cancelled) return
+      if (!res.ok) {
+        showActionError(res)
+        return
+      }
+      setRateLimits(res.data)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [rateLimitCount])
+
+  const visibleRateLimits = rateLimitCount > 0 ? rateLimits : []
 
   const filteredUsers = React.useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -70,6 +148,55 @@ export function UsersAccessPanel({
     )
   }, [users, query])
 
+  const filteredInvites = React.useMemo(() => {
+    const q = inviteQuery.trim().toLowerCase()
+    if (!q) return pendingInvites
+    return pendingInvites.filter(
+      (inv) =>
+        inv.email.toLowerCase().includes(q) ||
+        inv.tenantName.toLowerCase().includes(q) ||
+        (inv.roleName ?? "").toLowerCase().includes(q)
+    )
+  }, [pendingInvites, inviteQuery])
+
+  const filteredKeys = React.useMemo(() => {
+    const q = keyQuery.trim().toLowerCase()
+    if (!q) return apiKeys
+    return apiKeys.filter(
+      (k) =>
+        k.name.toLowerCase().includes(q) ||
+        k.keyPrefix.toLowerCase().includes(q) ||
+        k.tenantName.toLowerCase().includes(q) ||
+        k.userEmail.toLowerCase().includes(q)
+    )
+  }, [apiKeys, keyQuery])
+
+  async function openSessionsModal(target: PlatformUserRow) {
+    setSessionUser(target)
+    setSessionsLoading(true)
+    const res = await getUserSessionsAction(target.id)
+    setSessionsLoading(false)
+    if (!res.ok) {
+      showActionError(res)
+      setUserSessions([])
+      return
+    }
+    setUserSessions(res.data)
+  }
+
+  async function handleRevokeOneSession(sessionId: string) {
+    setBusyId(`single-session:${sessionId}`)
+    const res = await revokeSingleSessionAction(sessionId)
+    setBusyId(null)
+    if (!res.ok) {
+      showActionError(res)
+      return
+    }
+    toast.success("Session revoked")
+    setUserSessions((prev) => prev.filter((s) => s.id !== sessionId))
+    onChanged()
+  }
+
   async function handleRevokeSessions(target: PlatformUserRow) {
     setBusyId(`session:${target.id}`)
     const res = await revokePlatformUserSessions(target.id)
@@ -81,6 +208,25 @@ export function UsersAccessPanel({
     toast.success(
       `Revoked ${res.data.deletedCount} session(s) for ${target.email}`
     )
+    if (sessionUser?.id === target.id) {
+      setUserSessions([])
+    }
+    onChanged()
+  }
+
+  async function handleConfirmReset2fa() {
+    if (!reset2faUser) return
+    setBusyId(`2fa:${reset2faUser.id}`)
+    const res = await resetUserTwoFactorAction(reset2faUser.id)
+    setBusyId(null)
+    if (!res.ok) {
+      showActionError(res)
+      return
+    }
+    toast.success(
+      `Reset 2FA for ${reset2faUser.email} (${res.data.clearedSessions} session(s) signed out)`
+    )
+    setReset2faUser(null)
     onChanged()
   }
 
@@ -108,6 +254,19 @@ export function UsersAccessPanel({
     onChanged()
   }
 
+  async function handleClearRateLimit(id?: string) {
+    setBusyId(`rl:${id ?? "all"}`)
+    const res = await clearRateLimitsAction(id)
+    setBusyId(null)
+    if (!res.ok) {
+      showActionError(res)
+      return
+    }
+    toast.success(`Cleared ${res.data.deletedCount} rate-limit bucket(s)`)
+    void loadRateLimits()
+    onChanged()
+  }
+
   return (
     <div className="grid gap-6">
       {/* Cross-org Users Directory */}
@@ -117,8 +276,8 @@ export function UsersAccessPanel({
             <div>
               <CardTitle>Users &amp; Seats</CardTitle>
               <CardDescription>
-                Cross-organization accounts, seat occupancy, roles, 2FA, and active
-                sessions.
+                Cross-organization accounts, seat occupancy, roles, 2FA recovery, and
+                active sessions.
               </CardDescription>
             </div>
             <div className="relative w-full sm:w-64">
@@ -193,7 +352,7 @@ export function UsersAccessPanel({
                                 </span>{" "}
                                 <span className="text-muted-foreground">
                                   ({m.roleNames.join(", ") || "Member"} ·{" "}
-                                  {m.status})
+                                  {statusLabel(m.status)})
                                 </span>
                               </div>
                             ))}
@@ -207,23 +366,46 @@ export function UsersAccessPanel({
                       </TableCell>
                       <TableCell>{u.activeSessions}</TableCell>
                       <TableCell className="text-xs text-muted-foreground">
-                        {formatDate(u.lastLoginAt)}
+                        {formatAdminDate(u.lastLoginAt)}
                       </TableCell>
                       <TableCell className="text-right">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          disabled={
-                            isSelf ||
-                            u.activeSessions === 0 ||
-                            busyId === `session:${u.id}`
-                          }
-                          onClick={() => void handleRevokeSessions(u)}
-                        >
-                          <LogOutIcon className="size-3.5" />
-                          Revoke sessions
-                        </Button>
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={u.activeSessions === 0}
+                            onClick={() => void openSessionsModal(u)}
+                          >
+                            <EyeIcon className="size-3.5" />
+                            Sessions
+                          </Button>
+                          {!isSelf && !u.isSuperadmin && u.twoFactorEnabled ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setReset2faUser(u)}
+                            >
+                              <ShieldOffIcon className="size-3.5" />
+                              Reset 2FA
+                            </Button>
+                          ) : null}
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={
+                              isSelf ||
+                              u.activeSessions === 0 ||
+                              busyId === `session:${u.id}`
+                            }
+                            onClick={() => void handleRevokeSessions(u)}
+                          >
+                            <LogOutIcon className="size-3.5" />
+                            Revoke all
+                          </Button>
+                        </div>
                       </TableCell>
                     </TableRow>
                   )
@@ -234,20 +416,121 @@ export function UsersAccessPanel({
         </CardContent>
       </Card>
 
+      {/* Auth Rate-Limit Lockouts */}
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <ShieldAlertIcon className="size-4" />
+                Auth Rate-Limit Lockouts ({visibleRateLimits.length})
+              </CardTitle>
+              <CardDescription>
+                Inspect active sign-in or 2FA throttle counters and unlock stuck accounts
+                or IP addresses.
+              </CardDescription>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void loadRateLimits()}
+                disabled={rateLimitsLoading}
+              >
+                <RefreshCwIcon
+                  className={`size-3.5 ${rateLimitsLoading ? "animate-spin" : ""}`}
+                />
+                Load buckets
+              </Button>
+              {visibleRateLimits.length > 0 ? (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  disabled={busyId === "rl:all"}
+                  onClick={() => void handleClearRateLimit()}
+                >
+                  Clear all lockouts
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {visibleRateLimits.length === 0 ? (
+            <EmptyState
+              title="No active lockouts"
+              description="Authentication rate-limit buckets are clear."
+            />
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Throttle Key</TableHead>
+                  <TableHead>Attempts</TableHead>
+                  <TableHead>Last Request</TableHead>
+                  <TableHead className="text-right">Action</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {visibleRateLimits.map((rl) => (
+                  <TableRow key={rl.id}>
+                    <TableCell className="font-mono text-xs break-all">
+                      {rl.key}
+                    </TableCell>
+                    <TableCell className="text-xs font-medium">{rl.count}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {formatAdminDate(rl.lastRequestAt)}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={busyId === `rl:${rl.id}`}
+                        onClick={() => void handleClearRateLimit(rl.id)}
+                      >
+                        Clear
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
       {/* Pending Invitations */}
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <MailPlusIcon className="size-4" />
-            Pending Invitations ({pendingInvites.length})
-          </CardTitle>
-          <CardDescription>
-            Live invitations across all organizations. Unexpired invitations count
-            against the deployment seat limit.
-          </CardDescription>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <MailPlusIcon className="size-4" />
+                Pending Invitations ({filteredInvites.length})
+              </CardTitle>
+              <CardDescription>
+                Live invitations across all organizations. Unexpired invitations count
+                against the deployment seat limit.
+              </CardDescription>
+            </div>
+            {pendingInvites.length > 0 ? (
+              <div className="relative w-full sm:w-64">
+                <SearchIcon className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
+                <Input
+                  value={inviteQuery}
+                  onChange={(e) => setInviteQuery(e.target.value)}
+                  placeholder="Filter invites…"
+                  className="pl-8"
+                />
+              </div>
+            ) : null}
+          </div>
         </CardHeader>
         <CardContent>
-          {pendingInvites.length === 0 ? (
+          {filteredInvites.length === 0 ? (
             <EmptyState
               title="No pending invitations"
               description="All invited users have joined or expired."
@@ -264,13 +547,13 @@ export function UsersAccessPanel({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {pendingInvites.map((invite) => (
+                {filteredInvites.map((invite) => (
                   <TableRow key={invite.id}>
                     <TableCell className="font-medium">{invite.email}</TableCell>
                     <TableCell>{invite.tenantName}</TableCell>
                     <TableCell>{invite.roleName ?? "Default"}</TableCell>
                     <TableCell className="text-xs text-muted-foreground">
-                      {formatDate(invite.expiresAt)}
+                      {formatAdminDate(invite.expiresAt)}
                     </TableCell>
                     <TableCell className="text-right">
                       <Button
@@ -296,20 +579,35 @@ export function UsersAccessPanel({
       {/* Global API Keys */}
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <KeyIcon className="size-4" />
-            REST API Keys ({apiKeys.length})
-          </CardTitle>
-          <CardDescription>
-            Active and revoked API keys across all organizations. Key secrets are
-            hashed and never viewable.
-          </CardDescription>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <KeyIcon className="size-4" />
+                REST API Keys ({filteredKeys.length})
+              </CardTitle>
+              <CardDescription>
+                Active and revoked API keys across all organizations. Key secrets are
+                hashed and never viewable.
+              </CardDescription>
+            </div>
+            {apiKeys.length > 0 ? (
+              <div className="relative w-full sm:w-64">
+                <SearchIcon className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
+                <Input
+                  value={keyQuery}
+                  onChange={(e) => setKeyQuery(e.target.value)}
+                  placeholder="Filter keys…"
+                  className="pl-8"
+                />
+              </div>
+            ) : null}
+          </div>
         </CardHeader>
         <CardContent>
-          {apiKeys.length === 0 ? (
+          {filteredKeys.length === 0 ? (
             <EmptyState
               title="No API keys"
-              description="No REST API keys have been issued."
+              description="No REST API keys match your filter."
             />
           ) : (
             <Table>
@@ -324,9 +622,9 @@ export function UsersAccessPanel({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {apiKeys.map((k) => {
+                {filteredKeys.map((k) => {
                   const expired = k.expired
-                  const statusLabel = k.revokedAt
+                  const labelText = k.revokedAt
                     ? "Revoked"
                     : expired
                       ? "Expired"
@@ -352,10 +650,10 @@ export function UsersAccessPanel({
                         </div>
                       </TableCell>
                       <TableCell>
-                        <StatusBadge status={statusKey} label={statusLabel} />
+                        <StatusBadge status={statusKey} label={labelText} />
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
-                        {formatDate(k.lastUsedAt)}
+                        {formatAdminDate(k.lastUsedAt)}
                       </TableCell>
                       <TableCell className="text-right">
                         {!k.revokedAt ? (
@@ -380,6 +678,108 @@ export function UsersAccessPanel({
           )}
         </CardContent>
       </Card>
+
+      {/* Active Sessions Inspector Modal */}
+      <Dialog open={sessionUser !== null} onOpenChange={(o) => !o && setSessionUser(null)}>
+        <DialogContent size="wide">
+          <DialogHeader>
+            <DialogTitle>Active Sessions — {sessionUser?.name}</DialogTitle>
+            <DialogDescription>{sessionUser?.email}</DialogDescription>
+          </DialogHeader>
+          {sessionsLoading ? (
+            <p className="py-6 text-center text-xs text-muted-foreground">
+              Loading sessions…
+            </p>
+          ) : userSessions.length === 0 ? (
+            <EmptyState
+              title="No active sessions"
+              description="This user currently has no unexpired sessions."
+            />
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>IP &amp; User Agent</TableHead>
+                  <TableHead>Active Organization</TableHead>
+                  <TableHead>Created / Expires</TableHead>
+                  <TableHead className="text-right">Action</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {userSessions.map((s) => (
+                  <TableRow key={s.id}>
+                    <TableCell className="max-w-xs text-xs">
+                      <div className="font-mono font-medium">
+                        {s.ipAddress || "Unknown IP"}
+                      </div>
+                      <div className="truncate text-muted-foreground">
+                        {s.userAgent || "—"}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      {s.activeOrganizationName || "Unscoped"}
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      <div>Created: {formatAdminDate(s.createdAt)}</div>
+                      <div>Expires: {formatAdminDate(s.expiresAt)}</div>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="text-destructive hover:text-destructive"
+                        disabled={
+                          sessionUser?.id === currentUserId && userSessions.length <= 1
+                            ? false
+                            : busyId === `single-session:${s.id}`
+                        }
+                        onClick={() => void handleRevokeOneSession(s.id)}
+                      >
+                        <LogOutIcon className="size-3.5" />
+                        Revoke
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+          <DialogFooter>
+            <Button type="button" onClick={() => setSessionUser(null)}>
+              Done
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Reset User 2FA Confirmation */}
+      <AlertDialog
+        open={reset2faUser !== null}
+        onOpenChange={(o) => !o && !busyId?.startsWith("2fa:") && setReset2faUser(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Reset 2FA for {reset2faUser?.email}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Clears stored TOTP secrets and backup codes, disables two-factor protection
+              until re-enrolled, and signs out all active sessions for this user.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={Boolean(busyId?.startsWith("2fa:"))}>
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={Boolean(busyId?.startsWith("2fa:"))}
+              onClick={() => void handleConfirmReset2fa()}
+            >
+              {busyId?.startsWith("2fa:") ? "Resetting…" : "Reset 2FA & sign out"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

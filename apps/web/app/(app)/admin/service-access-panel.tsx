@@ -1,7 +1,17 @@
 "use client"
 
 import * as React from "react"
-import { AlertTriangleIcon, LockIcon, LogOutIcon, SaveIcon, UsersIcon } from "lucide-react"
+import {
+  ActivityIcon,
+  AlertTriangleIcon,
+  LockIcon,
+  LogOutIcon,
+  MailCheckIcon,
+  RefreshCwIcon,
+  SaveIcon,
+  ShieldOffIcon,
+  UsersIcon,
+} from "lucide-react"
 import { toast } from "sonner"
 
 import {
@@ -39,11 +49,16 @@ import {
   type ModuleId,
 } from "@/lib/module-registry"
 import { showActionError } from "@/lib/show-action-error"
+import type { PlatformSystemDiagnostics } from "@/server/services/platform-admin"
 import {
+  clearRateLimitsAction,
+  drainEmailOutboxNowAction,
   flushAllNonAdminSessions,
   reconcilePlatformInvitations,
+  revalidateAppCacheAction,
   savePlatformSettings,
 } from "./actions"
+import { formatBytes, formatDurationSeconds } from "./format-utils"
 
 const MODE_OPTIONS: Array<{
   value: ServiceMode
@@ -72,12 +87,14 @@ const MODE_OPTIONS: Array<{
 export function ServiceAccessPanel({
   settings,
   seatUsage,
+  system,
   allowUnreleasedModules,
   activeNonAdminSessionCount,
   onChanged,
 }: {
   settings: DeploymentSettings
   seatUsage: DeploymentSeatResult
+  system: PlatformSystemDiagnostics
   allowUnreleasedModules: boolean
   activeNonAdminSessionCount: number
   onChanged: () => void
@@ -106,8 +123,10 @@ export function ServiceAccessPanel({
   const [saving, setSaving] = React.useState(false)
   const [reconciling, setReconciling] = React.useState(false)
   const [flushing, setFlushing] = React.useState(false)
+  const [remoteBusy, setRemoteBusy] = React.useState<string | null>(null)
   const [confirmModeOpen, setConfirmModeOpen] = React.useState(false)
   const [confirmFlushOpen, setConfirmFlushOpen] = React.useState(false)
+  const [confirmClearLockoutsOpen, setConfirmClearLockoutsOpen] = React.useState(false)
 
   const totalSeatsInUse =
     seatUsage.occupiedUsers + seatUsage.reservedInvitations
@@ -197,6 +216,45 @@ export function ServiceAccessPanel({
     onChanged()
   }
 
+  async function handleRevalidateCache() {
+    setRemoteBusy("cache")
+    const res = await revalidateAppCacheAction()
+    setRemoteBusy(null)
+    if (!res.ok) {
+      showActionError(res)
+      return
+    }
+    toast.success("Application layout & deployment cache revalidated")
+    onChanged()
+  }
+
+  async function handleDrainOutbox() {
+    setRemoteBusy("outbox")
+    const res = await drainEmailOutboxNowAction()
+    setRemoteBusy(null)
+    if (!res.ok) {
+      showActionError(res)
+      return
+    }
+    toast.success(
+      `Outbox sweep complete: ${res.data.sent} sent, ${res.data.failed} failed, ${res.data.claimed} claimed`
+    )
+    onChanged()
+  }
+
+  async function handleClearLockouts() {
+    setRemoteBusy("lockouts")
+    const res = await clearRateLimitsAction()
+    setRemoteBusy(null)
+    setConfirmClearLockoutsOpen(false)
+    if (!res.ok) {
+      showActionError(res)
+      return
+    }
+    toast.success(`Cleared ${res.data.deletedCount} auth rate-limit record(s)`)
+    onChanged()
+  }
+
   function renderModuleRow(id: ModuleId) {
     const meta = MODULES[id]
     const allowed = allowedMap[id]
@@ -240,6 +298,110 @@ export function ServiceAccessPanel({
   return (
     <>
       <form onSubmit={handleSaveClick} className="grid gap-6">
+        {/* Live Runtime Telemetry & Remote Operations */}
+        <Card>
+          <CardHeader>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <CardTitle className="flex items-center gap-2">
+                  <ActivityIcon className="size-4" />
+                  Runtime Health &amp; Remote Controls
+                </CardTitle>
+                <CardDescription>
+                  Live Node runtime metrics, sidecar connectivity, uploads footprint, and
+                  immediate operational triggers.
+                </CardDescription>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={remoteBusy !== null}
+                  onClick={() => void handleRevalidateCache()}
+                >
+                  <RefreshCwIcon
+                    className={`size-3.5 ${remoteBusy === "cache" ? "animate-spin" : ""}`}
+                  />
+                  Revalidate cache
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={remoteBusy !== null}
+                  onClick={() => void handleDrainOutbox()}
+                >
+                  <MailCheckIcon className="size-3.5" />
+                  {remoteBusy === "outbox" ? "Draining…" : "Drain outbox"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={remoteBusy !== null || system.rateLimitCount === 0}
+                  onClick={() => setConfirmClearLockoutsOpen(true)}
+                >
+                  <ShieldOffIcon className="size-3.5" />
+                  Clear lockouts ({system.rateLimitCount})
+                </Button>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent className="grid gap-3 rounded-lg bg-muted/40 p-4 text-xs sm:grid-cols-2 lg:grid-cols-5">
+            <div>
+              <span className="text-muted-foreground">Uptime &amp; Runtime</span>
+              <p className="mt-0.5 text-sm font-semibold">
+                {formatDurationSeconds(system.uptimeSeconds)}
+              </p>
+              <p className="text-muted-foreground">Node {system.nodeVersion}</p>
+            </div>
+            <div>
+              <span className="text-muted-foreground">Memory (RSS / Heap)</span>
+              <p className="mt-0.5 text-sm font-semibold">
+                {formatBytes(system.memoryRssBytes)}
+              </p>
+              <p className="text-muted-foreground">
+                Heap {formatBytes(system.memoryHeapUsedBytes)} /{" "}
+                {formatBytes(system.memoryHeapTotalBytes)}
+              </p>
+            </div>
+            <div>
+              <span className="text-muted-foreground">PostgreSQL</span>
+              <p className="mt-0.5 text-sm font-semibold">
+                {system.dbHealthy
+                  ? `Connected${system.dbLatencyMs !== null ? ` (${system.dbLatencyMs} ms)` : ""}`
+                  : "Unavailable"}
+              </p>
+              <p className="text-muted-foreground">
+                CPU 1m load {system.loadAvg1m.toFixed(2)}
+              </p>
+            </div>
+            <div>
+              <span className="text-muted-foreground">Gotenberg PDF Engine</span>
+              <p className="mt-0.5 text-sm font-semibold">
+                {system.gotenbergHealthy === true
+                  ? `Healthy${system.gotenbergLatencyMs !== null ? ` (${system.gotenbergLatencyMs} ms)` : ""}`
+                  : system.gotenbergHealthy === false
+                    ? "Unreachable"
+                    : "Not configured"}
+              </p>
+              <p className="text-muted-foreground">
+                Lockout keys: {system.rateLimitCount}
+              </p>
+            </div>
+            <div>
+              <span className="text-muted-foreground">Uploads Storage</span>
+              <p className="mt-0.5 text-sm font-semibold">
+                {formatBytes(system.uploadsBytes)} ({system.uploadsFileCount ?? "—"} files)
+              </p>
+              <p className="text-muted-foreground">
+                Disk free {formatBytes(system.diskFreeBytes)}
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+
         {/* Service Access Mode */}
         <Card>
           <CardHeader>
@@ -513,6 +675,32 @@ export function ServiceAccessPanel({
               onClick={() => void handleFlushSessions()}
             >
               Sign out users
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={confirmClearLockoutsOpen}
+        onOpenChange={setConfirmClearLockoutsOpen}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Clear all auth rate-limit lockouts?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Removes all {system.rateLimitCount} throttle bucket(s) from{" "}
+              <code>rate_limit</code> so locked-out users can sign in or verify 2FA
+              immediately.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={remoteBusy === "lockouts"}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={remoteBusy === "lockouts"}
+              onClick={() => void handleClearLockouts()}
+            >
+              {remoteBusy === "lockouts" ? "Clearing…" : "Clear lockouts"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
