@@ -50,6 +50,7 @@ import {
   wouldNeedStageApproval,
 } from "./stage"
 import { quoteNet, syncOpportunityAmount } from "./value"
+import { getAccountFamily, isAccountInFamily } from "./account-family"
 
 export const QUOTATION_WON = "quotation.won"
 export const QUOTATION_WON_UNDONE = "quotation.won_undone"
@@ -244,11 +245,12 @@ async function seedPartialMilestones(
   }> = []
 
   if (quoteCents > 0) {
+    const accountId = await resolveFamilySubaccountId(tx, ctx.tenantId, funnelId, quote.billToAccountId)
     toInsert.push({
       tenantId: ctx.tenantId,
       funnelId,
       quotationId: quote.id,
-      accountId: quote.billToAccountId ?? null,
+      accountId,
       title: `${quote.quoteNumber} (Realised)`,
       amount: (quoteCents / 100).toFixed(2),
       expectedInvoiceMonth: invMonth,
@@ -310,11 +312,12 @@ async function seedAddendumMilestone(
     sql`select coalesce(max(sort_order), -1)::int + 1 as "nextOrder" from payment_milestones where tenant_id = ${ctx.tenantId} and funnel_id = ${funnelId} and deleted_at is null`
   )
   const [year, month] = acceptedOn.split("-").map(Number)
+  const accountId = await resolveFamilySubaccountId(tx, ctx.tenantId, funnelId, quote.billToAccountId)
   await tx.insert(paymentMilestones).values({
     tenantId: ctx.tenantId,
     funnelId,
     quotationId: quote.id,
-    accountId: quote.billToAccountId ?? null,
+    accountId,
     title: `${quote.quoteNumber} (Addendum)`,
     amount: net,
     expectedInvoiceMonth: BILLING_MONTHS[(month || 1) - 1],
@@ -322,6 +325,23 @@ async function seedAddendumMilestone(
     sortOrder: maxSortRow?.nextOrder ?? 0,
   })
   return true
+}
+
+async function resolveFamilySubaccountId(
+  tx: Tx,
+  tenantId: string,
+  funnelId: string,
+  candidateAccountId: string | null | undefined
+): Promise<string | null> {
+  if (!candidateAccountId) return null
+  const [funnel] = await tx
+    .select({ accountId: funnels.accountId })
+    .from(funnels)
+    .where(and(eq(funnels.tenantId, tenantId), eq(funnels.id, funnelId), isNull(funnels.deletedAt)))
+    .limit(1)
+  if (!funnel?.accountId) return null
+  const family = await getAccountFamily(tx, tenantId, funnel.accountId)
+  return isAccountInFamily(family, candidateAccountId) ? candidateAccountId : null
 }
 
 async function linkPartialMilestonesToQuotation(

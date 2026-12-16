@@ -4,6 +4,8 @@
 **Target Branch:** `feat/cycle1-platform-admin` (schema migrations `0117`–`0128`, total `129` migration journal entries `0000`–`0128`).
 **Zero production writes were executed during this audit.**
 
+> **Updated 15 Dec 2026:** migration `0129` was added (below), so the release is `0117`–`0129` (130 journal entries). The counts here are from 8 Dec. For what is still open now, see the status section of the [migration plan](2026-12-04-cycle1-data-migration-plan.md).
+
 See also: [2026-12-04-cycle1-data-migration-plan.md](2026-12-04-cycle1-data-migration-plan.md) and [crm-environments.md](crm-environments.md).
 
 ---
@@ -25,11 +27,11 @@ See also: [2026-12-04-cycle1-data-migration-plan.md](2026-12-04-cycle1-data-migr
 
 ---
 
-## 2. Complete Cycle 1 Migration Inventory (`0117`–`0128` & Scripts)
+## 2. Complete Cycle 1 Migration Inventory (`0117`–`0129` & Scripts)
 
-Production is currently at `0116_sales_admin_view_milestones_products`. Deploying Cycle 1 runs **12 automatic SQL migrations (`0117`–`0128`)** via the migrator, followed by **2 idempotent one-time CLI scripts** and post-release verification queries.
+Production is currently at `0116_sales_admin_view_milestones_products`. Deploying Cycle 1 runs **13 automatic SQL migrations (`0117`–`0129`)** via the migrator, followed by **2 idempotent one-time CLI scripts** and post-release verification queries.
 
-### Part A — Automatic Drizzle PostgreSQL Migrations (`0117`–`0128`)
+### Part A — Automatic Drizzle PostgreSQL Migrations (`0117`–`0129`)
 
 | # | Migration File | Ticket / Scope | Schema, Data & Permission Changes | 8 Dec Live Prod Impact & Safety Notes |
 |---|---|---|---|---|
@@ -45,12 +47,13 @@ Production is currently at `0116_sales_admin_view_milestones_products`. Deployin
 | **0126** | `0126_voided_product_link_release.sql` | Data Safety | Updates `guard_voided_record_write()` trigger function so cascading `ON DELETE SET NULL` on `payment_milestones.opportunity_product_id` succeeds on voided milestones while all other writes stay blocked. | Prevents Step 2 (`rebuild-products-and-link-milestones.ts`) from crashing on any voided milestone whose Deal Scope row is rebuilt. |
 | **0127** | `0127_local_deployment_settings.sql` | Platform Admin | Creates local RLS-enforced `deployment_settings`, migrates `deployment_control_state` (`service_mode`, `seat_limit`, filtered `module_ids`), installs `SECURITY DEFINER` seat/settings functions, and drops legacy control-plane tables/triggers/functions. | Migrates prod `rev 167` (`seat_limit = 16`, `{advancedRoles, documentation}`, `'active'`), keeping Projects/SalesOrders/Finance OFF. |
 | **0128** | `0128_realised_quotations_and_rbac.sql` | `JIE-146` / `0128` | Drops `quotations_won_uq`; adds `funnels.deal_scope_mode` (`synced`\|`independent`); adds `quotations.realisation_kind` (`full`\|`partial`\|`addendum`) & backfills `won` → `'full'` (void-safe); grants `records.manage_all` to system `Sales Admin`; recomputes `opportunities` container rollups (`COALESCE(amount, estimated_amount)` excluding `'lost'`); updates `v_billing_forecast` & `v_pipeline_summary`. | Unblocks Multi-Realised quotes + `independent` Deal Scope + Sales Admin cross-owner management (`records.view_all` stays read-only). |
+| **0129** | `0129_fix_reseller_attribution_rbac_and_funnel_months.sql` | Data repair | Resets `account_id` on milestones, Deal Scope rows and quotation lines when it points outside the Funnel's account family; grants `records.manage_all` to system `Owner` / `Admin`; writes `funnels.expected_invoice_month` in full. Skips voided records. | On a copy of staging, 15 Dec: 1 milestone, 0 Deal Scope rows, 0 quotation lines, 230 Funnel months. |
 
 ### Part B — One-Time Release Data Scripts & Manual Cutover Sequence
 
 Run in this exact order during **Rehearsal #1 (`C1.2`)**, **Rehearsal #2 (`C1.4`)**, and **Prod Go-Live (`C1.5`)**:
 
-1. **Automatic upgrade (`0117`–`0128`)** via Cycle 1 deployment (`deploy.sh` / migrator, `EMAIL_ENABLED=false`, Projects/Finance/Intercompany OFF).
+1. **Automatic upgrade (`0117`–`0129`)** via Cycle 1 deployment (`deploy.sh` / migrator, `EMAIL_ENABLED=false`, Projects/Finance/Intercompany OFF).
 2. **`db/rebuild-products-and-link-milestones.ts`** *(dry run → verify → `--apply`)*:
    - Rebuilds `synced` Funnel **Deal Scope** (`opportunity_products`) from source quotation net excl. tax (resolving **524** mismatches) and links existing milestones via `single` → `line` → `salesforce` tiers (`review.csv`, `linked.csv`, `product-mismatch.csv`, `funnel-notes.csv`, audit `product_list.rebuilt`).
 3. **Step 3 Pending-Milestone Re-pointing** *(Ms Choo sign-off required by Thu 10 Dec)*:

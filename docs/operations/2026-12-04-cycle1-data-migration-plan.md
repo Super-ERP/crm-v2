@@ -1,9 +1,43 @@
-# Cycle 1 data migration plan: production v1.2.216 to Cycle 1 (`0117`–`0128`)
+# Cycle 1 data migration plan: production v1.2.216 to Cycle 1 (`0117`–`0129`)
 
-Updated: 8 Dec 2026. Extended Cycle 1 window: **Tue 22 Dec 2026 (evening)** + **Wed 23 – Thu 31 Dec hypercare buffer** *(safety-valve fallback if Mon 21 Dec Go/No-Go slips: **Tue 5 Jan 2027**, pushing Cycle 2 to **Mon 11 Jan 2027**)*. Cycle 2 pushed to **Mon 4 Jan 2027**.
-Production baseline audited read-only on 4 Dec 2026 and **re-audited against live `crm-v2-db-1` on 8 Dec 2026** — see the complete deadlock & `0117`–`0128` migration inventory in [2026-12-08-cycle1-production-audit-and-migrations.md](2026-12-08-cycle1-production-audit-and-migrations.md).
+Updated: 15 Dec 2026. Schedule as re-planned on 10 Dec (`JIE-126`, `JIE-150`): Rehearsal #1 **Wed 16 – Thu 17 Dec**, user testing **18, 21, 23 and 24 Dec**, fix buffer and Rehearsal #2 **Mon 28 – Tue 29 Dec** with Go/No-Go **Tue 29 Dec**, production cutover **Wed 30 Dec 2026 (evening)**, hypercare to **Fri 8 Jan 2027**. Fallback if No-Go: **Tue 5 Jan 2027**. Cycle 2 starts **Mon 11 Jan 2027**.
+Production baseline audited read-only on 4 Dec 2026 and **re-audited against live `crm-v2-db-1` on 8 Dec 2026** — see the complete deadlock & `0117`–`0129` migration inventory in [2026-12-08-cycle1-production-audit-and-migrations.md](2026-12-08-cycle1-production-audit-and-migrations.md).
 
-## The setup Cycle 1 enforces (`0117`–`0128`)
+## Status on 15 Dec 2026
+
+This section is the current state. The 4 and 8 Dec counts further down are kept as history.
+
+| Item | State |
+|---|---|
+| Cycle 1 code | On `main` as v1.2.218 (`0117`–`0128`). Migration `0129` and its fixes are on local branch `fix/cycle1-migration-reseller-rbac`, **not pushed or merged** |
+| Production | v1.2.216, migration `0116`. Cycle 1 is not live |
+| Staging | v1.2.218, migration `0128`, production data from 9 Dec. One-time data steps **not run**. Nobody has signed in yet |
+| Microsoft sign-in on staging | **Blocked**, waiting for Din (see [crm-environments.md](crm-environments.md)) |
+| Data decisions | **Open** (list below) |
+| Staging Rehearsal #1 and user testing | **Not started.** Rehearsal #1 is planned for 16–17 Dec and user testing for 18, 21, 23 and 24 Dec. The rehearsal needs `0129` merged and staging refreshed; user testing also needs the Microsoft sign-in |
+| Local rehearsal on today's production data | **Passed 15 Dec**, results in step 5b |
+
+**Release date:** **Wed 30 Dec 2026, evening**, if Go/No-Go passes on Tue 29 Dec. Fallback **Tue 5 Jan 2027**.
+
+**All open data decisions are collected for the meeting in `JIE-170`**, with newer counts than the table below. The RM 0.00 question is answered: keep them, they are FOC items (Ms Choo, 14 Dec). The payment plan still rejects a pending RM 0.00 row on save, so that needs a code change.
+
+### Blockers and open decisions
+
+`JIE-170` is the single list: blockers A–F with owners, then every data decision with deal links and live counts (15 Dec, evening). Don't keep a second copy here.
+
+- **Rehearsal:** needs `0129` merged. It doesn't need the data decisions or the Microsoft sign-in.
+- **User testing:** also needs staging refreshed with the data steps run, the test logins filled in, and the Microsoft sign-in (`JIE-154`).
+- **Go-live:** also needs the Reseller / Client answers (Reseller-only accounts can't get new funnels after `0120` + `JIE-151`) and the final PDRM ASN quotation.
+- **After go-live is fine:** plans that don't add up, two milestones without an invoice month (BIR 26 PGM, BIR 262 EPSON, `JIE-137`), void requests, unaccepted Won quotations, unlinked old milestones. Two opportunities also differ from their funnel's account: `QMOPP-2027-0364` and `CCOPP-2026-0006`.
+
+### Next steps, in order
+
+1. Push and merge the `0129` branch (needs the user's go). This builds a new release and deploys it to staging.
+2. Refresh staging, run step 2 and step 9a on it with `--apply`, and check the verification queries (Rehearsal #1).
+3. Din fixes the Microsoft sign-in; the meeting settles the decisions in `JIE-170`.
+4. User testing, then Go/No-Go.
+
+## The setup Cycle 1 enforces (`0117`–`0129`)
 
 ```
 Deal Scope total  =  sum of payment milestones  =  Funnel Contract Amount (funnels.amount)
@@ -24,7 +58,7 @@ Deal Scope total  =  sum of payment milestones  =  Funnel Contract Amount (funne
 
 ## What production looked like (4 Dec Baseline → 8 Dec Live Audit)
 
-*(Latest live counts observed 8 Dec 2026 on `crm-v2-db-1` (`117` applied migrations `0000`–`0116`); full breakdown of all deadlocks, pre-release cleanup lists, and `0117`–`0128` migrations is in [2026-12-08-cycle1-production-audit-and-migrations.md](2026-12-08-cycle1-production-audit-and-migrations.md).)*
+*(Latest live counts observed 8 Dec 2026 on `crm-v2-db-1` (`117` applied migrations `0000`–`0116`); full breakdown of all deadlocks, pre-release cleanup lists, and `0117`–`0129` migrations is in [2026-12-08-cycle1-production-audit-and-migrations.md](2026-12-08-cycle1-production-audit-and-migrations.md).)*
 
 | Check | Funnels | Blocks after release? | Fixed by |
 |---|---:|---|---|
@@ -47,9 +81,10 @@ Why 518 Deal Scopes didn't match: production's quote sync copied each line's **t
 
 ### Before the release window (Rehearsed & Extended Schedule)
 
-1. **Migration 0125 & Extension `0128`:**
+1. **Migrations `0125`, `0128` and `0129`:**
    - `db/migrations/0125_full_month_names.sql` normalises `"Mar"` → `"March"` and skips voided milestones (read-only).
    - `db/migrations/0128_realised_quotations_and_rbac.sql` drops `quotations_won_uq`, adds `funnels.deal_scope_mode` and `quotations.realisation_kind` (backfilling existing `won` quotes as `'full'`), grants `records.manage_all` to `Sales Admin`, refreshes Opportunity container rollups (`COALESCE(amount, estimated_amount)` excluding `'lost'`), and updates `v_billing_forecast` / `v_pipeline_summary`.
+   - `db/migrations/0129_fix_reseller_attribution_rbac_and_funnel_months.sql` clears billing accounts outside the Funnel's account family from milestones, Deal Scope and quotation lines, grants `records.manage_all` to system Owner and Admin, and writes Funnel invoice months in full (`0125` only did milestones). On a copy of staging (15 Dec) it changed 1 milestone, 0 Deal Scope rows, 0 quotation lines and 230 Funnel months; Owner and Admin already had the permission.
 
 2. **One-time script `db/rebuild-products-and-link-milestones.ts`.** Built & updated for `0128`. For every live Funnel (skipping `deal_scope_mode = 'independent'`):
    - **Source quotation:** the Won quotation on a Won Funnel; otherwise the Primary. A Draft or Rejected Primary is still used, flagged `ineligible-primary`.
@@ -58,12 +93,12 @@ Why 518 Deal Scopes didn't match: production's quote sync copied each line's **t
    - Writes `linked.csv`, `review.csv`, `product-mismatch.csv` and `funnel-notes.csv`, plus one `audit_log` row per Funnel (`product_list.rebuilt`). Dry run by default; `--apply` commits. Safe to run twice.
    - Command: `tsx --conditions=react-server db/rebuild-products-and-link-milestones.ts --sf-dir "<Salesforce Full Data>" --out <dir> [--apply]`
 
-3. **Re-point pending milestones to the Primary** (needs Ms Choo approval per case before cutover):
-   - Bursa DQ: 8 pending milestones (RM 157,000) on Q10614-1 (Approved), Primary is Q10286-4 (Won) — owner picks the right quotation first.
-   - SICPA, Kobelco, Sandisk: 1 pending milestone each with no quotation — attach to Primary (amounts addressed in step 4).
+3. **Re-point pending milestones to the Primary** (needs Ms Choo approval per case before cutover). *Current list: decision 1 in the status section.*
+   - ~~Bursa DQ~~ **done in production 15 Dec**: 8 pending milestones (RM 157,000) on Q10614-1 (Approved), Primary is Q10286-4 (Won) — owner picks the right quotation first.
+   - Kobelco, Sandisk (SICPA resolved): 1 pending milestone each with no quotation — attach to Primary (amounts addressed in step 4).
    - PDRM ASN: 9 pending milestones (RM 250,000) with no quotation, at 4a with a Sent Primary — attach after the quotation is Won.
 
-4. **Owner list: plans that won't add up to the Primary.** Send to Ms Choo before release so owners fix these in the app after release:
+4. **Owner list: plans that won't add up to the Primary.** *SICPA, Serba Wangi and the QM blank months were resolved by 15 Dec.* Send to Ms Choo before release so owners fix these in the app after release:
    - TM Renewal (−RM 1.6M), UMB Coaching, Zurich Training, KPKT Tableau, Serba Wangi (Primary net RM 576,399 vs plan RM 448,399), Kobelco, Sandisk, SICPA
    - The 6 milestones with no month
    - Acme, Initech, Stark: Demo Entity deals kept for demos and training (`JIE-142`)
@@ -79,6 +114,18 @@ Why 518 Deal Scopes didn't match: production's quote sync copied each line's **t
    | Review: invoiced, deal has no quotation or no lines | 61 (old Won deals; nothing to save) |
    | Review: needs a product picked by hand | 16 (13 pending: Bursa DQ ×8, BIR 26 PGM, 4 demo; 3 invoiced) |
    | Deals where a product's milestones ≠ its total | 35 (5 are sen-level rounding) |
+
+5b. **Local rehearsal on today's data (15 Dec 2026):** fresh production dump taken 13:04 MYT, restored locally, all 13 migrations `0117`–`0129` applied. Both scripts ran as dry run, `--apply`, then `--apply` again. Dry run and apply matched, and the second apply linked nothing new and set no more close dates. This doesn't replace Rehearsal #1 on staging.
+
+   | Result | Count |
+   |---|---:|
+   | Verification queries | all **0** |
+   | Deal Scope ≠ Primary net | **0** (504 after the migrations, before step 2) |
+   | Milestones linked to a product | **723 of 792** (333 single, 39 line, 351 Salesforce) |
+   | Left for review | 69 (61 invoiced with no quotation or no lines, 1 invoiced QM row, 7 Demo rows) |
+   | Deals where a product's milestones ≠ its total | 32, of which 4 are Demo |
+   | Close dates set / left for owners | 311 / 15 |
+   | Script time | about 7 s and 2 s |
 
 5a. **One-time script `db/cycle1-release-data-steps.ts` (`JIE-141`, `JIE-142`):** Logic in `server/services/cycle1-release-data.ts`, tests in `tests/cycle1-release-data-db.test.ts`. Dry run by default; `--apply` commits cleanly twice.
    - **`JIE-141` close dates:** Won deals with no close date get `actual_close_date = award_date` (midnight MYT); deals lacking both remain untouched as `owner fills close date`.
@@ -96,7 +143,7 @@ Why 518 Deal Scopes didn't match: production's quote sync copied each line's **t
 | 4 fully invoiced deals off by RM 0.01–1.00 | Left as is (known issue) | `JIE-140` |
 | 51 project codes shared by several deals | Fine as they are | `JIE-139` |
 | 572 invoiced milestones with no invoice doc | Ignored until Finance module is turned on | `JIE-131` |
-| 154 overdue milestones, 131 stale deals, 100 lapsed quotes | Owners clean up; reminder emails skip pre-cutoff items (pushed to **Cycle 2: 4 Jan 2027**) | `JIE-133` |
+| 154 overdue milestones, 131 stale deals, 100 lapsed quotes | Owners clean up; reminder emails skip pre-cutoff items (**Cycle 2: from 11 Jan 2027**) | `JIE-133` |
 | 12 milestones of RM 0.00 | **Open decision:** Ms Choo sign-off by **Thu 10 Dec** | `JIE-138` |
 | 10 wrong-total deals, 5 older-quote deals, 2 missing months, 4 missing project codes | Owners fix in app post-release | `JIE-135`–`137`, `139` |
 
@@ -105,22 +152,23 @@ Why 518 Deal Scopes didn't match: production's quote sync copied each line's **t
 See [crm-environments.md](crm-environments.md) for staging/production host configuration and refresh procedures.
 
 - **S1 — Code Freeze & Ops Unblock (Tue 8 – Thu 10 Dec, `C1.1`):** Merge PR to `main`, build signed client deploy bundle; Din finishes DNS/HTTPS route (`10.1.10.26:18093`), Microsoft Entra staging redirect URL, and staging licence; Ms Choo & Zafirah confirm `JIE-138` (6 pending QM RM 0.00 rows), Step 3 cases, the 22 `QM` Reseller (`is_customer = false`) accounts with live deals (`Reseller + Client` vs post-release `Reassign End User Account`), and cancelling the 2 legacy `payment_milestone` void requests. *(Public API key check already closed 8 Dec: only 1 unused key exists in `QM`; Oct-2026 `CC`/`QAR` keys are revoked & expired.)*
-- **S2 — Staging Refresh & Rehearsal #1 (Fri 11 – Mon 14 Dec, `C1.2`, `JIE-132`):** Run `refresh-from-production.sh`, deploy signed Cycle 1 bundle (`0117`–`0128`, `EMAIL_ENABLED=false`), rehearse steps 6–10 & 9a against staging with timings, pass Dev smoke tests (`C1-01`–`C1-04`, `C1-68`), and populate UAT test logins.
-- **S3 — Staging UAT (Tue 15 – Thu 17 Dec, `C1.3`):** Full 72-case UAT pass (`C1-01`–`C1-72`) in [2026-12-05-cycle1-uat-test-cases.xlsx](2026-12-05-cycle1-uat-test-cases.xlsx) across **Zafirah** (`47` primary + `8` paired cases, `JIE-147`) and **Ms Choo** (`19` cases = `13` primary + `6` paired for Manager / Multi-Realised / Deal Scope / Rollup / Reassign End User Account / `JIE-131` spot-check, `JIE-148`).
-- **S4 — UAT Fix Buffer, Retest & Rehearsal #2 + Go/No-Go (Fri 18 – Mon 21 Dec, `C1.4`, `JIE-126`):** Fix High/Medium UAT findings, redeploy & retest on staging; Mon 21 Dec PM refresh staging from fresh prod copy and run **Rehearsal #2** to generate current release counts and `JIE-131` fix lists → **Go/No-Go Sign-Off** *(if No-Go, hold cutover until **Tue 5 Jan 2027**, pushing Cycle 2 to **Mon 11 Jan 2027**)*.
+- **S2 — Staging Refresh & Rehearsal #1 (Wed 16 – Thu 17 Dec, `C1.2`, `JIE-132`):** Run `refresh-from-production.sh`, deploy signed Cycle 1 bundle (`0117`–`0129`, `EMAIL_ENABLED=false`), rehearse steps 6–10 & 9a against staging with timings, pass Dev smoke tests (`C1-01`–`C1-04`, `C1-68`), and populate UAT test logins.
+- **S3 — Staging UAT (18, 21, 23 and 24 Dec, `C1.3`):** Full 72-case UAT pass (`C1-01`–`C1-72`) in [2026-12-05-cycle1-uat-test-cases.xlsx](2026-12-05-cycle1-uat-test-cases.xlsx) across **Zafirah** (`47` primary + `8` paired cases, `JIE-147`) and **Ms Choo** (`19` cases = `13` primary + `6` paired for Manager / Multi-Realised / Deal Scope / Rollup / Reassign End User Account / `JIE-131` spot-check, `JIE-148`).
+- **S4 — UAT Fix Buffer, Retest & Rehearsal #2 + Go/No-Go (Mon 28 – Tue 29 Dec, `C1.4`, `JIE-126`):** Fix High/Medium UAT findings, redeploy & retest on staging; before Go/No-Go, refresh staging from fresh prod copy and run **Rehearsal #2** to generate current release counts and `JIE-131` fix lists → **Go/No-Go Sign-Off** *(if No-Go, hold cutover until **Tue 5 Jan 2027**)*.
 
-### In the release window (Tue 22 Dec Evening + 23–31 Dec Hypercare Buffer)
+### In the release window (Wed 30 Dec Evening + Hypercare to Fri 8 Jan)
 
 6. **Freeze:** Ms Choo notifies team of ~30-min CRM freeze outside working hours; back up production (`~/crm-backups/crm-before-cycle1-<ts>.dump`).
-7. **Deploy Cycle 1 (`JIE-150`):** Migrations `0117–0128` run automatically (keep **Projects / Finance / Intercompany** locked OFF; `EMAIL_ENABLED=false` until SMTP/Resend ready):
+7. **Deploy Cycle 1 (`JIE-150`):** Migrations `0117–0129` run automatically (keep **Projects / Finance / Intercompany** locked OFF; `EMAIL_ENABLED=false` until SMTP/Resend ready):
    - `0117` fills milestone subaccounts; `0118` clears the 24 Draft Primaries below 4a; `0120` updates account flags.
    - `0122` renames `accepted` → `won`; `0125` normalises months; `0126` permits voided milestones to lose dropped product links.
    - `0127` sets local deployment settings; `0128` drops `quotations_won_uq`, adds `funnels.deal_scope_mode` + `quotations.realisation_kind` (existing `won` → `'full'`), grants `records.manage_all` to `Sales Admin`, and refreshes rollups + billing/pipeline views.
+   - `0129` repairs billing accounts outside the Funnel's account family, Owner/Admin `records.manage_all`, and Funnel invoice months.
 8. **Run step 2** via SSH tunnel (dry run → verify counts against Rehearsal #2 → `--apply`).
 9. **Apply approved step 3 cases.**
 9a. **Run `db/cycle1-release-data-steps.ts`** (dry run → verify counts → `--apply`) and save both CSVs alongside backups.
 10. **Run verification SQL queries** (all `0` below) and take post-release backup (`crm-after-cycle1-<ts>.dump`).
-11. **Notice, Email Smoke & Hypercare (Wed 23 – Thu 31 Dec):** Ms Choo sends rollout notice and per-owner fix lists from live `--apply` CSVs (`review.csv`, `product-mismatch.csv`, `close-dates.csv`) covering **Deal Scope** (`synced` vs `independent`), multi-**Realised Quotations** (`Full` / `Partial` / `Addendum`), Return to Draft (0-invoiced guard), manual Set as Primary, 24 cleared Draft Primaries, Option A+ / RM 0.00 FOC, step 4 owners, and `owner fills close date`. Verify email delivery on 1 internal test deal once enabled; hold hotfix-only hypercare through Thu 31 Dec ahead of **Cycle 2 on Mon 4 Jan 2027**.
+11. **Notice, Email Smoke & Hypercare (Thu 31 Dec – Fri 8 Jan):** Ms Choo sends rollout notice and per-owner fix lists from live `--apply` CSVs (`review.csv`, `product-mismatch.csv`, `close-dates.csv`) covering **Deal Scope** (`synced` vs `independent`), multi-**Realised Quotations** (`Full` / `Partial` / `Addendum`), Return to Draft (0-invoiced guard), manual Set as Primary, 24 cleared Draft Primaries, Option A+ / RM 0.00 FOC, step 4 owners, and `owner fills close date`. Verify email delivery on 1 internal test deal once enabled; hold hotfix-only hypercare through Thu 31 Dec ahead of **Cycle 2 on Mon 4 Jan 2027**.
 
 ## Verification queries (all should return 0)
 
@@ -137,6 +185,10 @@ where f.deleted_at is null
 select count(*) from payment_milestones where deleted_at is null
   and expected_invoice_month in ('Jan','Feb','Mar','Apr','Jun','Jul','Aug','Sep','Oct','Nov','Dec');
 
+-- 0129: Abbreviated months on Funnels
+select count(*) from funnels where deleted_at is null
+  and expected_invoice_month in ('Jan','Feb','Mar','Apr','Jun','Jul','Aug','Sep','Sept','Oct','Nov','Dec');
+
 -- Accepted left behind after rename (should error or return 0)
 select count(*) from quotations where status::text = 'accepted';
 
@@ -146,9 +198,9 @@ select count(*) from pg_indexes where tablename = 'quotations' and indexname = '
 -- 0128: Live won quotations missing realisation_kind
 select count(*) from quotations where deleted_at is null and status = 'won' and realisation_kind is null;
 
--- 0128: System Sales Admin roles missing records.manage_all
+-- 0128/0129: System Owner, Admin and Sales Admin roles missing records.manage_all
 select count(*) from roles r
-where r.name = 'Sales Admin' and r.is_system = true
+where r.name in ('Owner', 'Admin', 'Sales Admin') and r.is_system = true
   and not exists (
     select 1 from role_permissions rp join permissions p on p.id = rp.permission_id
     where rp.role_id = r.id and p.key = 'records.manage_all'
@@ -180,5 +232,6 @@ Restore `crm-before-cycle1-<ts>.dump` and redeploy v1.2.216. Changes entered aft
 
 ## Not in this migration
 
+- The Cycle 2 branch has its own `0125_email_rules.sql`. Renumber it to `0130` or later when it is rebased on Cycle 1.
 - Fixing the 35 deals whose product milestones don't add up, or the 16 milestones needing a manual product link (owners may refine in-app after release for guidance).
-- Cycle 2 automated reminder emails & `JIE-133` pre-email cleanup cutoff (**pushed to Mon 4 Jan 2027**).
+- Cycle 2 automated reminder emails & `JIE-133` pre-email cleanup cutoff (**from Mon 11 Jan 2027**).

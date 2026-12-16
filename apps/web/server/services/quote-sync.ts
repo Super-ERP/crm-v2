@@ -12,6 +12,7 @@ import {
 import type { ServerContext } from "@/lib/server-context"
 import { quotationItemAllocations } from "@/lib/billing-schedule"
 import { recomputeOpportunityTotal } from "./opportunity-container"
+import { getAccountFamily, isAccountInFamily } from "./account-family"
 import { quoteNet, syncOpportunityAmount } from "./value"
 
 /** Recompute `funnels.amount` (and container rollup) from Deal Scope rows. */
@@ -318,6 +319,19 @@ export async function appendQuotationToDealScope(
     )
 
   if (lines.length > 0) {
+    const [funnel] = await tx
+      .select({ accountId: funnels.accountId })
+      .from(funnels)
+      .where(and(eq(funnels.tenantId, tenantId), eq(funnels.id, funnelId), isNull(funnels.deletedAt)))
+      .limit(1)
+    const family =
+      funnel?.accountId && (quote?.billToAccountId || lines.some((l) => Boolean(l.accountId)))
+        ? await getAccountFamily(tx, tenantId, funnel.accountId)
+        : null
+    const billToSubaccountId =
+      quote?.billToAccountId && isAccountInFamily(family, quote.billToAccountId)
+        ? quote.billToAccountId
+        : null
     const [maxOrderRow] = await tx.execute<{ nextOrder: number }>(
       sql`select coalesce(max(sort_order), -1)::int + 1 as "nextOrder" from opportunity_products where tenant_id = ${tenantId} and funnel_id = ${funnelId}`
     )
@@ -343,7 +357,9 @@ export async function appendQuotationToDealScope(
           lineTotal: line.lineTotal,
           netTotal: netAmounts[i]?.billingAmount ?? line.lineTotal,
           discount: line.discountAmount,
-          accountId: line.accountId ?? quote?.billToAccountId ?? null,
+          accountId:
+            (line.accountId && isAccountInFamily(family, line.accountId) ? line.accountId : null) ??
+            billToSubaccountId,
           quotationId,
           quotationLineItemId: line.id,
           projectNatureCode: line.projectNatureCode ?? quote?.projectNatureCode ?? null,
