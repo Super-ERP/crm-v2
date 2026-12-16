@@ -239,6 +239,7 @@ export default async function QuotationDetailPage({
                 fallbackAccountName={formMeta.accountFamily.find((m) => m.id === funnelMeta.funnelAccountId)?.name}
                 products={funnelProducts.map((p) => ({
                   id: p.id,
+                  productName: p.productName,
                   description: p.description,
                   accountId: p.accountId,
                   totalPrice: p.totalPrice,

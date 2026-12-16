@@ -381,7 +381,7 @@ export function OpportunitiesBoard({
       const res = await advanceStageAction({
         funnelId,
         targetStageId,
-        skipPpvvc: true,
+        skipPpvvc: toStage.kind === "WON",
       })
       if (!res.ok) {
         showActionError(res)
@@ -487,7 +487,7 @@ export function OpportunitiesBoard({
           customValues={
             loadedCards.find((c) => c.id === gated.funnelId)?.customFields ?? {}
           }
-          skipPpvvc
+          skipPpvvc={stages.find((s) => s.id === gated.targetStageId)?.kind === "WON"}
           open
           onOpenChange={(o) => {
             if (!o) { setGated(null); setReloadKey((key) => key + 1) }

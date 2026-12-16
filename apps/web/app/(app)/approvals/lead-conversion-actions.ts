@@ -102,6 +102,60 @@ export async function leadConversionReadinessAction(id: string) {
   return checkLeadConversionReadiness(ctx, id)
 }
 
+export async function getLatestLeadConversionForLead(leadId: string): Promise<LeadConversionApprovalRow | null> {
+  const ctx = await requireContext()
+  if (!ctx.can(PERMISSIONS.LEAD_VIEW)) return null
+  return runInTenant(ctx.tenantId, async tx => {
+    const visible = await visibleMemberIds(tx, ctx)
+    if (visible?.length === 0) return null
+    const scope = visible === null ? sql`true` : sql`l.owner_member_id IN (${sql.join(visible.map(id => sql`${id}`), sql`, `)})`
+    const memberId = ctx.memberId
+    const adminCancel = Boolean(canManageAllRecords(ctx) || ctx.isSuperadmin)
+    const cancelExpr = memberId
+      ? sql`(r.status = 'pending' AND (r.requester_member_id = ${memberId} OR ${adminCancel}))`
+      : sql`(r.status = 'pending' AND ${adminCancel})`
+    const canDecideSql = memberId
+      ? sql`(r.status = 'pending' AND r.requester_member_id IS DISTINCT FROM ${memberId} AND (
+          (r.account_confirmed_by IS NULL AND EXISTS (SELECT 1 FROM (${leadConversionReviewPoolQuery(ctx.tenantId)}) pool WHERE pool."memberId" = ${memberId})
+            AND (${managerApproverQuery(sql`r.requester_member_id`, PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE)}) IS DISTINCT FROM ${memberId})
+          OR (r.account_confirmed_by IS NOT NULL AND r.account_confirmed_by <> ${memberId}
+            AND (${managerApproverQuery(sql`r.requester_member_id`, PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE)}) = ${memberId})
+        ))`
+      : sql`false`
+    const [row] = await tx.execute<LeadConversionApprovalRow>(sql`
+      SELECT r.input_snapshot AS "inputSnapshot", r.lead_snapshot->>'email' AS email, r.lead_snapshot->>'phone' AS phone, r.id, l.id AS "leadId", r.lead_snapshot->>'name' AS "leadName", r.lead_snapshot->>'companyName' AS "companyName",
+        r.account_confirmed_by AS "accountConfirmedBy", r.reviewed_account_code AS "reviewedAccountCode", reviewer.name AS "accountReviewerName", r.account_confirmed_at AS "accountConfirmedAt", (r.status = 'approved' AND r.decided_by_member_id = r.account_confirmed_by) AS "managerStepSkipped", a.registration_number AS "registrationNumber", r.status, requester.name AS "requesterName", approver.name AS "approverName",
+        r.requested_at AS "requestedAt", r.decided_at AS "decidedAt", r.decision_note AS "rejectionReason",
+        ${canDecideSql} AS "canDecide",
+        ${cancelExpr} AS "canCancel",
+        coalesce(a.name, r.lead_snapshot->>'companyName', r.lead_snapshot->>'name') AS "accountName",
+        pa.name AS "parentAccountName",
+        eo.name AS "existingOpportunityName",
+        coalesce(eo.name, r.input_snapshot->>'opportunityName') AS "opportunityName"
+      FROM lead_conversion_approval_requests r JOIN leads l ON l.id = r.lead_id AND l.tenant_id = r.tenant_id
+      LEFT JOIN accounts a ON a.id::text = r.input_snapshot->>'existingAccountId' AND a.tenant_id = r.tenant_id
+      LEFT JOIN accounts pa ON pa.id::text = r.input_snapshot->>'parentAccountId' AND pa.tenant_id = r.tenant_id
+      LEFT JOIN opportunities eo ON eo.id::text = r.input_snapshot->>'existingOpportunityId' AND eo.tenant_id = r.tenant_id
+      LEFT JOIN member requester_member ON requester_member.id = r.requester_member_id AND requester_member.organization_id = r.tenant_id
+      LEFT JOIN "user" requester ON requester.id = requester_member.user_id
+      LEFT JOIN member approver_member ON approver_member.id = coalesce(r.decided_by_member_id, r.approver_member_id) AND approver_member.organization_id = r.tenant_id
+      LEFT JOIN "user" approver ON approver.id = approver_member.user_id
+      LEFT JOIN member reviewer_member ON reviewer_member.id = r.account_confirmed_by AND reviewer_member.organization_id = r.tenant_id
+      LEFT JOIN "user" reviewer ON reviewer.id = reviewer_member.user_id
+      WHERE r.tenant_id = ${ctx.tenantId} AND l.id = ${leadId} AND l.deleted_at IS NULL AND ${scope}
+      ORDER BY (r.status = 'pending') DESC, r.requested_at DESC, r.id DESC
+      LIMIT 1
+    `)
+    if (!row?.id) return null
+    return {
+      ...row,
+      requestedAt: row.requestedAt ? new Date(row.requestedAt).toISOString() : null,
+      decidedAt: row.decidedAt ? new Date(row.decidedAt).toISOString() : null,
+      accountConfirmedAt: row.accountConfirmedAt ? new Date(row.accountConfirmedAt).toISOString() : null,
+    }
+  })
+}
+
 /** Parent account options for Sales Admin account review (confirm/override subaccount linkage). */
 export async function listConversionParentOptionsAction(): Promise<{ id: string; name: string }[]> {
   return withTenant(PERMISSIONS.ACCOUNT_VIEW, async (tx, ctx) => {

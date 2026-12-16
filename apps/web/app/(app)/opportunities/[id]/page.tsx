@@ -12,7 +12,7 @@ import {
   listCurrencies,
 } from "@/lib/lookups"
 import { ReassignOpportunityAccountDialog } from "./reassign-account-dialog"
-import { getOpportunity } from "../actions"
+import { getOpportunity, listOpportunityAccountFamily } from "../actions"
 import { listPersonsWithAccount } from "@/app/(app)/funnel/actions"
 import { OpportunityForm } from "@/app/(app)/funnel/opportunity-form"
 import { listEntityAttachments } from "@/app/(app)/_shared/attachment-actions"
@@ -50,13 +50,14 @@ export default async function OpportunityDetailPage({
   ])
   if (!detail) notFound()
   const o = detail.opportunity
-  const [sourceLeads, links] = await Promise.all([
+  const [sourceLeads, links, accountFamily] = await Promise.all([
     listSourceLeads({ opportunityId: id }),
     pageLinkAccess({
       account: [detail.accountId],
       person: [detail.ownerContact?.id, detail.powerSponsorContact?.id],
       product: detail.products.map((product) => product.productId),
     }),
+    listOpportunityAccountFamily(id),
   ])
   const canUpdate = ctx.can(PERMISSIONS.OPPORTUNITY_UPDATE)
   const canCreateFunnel = ctx.can(PERMISSIONS.OPPORTUNITY_CREATE)
@@ -103,6 +104,11 @@ export default async function OpportunityDetailPage({
           reassignAccountButton={reassignAccountButton}
           canCreateFunnel={canCreateFunnel}
           persons={persons}
+          accountFamily={accountFamily.map((m) => ({
+            id: m.id,
+            name: m.name,
+            label: m.code ? `${m.name} (${m.code})` : m.name,
+          }))}
           canEdit={canUpdate}
         />
       </PageBody>

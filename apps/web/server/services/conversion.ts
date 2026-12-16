@@ -137,7 +137,13 @@ export async function convertLead(ctx: ServerContext, input: LeadConversionInput
   return outcome
 }
 
-async function validateLeadAndAccount(tx: Tx, ctx: ServerContext, lead: typeof leads.$inferSelect, input: LeadConversionInput) {
+async function validateLeadAndAccount(
+  tx: Tx,
+  ctx: ServerContext,
+  lead: typeof leads.$inferSelect,
+  input: LeadConversionInput,
+  opts?: { skipAccountOwnerScopeCheck?: boolean }
+) {
   if (lead.status === "converted") throw new Error("Lead already converted")
   if (lead.status === "disqualified") throw new Error("Disqualified leads cannot be converted")
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lead.email?.trim() ?? "")) throw new Error("Add a valid email before converting")
@@ -160,6 +166,7 @@ async function validateLeadAndAccount(tx: Tx, ctx: ServerContext, lead: typeof l
     const rootAccount = family?.rootAccount ?? parent
     const isResellerParent = parent.accountType === "reseller" || rootAccount.accountType === "reseller"
     if (
+      !opts?.skipAccountOwnerScopeCheck &&
       !isResellerParent &&
       !canManageAllRecords(ctx) &&
       !ownsOrManages(visible, parent.ownerMemberId) &&
@@ -169,6 +176,14 @@ async function validateLeadAndAccount(tx: Tx, ctx: ServerContext, lead: typeof l
     }
     if (!rootAccount.ownerMemberId) {
       throw new Error("Assign an owner to the parent account before creating a subaccount.")
+    }
+    if (
+      input.createOpportunity &&
+      !input.existingOpportunityId &&
+      input.newAccount?.accountType &&
+      isPureResellerAccount(convertedLeadAccountFields(input.newAccount.accountType))
+    ) {
+      throw new Error(PURE_RESELLER_DEAL_ERROR)
     }
     rootAccountId = rootAccount.id
     familyAccountIds = family?.allAccountIds ?? [parent.id]
@@ -185,6 +200,14 @@ async function validateLeadAndAccount(tx: Tx, ctx: ServerContext, lead: typeof l
       if (duplicate.length) throw new Error("An account with this SSM registration number already exists outside this account family.")
     }
   } else if (!input.existingAccountId) {
+    if (
+      input.createOpportunity &&
+      !input.existingOpportunityId &&
+      input.newAccount?.accountType &&
+      isPureResellerAccount(convertedLeadAccountFields(input.newAccount.accountType))
+    ) {
+      throw new Error(PURE_RESELLER_DEAL_ERROR)
+    }
     await validateLocationAddress(tx, ctx.tenantId, input.newAccount?.address)
     const registration = normalizeRegistrationNumber(input.newAccount?.registrationNumber)
     if (registration) {
@@ -202,6 +225,7 @@ async function validateLeadAndAccount(tx: Tx, ctx: ServerContext, lead: typeof l
     const rootAccount = family?.rootAccount ?? account
     const isResellerAccount = account.accountType === "reseller" || rootAccount.accountType === "reseller"
     if (
+      !opts?.skipAccountOwnerScopeCheck &&
       !isResellerAccount &&
       !canManageAllRecords(ctx) &&
       !ownsOrManages(visible, account.ownerMemberId) &&
@@ -267,9 +291,16 @@ export async function decideLeadConversion(ctx: ServerContext, requestId: string
       }
     } else if (request.account_confirmed_by) {
       if (decision === "confirmed") throw new Error("Account review already completed")
-      if (!ctx.memberId || ctx.memberId === request.account_confirmed_by || ctx.memberId === request.requester_member_id ||
+      if (ctx.memberId && (ctx.memberId === request.account_confirmed_by || ctx.memberId === request.requester_member_id)) {
+        throw new Error("Only the independent reporting Sales Manager may decide this request")
+      }
+      if (
+        !ctx.isSuperadmin && (
+          !ctx.memberId ||
           !ctx.can(PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE) ||
-          ctx.memberId !== await requireManagerApprover(tx, request.requester_member_id, PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE))
+          ctx.memberId !== await requireManagerApprover(tx, request.requester_member_id, PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE)
+        )
+      )
         throw new Error("Only the independent reporting Sales Manager may decide this request")
     } else {
       if (!ctx.memberId || !ctx.can(PERMISSIONS.LEAD_CONVERT_APPROVE)) throw new Error("Sales Admin review permission required")
@@ -332,7 +363,12 @@ export async function decideLeadConversion(ctx: ServerContext, requestId: string
       if (!requesterCtx.can(PERMISSIONS.LEAD_CONVERT)) throw new Error("Requester no longer has permission to convert leads")
       const requesterVisible = await manageableMemberIds(tx, requesterCtx)
       if (!canManageAllRecords(requesterCtx) && !ownsOrManages(requesterVisible, lead.ownerMemberId)) throw new Error("Requester no longer has access to this lead")
-      await validateLeadAndAccount(tx, requesterCtx, lead, reviewedInput)
+      const reassignedAccountDuringReview =
+        (reviewedInput.parentAccountId ?? null) !== (request.input_snapshot.parentAccountId ?? null) ||
+        (reviewedInput.existingAccountId ?? null) !== (request.input_snapshot.existingAccountId ?? null)
+      await validateLeadAndAccount(tx, requesterCtx, lead, reviewedInput, {
+        skipAccountOwnerScopeCheck: reassignedAccountDuringReview,
+      })
       await validateLeadAndAccount(tx, ctx, lead, reviewedInput)
       const code = reviewedInput.existingAccountId ? null : reviewedInput.newAccount?.code ?? null
       if (code) {
@@ -576,7 +612,17 @@ async function executeConversion(tx: Tx, ctx: ServerContext, input: LeadConversi
     // Optional Opportunity container (+ first funnel) anchored on Root Parent Account at the first stage.
     let containerId: string | null = null
     if (input.createOpportunity) {
-      const targetOppAccountId = rootAccountId ?? accountId
+      let targetOppAccountId = rootAccountId ?? accountId
+      if (!input.existingOpportunityId && rootAccountId && rootAccountId !== accountId) {
+        const [rootMeta] = await tx
+          .select({ accountType: accounts.accountType, isCustomer: accounts.isCustomer })
+          .from(accounts)
+          .where(eq(accounts.id, rootAccountId))
+          .limit(1)
+        if (rootMeta && isPureResellerAccount(rootMeta)) {
+          targetOppAccountId = accountId
+        }
+      }
       const [defaultFunnel] = await tx
         .select({
           id: pipelines.id,

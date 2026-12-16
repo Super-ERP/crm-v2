@@ -13,7 +13,7 @@ export async function updateQuotationLines(
   lines: LineInput[],
   totals: ReturnType<typeof computeQuotation>,
   taxSettingId: string | null,
-  opts?: { isPrimary?: boolean; dealScopeMode?: string | null; funnelId?: string }
+  opts?: { isPrimary?: boolean; dealScopeMode?: string | null; funnelId?: string; previousNetCents?: number }
 ) {
   const stored = await tx
     .select()
@@ -50,7 +50,8 @@ export async function updateQuotationLines(
 
   const netCents = Math.round((totals.subtotal - totals.discountTotal) * 100)
   const lockedSumCents = lockedRows.reduce((sum, row) => sum + Math.round(Number(row.amount) * 100), 0)
-  if (lockedSumCents > netCents) {
+  const decreased = opts?.previousNetCents === undefined || netCents < opts.previousNetCents
+  if (lockedSumCents > netCents && decreased) {
     throw new Error('Quoted amount excluding tax cannot be less than already invoiced or finance-locked milestones.')
   }
 

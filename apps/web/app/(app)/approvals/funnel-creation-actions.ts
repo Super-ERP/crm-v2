@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm"
 import { runInTenant } from "@/db"
 import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
+import { canManageAllRecords } from "@/lib/access-scope"
 import { managerApproverQuery } from "@/server/services/approval-routing"
 import { approvalQueueSql } from "@/server/services/approval-queue-query"
 import type { ApprovalQueueMeta, ApprovalQueueRead } from "@/lib/approval-queue"
@@ -23,11 +24,22 @@ export type FunnelCreationApprovalRow = ApprovalQueueMeta & {
 export async function listFunnelCreationApprovals(tab: "incoming" | "mine", queue: ApprovalQueueRead): Promise<{ rows: FunnelCreationApprovalRow[]; total: number }> {
   const ctx = await requireContext()
   const empty = { rows: [], total: 0 }
-  if (!ctx.memberId || !ctx.can(tab === "incoming" ? PERMISSIONS.STAGE_ADVANCE_APPROVE : PERMISSIONS.OPPORTUNITY_CREATE)) return empty
+  const adminCancelOverride = Boolean(ctx.isSuperadmin || canManageAllRecords(ctx))
+  if (tab === "incoming") {
+    if (!adminCancelOverride && (!ctx.memberId || !ctx.can(PERMISSIONS.STAGE_ADVANCE_APPROVE))) return empty
+  } else {
+    if (!ctx.memberId || !ctx.can(PERMISSIONS.OPPORTUNITY_CREATE)) return empty
+  }
   return runInTenant(ctx.tenantId, async tx => {
+    const memberId = ctx.memberId
     const filter = tab === "incoming"
-      ? sql`r.status = 'pending' AND r.requester <> ${ctx.memberId} AND (${managerApproverQuery(sql`coalesce(r.route_member, r.requester)`, PERMISSIONS.STAGE_ADVANCE_APPROVE)}) = ${ctx.memberId}`
-      : sql`r.requester = ${ctx.memberId}`
+      ? adminCancelOverride
+        ? sql`r.status = 'pending'`
+        : sql`r.status = 'pending' AND r.requester <> ${memberId} AND (${managerApproverQuery(sql`coalesce(r.route_member, r.requester)`, PERMISSIONS.STAGE_ADVANCE_APPROVE)}) = ${memberId}`
+      : sql`r.requester = ${memberId}`
+    const cancelExpr = memberId
+      ? sql`(r.status = 'pending' AND (r.requester = ${memberId} OR ${adminCancelOverride}))`
+      : sql`(r.status = 'pending' AND ${adminCancelOverride})`
     const source = sql`
       SELECT floor(extract(epoch from r.requested_at)*1000000)::bigint::text AS "queueSortKey",
         concat_ws(' ', r.input->>'name', a.name, o.name, requester.name) AS "queueSearch",
@@ -38,7 +50,7 @@ export async function listFunnelCreationApprovals(tab: "incoming" | "mine", queu
         r.status::text AS status, r.funnel_id::text AS "funnelId",
         requester.name AS "requesterName", approver.name AS "approverName",
         r.requested_at AS "requestedAt", r.decided_at AS "decidedAt", r.decision_note AS "rejectionReason",
-        (r.requester = ${ctx.memberId} AND r.status = 'pending') AS "canCancel"
+        ${cancelExpr} AS "canCancel"
       FROM funnel_creation_requests r
       LEFT JOIN accounts a ON a.id::text = r.input->>'accountId' AND a.tenant_id = r.tenant_id
       LEFT JOIN opportunities o ON o.id::text = r.input->>'opportunityId' AND o.tenant_id = r.tenant_id

@@ -15,7 +15,7 @@ import { approvalLinkRequest } from "@/lib/approval-links"
 import { canOpenRecord } from "@/lib/record-link-access"
 import { pageLinkAccess } from "@/server/services/record-link-access"
 import { getLead } from "../actions"
-import { listLeadConversionApprovals } from "../../approvals/lead-conversion-actions"
+import { getLatestLeadConversionForLead, listLeadConversionApprovals } from "../../approvals/lead-conversion-actions"
 import { LeadConversionStatus } from "../../approvals/lead-conversion-cards"
 import { LeadDetailActions } from "./lead-detail-actions"
 import { LeadDetailBody, type LeadDetailSection } from "./lead-detail-body"
@@ -121,8 +121,12 @@ export default async function LeadDetailPage({
       ? buildFunnelSteps(leadFunnelStages, lead.currentStageId)
       : null
   const leadProgress = buildLeadSteps(lead.status)
-  const [myConversions, incomingConversions] = await Promise.all([listLeadConversionApprovals("mine", 0, id), listLeadConversionApprovals("incoming", 0, id)])
-  const conversion = incomingConversions.rows[0] ?? myConversions.rows[0]
+  const [myConversions, incomingConversions, latestConversion] = await Promise.all([
+    listLeadConversionApprovals("mine", 0, id),
+    listLeadConversionApprovals("incoming", 0, id),
+    getLatestLeadConversionForLead(id),
+  ])
+  const conversion = incomingConversions.rows[0] ?? myConversions.rows[0] ?? latestConversion ?? undefined
 
   const request = approvalLinkRequest(conversion ? [{ kind: "lead", row: conversion }] : [])
   const links = await pageLinkAccess({

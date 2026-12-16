@@ -227,10 +227,16 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
     add("blocker", "stage_fields", `Fill in the required Funnel fields before Closed Won: ${i.missingStageFields.join(", ")}.`)
   }
   const allowZeroWithoutMilestones = !!i.zeroValue && i.milestones.count === 0
-  if (realisationKind !== "addendum" && !allowZeroWithoutMilestones && i.milestones.count > 0 && !i.milestones.totalMatches) {
+  if (
+    !allowZeroWithoutMilestones &&
+    !i.milestones.totalMatches &&
+    (realisationKind === "addendum" ? i.funnelStatus === "open" : i.milestones.count > 0)
+  ) {
     add("blocker", "billing_mismatch", i.milestones.plannedAgainst
       ? `Payment milestones are planned against ${i.milestones.plannedAgainst}. Adjust the milestones first.`
-      : "The billing schedule total doesn’t match Deal Scope. Adjust the payment milestones so they add up.")
+      : realisationKind === "addendum"
+        ? "Plan the baseline payment milestones so they match Deal Scope before closing this open Funnel with an addendum."
+        : "The billing schedule total doesn’t match Deal Scope. Adjust the payment milestones so they add up.")
   }
   if (realisationKind === "full" && i.productsFollowQuoteNumber) {
     add("blocker", "billing_mismatch", `Deal Scope follows ${i.productsFollowQuoteNumber} and doesn’t add up to this quotation. Adjust Deal Scope first.`)

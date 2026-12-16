@@ -321,6 +321,22 @@ export async function reassignOpportunityAccount(
       )
       .returning({ id: quotations.id })
     quotesPreservedBillTo = updatedQuotes.length
+  } else if (!shouldPreserve) {
+    const quoteIdsPointingOldAccount = quoteRows
+      .filter((q) => q.billToAccountId === impact.currentAccountId)
+      .map((q) => q.id)
+    if (quoteIdsPointingOldAccount.length > 0) {
+      await tx
+        .update(quotations)
+        .set({ billToAccountId: null, updatedAt: now })
+        .where(
+          and(
+            eq(quotations.tenantId, ctx.tenantId),
+            inArray(quotations.id, quoteIdsPointingOldAccount),
+            eq(quotations.billToAccountId, impact.currentAccountId)
+          )
+        )
+    }
   }
 
   // Clear Opportunity/Funnel contacts that do not belong to the destination account family.
@@ -389,6 +405,23 @@ export async function reassignOpportunityAccount(
             eq(stageApprovalRequests.tenantId, ctx.tenantId),
             eq(stageApprovalRequests.status, "pending"),
             inArray(stageApprovalRequests.funnelId, funnelIds)
+          )
+        )
+      await tx
+        .update(quotations)
+        .set({
+          status: "draft",
+          approverMemberId: null,
+          approvedAt: null,
+          rejectionReason: "Opportunity owner changed after account reassignment. Resubmit for approval under the new owner.",
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(quotations.tenantId, ctx.tenantId),
+            eq(quotations.status, "pending_approval"),
+            isNull(quotations.deletedAt),
+            inArray(quotations.funnelId, funnelIds)
           )
         )
     }

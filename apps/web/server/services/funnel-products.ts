@@ -14,6 +14,7 @@ import { canManageAllRecords, ownsOrManages } from "@/lib/access-scope"
 import { manageableMemberIds } from "@/lib/write-scope"
 import { PERMISSIONS } from "@/lib/permissions"
 import { getAccountFamily, isAccountInFamily } from "./account-family"
+import { isPrimaryEligibleStatus } from "@/lib/quotation-primary"
 import { recomputeFunnelAmountFromDealScope, syncFunnelProductsFromQuote } from "./quote-sync"
 import { quoteNet } from "./value"
 import { writeAudit } from "@/server/audit"
@@ -197,7 +198,11 @@ export async function saveFunnelProducts(
   if (!funnel) throw new Error("Funnel not found")
 
   const manageable = await manageableMemberIds(tx, ctx)
-  if (!canManageAllRecords(ctx) && !ownsOrManages(manageable, funnel.ownerMemberId)) {
+  if (
+    !ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY) &&
+    !canManageAllRecords(ctx) &&
+    !ownsOrManages(manageable, funnel.ownerMemberId)
+  ) {
     throw new Error("FORBIDDEN: not permitted on this Funnel")
   }
   if (funnel.status === "lost") {
@@ -500,11 +505,18 @@ export async function setFunnelDealScopeMode(
       throw new Error("Multiple Realised quotations exist on this Funnel, so Deal Scope must stay independent.")
     }
     const [pq] = await tx
-      .select({ subtotal: quotations.subtotal, discountTotal: quotations.discountTotal })
+      .select({
+        status: quotations.status,
+        subtotal: quotations.subtotal,
+        discountTotal: quotations.discountTotal,
+      })
       .from(quotations)
       .where(and(eq(quotations.id, funnel.primaryQuotationId), eq(quotations.tenantId, ctx.tenantId), isNull(quotations.deletedAt)))
       .limit(1)
     if (!pq) throw new Error("Primary quotation not found.")
+    if (!isPrimaryEligibleStatus(pq.status)) {
+      throw new Error("Primary quotation must be approved, sent, or Won before re-syncing Deal Scope.")
+    }
     const [lockedAgg] = await tx.execute<{ total: string }>(sql`
       select coalesce(sum(m.amount), 0)::text as total
       from payment_milestones m
@@ -519,6 +531,21 @@ export async function setFunnelDealScopeMode(
       .set({ dealScopeMode: "synced", updatedAt: new Date() })
       .where(eq(funnels.id, funnel.id))
     await syncFunnelProductsFromQuote(tx, ctx.tenantId, funnel.id, funnel.primaryQuotationId, { force: true })
+    await tx.execute(sql`
+      update payment_milestones m
+      set quotation_id = ${funnel.primaryQuotationId},
+          quotation_line_item_id = null,
+          updated_at = now()
+      where m.tenant_id = ${ctx.tenantId}
+        and m.funnel_id = ${funnel.id}
+        and m.deleted_at is null
+        and m.status <> 'invoiced'
+        and not exists(
+          select 1 from finance_docs d
+          where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'
+        )
+        and m.quotation_id is distinct from ${funnel.primaryQuotationId}
+    `)
     await recomputeFunnelAmountFromDealScope(tx, ctx.tenantId, funnel.id, ctx)
   } else {
     await tx

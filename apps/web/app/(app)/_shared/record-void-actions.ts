@@ -66,7 +66,8 @@ export type UniversalVoidRow={id:string;entityType:VoidEntityType;entityId:strin
 export async function listUniversalVoidRequests(tab:'mine'|'incoming',queue:ApprovalQueueRead) {
  const ctx=await requireContext()
  const empty={rows:[] as UniversalVoidRow[],total:0}
- if(!ctx.memberId||tab==='incoming'&&!ctx.can('record.void.approve'))return empty
+ if(tab==='incoming'&&!ctx.isSuperadmin&&!ctx.can('record.void.approve'))return empty
+ if(!ctx.memberId&&!(tab==='incoming'&&ctx.isSuperadmin))return empty
  const memberId=ctx.memberId
  return runInTenant(ctx.tenantId,async tx=>{
   const visible=await visibleMemberIds(tx,ctx),modules=await getEntitledModuleMap()
@@ -75,10 +76,12 @@ export async function listUniversalVoidRequests(tab:'mine'|'incoming',queue:Appr
   const ownerCases=allowed.map(type=>{const d=voidEntityCatalog[type];return sql`when ${type} then (select ${sql.raw(d.owner)} from ${sql.identifier(d.table)} t where t.id=r.entity_id and t.tenant_id=r.tenant_id)`})
   const scoped=canManageAllRecords(ctx)||visible===null?sql`true`:visible.length?sql`(r.entity_type='product' or (case r.entity_type ${sql.join(ownerCases,sql` `)} end) in (${sql.join(visible.map(id=>sql`${id}`),sql`,`)}))`:sql`false`
   const permissionKeys=[...ctx.permissions]
-  const financial=sql`not exists(select 1 from jsonb_array_elements_text(coalesce(r.impact->'requiredPermissions','[]'::jsonb)) required(key) where not (required.key=any(ARRAY[${sql.join(permissionKeys.map(key=>sql`${key}`),sql`, `)}]::text[])))`
-  const condition=tab==='mine'?sql`r.requester_member_id=${memberId}`:sql`r.status='pending' and r.requester_member_id<>${memberId} and ${scoped} and ${financial} and (r.entity_type<>'sales_order' or ${ctx.can('sales_order.approve')}) and (r.entity_type<>'finance_doc' or ${ctx.can('finance.manage')})`
+  const financial=ctx.isSuperadmin?sql`true`:sql`not exists(select 1 from jsonb_array_elements_text(coalesce(r.impact->'requiredPermissions','[]'::jsonb)) required(key) where not (required.key=any(ARRAY[${sql.join(permissionKeys.map(key=>sql`${key}`),sql`, `)}]::text[])))`
+  const notSelf=memberId?sql`r.requester_member_id<>${memberId}`:sql`true`
+  const condition=tab==='mine'?sql`r.requester_member_id=${memberId!}`:sql`r.status='pending' and ${notSelf} and ${scoped} and ${financial} and (r.entity_type<>'sales_order' or ${ctx.isSuperadmin||ctx.can('sales_order.approve')}) and (r.entity_type<>'finance_doc' or ${ctx.isSuperadmin||ctx.can('finance.manage')})`
   const allowAdminCancel=Boolean(canManageAllRecords(ctx)||ctx.isSuperadmin)
-  const source=sql`select r.id,r.entity_type as "entityType",r.entity_id as "entityId",r.impact,r.reason,r.status,r.requester_member_id as "requesterMemberId",(r.status='pending' and (r.requester_member_id=${memberId} or ${allowAdminCancel})) as "canCancel",u.name as "requesterName",r.requested_at as "requestedAt",r.decided_at as "decidedAt",r.decision_note as "decisionNote",du.name as "deciderName",floor(extract(epoch from r.requested_at)*1000000)::bigint::text as "queueSortKey",concat_ws(' ',r.impact->'target'->>'label',r.reason,u.name,r.entity_type) as "queueSearch"
+  const canCancelExpr=memberId?sql`(r.status='pending' and (r.requester_member_id=${memberId} or ${allowAdminCancel}))`:sql`(r.status='pending' and ${allowAdminCancel})`
+  const source=sql`select r.id,r.entity_type as "entityType",r.entity_id as "entityId",r.impact,r.reason,r.status,r.requester_member_id as "requesterMemberId",${canCancelExpr} as "canCancel",u.name as "requesterName",r.requested_at as "requestedAt",r.decided_at as "decidedAt",r.decision_note as "decisionNote",du.name as "deciderName",floor(extract(epoch from r.requested_at)*1000000)::bigint::text as "queueSortKey",concat_ws(' ',r.impact->'target'->>'label',r.reason,u.name,r.entity_type) as "queueSearch"
    from record_void_requests r join member m on m.id=r.requester_member_id and m.organization_id=r.tenant_id join "user" u on u.id=m.user_id left join member dm on dm.id=r.decided_by_member_id and dm.organization_id=r.tenant_id left join "user" du on du.id=dm.user_id
    where r.tenant_id=${ctx.tenantId} and r.entity_type in (${sql.join(allowed.map(type=>sql`${type}`),sql`,`)}) and ${condition}`
   const rows=await tx.execute<UniversalVoidRow&{queueTotal?:number}>(approvalQueueSql(source,'record_void',queue))

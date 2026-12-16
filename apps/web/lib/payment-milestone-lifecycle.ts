@@ -25,6 +25,7 @@ export function isPaymentMilestoneEligible(input: {
   funnelStatus: string | null | undefined
   quotationStatus: string | null | undefined
 }): boolean {
+  if (input.funnelStatus === "won" && input.stageKind === "WON") return true
   return input.quotationStatus === "won" &&
     (input.funnelStatus === "open" || input.funnelStatus === "won") &&
     (input.stageKind === "WON" || (input.stageKind === "OPEN" && input.stageCode === "4a"))

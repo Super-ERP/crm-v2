@@ -69,6 +69,7 @@ export function OpportunityDetailBody({
   reassignAccountButton,
   canCreateFunnel = false,
   persons,
+  accountFamily,
   canEdit,
 }: {
   detail: OpportunityContainerDetail
@@ -81,8 +82,9 @@ export function OpportunityDetailBody({
   newFunnelButton?: React.ReactNode
   reassignAccountButton?: React.ReactNode
   canCreateFunnel?: boolean
-  /** For the Owner/Power Sponsor contact pickers — scoped to this opportunity's account. */
+  /** For the Owner/Power Sponsor contact pickers — scoped to this opportunity's account family. */
   persons: { id: string; name: string; accountId: string }[]
+  accountFamily?: { id: string; name: string; label?: string }[]
   /** Whether the caller can edit this Opportunity (OPPORTUNITY_UPDATE) — gates every inline editor. */
   canEdit: boolean
 }) {
@@ -93,13 +95,17 @@ export function OpportunityDetailBody({
 
   const revalidate = `/opportunities/${o.id}`
 
-  const contactOptions = React.useMemo(
-    () =>
-      persons
-        .filter((p) => p.accountId === detail.accountId)
-        .map((p) => ({ value: p.id, label: p.name })),
-    [persons, detail.accountId]
-  )
+  const contactOptions = React.useMemo(() => {
+    const familyIds = new Set(accountFamily?.map((a) => a.id) ?? [detail.accountId])
+    familyIds.add(detail.accountId)
+    const familyNames = new Map(accountFamily?.map((a) => [a.id, a.name]) ?? [])
+    return persons
+      .filter((p) => familyIds.has(p.accountId))
+      .map((p) => {
+        const subName = p.accountId !== detail.accountId ? familyNames.get(p.accountId) : null
+        return { value: p.id, label: subName ? `${p.name} (${subName})` : p.name }
+      })
+  }, [persons, detail.accountId, accountFamily])
 
   // "(T) - Training" — Salesforce's picklist display format.
   const natureLabel = (code: string) => {
@@ -275,7 +281,7 @@ export function OpportunityDetailBody({
               <span className="font-medium">{o.name}</span>
             </FieldRow>
             <FieldRow inline label="End customer">
-              <div className="flex flex-wrap items-center justify-end gap-2">
+              <div className="flex flex-wrap items-center justify-start gap-2">
                 <span className="font-medium">
                   <RecordReference href={`/accounts/${detail.accountId}`} label={detail.accountName} available={canOpenRecord(links, "account", detail.accountId)} />
                 </span>

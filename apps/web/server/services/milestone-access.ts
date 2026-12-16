@@ -27,8 +27,11 @@ export async function milestoneReadScope(tx: Tx, ctx: ServerContext, includeInvo
           and prepared.id = ${paymentMilestones.quotationId} and prepared.tenant_id = mf.tenant_id
           and prepared.deleted_at is null and prepared.status in ('approved', 'sent', 'won'))
       ) or (
-        mf.deleted_at is null and mf.status in ('open', 'won') and mq.status = 'won'
-        and (ms.kind = 'WON' or (ms.kind = 'OPEN' and ms.code = '4a'))
+        mf.deleted_at is null and (
+          (mf.status = 'won' and ms.kind = 'WON') or
+          (mf.status in ('open', 'won') and mq.status = 'won'
+            and (ms.kind = 'WON' or (ms.kind = 'OPEN' and ms.code = '4a')))
+        )
       ))
     ) or (${includeInvoicedHistory} and ${paymentMilestones.funnelId} is null and ${paymentMilestones.status} = 'invoiced' and exists (
       select 1 from projects mp where mp.id = ${paymentMilestones.projectId}

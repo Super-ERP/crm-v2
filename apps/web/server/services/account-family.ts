@@ -9,6 +9,7 @@ export type AccountFamilyMember = {
   code: string | null
   parentAccountId: string | null
   accountType: string | null
+  isCustomer: boolean | null
   ownerMemberId: string | null
   registrationNumber: string | null
   currency: string
@@ -30,6 +31,7 @@ const FAMILY_SELECT = {
   code: accounts.code,
   parentAccountId: accounts.parentAccountId,
   accountType: accounts.accountType,
+  isCustomer: accounts.isCustomer,
   ownerMemberId: accounts.ownerMemberId,
   registrationNumber: accounts.registrationNumber,
   currency: accounts.currency,

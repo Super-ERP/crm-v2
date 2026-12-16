@@ -93,7 +93,11 @@ export async function getSalesVoidImpact(tx:Tx,ctx:ServerContext,target:VoidTarg
   await references('Attention quotations',sql`select id from quotations where tenant_id=${tenant} and attention_contact_id=${id} and deleted_at is null and status<>'void'`)
   await references('funnel contacts',sql`select id from funnels where tenant_id=${tenant} and deleted_at is null and primary_person_id=${id}`)
   await references('opportunity contacts',sql`select id from opportunities where tenant_id=${tenant} and deleted_at is null and (primary_person_id=${id} or owner_contact_id=${id} or power_sponsor_contact_id=${id})`)
-  if(data.is_primary)blockers.push({code:'primary_contact',message:'Choose another primary contact before archiving this contact.'});break
+  if(data.is_primary){
+   const otherActive=await tx.execute<{id:string}>(sql`select id from persons where tenant_id=${tenant} and account_id=${data.account_id} and id<>${id} and deleted_at is null limit 1`)
+   if(otherActive.length)blockers.push({code:'primary_contact',message:'Choose another primary contact before archiving this contact.'})
+  }
+  break
  case 'product':
   await references('quotation lines on live quotations',sql`select l.id from quotation_line_items l join quotations q on q.id=l.quotation_id and q.tenant_id=l.tenant_id where l.tenant_id=${tenant} and l.product_id=${id} and q.deleted_at is null and q.status<>'void'`)
   await references('active funnel products',sql`select p.id from opportunity_products p join funnels f on f.id=p.funnel_id and f.tenant_id=p.tenant_id where p.tenant_id=${tenant} and p.product_id=${id} and f.deleted_at is null`);break

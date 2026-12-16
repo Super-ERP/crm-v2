@@ -2,12 +2,13 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { Plus, Trash2, CheckCircle2, AlertTriangle, Pencil, Save, X } from "lucide-react"
+import { Plus, Trash2, CheckCircle2, AlertTriangle, Pencil, Save, X, LockOpen, RefreshCw } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
-import { formatMoney } from "@/lib/format"
+import { formatAccounting, formatMoney } from "@/lib/format"
+import { conciseProductLabel } from "@/lib/billing-schedule"
 import { RecordReference } from "@/components/record-reference"
 import { canOpenRecord, type LinkAccess } from "@/lib/record-link-access"
 import { showActionError } from "@/lib/show-action-error"
@@ -129,6 +130,7 @@ export function FunnelProductsPanel({
   }
 
   const [togglingMode, setTogglingMode] = React.useState(false)
+  const [expandedIds, setExpandedIds] = React.useState<Set<string>>(() => new Set())
   const isIndependent = dealScopeMode === "independent"
   const unitPriceLabel = unitPriceTaxInclusive ? "Unit price (incl. tax)" : "Unit price"
   const hasSubaccounts = accountFamily.length > 1
@@ -282,69 +284,71 @@ export function FunnelProductsPanel({
           ) : (
             <Badge variant="outline">Unlocked (no primary quotation selected)</Badge>
           )}
-          {canToggleMode && onToggleMode ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-7 px-2 text-xs"
-              disabled={togglingMode || editing}
-              onClick={() => handleToggleMode(isIndependent ? "synced" : "independent")}
-            >
-              {togglingMode
-                ? "Updating…"
-                : isIndependent
-                  ? "Re-sync from Primary"
-                  : "Unlock Deal Scope"}
-            </Button>
-          ) : null}
         </div>
 
-        {canEdit ? (
-          <div className="flex items-center gap-2">
-            {editing ? (
-              <>
-                <Button type="button" size="sm" variant="outline" onClick={addRow} disabled={saving}>
-                  <Plus className="size-4" />
-                  Add product
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    setDraft(toDraftRows(savedRows))
-                    setEditing(false)
-                  }}
-                  disabled={saving}
-                >
-                  <X className="size-4" />
-                  Cancel
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={handleSave}
-                  disabled={saving || !sumMatched}
-                >
-                  <Save className="size-4" />
-                  {saving ? "Saving…" : "Save list"}
-                </Button>
-              </>
-            ) : (
+        {(canToggleMode && onToggleMode) || canEdit ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {canToggleMode && onToggleMode ? (
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
-                onClick={() => {
-                  setDraft(toDraftRows(savedRows))
-                  setEditing(true)
-                }}
+                size="sm"
+                disabled={togglingMode || editing}
+                onClick={() => handleToggleMode(isIndependent ? "synced" : "independent")}
               >
-                <Pencil className="size-4" />
-                {savedRows.length ? "Edit list" : "Add products"}
+                {isIndependent ? <RefreshCw className="size-3.5" /> : <LockOpen className="size-3.5" />}
+                {togglingMode
+                  ? "Updating…"
+                  : isIndependent
+                    ? "Re-sync from Primary"
+                    : "Unlock Deal Scope"}
               </Button>
-            )}
+            ) : null}
+            {canEdit ? (
+              editing ? (
+                <>
+                  <Button type="button" size="sm" variant="outline" onClick={addRow} disabled={saving}>
+                    <Plus className="size-4" />
+                    Add product
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setDraft(toDraftRows(savedRows))
+                      setEditing(false)
+                    }}
+                    disabled={saving}
+                  >
+                    <X className="size-4" />
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleSave}
+                    disabled={saving || !sumMatched}
+                  >
+                    <Save className="size-4" />
+                    {saving ? "Saving…" : "Save list"}
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setDraft(toDraftRows(savedRows))
+                    setEditing(true)
+                  }}
+                >
+                  <Pencil className="size-4" />
+                  {savedRows.length ? "Edit list" : "Add products"}
+                </Button>
+              )
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -502,61 +506,103 @@ export function FunnelProductsPanel({
             <thead>
               <tr className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                 <th className="px-3 py-2 font-medium">Product / Description</th>
-                {hasSubaccounts ? <th className="px-3 py-2 font-medium">Subaccount</th> : null}
-                <th className="px-3 py-2 font-medium">UOM</th>
-                <th className="px-3 py-2 text-right font-medium">Qty</th>
-                <th className="px-3 py-2 text-right font-medium">{unitPriceLabel}</th>
-                <th className="px-3 py-2 text-right font-medium">Net {currency} (excl. tax)</th>
+                {hasSubaccounts ? <th className="px-3 py-2 whitespace-nowrap font-medium">Subaccount</th> : null}
+                <th className="px-3 py-2 whitespace-nowrap font-medium">UOM</th>
+                <th className="px-3 py-2 text-right whitespace-nowrap font-medium">Qty</th>
+                <th className="px-3 py-2 text-right whitespace-nowrap font-medium">{unitPriceLabel} ({currency})</th>
+                <th className="px-3 py-2 text-right whitespace-nowrap font-medium">Net {currency} (excl. tax)</th>
               </tr>
             </thead>
             <tbody className="divide-y">
-              {savedRows.map((row) => (
-                <tr key={row.id}>
-                  <td className="px-3 py-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {canOpenRecord(links, "product", row.productId) ? (
-                        <Link href={`/products/${row.productId}`} className="font-medium link">
-                          {row.description}
-                        </Link>
-                      ) : (
-                        <span className="font-medium">{row.description}</span>
-                      )}
-                      {row.productCode ? (
-                        <span className="font-mono text-xs text-muted-foreground">
-                          {row.productCode}
-                        </span>
+              {savedRows.map((row) => {
+                const title = conciseProductLabel({ productName: row.productName, description: row.description })
+                const trimmedDesc = row.description.trim()
+                const hasDetailDesc = trimmedDesc.length > 0 && trimmedDesc.toLowerCase() !== title.toLowerCase()
+                const canToggleExpand = hasDetailDesc && (trimmedDesc.length > 140 || trimmedDesc.includes("\n"))
+                const expanded = expandedIds.has(row.id)
+                const toggleExpand = () =>
+                  setExpandedIds((prev) => {
+                    const next = new Set(prev)
+                    if (next.has(row.id)) next.delete(row.id)
+                    else next.add(row.id)
+                    return next
+                  })
+                return (
+                  <tr key={row.id} className="align-top">
+                    <td className="px-3 py-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {canOpenRecord(links, "product", row.productId) ? (
+                          <Link href={`/products/${row.productId}`} className="font-medium link">
+                            {title}
+                          </Link>
+                        ) : (
+                          <span className="font-medium">{title}</span>
+                        )}
+                        {row.productCode ? (
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {row.productCode}
+                          </span>
+                        ) : null}
+                        {row.quoteNumber ? (
+                          <Badge variant="outline" className="text-[11px]">
+                            {row.quotationId
+                              ? <RecordReference href={`/quotations/${row.quotationId}`} label={row.quoteNumber} available={canOpenRecord(links, "quotation", row.quotationId)} />
+                              : row.quoteNumber}
+                          </Badge>
+                        ) : null}
+                      </div>
+                      {hasDetailDesc ? (
+                        <div className="mt-1">
+                          <p className={`text-xs whitespace-pre-line text-muted-foreground ${expanded ? "" : "line-clamp-2"}`}>
+                            {trimmedDesc}
+                          </p>
+                          {canToggleExpand ? (
+                            <button
+                              type="button"
+                              onClick={toggleExpand}
+                              className="mt-0.5 text-xs text-primary hover:underline"
+                            >
+                              {expanded ? "Show less" : "Show more"}
+                            </button>
+                          ) : null}
+                        </div>
                       ) : null}
-                      {row.quoteNumber ? (
-                        <Badge variant="outline" className="text-[11px]">
-                          {row.quotationId
-                            ? <RecordReference href={`/quotations/${row.quotationId}`} label={row.quoteNumber} available={canOpenRecord(links, "quotation", row.quotationId)} />
-                            : row.quoteNumber}
-                        </Badge>
-                      ) : null}
-                    </div>
-                  </td>
-                  {hasSubaccounts ? (
-                    <td className="px-3 py-2 text-xs text-muted-foreground">
-                      {row.accountId && row.accountName
-                        ? <RecordReference href={`/accounts/${row.accountId}`} label={row.accountName} available={canOpenRecord(links, "account", row.accountId)} />
-                        : row.accountName ?? "—"}
                     </td>
-                  ) : null}
-                  <td className="px-3 py-2 text-xs text-muted-foreground">
-                    {row.uom ?? "—"}
-                  </td>
-                  <td className="px-3 py-2 text-right tabular-nums">
-                    {Number(row.quantity).toString()}
-                  </td>
-                  <td className="px-3 py-2 text-right tabular-nums">
-                    {formatMoney(row.unitPrice, currency)}
-                  </td>
-                  <td className="px-3 py-2 text-right font-medium tabular-nums">
-                    {formatMoney(row.totalPrice, currency)}
-                  </td>
-                </tr>
-              ))}
+                    {hasSubaccounts ? (
+                      <td className="px-3 py-2 text-xs text-muted-foreground">
+                        {row.accountId && row.accountName
+                          ? <RecordReference href={`/accounts/${row.accountId}`} label={row.accountName} available={canOpenRecord(links, "account", row.accountId)} />
+                          : row.accountName ?? "—"}
+                      </td>
+                    ) : null}
+                    <td className="px-3 py-2 text-xs whitespace-nowrap text-muted-foreground">
+                      {row.uom ?? "—"}
+                    </td>
+                    <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
+                      {Number(row.quantity).toString()}
+                    </td>
+                    <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
+                      {formatAccounting(toCents(row.unitPrice))}
+                    </td>
+                    <td className="px-3 py-2 text-right font-medium whitespace-nowrap tabular-nums">
+                      {formatAccounting(toCents(row.totalPrice))}
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
+            <tfoot>
+              <tr className="border-t bg-muted/20 font-medium">
+                <td colSpan={hasSubaccounts ? 5 : 4} className="px-3 py-2">
+                  Total
+                </td>
+                <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
+                  <span className="border-b-3 border-double border-foreground/60 pb-0.5">
+                    {formatAccounting(totalCents)}
+                  </span>
+                </td>
+              </tr>
+            </tfoot>
           </table>
         </div>
       )}

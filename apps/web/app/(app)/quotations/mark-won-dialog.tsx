@@ -7,6 +7,7 @@ import { toast } from "sonner"
 import { showActionError } from "@/lib/show-action-error"
 import { attachmentSizeError, formatUploadError, MAX_ATTACHMENT_LABEL } from "@/lib/attachment-limits"
 import { hasWonBlocker, wonSuccessTitle, type RealisationKind, type WonCheck } from "@/lib/quotation-won"
+import { OPPORTUNITY_STAGE_FIELD_KEYS } from "@/lib/stage-gate"
 import type { ProjectCodeChoice } from "@/lib/commit-stage"
 import type { StatusTone } from "@/components/status-badge"
 import type { WonPreflight } from "@/server/services/quotation-won"
@@ -274,8 +275,18 @@ export function MarkWonDialog({
       }
       case "billing_mismatch":
         return <Link className="link text-sm" href={`${funnelHref}?tab=milestones`} target="_blank">Adjust milestones ↗</Link>
-      case "stage_fields":
-        return <Link className="link text-sm" href={funnelHref} target="_blank">Open Funnel ↗</Link>
+      case "stage_fields": {
+        const oppHref = preflight.funnel.opportunityId ? `/opportunities/${preflight.funnel.opportunityId}` : null
+        const keys = preflight.missingStageFieldKeys ?? []
+        const hasOpp = keys.some((k) => OPPORTUNITY_STAGE_FIELD_KEYS.has(k))
+        const hasFunnel = keys.length === 0 || keys.some((k) => !OPPORTUNITY_STAGE_FIELD_KEYS.has(k))
+        return (
+          <>
+            {hasOpp && oppHref ? <Link className="link text-sm" href={oppHref} target="_blank">Open Opportunity ↗</Link> : null}
+            {hasFunnel || !oppHref ? <Link className="link text-sm" href={funnelHref} target="_blank">Open Funnel ↗</Link> : null}
+          </>
+        )
+      }
       case "account_code":
         return manageAny ? <Link className="link text-sm" href={`/accounts/${preflight.funnel.accountId}`} target="_blank">Open the account ↗</Link> : null
       default:

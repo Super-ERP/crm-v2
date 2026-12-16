@@ -3,7 +3,9 @@
 import { getTableFields } from "@/lib/table-controls/registry"
 
 import { revalidatePath } from "next/cache"
+import { and, eq, isNull } from "drizzle-orm"
 import { withTenant } from "@/lib/actions"
+import { getAccountFamily, type AccountFamilyMember } from "@/server/services/account-family"
 import { PERMISSIONS } from "@/lib/permissions"
 import { runAction, type ActionResult } from "@/lib/action-result"
 import { opportunitiesList, opportunitiesGet, opportunitiesFilterOptions } from "@/lib/api-readers"
@@ -119,6 +121,21 @@ export async function updateOpportunityContainer(
       await updateOpportunityContainerInTransaction(tx, ctx, id, input)
     })
     revalidatePath(`/opportunities/${id}`)
+  })
+}
+
+export async function listOpportunityAccountFamily(
+  opportunityId: string
+): Promise<AccountFamilyMember[]> {
+  return withTenant(PERMISSIONS.OPPORTUNITY_VIEW, async (tx, ctx) => {
+    const [opp] = await tx
+      .select({ accountId: opportunities.accountId })
+      .from(opportunities)
+      .where(and(eq(opportunities.id, opportunityId), eq(opportunities.tenantId, ctx.tenantId), isNull(opportunities.deletedAt)))
+      .limit(1)
+    if (!opp) return []
+    const family = await getAccountFamily(tx, ctx.tenantId, opp.accountId)
+    return family?.allAccounts ?? []
   })
 }
 

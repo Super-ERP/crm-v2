@@ -710,14 +710,40 @@ export async function getQuotationFormMeta(funnelId?: string | null, billToAccou
           billToMap.set(account.id, { id: account.id, name: account.name })
         }
       }
+      if (existingBillToAccountId && !billToMap.has(existingBillToAccountId)) {
+        const [archived] = await tx
+          .select({
+            id: accounts.id,
+            name: accounts.name,
+            code: accounts.code,
+            phone: accounts.phone,
+            address: accounts.billingAddress,
+          })
+          .from(accounts)
+          .where(and(eq(accounts.id, existingBillToAccountId), eq(accounts.tenantId, ctx.tenantId)))
+          .limit(1)
+        if (archived) {
+          billToMap.set(archived.id, { id: archived.id, name: `${archived.name} (Archived)` })
+          available.push({
+            id: archived.id,
+            name: `${archived.name} (Archived)`,
+            parentAccountId: null,
+            accountType: null,
+            ownerMemberId: null,
+            code: archived.code,
+            phone: archived.phone,
+            address: archived.address,
+          })
+        }
+      }
       billToAccounts = [...billToMap.values()]
-      const recipientAccountId = resolveQuotationBillingAccount(funnel.accountId, billToAccountId)
+      let recipientAccountId = resolveQuotationBillingAccount(funnel.accountId, billToAccountId)
+      if (recipientAccountId && !billToMap.has(recipientAccountId)) {
+        recipientAccountId = funnel.accountId
+      }
       attentionDefaultAccountId = recipientAccountId
       const selectedAccount = available.find(account => account.id === recipientAccountId)
       if (selectedAccount) billingAccount = { name: selectedAccount.name, code: selectedAccount.code, phone: selectedAccount.phone, address: selectedAccount.address as QuotationBillingSnapshot["account"]["address"] }
-      if (recipientAccountId && !billToAccounts.some(account => account.id === recipientAccountId)) {
-        throw new Error("Bill To account not available")
-      }
       if (recipientAccountId) {
         contacts = await tx
           .select({
@@ -1108,6 +1134,7 @@ export async function updateQuotation(
       isPrimary: existing.isPrimary,
       dealScopeMode: opp?.dealScopeMode,
       funnelId: existing.funnelId,
+      previousNetCents: Math.round((Number(existing.subtotal ?? 0) - Number(existing.discountTotal ?? 0)) * 100),
     })
 
     // If this quote is the opportunity's primary, keep amount == its net (synced mode) or Deal Scope sum.

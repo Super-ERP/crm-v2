@@ -129,7 +129,7 @@ export function PaymentPlanLedger({ rows, net, netLabel, currency, itemLabel, qu
                   ) : (
                     <span className="font-medium">{row.title}</span>
                   )}
-                  {details.map(detail => <p key={detail} className="mt-0.5 text-xs text-muted-foreground">{detail}</p>)}
+                  {details.map(detail => <p key={detail} title={detail && detail.length > 60 ? detail : undefined} className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">{detail}</p>)}
                   {row.description ? <p className="mt-0.5 line-clamp-2 text-xs whitespace-pre-wrap text-muted-foreground">{row.description}</p> : null}
                   {quotationCell ? <div className="mt-1 text-xs @3xl:hidden">{quotationCell(index)}</div> : null}
                   <div className="mt-1.5 grid justify-items-start gap-1 text-xs @xl:hidden">

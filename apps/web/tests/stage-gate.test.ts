@@ -252,7 +252,7 @@ describe("stagesEnteredBy — a skip still collects intermediate requirements", 
     expect(requiredKeysForStages(entered)).toEqual(["contact", "quote", "estimate"])
   })
 
-  it("direct Open→Won can skip PPVVC preset requirements", () => {
+  it("direct Open→Won skips PPVVC preset requirements without hardcoding unconfigured ownerContact", () => {
     const jump = [
       { id: "a", kind: "OPEN", sortOrder: 1, requiredFields: ["vision", "ownerContact"] },
       { id: "b", kind: "OPEN", sortOrder: 2, requiredFields: ["objective", "procurementStage"] },
@@ -262,8 +262,17 @@ describe("stagesEnteredBy — a skip still collects intermediate requirements", 
     expect(entered.map((s) => s.id)).toEqual(["b", "won"])
     expect(requiredKeysForStages(entered, { skipPpvvcForWonTransition: true })).toEqual([
       "procurementStage",
-      "ownerContact",
     ])
+    const jumpConfigured = [
+      { id: "a", kind: "OPEN", sortOrder: 1, requiredFields: ["vision"] },
+      { id: "b", kind: "OPEN", sortOrder: 2, requiredFields: ["objective", "ownerContact"] },
+      { id: "won", kind: "WON", sortOrder: 3, requiredFields: ["value"] },
+    ]
+    expect(
+      requiredKeysForStages(stagesEnteredBy(jumpConfigured, "a", "won"), {
+        skipPpvvcForWonTransition: true,
+      })
+    ).toEqual(["ownerContact"])
   })
 
   it("a forward move into LOST/PARKED enters only the terminal target", () => {
