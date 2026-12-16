@@ -1,91 +1,397 @@
 name: release
 
 on:
-  workflow_run:
-    workflows: [quality]
-    types: [completed]
+  push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Existing release tag to rebuild and deploy (leave blank to release main HEAD)
+        required: false
+        type: string
+      skip_staging:
+        description: Skip automatic staging deployment
+        required: false
+        type: boolean
+        default: false
 
 permissions:
-  actions: write
-  contents: write
-  pull-requests: read
+  contents: read
 
 concurrency:
   group: release-main
   cancel-in-progress: false
 
+env:
+  IMAGE_NAMESPACE: ghcr.io/super-erp
+
 jobs:
   release:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    env:
-      GH_TOKEN: ${{ github.token }}
-      SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      packages: write
+      pull-requests: read
+    outputs:
+      should_deploy: ${{ steps.plan.outputs.release }}
+      release_tag: ${{ steps.plan.outputs.tag }}
+      source_commit: ${{ steps.plan.outputs.source_commit }}
+      migration_version: ${{ steps.plan.outputs.migration_version }}
+      web_image: ${{ steps.publish.outputs.web_image }}
+      migrator_image: ${{ steps.publish.outputs.migrator_image }}
+      backup_image: ${{ steps.publish.outputs.backup_image }}
     steps:
-      - name: Check out verified main commit
+      - name: Check out release source
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ env.SOURCE_SHA }}
+          ref: ${{ inputs.ref || github.sha }}
           fetch-depth: 0
-      - name: Determine affected services
-        id: scope
+          fetch-tags: true
+
+      - name: Plan release tag and build scope
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE_SHA: ${{ github.event.before || '' }}
+          INPUT_REF: ${{ inputs.ref || '' }}
         run: |
-          labels="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${SOURCE_SHA}/pulls" --jq '.[0].labels[].name' 2>/dev/null || true)"
-          if printf '%s\n' "$labels" | grep -qx 'release:none'; then
-            echo "erp=false" >> "$GITHUB_OUTPUT"
-            echo "bump=none" >> "$GITHUB_OUTPUT"
-            exit 0
+          set -euo pipefail
+          SOURCE_SHA="$(git rev-parse HEAD)"
+          EXISTING_TAG="$(git tag --points-at "$SOURCE_SHA" --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1 || true)"
+          PREV_TAG="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -Fxv "${EXISTING_TAG:-__none__}" | head -n 1 || true)"
+
+          if [ -n "$INPUT_REF" ]; then
+            if [[ ! "$INPUT_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "release tag must be strict SemVer: vMAJOR.MINOR.PATCH" >&2
+              exit 1
+            fi
+            if [ "$(git cat-file -t "$INPUT_REF")" != "tag" ]; then
+              echo "release tag must be annotated: $INPUT_REF" >&2
+              exit 1
+            fi
+            RELEASE_TAG="$INPUT_REF"
+            BUILD_BACKUP=true
+          else
+            labels="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${SOURCE_SHA}/pulls" --jq '.[0].labels[].name' 2>/dev/null || true)"
+            if printf '%s\n' "$labels" | grep -qx 'release:none'; then
+              echo "release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            bump="patch"
+            if printf '%s\n' "$labels" | grep -qx 'release:major'; then
+              bump="major"
+            elif printf '%s\n' "$labels" | grep -qx 'release:minor'; then
+              bump="minor"
+            fi
+
+            if [ -z "$EXISTING_TAG" ]; then
+              BASE_SHA="$BEFORE_SHA"
+              if [[ "$BASE_SHA" =~ ^0+$ ]] || [ -z "$BASE_SHA" ]; then
+                if [ -n "$PREV_TAG" ]; then
+                  BASE_SHA="$(git rev-parse "${PREV_TAG}^{commit}")"
+                else
+                  BASE_SHA=""
+                fi
+              fi
+
+              scope_out="$(mktemp)"
+              SOURCE_SHA="$SOURCE_SHA" BASE_SHA="$BASE_SHA" GITHUB_OUTPUT="$scope_out" node .github/workflows/scripts/release-scope.mjs
+              if ! grep -qx 'erp=true' "$scope_out"; then
+                rm -f "$scope_out"
+                echo "release=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              rm -f "$scope_out"
+
+              [[ "$PREV_TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || { echo "no valid prior release tag found" >&2; exit 1; }
+              major="${BASH_REMATCH[1]}"
+              minor="${BASH_REMATCH[2]}"
+              patch="${BASH_REMATCH[3]}"
+              case "$bump" in
+                major)
+                  major=$((major + 1)); minor=0; patch=0
+                  ;;
+                minor)
+                  minor=$((minor + 1)); patch=0
+                  ;;
+                *)
+                  patch=$((patch + 1))
+                  ;;
+              esac
+              RELEASE_TAG="v${major}.${minor}.${patch}"
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git tag -a "$RELEASE_TAG" "$SOURCE_SHA" -m "Release $RELEASE_TAG"
+              git push origin "$RELEASE_TAG"
+            else
+              RELEASE_TAG="$EXISTING_TAG"
+            fi
+
+            if [ -n "$PREV_TAG" ] && [ -z "$(git diff --name-only "$PREV_TAG" "$SOURCE_SHA" -- docker/backup/)" ]; then
+              BUILD_BACKUP=false
+            else
+              BUILD_BACKUP=true
+            fi
           fi
-          bump="patch"
-          if printf '%s\n' "$labels" | grep -qx 'release:major'; then
-            bump="major"
-          elif printf '%s\n' "$labels" | grep -qx 'release:minor'; then
-            bump="minor"
+
+          MIGRATION_VERSION="$(jq -r '.entries[-1].tag' apps/web/db/migrations/meta/_journal.json | cut -d_ -f1)"
+          [[ "$MIGRATION_VERSION" =~ ^[0-9]{4}$ ]] || { echo "invalid migration version: $MIGRATION_VERSION" >&2; exit 1; }
+
+          {
+            echo "release=true"
+            echo "tag=$RELEASE_TAG"
+            echo "prev_tag=$PREV_TAG"
+            echo "source_commit=$SOURCE_SHA"
+            echo "build_backup=$BUILD_BACKUP"
+            echo "migration_version=$MIGRATION_VERSION"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        if: steps.plan.outputs.release == 'true'
+        uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+        with:
+          version: v0.34.1
+
+      - name: Log in to GHCR
+        if: steps.plan.outputs.release == 'true'
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push web image
+        id: build-web
+        if: steps.plan.outputs.release == 'true'
+        uses: docker/build-push-action@f9f3042f7e2789586610d6e8b85c8f03e5195baf # v7.2.0
+        with:
+          context: .
+          file: Dockerfile
+          target: runner
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          tags: |
+            ${{ env.IMAGE_NAMESPACE }}/crm-web:${{ steps.plan.outputs.tag }}
+            ${{ env.IMAGE_NAMESPACE }}/crm-web:sha-${{ steps.plan.outputs.source_commit }}
+          cache-from: type=gha,scope=crm-app,ghtoken=${{ secrets.GITHUB_TOKEN }},repository=${{ github.repository }}
+          cache-to: type=gha,mode=max,scope=crm-app,timeout=20m,ignore-error=true
+
+      - name: Build and push migrator image
+        id: build-migrator
+        if: steps.plan.outputs.release == 'true'
+        uses: docker/build-push-action@f9f3042f7e2789586610d6e8b85c8f03e5195baf # v7.2.0
+        with:
+          context: .
+          file: Dockerfile
+          target: migrator
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          tags: |
+            ${{ env.IMAGE_NAMESPACE }}/crm-migrator:${{ steps.plan.outputs.tag }}
+            ${{ env.IMAGE_NAMESPACE }}/crm-migrator:sha-${{ steps.plan.outputs.source_commit }}
+          cache-from: type=gha,scope=crm-app,ghtoken=${{ secrets.GITHUB_TOKEN }},repository=${{ github.repository }}
+
+      - name: Reuse unchanged backup image
+        id: backup-reuse
+        if: steps.plan.outputs.release == 'true'
+        shell: bash
+        env:
+          BUILD_BACKUP: ${{ steps.plan.outputs.build_backup }}
+          PREV_TAG: ${{ steps.plan.outputs.prev_tag }}
+          RELEASE_TAG: ${{ steps.plan.outputs.tag }}
+          SOURCE_COMMIT: ${{ steps.plan.outputs.source_commit }}
+        run: |
+          set -euo pipefail
+          if [ "$BUILD_BACKUP" = "false" ] && [ -n "$PREV_TAG" ]; then
+            digest="$(docker buildx imagetools inspect "${IMAGE_NAMESPACE}/crm-backup:${PREV_TAG}" --format '{{.Manifest.Digest}}' 2>/dev/null || true)"
+            if [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              docker buildx imagetools create \
+                --tag "${IMAGE_NAMESPACE}/crm-backup:${RELEASE_TAG}" \
+                --tag "${IMAGE_NAMESPACE}/crm-backup:sha-${SOURCE_COMMIT}" \
+                "${IMAGE_NAMESPACE}/crm-backup@${digest}"
+              echo "reused=true" >> "$GITHUB_OUTPUT"
+              echo "digest=$digest" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           fi
-          echo "bump=$bump" >> "$GITHUB_OUTPUT"
-          BASE_SHA="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/quality.yml/runs?status=success&per_page=100" --jq '.workflow_runs | map(select(.head_branch == "main" and (.event == "push" or .event == "workflow_dispatch") and .head_sha != env.SOURCE_SHA)) | .[0].head_sha // empty')"
-          export BASE_SHA
-          node .github/workflows/scripts/release-scope.mjs
-      - name: Create next release tag
-        if: steps.scope.outputs.erp == 'true'
-        id: version
+          echo "reused=false" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push backup image
+        id: build-backup
+        if: steps.plan.outputs.release == 'true' && steps.backup-reuse.outputs.reused != 'true'
+        uses: docker/build-push-action@f9f3042f7e2789586610d6e8b85c8f03e5195baf # v7.2.0
+        with:
+          context: docker/backup
+          file: docker/backup/Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          tags: |
+            ${{ env.IMAGE_NAMESPACE }}/crm-backup:${{ steps.plan.outputs.tag }}
+            ${{ env.IMAGE_NAMESPACE }}/crm-backup:sha-${{ steps.plan.outputs.source_commit }}
+          cache-from: type=gha,scope=backup,ghtoken=${{ secrets.GITHUB_TOKEN }},repository=${{ github.repository }}
+          cache-to: type=gha,mode=max,scope=backup,timeout=20m,ignore-error=true
+
+      - name: Publish release manifest and GitHub Release
+        id: publish
+        if: steps.plan.outputs.release == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.plan.outputs.tag }}
+          SOURCE_COMMIT: ${{ steps.plan.outputs.source_commit }}
+          MIGRATION_VERSION: ${{ steps.plan.outputs.migration_version }}
+          WEB_DIGEST: ${{ steps.build-web.outputs.digest }}
+          MIGRATOR_DIGEST: ${{ steps.build-migrator.outputs.digest }}
+          BACKUP_DIGEST: ${{ steps.backup-reuse.outputs.reused == 'true' && steps.backup-reuse.outputs.digest || steps.build-backup.outputs.digest }}
+        run: |
+          set -euo pipefail
+          resolve_digest() {
+            local current=$1
+            local repo=$2
+            if [[ "$current" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              printf '%s\n' "$current"
+              return
+            fi
+            docker buildx imagetools inspect "${IMAGE_NAMESPACE}/${repo}:${RELEASE_TAG}" --format '{{.Manifest.Digest}}'
+          }
+
+          WEB_DIGEST="$(resolve_digest "$WEB_DIGEST" crm-web)"
+          MIGRATOR_DIGEST="$(resolve_digest "$MIGRATOR_DIGEST" crm-migrator)"
+          BACKUP_DIGEST="$(resolve_digest "$BACKUP_DIGEST" crm-backup)"
+          for d in "$WEB_DIGEST" "$MIGRATOR_DIGEST" "$BACKUP_DIGEST"; do
+            [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "invalid image digest: $d" >&2; exit 1; }
+          done
+
+          WEB_IMAGE="${IMAGE_NAMESPACE}/crm-web@${WEB_DIGEST}"
+          MIGRATOR_IMAGE="${IMAGE_NAMESPACE}/crm-migrator@${MIGRATOR_DIGEST}"
+          BACKUP_IMAGE="${IMAGE_NAMESPACE}/crm-backup@${BACKUP_DIGEST}"
+          BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+          jq -n \
+            --arg release_tag "$RELEASE_TAG" \
+            --arg release_version "${RELEASE_TAG#v}" \
+            --arg migration_version "$MIGRATION_VERSION" \
+            --arg source_commit "$SOURCE_COMMIT" \
+            --arg build_time "$BUILD_TIME" \
+            --arg web_image "${IMAGE_NAMESPACE}/crm-web" \
+            --arg web_ref "$WEB_IMAGE" \
+            --arg web_digest "$WEB_DIGEST" \
+            --arg migrator_image "${IMAGE_NAMESPACE}/crm-migrator" \
+            --arg migrator_ref "$MIGRATOR_IMAGE" \
+            --arg migrator_digest "$MIGRATOR_DIGEST" \
+            --arg backup_image "${IMAGE_NAMESPACE}/crm-backup" \
+            --arg backup_ref "$BACKUP_IMAGE" \
+            --arg backup_digest "$BACKUP_DIGEST" \
+            '{
+              release_tag: $release_tag,
+              release_version: $release_version,
+              migration_version: $migration_version,
+              source_commit: $source_commit,
+              build_time: $build_time,
+              images: [
+                {name: "backup", image: $backup_image, image_ref: $backup_ref, digest: $backup_digest},
+                {name: "migrator", image: $migrator_image, image_ref: $migrator_ref, digest: $migrator_digest},
+                {name: "web", image: $web_image, image_ref: $web_ref, digest: $web_digest}
+              ]
+            }' > release-manifest.json
+
+          jq -e --arg tag "$RELEASE_TAG" --arg commit "$SOURCE_COMMIT" '
+            .release_tag == $tag and
+            .source_commit == $commit and
+            (.release_version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and
+            (.migration_version | test("^[0-9]{4}$")) and
+            (.images | length == 3) and
+            ([.images[].name] | sort == ["backup", "migrator", "web"]) and
+            all(.images[]; (.digest | test("^sha256:[0-9a-f]{64}$")))
+          ' release-manifest.json >/dev/null
+
+          gh release view "$RELEASE_TAG" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --verify-tag --generate-notes --title "$RELEASE_TAG"
+          gh release upload "$RELEASE_TAG" release-manifest.json --clobber
+
+          {
+            echo "web_image=$WEB_IMAGE"
+            echo "migrator_image=$MIGRATOR_IMAGE"
+            echo "backup_image=$BACKUP_IMAGE"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "### Released $RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+          echo "Commit: $SOURCE_COMMIT" >> "$GITHUB_STEP_SUMMARY"
+          echo "Backup rebuilt: ${{ steps.plan.outputs.build_backup }} (reused cached digest: ${{ steps.backup-reuse.outputs.reused }})" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-staging:
+    needs: release
+    if: needs.release.outputs.should_deploy == 'true' && inputs.skip_staging != true
+    runs-on: self-hosted
+    environment: staging
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      STAGING_DIR: /home/internalops/crm-staging-app
+      RELEASE_TAG: ${{ needs.release.outputs.release_tag }}
+    steps:
+      - name: Check out deployment assets
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ needs.release.outputs.release_tag }}
+          sparse-checkout: deploy/client
+          persist-credentials: false
+
+      - name: Deploy release to staging
+        env:
+          SKIP_BACKUP_PREFLIGHT: "true"
         shell: bash
         run: |
           set -euo pipefail
-          existing_tag="$(git tag --points-at "$SOURCE_SHA" --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)"
-          if [ -n "$existing_tag" ]; then
-            echo "release=true" >> "$GITHUB_OUTPUT"
-            echo "tag=$existing_tag" >> "$GITHUB_OUTPUT"
-            exit 0
+          [ -f "$STAGING_DIR/.env" ] || { echo "staging env is missing: $STAGING_DIR/.env" >&2; exit 1; }
+          grep -qx 'DEPLOYMENT_ENV=staging' "$STAGING_DIR/.env" || { echo "refusing: $STAGING_DIR/.env is not DEPLOYMENT_ENV=staging" >&2; exit 1; }
+
+          TEMP_DIR="$(mktemp -d)"
+          echo "TEMP_DIR=$TEMP_DIR" >> "$GITHUB_ENV"
+          export DOCKER_CONFIG="$TEMP_DIR/docker-auth"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern release-manifest.json --dir "$TEMP_DIR" --clobber
+
+          install -d -m 0700 "$STAGING_DIR" "$STAGING_DIR/ops"
+          install -m 0700 deploy/client/*.sh "$STAGING_DIR/"
+          install -m 0644 deploy/client/compose.yaml deploy/client/Caddyfile "$STAGING_DIR/"
+          install -m 0600 "$TEMP_DIR/release-manifest.json" "$STAGING_DIR/release-manifest.json"
+          rm -f "$STAGING_DIR/verify-images.sh"
+
+          "$STAGING_DIR/apply-release-manifest.sh" "$STAGING_DIR/.env" "$STAGING_DIR/release-manifest.json" "$RELEASE_TAG"
+          "$STAGING_DIR/deploy.sh" "$STAGING_DIR/.env"
+
+      - name: Publish staging summary
+        if: always()
+        env:
+          STAGING_RESULT: ${{ job.status }}
+        shell: bash
+        run: |
+          echo "### Staging deploy: $STAGING_RESULT" >> "$GITHUB_STEP_SUMMARY"
+          echo "URL: https://staging-app.quandatics.com" >> "$GITHUB_STEP_SUMMARY"
+          echo "Release: ${RELEASE_TAG:-unresolved}" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$STAGING_RESULT" = "success" ]; then
+            echo "Deployed to staging. Production was NOT auto-deployed — run \`deploy-production\` with \`release_tag=${RELEASE_TAG}\` when ready." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Staging deploy failed. Re-run the workflow or run it via workflow_dispatch with \`ref=${RELEASE_TAG}\` after fixing." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-          latest="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)"
-          [[ "$latest" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || { echo "no valid release tag found" >&2; exit 1; }
-          major="${BASH_REMATCH[1]}"
-          minor="${BASH_REMATCH[2]}"
-          patch="${BASH_REMATCH[3]}"
-          case "${{ steps.scope.outputs.bump }}" in
-            major)
-              major=$((major + 1)); minor=0; patch=0
-              ;;
-            minor)
-              minor=$((minor + 1)); patch=0
-              ;;
-            *)
-              patch=$((patch + 1))
-              ;;
-          esac
-          release_tag="v${major}.${minor}.${patch}"
-          git config user.name github-actions[bot]
-          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          git tag -a "$release_tag" "$SOURCE_SHA" -m "Release $release_tag"
-          git push origin "$release_tag"
-          echo "release=true" >> "$GITHUB_OUTPUT"
-          echo "tag=$release_tag" >> "$GITHUB_OUTPUT"
-      - name: Build signed release
-        if: steps.version.outputs.release == 'true'
-        env:
-          RELEASE_TAG: ${{ steps.version.outputs.tag }}
-        run: gh workflow run release-images.yml --ref main -f ref="$RELEASE_TAG"
+      - name: Clean temporary files
+        if: always()
+        shell: bash
+        run: |
+          if [ -n "${TEMP_DIR:-}" ] && [ -d "$TEMP_DIR" ]; then
+            rm -rf -- "$TEMP_DIR"
+          fi

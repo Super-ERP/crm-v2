@@ -2,28 +2,31 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
 
-const workflow = readFileSync(new URL("../deploy.yml", import.meta.url), "utf8")
+const { parse } = await import("yaml")
+
+const workflowSource = readFileSync(new URL("../deploy.yml", import.meta.url), "utf8")
+const workflow = parse(workflowSource)
 const updater = readFileSync(new URL("../../../deploy/client/apply-release-manifest.sh", import.meta.url), "utf8")
 
-test("production deploy uses only a signed source-free release bundle", () => {
-  assert.match(workflow, /workflow_dispatch:/)
-  assert.doesNotMatch(workflow, /workflow_run:/)
-  assert.match(workflow, /environment: production/)
-  assert.match(workflow, /client-deployment-bundle-/)
-  assert.match(workflow, /gh run download/)
-  assert.match(workflow, /inputs\.operation/)
-  assert.doesNotMatch(workflow, /Prepare signed backup evidence for deployed release/)
-  assert.doesNotMatch(workflow, /ARTIFACT_ID/)
-  assert.doesNotMatch(workflow, /\\bunzip\\b/)
-  assert.match(workflow, /docker login ghcr\.io/)
-  assert.match(workflow, /--password-stdin/)
-  assert.match(workflow, /DOCKER_CONFIG/)
-  assert.match(workflow, /cosign verify-blob/)
-  assert.match(workflow, /WORKFLOW_IDENTITY=.*refs\/heads\/main/)
-  assert.match(workflow, /--certificate-identity "\$WORKFLOW_IDENTITY"/)
-  assert.match(workflow, /apply-release-manifest\.sh/)
-  assert.match(workflow, /"\$CLIENT_DIR\/deploy\.sh"/)
-  assert.doesNotMatch(workflow, /actions\/checkout|docker compose|--build|git clone|git fetch/)
+test("production deploy is manual-only on self-hosted production runner without extra signing bloat", () => {
+  assert.ok(workflow.on?.workflow_dispatch)
+  assert.equal(workflow.on?.workflow_run, undefined)
+  assert.equal(workflow.on?.push, undefined)
+  assert.deepEqual(workflow.on.workflow_dispatch.inputs.operation.options, ["Deploy latest", "Roll back"])
+  assert.equal(workflow.on.workflow_dispatch.inputs.release_tag.required, false)
+  assert.equal(workflow.on.workflow_dispatch.inputs.release_run_id, undefined)
+  assert.equal(workflow.on.workflow_dispatch.inputs.bundle_sha256, undefined)
+
+  const job = workflow.jobs?.deploy
+  assert.equal(job?.["runs-on"], "self-hosted")
+  assert.equal(job?.environment, "production")
+  assert.match(workflowSource, /DEPLOYMENT_ENV=production/)
+  assert.match(workflowSource, /docker login ghcr\.io/)
+  assert.match(workflowSource, /--password-stdin/)
+  assert.match(workflowSource, /DOCKER_CONFIG/)
+  assert.match(workflowSource, /apply-release-manifest\.sh/)
+  assert.match(workflowSource, /"\$CLIENT_DIR\/deploy\.sh"/)
+  assert.doesNotMatch(workflowSource, /cosign|trivy|sbom-action|smoke-release|docker compose|--build/)
 })
 
 test("manifest updater pins three exact ERP digest repositories", () => {
@@ -32,29 +35,11 @@ test("manifest updater pins three exact ERP digest repositories", () => {
   }
   assert.match(updater, /sha256:\[0-9a-f\]\{64\}/)
   assert.match(updater, /\.images \| length == 3/)
+  assert.doesNotMatch(updater, /release-images\.yml/)
 })
 
-test('rollback rejects migration downgrades before installing any bundle files', () => {
-  assert.match(workflow, /options: \[Deploy latest, Roll back\]/)
-  const guard = workflow.indexOf('Rollback crosses database migrations')
-  assert.ok(guard > 0 && guard < workflow.indexOf('install -d -m 0700'))
-})
-
-// Product branding must not rename the GitHub organization that owns packages.
-test("image publication and staging use the authorized registry namespace", () => {
-  const images = readFileSync(new URL("../release-images.yml", import.meta.url), "utf8")
-  const staging = readFileSync(new URL("../deploy-staging.yml", import.meta.url), "utf8")
-  assert.match(images, /IMAGE_NAMESPACE: ghcr\.io\/super-erp/)
-  assert.match(staging, /ghcr\.io\/super-erp\/crm-/)
-})
-
-test("staging publishes pinned bundle checksum without auto-promoting production", () => {
-  const staging = readFileSync(new URL("../deploy-staging.yml", import.meta.url), "utf8")
-  assert.doesNotMatch(staging, /gh workflow run deploy\.yml/)
-  assert.match(staging, /BUNDLE_SHA256/)
-  assert.match(staging, /RELEASE_RUN_ID/)
-  assert.match(workflow, /RELEASE_RUN_ID: \$\{\{ inputs\.release_run_id \}\}/)
-  assert.match(workflow, /BUNDLE_SHA256: \$\{\{ inputs\.bundle_sha256 \}\}/)
-  assert.ok(workflow.indexOf("sha256sum --check") > workflow.indexOf("gh run download"))
-  assert.ok(workflow.indexOf("sha256sum --check") < workflow.indexOf("tar -xzf"))
+test("rollback rejects migration downgrades before installing deployment files", () => {
+  const guard = workflowSource.indexOf("Rollback crosses database migrations")
+  const installStep = workflowSource.indexOf("install -d -m 0700")
+  assert.ok(guard > 0 && installStep > guard, "migration rollback guard must execute before file install")
 })
