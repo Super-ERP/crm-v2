@@ -2,6 +2,7 @@ import type { QuotationDocument } from "../../actions"
 import { formatQuantity } from "@/lib/quotation-quantity"
 import { QuotationDescription } from "@/components/quotation-description-view"
 import { lineSubaccountLabel } from "@/lib/quotation-subaccount-label"
+import { quotationTaxLabel } from "@/lib/quotation-tax-label"
 
 function date(value: Date | string | null): string {
   if (!value) return ""
@@ -21,19 +22,6 @@ function money(value: string | number, currency: string): string {
     maximumFractionDigits: 2,
   }).format(Number(value))
   return `${currency}${amount}`
-}
-
-function taxLabel(doc: QuotationDocument): string {
-  const snapshot = doc.quotation.taxRateSnapshot
-  const selected = doc.taxSetting
-  // A sent quotation keeps its frozen rate even if the live tax setting is
-  // subsequently edited. Drafts use the currently selected setting's name.
-  if (selected?.name.trim() && (snapshot == null || Number(snapshot) === Number(selected.ratePercent))) {
-    return selected.name.trim()
-  }
-  const rate = snapshot ?? selected?.ratePercent
-  const numericRate = rate == null ? NaN : Number(rate)
-  return Number.isFinite(numericRate) ? `SST@${numericRate}%` : "Tax"
 }
 
 function addressLines(doc: QuotationDocument): string[] {
@@ -181,7 +169,7 @@ export function QmQuotationDocument({ doc, template = "qm" }: { doc: QuotationDo
             <col className="qm-col-subtotal" />
           </colgroup>
           <thead><tr>
-            <th>Item</th><th>Description</th><th>Quantity</th><th>UOM</th><th>Unit Price</th>{hasLineDiscounts ? <th>Discount</th> : null}<th>Sub-total</th>
+            <th>Item</th><th>Description</th><th>Quantity</th><th>UOM</th><th>Unit Price{doc.quotation.taxInclusive ? " (incl. tax)" : ""}</th>{hasLineDiscounts ? <th>Discount</th> : null}<th>Sub-total</th>
           </tr></thead>
             {doc.lines.map((line, index) => {
               const { subject, description } = subjectAndDescription(line.description, index)
@@ -189,7 +177,7 @@ export function QmQuotationDocument({ doc, template = "qm" }: { doc: QuotationDo
                 .replace(/^([\t ]*)- /gm, "$1\\- ")
                 .replace(/^([\t ]*)#(?=\s)/gm, "$1\\#")
               return (
-                <tbody key={line.id} className={index % 2 === 1 ? "qm-row-alt" : ""}>
+                <tbody key={line.id ?? index} className={index % 2 === 1 ? "qm-row-alt" : ""}>
                   <tr>
                     <td className="qm-item-no">{index + 1}</td>
                     <td className="qm-description">
@@ -217,7 +205,7 @@ export function QmQuotationDocument({ doc, template = "qm" }: { doc: QuotationDo
               <div><strong>Discount</strong><span>-{money(discount, currency)}</span></div>
             </> : null}
             <div><strong>Total Excluding Tax</strong><span>{money(netSubtotal, currency)}</span></div>
-            <div><strong>{taxLabel(doc)}</strong><span>{money(quote.taxTotal, currency)}</span></div>
+            <div><strong>{quotationTaxLabel(doc)}</strong><span>{money(quote.taxTotal, currency)}</span></div>
             <div><strong>Total Including Tax</strong><span>{money(quote.total, currency)}</span></div>
         </div>
         {notes.length ? (

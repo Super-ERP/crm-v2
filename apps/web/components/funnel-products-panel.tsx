@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { formatMoney } from "@/lib/format"
+import { RecordReference } from "@/components/record-reference"
+import { canOpenRecord, type LinkAccess } from "@/lib/record-link-access"
 import { showActionError } from "@/lib/show-action-error"
 import type { ProductOption } from "@/lib/lookups"
 type ProjectNatureOption = { code: string; name: string }
@@ -73,11 +75,13 @@ function toDraftRows(rows: FunnelProductRow[]): EditableProductRow[] {
 export function FunnelProductsPanel({
   funnelId,
   initialRows,
+  links,
   currency,
   canEdit,
   primaryQuotationId,
   primaryQuoteNumber,
   primaryQuoteNet,
+  unitPriceTaxInclusive = false,
   dealScopeMode = "synced",
   canToggleMode = false,
   catalogProducts,
@@ -88,11 +92,15 @@ export function FunnelProductsPanel({
 }: {
   funnelId: string
   initialRows: FunnelProductRow[]
+  /** Related records this viewer can open. */
+  links?: LinkAccess
   currency: string
   canEdit: boolean
   primaryQuotationId: string | null
   primaryQuoteNumber: string | null
   primaryQuoteNet: string | null
+  /** Rows synced from a tax-inclusive quotation keep its unit prices; net amounts stay excl. tax. */
+  unitPriceTaxInclusive?: boolean
   dealScopeMode?: "synced" | "independent"
   canToggleMode?: boolean
   catalogProducts: ProductOption[]
@@ -122,11 +130,12 @@ export function FunnelProductsPanel({
 
   const [togglingMode, setTogglingMode] = React.useState(false)
   const isIndependent = dealScopeMode === "independent"
+  const unitPriceLabel = unitPriceTaxInclusive ? "Unit price (incl. tax)" : "Unit price"
   const hasSubaccounts = accountFamily.length > 1
   const activeRows = editing ? draft : toDraftRows(savedRows)
   const totalCents = activeRows.reduce((acc, r) => acc + toCents(r.totalPrice), 0)
   const targetCents = primaryQuotationId && primaryQuoteNet != null ? toCents(primaryQuoteNet) : null
-  const diffCents = targetCents == null ? 0 : targetCents - totalCents
+  const diffCents = targetCents == null ? 0 : totalCents - targetCents
   const sumMatched = isIndependent || targetCents == null || diffCents === 0
 
   async function handleToggleMode(nextMode: "synced" | "independent") {
@@ -247,7 +256,7 @@ export function FunnelProductsPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span>
-            Deal Scope total:{" "}
+            Deal Scope total (excl. tax):{" "}
             <strong className="text-foreground tabular-nums">
               {formatMoney(formatCents(totalCents), currency)}
             </strong>
@@ -268,7 +277,7 @@ export function FunnelProductsPanel({
               )}
               {sumMatched
                 ? `Matches primary ${primaryQuoteNumber ?? ""} (${formatMoney(primaryQuoteNet, currency)})`
-                : `Difference vs primary ${primaryQuoteNumber ?? ""}: ${formatMoney(formatCents(diffCents), currency)}`}
+                : `${formatMoney(formatCents(Math.abs(diffCents)), currency)} ${diffCents > 0 ? "over" : "short of"} primary ${primaryQuoteNumber ?? ""}`}
             </Badge>
           ) : (
             <Badge variant="outline">Unlocked (no primary quotation selected)</Badge>
@@ -357,9 +366,9 @@ export function FunnelProductsPanel({
                 {projectNatures.length > 0 ? <th className="p-2 font-medium">Nature</th> : null}
                 <th className="w-16 p-2 font-medium">UOM</th>
                 <th className="w-20 p-2 text-right font-medium">Qty</th>
-                <th className="w-24 p-2 text-right font-medium">Unit price</th>
+                <th className="w-24 p-2 text-right font-medium">{unitPriceLabel}</th>
                 <th className="w-24 p-2 text-right font-medium">Discount</th>
-                <th className="w-28 p-2 text-right font-medium">Net ({currency})</th>
+                <th className="w-28 p-2 text-right font-medium">Net {currency} (excl. tax)</th>
                 <th className="w-10 p-2" />
               </tr>
             </thead>
@@ -496,8 +505,8 @@ export function FunnelProductsPanel({
                 {hasSubaccounts ? <th className="px-3 py-2 font-medium">Subaccount</th> : null}
                 <th className="px-3 py-2 font-medium">UOM</th>
                 <th className="px-3 py-2 text-right font-medium">Qty</th>
-                <th className="px-3 py-2 text-right font-medium">Unit price</th>
-                <th className="px-3 py-2 text-right font-medium">Net ({currency})</th>
+                <th className="px-3 py-2 text-right font-medium">{unitPriceLabel}</th>
+                <th className="px-3 py-2 text-right font-medium">Net {currency} (excl. tax)</th>
               </tr>
             </thead>
             <tbody className="divide-y">
@@ -505,7 +514,7 @@ export function FunnelProductsPanel({
                 <tr key={row.id}>
                   <td className="px-3 py-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      {row.productId ? (
+                      {canOpenRecord(links, "product", row.productId) ? (
                         <Link href={`/products/${row.productId}`} className="font-medium link">
                           {row.description}
                         </Link>
@@ -519,14 +528,18 @@ export function FunnelProductsPanel({
                       ) : null}
                       {row.quoteNumber ? (
                         <Badge variant="outline" className="text-[11px]">
-                          {row.quoteNumber}
+                          {row.quotationId
+                            ? <RecordReference href={`/quotations/${row.quotationId}`} label={row.quoteNumber} available={canOpenRecord(links, "quotation", row.quotationId)} />
+                            : row.quoteNumber}
                         </Badge>
                       ) : null}
                     </div>
                   </td>
                   {hasSubaccounts ? (
                     <td className="px-3 py-2 text-xs text-muted-foreground">
-                      {row.accountName ?? "—"}
+                      {row.accountId && row.accountName
+                        ? <RecordReference href={`/accounts/${row.accountId}`} label={row.accountName} available={canOpenRecord(links, "account", row.accountId)} />
+                        : row.accountName ?? "—"}
                     </td>
                   ) : null}
                   <td className="px-3 py-2 text-xs text-muted-foreground">

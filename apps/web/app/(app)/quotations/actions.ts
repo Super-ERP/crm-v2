@@ -1,8 +1,8 @@
 "use server"
 import { canEditQuotationAtStatus, isQuotationLapsed, lapsedQuotationBlocker, quotationEditBlockedMessage, returnToDraftBlocker } from "@/lib/quotation-role-rules"
 import { updateQuotationLines } from "@/server/services/quotation-lines"
-import { reassignPrimaryAfterRemoval } from "@/server/services/quotation-primary"
-import { assertNoPendingWonRequest } from "@/server/services/quotation-won"
+import { relinkOpenMilestones, reassignPrimaryAfterRemoval } from "@/server/services/quotation-primary"
+import { assertNoPendingWonRequest, assertNoPendingWonRequestOnFunnel } from "@/server/services/quotation-won"
 import { isPrimaryEligibleStatus } from "@/lib/quotation-primary"
 
 import { activeProjectCodeFunnel } from "@/server/services/project-code-visibility"
@@ -16,6 +16,7 @@ import { alias } from "drizzle-orm/pg-core"
 import { revalidatePath } from "next/cache"
 import { withTenant, type Tx } from "@/lib/actions"
 import { PERMISSIONS } from "@/lib/permissions"
+import { formatMoney } from "@/lib/format"
 import { runAction, type ActionResult } from "@/lib/action-result"
 import { quotationsList, quotationsGet, quotationsFilterOptions, type QuotationFilterOptions } from "@/lib/api-readers"
 import { normalizeQuotationListQuery } from "@/lib/quotation-list-query"
@@ -74,11 +75,16 @@ import {
   assertQuotationTransition,
 } from "@/lib/quotation-transitions"
 import { canCreateQuotationRevision } from "@/lib/quotation-revision-policy"
+import { canOpenRecord } from "@/lib/record-link-access"
+import { recordLinkAccess } from "@/server/services/record-link-access"
 
 export type QuotationRow = typeof quotations.$inferSelect
 export type QuotationLineRow = typeof quotationLineItems.$inferSelect
 
 export type QuotationListItem = QuotationRow & {
+  accountCanView?: boolean
+  opportunityCanView?: boolean
+  funnelCanView?: boolean
   projectCode?: string | null
   crossDealProjectCode?: string | null
   accountId: string | null
@@ -149,7 +155,21 @@ export type QuotationDetail = {
 /** One bounded page, filtered and sorted across all visible quotations. */
 export async function listQuotationPage(input: ServerTableQuery): Promise<{ rows: QuotationListItem[]; total: number }> {
   return withTenant(PERMISSIONS.QUOTATION_VIEW, async (tx, ctx) => {
-    return quotationsList(tx, ctx, normalizeQuotationListQuery(input))
+    const page = await quotationsList(tx, ctx, normalizeQuotationListQuery(input))
+    const links = await recordLinkAccess(tx, ctx, {
+      account: page.rows.map((row) => row.accountId),
+      opportunity: page.rows.map((row) => row.opportunityId),
+      funnel: page.rows.map((row) => row.funnelId),
+    })
+    return {
+      ...page,
+      rows: page.rows.map((row) => ({
+        ...row,
+        accountCanView: canOpenRecord(links, "account", row.accountId),
+        opportunityCanView: canOpenRecord(links, "opportunity", row.opportunityId),
+        funnelCanView: canOpenRecord(links, "funnel", row.funnelId),
+      })),
+    }
   })
 }
 
@@ -1346,7 +1366,8 @@ async function createQuotationCopy(
           taxTotal: source.taxTotal,
           total: source.total,
           quoteDate: mode === "duplicate" ? toDateString() : source.quoteDate,
-          validUntil: mode === "duplicate" ? null : source.validUntil,
+          // A lapsed date would let the revision be approved and then refused at Send.
+          validUntil: mode === "duplicate" || isQuotationLapsed(source.validUntil, businessToday()) ? null : source.validUntil,
           notes: source.notes,
           delivery: source.delivery,
           paymentTerm: source.paymentTerm,
@@ -1447,6 +1468,9 @@ export async function submitQuotationForApproval(
       const approverId = route.direct ? ctx.memberId : route.approverMemberId
       const status = route.direct ? "approved" : "pending_approval"
       assertQuotationTransition(quotation.status, "pending_approval")
+      if (!ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY) && isQuotationLapsed(quotation.validUntil, businessToday())) {
+        throw new Error(`The Valid Until date (${quotation.validUntil}) has passed, so this quotation could not be sent after approval. Set a new Valid Until date first.`)
+      }
 
       await tx
         .update(quotations)
@@ -1489,7 +1513,8 @@ export async function submitQuotationForApproval(
           emailDetails: [
             { label: "Quotation", value: quotation.quoteNumber },
             { label: "Funnel", value: funnelName },
-            { label: "Total", value: `${quotation.currency} ${quotation.total}` },
+            { label: "Net total (excl. tax)", value: formatMoney(Number(quotation.subtotal) - Number(quotation.discountTotal), quotation.currency) },
+            { label: "Total (incl. tax)", value: formatMoney(quotation.total, quotation.currency) },
             { label: "Submitted By", value: requesterName },
           ],
         })
@@ -2009,6 +2034,7 @@ export async function setPrimaryQuotation(
     if (opp.status === "lost") {
       throw new Error("Cannot change the primary quotation on a Closed Lost Funnel.")
     }
+    await assertNoPendingWonRequestOnFunnel(tx, ctx.tenantId, q.funnelId)
     if (q.currency && opp.currency && q.currency !== opp.currency) {
       throw new Error(
         `Quotation currency (${q.currency}) must match the Funnel currency (${opp.currency}) before setting it as primary.`
@@ -2042,30 +2068,7 @@ export async function setPrimaryQuotation(
     await syncFunnelProductsFromQuote(tx, ctx.tenantId, q.funnelId, id)
     await syncOpportunityAmount(tx, ctx, q.funnelId)
     if (opp.dealScopeMode !== "independent") {
-      await tx.execute(sql`
-        update payment_milestones m
-        set quotation_id = ${id},
-            quotation_line_item_id = null,
-            updated_at = now()
-        where m.tenant_id = ${ctx.tenantId}
-          and m.funnel_id = ${q.funnelId}
-          and m.deleted_at is null
-          and m.status <> 'invoiced'
-          and not exists (
-            select 1 from finance_docs d
-            where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'
-          )
-          and (
-            m.quotation_id is distinct from ${id}
-            or (
-              m.quotation_line_item_id is not null
-              and not exists (
-                select 1 from quotation_line_items li
-                where li.id = m.quotation_line_item_id and li.quotation_id = ${id}
-              )
-            )
-          )
-      `)
+      await relinkOpenMilestones(tx, ctx.tenantId, q.funnelId, id)
     }
     await writeAudit(tx, ctx, {
       action: "quotation.set_primary",

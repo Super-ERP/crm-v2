@@ -3,6 +3,7 @@
 import * as React from "react"
 import { ChevronDownIcon } from "lucide-react"
 
+import { RecordReference } from "@/components/record-reference"
 import { FieldRow } from "@/components/detail-page"
 import { Combobox } from "@/components/ui/combobox"
 import { Input } from "@/components/ui/input"
@@ -64,19 +65,21 @@ function AnalysisRow({
 export function OpportunityAnalysis({
   opportunity,
   contact,
+  contactCanView = false,
   contactOptions,
   canEdit,
   onSave,
 }: {
   opportunity: Opportunity
   contact?: OpportunityContainerDetail["powerSponsorContact"]
+  contactCanView?: boolean
   contactOptions: { value: string; label: string }[]
   canEdit: boolean
   onSave: (patch: OpportunityContainerUpdateInput) => Promise<void>
 }) {
   const o = opportunity
   const contactDisplay = contact ? (
-    <span className="link">{contact.name}</span>
+    <RecordReference href={`/persons/${contact.id}`} label={contact.name} available={contactCanView} />
   ) : (
     "—"
   )

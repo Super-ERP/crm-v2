@@ -613,10 +613,10 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
     await mark(repCtx, input(quote))
     const project = randomUUID()
     await pg`insert into projects(id,tenant_id,project_code,name,account_id,funnel_id) values(${project},${tenant},${`P-${project.slice(0, 8)}`},'Proj',${account},${funnel})`
-    await expect(undo(saCtx, quote)).rejects.toThrow("Archive or unlink the Project first")
+    await expect(undo(saCtx, quote)).rejects.toThrow("Request Void on that Project first")
     await pg`update projects set deleted_at=now() where id=${project}`
     await pg`insert into projects(id,tenant_id,project_code,name,account_id,quotation_id) values(${randomUUID()},${tenant},${`P-${randomUUID().slice(0, 8)}`},'Proj2',${account},${quote})`
-    await expect(undo(saCtx, quote)).rejects.toThrow("Archive or unlink the Project first")
+    await expect(undo(saCtx, quote)).rejects.toThrow("Request Void on that Project first")
     expect((await quoteRow(quote)).status).toBe("won")
   })
 

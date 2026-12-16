@@ -6,6 +6,7 @@ import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
 import { getPaymentMilestone } from "../actions"
 import { listFunnelAccountFamily, listOpportunityProducts } from "@/app/(app)/funnel/actions"
+import { pageLinkAccess } from "@/server/services/record-link-access"
 import { PaymentMilestoneDetailBody } from "../payment-milestone-detail-body"
 
 export default async function PaymentMilestoneDetailPage({
@@ -24,7 +25,7 @@ export default async function PaymentMilestoneDetailPage({
   const [funnelProducts, accountFamily] = await Promise.all([
     canLoadFunnelRefs
       ? listOpportunityProducts(milestone.funnelId!).then((rows) =>
-          rows.map((p) => ({ id: p.id, description: p.description, totalPrice: p.totalPrice }))
+          rows.map((p) => ({ id: p.id, productId: p.productId, description: p.description, totalPrice: p.totalPrice }))
         )
       : Promise.resolve([]),
     canLoadFunnelRefs
@@ -33,6 +34,12 @@ export default async function PaymentMilestoneDetailPage({
         )
       : Promise.resolve([]),
   ])
+
+  const links = await pageLinkAccess({
+    project: [milestone.projectId],
+    account: [milestone.accountId, ...accountFamily.map((account) => account.id)],
+    product: funnelProducts.map((product) => product.productId),
+  })
 
   // Inline editing goes through updateFunnelMilestone, which only handles
   // funnel-attached milestones — project-only rows stay read-only here.
@@ -46,6 +53,7 @@ export default async function PaymentMilestoneDetailPage({
 
         <PaymentMilestoneDetailBody
           milestone={milestone}
+          links={links}
           funnelProducts={funnelProducts}
           accountFamily={accountFamily}
           canManage={canManage}

@@ -57,7 +57,7 @@ export async function getSalesVoidImpact(tx:Tx,ctx:ServerContext,target:VoidTarg
   const [parent]=await tx.execute<{primary:string|null}>(sql`select primary_quotation_id as primary from funnels where tenant_id=${tenant} and id=${data.funnel_id}`)
   if(parent?.primary===id) {
    const [next]=await tx.execute<{number:string;net:string;currency:string}>(sql`select q.quote_number as number,(q.subtotal-q.discount_total)::text as net,q.currency from quotations q join funnels f on f.id=q.funnel_id and f.tenant_id=q.tenant_id where q.tenant_id=${tenant} and q.funnel_id=${data.funnel_id} and q.id<>${id} and q.deleted_at is null and q.status in ('approved','sent','won') and q.currency=f.currency order by case when q.status='won' then 0 else 1 end, q.created_at desc,q.id desc limit 1`)
-   effects.push(next?`Primary becomes ${next.number}; the quoted funnel value becomes ${next.net} ${next.currency} before tax.`:'No eligible quote remains: the primary link and quoted amount are cleared while the Funnel Product List and independent funnel estimate are retained.')
+   effects.push(next?`Primary becomes ${next.number}; the quoted funnel value becomes ${next.net} ${next.currency} before tax.`:'No eligible quotation remains: the primary link and quoted amount are cleared while the Deal Scope and independent funnel estimate are retained.')
   }else effects.push('This is not the primary quotation; the selected primary and its quoted value stay unchanged.')
   effects.push('Historical quotation amounts remain unchanged.');break
  case 'project':

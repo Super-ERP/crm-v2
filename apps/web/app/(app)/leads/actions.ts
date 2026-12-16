@@ -21,15 +21,25 @@ import { getAccountFamily } from "@/server/services/account-family"
 import { logActivity } from "@/server/services/activity"
 import { recordChanges } from "@/server/services/changes/record"
 import { runAction, type ActionResult } from "@/lib/action-result"
+import { canOpenRecord } from "@/lib/record-link-access"
+import { recordLinkAccess } from "@/server/services/record-link-access"
 import {
   ownsOrManages,
   ownerScope,
+  visibleMemberIds,
   canManageAllRecords,
 } from "@/lib/access-scope"
 import { manageableMemberIds } from "@/lib/write-scope"
 import { clean, normalizeLeadInput, type LeadInput } from "@/lib/lead-rules"
 
 export type Lead = typeof leads.$inferSelect
+
+/** List row with flags for the converted records the viewer can open. */
+export type LeadListItem = Lead & {
+  convertedAccountCanView: boolean
+  convertedPersonCanView: boolean
+  convertedOpportunityCanView: boolean
+}
 
 export type { LeadInput } from "@/lib/lead-rules"
 
@@ -46,9 +56,42 @@ function requireEmail(v?: string | null): string {
   return email
 }
 
-export async function listLeadPage(input: ServerTableQuery): Promise<{ rows: Lead[]; total: number }> {
-  return withTenant(PERMISSIONS.LEAD_VIEW, (tx, ctx) => leadsList(tx, ctx,
-    normalizeRecordListQuery(input, ["name", "company", "status", "ownerName", "source", "createdAt"], ["status", "source", "ownerName"], getTableFields("leads"))))
+export async function listLeadPage(input: ServerTableQuery): Promise<{ rows: LeadListItem[]; total: number }> {
+  return withTenant(PERMISSIONS.LEAD_VIEW, async (tx, ctx) => {
+    const page = await leadsList(tx, ctx,
+      normalizeRecordListQuery(input, ["name", "company", "status", "ownerName", "source", "createdAt"], ["status", "source", "ownerName"], getTableFields("leads")))
+    const links = await recordLinkAccess(tx, ctx, {
+      account: page.rows.map((row) => row.convertedAccountId),
+      person: page.rows.map((row) => row.convertedPersonId),
+      opportunity: page.rows.map((row) => row.convertedOpportunityId),
+    })
+    return {
+      ...page,
+      rows: page.rows.map((row) => ({
+        ...row,
+        convertedAccountCanView: canOpenRecord(links, "account", row.convertedAccountId),
+        convertedPersonCanView: canOpenRecord(links, "person", row.convertedPersonId),
+        convertedOpportunityCanView: canOpenRecord(links, "opportunity", row.convertedOpportunityId),
+      })),
+    }
+  })
+}
+
+/** Leads converted into this Account or Opportunity that the viewer can open. */
+export async function listSourceLeads(target: { accountId: string } | { opportunityId: string }): Promise<{ id: string; name: string }[]> {
+  const ctx = await requireContext()
+  if (!ctx.can(PERMISSIONS.LEAD_VIEW)) return []
+  return withTenant(PERMISSIONS.LEAD_VIEW, async (tx, tctx) => tx
+    .select({ id: leads.id, name: leads.name })
+    .from(leads)
+    .where(and(
+      "accountId" in target ? eq(leads.convertedAccountId, target.accountId) : eq(leads.convertedOpportunityId, target.opportunityId),
+      eq(leads.tenantId, tctx.tenantId),
+      isNull(leads.deletedAt),
+      ownerScope(leads.ownerMemberId, await visibleMemberIds(tx, tctx))
+    ))
+    .orderBy(leads.createdAt, leads.id)
+    .limit(5))
 }
 
 export async function listLeadFilterSources(): Promise<string[]> {

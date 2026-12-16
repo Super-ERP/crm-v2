@@ -11,6 +11,8 @@ import { revalidatePath } from "next/cache"
 import { and, or, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm"
 import { withTenant } from "@/lib/actions"
 import { PERMISSIONS } from "@/lib/permissions"
+import { canOpenRecord } from "@/lib/record-link-access"
+import { recordLinkAccess } from "@/server/services/record-link-access"
 import { accountsList, accountsGet, accountsFilterOptions } from "@/lib/api-readers"
 import { normalizeRecordListQuery } from "@/lib/record-list-query"
 import type { ServerTableQuery } from "@/lib/table-pagination"
@@ -55,6 +57,7 @@ export type AccountRow = typeof accounts.$inferSelect
 export type PersonRow = typeof persons.$inferSelect
 
 export type AccountListItem = AccountRow & {
+  parentCanView?: boolean
   parentAccountName: string | null
   ownerName: string | null
 }
@@ -76,6 +79,8 @@ export type AccountFunnelItem = {
   name: string
   status: string
   amount: string | null
+  estimatedAmount: string | null
+  primaryQuotationId?: string | null
   currency: string
   pipelineId: string
   stageId: string
@@ -166,8 +171,12 @@ function normalizeAccountInput(input: AccountInput): AccountInput {
  * manager) name resolved — the owner name backs the Owner facet on the list.
  */
 export async function listAccountPage(input: ServerTableQuery): Promise<{ rows: AccountListItem[]; total: number }> {
-  return withTenant(PERMISSIONS.ACCOUNT_VIEW, (tx, ctx) => accountsList(tx, ctx,
-    normalizeRecordListQuery(input, ["name", "code", "accountType", "industry", "ownerName", "createdAt"], ["accountType", "industry", "ownerName"], getTableFields("accounts"))))
+  return withTenant(PERMISSIONS.ACCOUNT_VIEW, async (tx, ctx) => {
+    const page = await accountsList(tx, ctx,
+      normalizeRecordListQuery(input, ["name", "code", "accountType", "industry", "ownerName", "createdAt"], ["accountType", "industry", "ownerName"], getTableFields("accounts")))
+    const links = await recordLinkAccess(tx, ctx, { account: page.rows.map((row) => row.parentAccountId) })
+    return { ...page, rows: page.rows.map((row) => ({ ...row, parentCanView: canOpenRecord(links, "account", row.parentAccountId) })) }
+  })
 }
 
 export async function listAccountFilterOptions() {
@@ -271,6 +280,8 @@ export type AccountQuotationItem = {
   id: string
   quoteNumber: string
   status: typeof quotations.$inferSelect.status
+  /** Before tax, after discounts. */
+  netValue: string
   total: string
   currency: string
 }
@@ -289,6 +300,7 @@ export async function listAccountQuotations(
         id: quotations.id,
         quoteNumber: quotations.quoteNumber,
         status: quotations.status,
+        netValue: sql<string>`${quotations.subtotal} - ${quotations.discountTotal}`,
         total: quotations.total,
         currency: quotations.currency,
       })

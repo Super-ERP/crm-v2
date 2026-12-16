@@ -1,5 +1,5 @@
 import "server-only"
-import { and, eq, isNull, lte, asc, sql, type SQL } from "drizzle-orm"
+import { and, eq, inArray, isNull, lte, asc, sql, type SQL } from "drizzle-orm"
 import { requireContext } from "@/lib/server-context"
 import { db, runInTenant } from "@/db"
 import {
@@ -65,9 +65,8 @@ export type OpenPipeline = {
 }
 
 /**
- * One stacked-bar segment for the sales-by-Account-owner chart:
- * a single (Account Owner × Sales Stage) cell, measured by the summed
- * estimated funnel amount. Each cell belongs to one currency; unlike the
+ * One stacked-bar segment for the salesperson chart: a single
+ * (Salesperson × Sales Stage) cell, measured by the summed deal value. Each cell belongs to one currency; unlike the
  * Salesforce source, this tenant may contain deals in several currencies.
  */
 export type SalesByOwnerStage = {
@@ -78,7 +77,7 @@ export type SalesByOwnerStage = {
   stageName: string
   /** Stage ladder position, so the client can order/stack segments. */
   stageSort: number
-  /** Σ estimated funnel amount for this owner×stage cell. */
+  /** Σ deal value for this owner×stage cell. */
   amount: number
 }
 
@@ -127,8 +126,10 @@ export type DashboardData = {
    *  routed to them. Mirrors /approvals "Incoming" so the two never disagree. */
   pendingApprovals: PendingApproval[]
   pendingApprovalsCount: number
+  /** True when the approval queue could not be read, so 0 does not mean none. */
+  approvalsFailed: boolean
   /** True for platform superadmins (sees/acts on all pending stage requests),
-   *  so the UI titles the card "Pending stage approvals". */
+   *  so the UI titles the card "Pending approvals". */
   canApproveAll: boolean
   followUpsDue: FollowUpDue[]
   followUpsDueCount: number
@@ -154,7 +155,7 @@ export type DashboardData = {
    *  the "Get started" hero instead of the "all caught up" dashboard. */
   isFirstRun: boolean
   gettingStarted: GettingStarted
-  /** Estimated amount by Account owner, stage, and currency. */
+  /** Deal value of open and won Funnels by salesperson, stage and currency. */
   salesByOwnerStage: SalesByOwnerStage[]
   /** Closed-won line amount by product category and currency. */
   closedDealsByProduct: ClosedDealsByProduct[]
@@ -260,6 +261,17 @@ export async function getDashboardData(): Promise<DashboardData> {
               and(
                 eq(activities.memberId, memberId),
                 sql`${activities.dueAt} is not null`,
+                // A voided record has no page to open, so its follow-up is not due.
+                sql`not exists (
+                  select 1 from (
+                    select 'account' as kind, id from accounts where deleted_at is not null
+                    union all select 'person', id from persons where deleted_at is not null
+                    union all select 'lead', id from leads where deleted_at is not null
+                    union all select 'opportunity', id from funnels where deleted_at is not null
+                    union all select 'opportunity_container', id from opportunities where deleted_at is not null
+                    union all select 'project', id from projects where deleted_at is not null
+                  ) voided where voided.kind = ${activities.entityType}::text and voided.id = ${activities.entityId}
+                )`,
                 lte(
                   activities.dueAt,
                   sql`now() + make_interval(days => ${dueDays})`
@@ -364,8 +376,8 @@ export async function getDashboardData(): Promise<DashboardData> {
       : null
 
     // Dashboard sales charts.
-    // Chart 1: estimated funnel amount by
-    // Account Owner × Sales Stage. Tenant-wide (RLS scopes to the tenant); the
+    // Chart 1: deal value by salesperson (Funnel owner) × Sales Stage, for open
+    // and won Funnels only; Lost and on-hold are left out. Tenant-wide (RLS scopes to the tenant); the
     // owner name comes from the auth schema (member → user), joined the same
     // way listOpportunities() does. Scoped users see only their own records.
     const salesByOwnerStage: SalesByOwnerStage[] = (
@@ -384,6 +396,7 @@ export async function getDashboardData(): Promise<DashboardData> {
         .leftJoin(member, eq(funnels.ownerMemberId, member.id))
         .leftJoin(user, eq(member.userId, user.id))
         .where(and(
+          inArray(funnels.status, ["open", "won"]),
           isNull(funnels.deletedAt),
           ownerScope(funnels.ownerMemberId, visible)
         ))
@@ -495,6 +508,7 @@ export async function getDashboardData(): Promise<DashboardData> {
     return {
       pendingApprovals,
       pendingApprovalsCount,
+      approvalsFailed: approvalQueue === null,
       canApproveAll,
       followUpsDue,
       followUpsDueCount,

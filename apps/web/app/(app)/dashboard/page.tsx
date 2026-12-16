@@ -24,32 +24,12 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { formatDate } from "@/lib/format"
-import { getDashboardData, type FollowUpDue } from "./actions"
+import { followUpHref, followUpLabel } from "@/lib/follow-up-href"
+import { getDashboardData } from "./actions"
 import { GettingStarted, type ChecklistItem } from "./getting-started"
 import { KpiSection } from "./kpi-section"
 import { DashboardCharts, SalesActivityChart } from "./dashboard-charts"
 import { DashboardCurrencyPicker, DashboardCurrencyProvider } from "./dashboard-currency"
-
-const ENTITY_HREF: Record<string, string> = {
-  account: "/accounts",
-  person: "/persons",
-  lead: "/leads",
-  opportunity: "/funnel",
-  project: "/projects",
-}
-
-function followUpHref(f: FollowUpDue): string {
-  const base = ENTITY_HREF[f.entityType] ?? "/dashboard"
-  return `${base}/${f.entityId}`
-}
-
-const ENTITY_LABEL: Record<string, string> = {
-  account: "Account",
-  person: "Person",
-  lead: "Lead",
-  opportunity: "Funnel",
-  project: "Project",
-}
 
 function RowLink({
   href,
@@ -188,7 +168,7 @@ export default async function DashboardPage() {
           <EmptyState
             icon={CalendarClock}
             title="You are all caught up"
-            description="Follow-ups due in the next 7 days will show up here."
+            description={`Follow-ups due in the next ${data.followUpDueDays} days will show up here.`}
           />
         ) : (
           <div className="flex flex-col divide-y">
@@ -199,7 +179,7 @@ export default async function DashboardPage() {
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium">{f.subject}</p>
                     <p className="truncate text-xs text-muted-foreground">
-                      {ENTITY_LABEL[f.entityType] ?? f.entityType}
+                      {followUpLabel(f.entityType)}
                     </p>
                   </div>
                   <Badge
@@ -240,7 +220,13 @@ export default async function DashboardPage() {
         </Button>
       </CardHeader>
       <CardContent>
-        {approvalsCount === 0 ? (
+        {data.approvalsFailed ? (
+          <EmptyState
+            icon={ClipboardCheck}
+            title="Could not load approvals"
+            description="Refresh the page, or open Approvals to check your requests."
+          />
+        ) : approvalsCount === 0 ? (
           <EmptyState
             icon={Inbox}
             title="No approvals waiting on you"
@@ -312,7 +298,7 @@ export default async function DashboardPage() {
       </Card>
     ) : null
 
-  // Stale pipelines — only rendered when the nudge is configured.
+  // Stale funnels — only rendered when the nudge is configured.
   const staleFunnelsCard =
     data.staleDealDays != null ? (
       <Card>
@@ -327,7 +313,7 @@ export default async function DashboardPage() {
             <EmptyState
               icon={HourglassIcon}
               title="Nothing going cold"
-              description={`Your open pipelines with no activity for ${data.staleDealDays} days will show here.`}
+              description={`Your open funnels with no activity for ${data.staleDealDays} days will show here.`}
             />
           ) : (
             <div className="flex flex-col divide-y">
@@ -378,6 +364,7 @@ export default async function DashboardPage() {
               myPipeline={data.myOpenPipeline}
               orgPipeline={data.orgOpenPipeline}
               approvalsCount={approvalsCount}
+              approvalsFailed={data.approvalsFailed}
               canApproveAll={data.canApproveAll}
               followUpsCount={followUpsCount}
               followUpDueDays={data.followUpDueDays}

@@ -9,6 +9,18 @@ export function formatMoney(
   }).format(Number.isFinite(n) ? (n as number) : 0)
 }
 
+/** Whole cents from a decimal amount, so sums never drift. */
+export function toCents(value: string | number | null | undefined): number {
+  const cents = Math.round(Number(value || 0) * 100)
+  return Number.isFinite(cents) ? cents : 0
+}
+
+/** Accounting figure for a column whose header carries the currency: 1,234.00, negatives as (220.29). */
+export function formatAccounting(cents: number): string {
+  const text = new Intl.NumberFormat("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(cents) / 100)
+  return cents < 0 ? `(${text})` : text
+}
+
 /** Compact currency for chart axes / tight labels, e.g. "RM 1.2M". */
 export function formatMoneyCompact(
   value: string | number | null | undefined,

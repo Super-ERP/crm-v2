@@ -1,6 +1,8 @@
 "use client"
 
 import * as React from "react"
+import { ProjectCodeLink } from "@/components/project-code-link"
+import { canOpenRecord, type LinkAccess } from "@/lib/record-link-access"
 import { contactRecordTabs } from "@/lib/crm-record-tabs"
 import { useRecordTab } from "@/hooks/use-record-tab"
 import { useRecordEditor } from "@/hooks/use-record-editor"
@@ -35,7 +37,8 @@ import {
 import { PhoneNumberDisplay } from "@/components/phone-input"
 import type { InlineValue } from "@/components/inline-value"
 import { InlineCombobox } from "@/components/inline-combobox"
-import { formatMoney } from "@/lib/format"
+import { DealValue } from "@/components/deal-value"
+import { dealValue } from "@/lib/deal-value"
 import { StageBadge } from "@/app/(app)/funnel/stage-badge"
 import {
   updatePerson,
@@ -76,6 +79,7 @@ export type PersonDetailData = {
   accounts: { id: string; name: string }[]
   funnels: PersonOpportunity[]
   projects: PersonProject[]
+  links?: LinkAccess
   /** projects module entitlement, resolved server-side. */
   projectsEnabled: boolean
   activity: React.ComponentProps<typeof ActivityTimeline>["items"]
@@ -93,6 +97,7 @@ export function PersonDetailBody({
   accounts,
   funnels,
   projects,
+  links,
   projectsEnabled,
   activity,
   documents,
@@ -141,9 +146,10 @@ export function PersonDetailBody({
           ),
       },
       {
-        accessorKey: "amount",
-        header: rightHeader("Estimated deal value (excl. tax)"),
-        cell: ({row}) => row.original.amount === null ? "Not set" : <span className="tabular-nums">{formatMoney(row.original.amount, row.original.currency)}</span>,
+        id: "amount",
+        accessorFn: (row) => dealValue(row).amount,
+        header: rightHeader("Deal value (excl. tax)"),
+        cell: ({ row }) => <DealValue row={row.original} />,
       },
     ],
     []
@@ -160,7 +166,9 @@ export function PersonDetailBody({
         accessorKey: "projectCode",
         header: "Code",
         cell: ({ row }) => (
-          <span className="font-mono text-xs">{row.original.projectCode}</span>
+          canOpenRecord(links, "projectCode", row.original.projectCode)
+            ? <ProjectCodeLink code={row.original.projectCode} />
+            : <span className="font-mono text-xs">{row.original.projectCode}</span>
         ),
       },
       {
@@ -169,7 +177,7 @@ export function PersonDetailBody({
         cell: ({ row }) => <StatusBadge status={row.original.status} />,
       },
     ],
-    []
+    [links]
   )
 
   return (
@@ -269,7 +277,7 @@ export function PersonDetailBody({
             data={funnels}
             tableId="person-pipelines"
             searchColumn="name"
-            searchPlaceholder="Search pipelines…"
+            searchPlaceholder="Search funnels…"
             emptyMessage="No Funnels with this person as primary contact."
             emptyDescription="Only the Funnel primary-contact relationship counts here."
             emptyAction={accountLink}

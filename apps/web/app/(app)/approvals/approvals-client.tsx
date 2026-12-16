@@ -11,7 +11,7 @@ import {ObjectTile} from '@/components/object-tile'
 import {EmptyState} from '@/components/empty-state'
 import {formatDate,formatMoney,formatRelativeDistance} from '@/lib/format'
 import {cn} from '@/lib/utils'
-import {APPROVAL_TYPE_LABELS,approvalItemTitle,approvalObjectKind,type ApprovalKind,type ApprovalOrder,type ApprovalQueuePage} from '@/lib/approval-queue'
+import {APPROVAL_TYPE_LABELS,approvalItemTitle,approvalObjectKind,selectApproval,type ApprovalKind,type LinkedApproval,type ApprovalOrder,type ApprovalQueuePage} from '@/lib/approval-queue'
 import {listApprovalQueue} from './queue-actions'
 import {QuotationApprovalCard} from './quotation-cards'
 import {LeadConversionApprovalCard,leadConversionStatusLabel} from './lead-conversion-cards'
@@ -28,12 +28,12 @@ export function ApprovalsClient({
   tab,
   initialPage,
   initialType = 'all',
-  initialSelectedKey = null,
+  linked = null,
 }:{
   tab:'incoming'|'mine'
   initialPage:ApprovalQueuePage
   initialType?:'all'|ApprovalKind
-  initialSelectedKey?:string|null
+  linked?:LinkedApproval|null
 }){
  const router=useRouter()
  const [navigating,startNavigation]=React.useTransition()
@@ -41,8 +41,8 @@ export function ApprovalsClient({
  const [type,setType]=React.useState<'all'|ApprovalKind>(initialType)
  const [order,setOrder]=React.useState<ApprovalOrder>('oldest')
  const [trail,setTrail]=React.useState<Array<string|null>>([null])
- const [selectedKey,setSelectedKey]=React.useState<string|null>(initialSelectedKey)
- const [mobileReview,setMobileReview]=React.useState(false)
+ const [selectedKey,setSelectedKey]=React.useState<string|null>(linked?.key??null)
+ const [mobileReview,setMobileReview]=React.useState(!!linked)
  const [retry,setRetry]=React.useState(0)
  const input={tab,search:search.trim(),type,order,cursor:trail[trail.length-1]}
  const queryKey=JSON.stringify(input)
@@ -68,10 +68,12 @@ export function ApprovalsClient({
  const page=loaded.page
  const stale=loaded.key!==queryKey||loaded.source!==initialPage
  const busy=loading||(!error&&stale)||navigating
- const selected=page.items.find(item=>`${item.kind}:${item.id}`===selectedKey)??page.items[0]
+ const {item:selected,unavailable}=selectApproval(page.items,selectedKey,linked)
+ const links=[...(page.links??[]),...(linked?.links??[])]
  const total=Object.values(page.counts).reduce((sum,count)=>sum+count,0)
  const filtered=!!search.trim()||type!=='all'
- function resetPage(){setTrail([null]);setMobileReview(false)}
+ function leaveLink(){if(linked&&selectedKey===linked.key)setSelectedKey(null);setMobileReview(false)}
+ function resetPage(){setTrail([null]);leaveLink()}
  function backToQueue(){setMobileReview(false);setTimeout(()=>queueRef.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus(),0)}
  return <div className="flex min-w-0 flex-col gap-4">
   <div className={cn(mobileReview&&'hidden lg:block')}><PageHeader title="Review requests" description="Review the context, then make your decision."><RoutingHelp/></PageHeader></div>
@@ -92,16 +94,16 @@ export function ApprovalsClient({
       const context=item.kind==='record_void'?item.row.entityType.replaceAll('_',' '):item.kind==='quotation'?item.row.customerName:item.kind==='lead'?item.row.companyName:item.kind==='funnel_create'?[item.row.accountName,item.row.stageName].filter(Boolean).join(' · '):item.kind==='void'?`Keep: ${item.row.retainedName}`:`${item.row.fromStageName??'—'} → ${item.row.targetStageName}`
       return <li key={key}><button aria-pressed={active} disabled={busy||error} onClick={()=>{setSelectedKey(key);setMobileReview(true)}} className={cn('flex w-full min-w-0 flex-col gap-1.5 border-b p-3 text-left transition-colors hover:bg-muted/50 focus-visible:relative focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-wait',active&&'bg-primary/5 ring-1 ring-inset ring-primary/30')}>
        <span className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground"><span className="flex items-center gap-2"><ObjectTile kind={approvalObjectKind(item.kind)} className="size-5" iconClassName="size-3"/>{APPROVAL_TYPE_LABELS[item.kind]}</span><span title={item.row.requestedAt??undefined}>{item.row.requestedAt?(page.asOf?formatRelativeDistance(new Date(item.row.requestedAt),new Date(page.asOf)):formatDate(item.row.requestedAt)):'Date unavailable'}</span></span>
-       <span className="flex w-full min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1"><span className="break-words text-sm font-semibold [overflow-wrap:anywhere]">{approvalItemTitle(item)}</span>{item.kind==='quotation'?<span className="text-xs tabular-nums">{formatMoney(item.row.total,item.row.currency)}</span>:item.kind==='funnel_create'&&item.row.estimatedAmount?<span className="text-xs tabular-nums">{formatMoney(item.row.estimatedAmount,item.row.currency??undefined)}</span>:null}</span>
+       <span className="flex w-full min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1"><span className="break-words text-sm font-semibold [overflow-wrap:anywhere]">{approvalItemTitle(item)}</span>{item.kind==='quotation'?<span className="text-xs tabular-nums">{formatMoney(item.row.netTotal,item.row.currency)} excl. tax</span>:item.kind==='funnel_create'&&item.row.estimatedAmount?<span className="text-xs tabular-nums">{formatMoney(item.row.estimatedAmount,item.row.currency??undefined)} excl. tax</span>:null}</span>
        <span className="break-words text-sm text-muted-foreground [overflow-wrap:anywhere]">{context}</span>
        <span className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{item.row.requesterName??'Unknown requester'}</span>{tab==='mine'?<ApprovalReviewStatus status={item.row.status} label={item.kind==='lead'?leadConversionStatusLabel(item.row):item.kind==='funnel_create'&&item.row.status==='pending'?'Awaiting manager':undefined}/>:null}</span>
       </button></li>
      })}</ul>:<EmptyState icon={filtered?Search:CheckCheck} title={filtered?'No matching requests':trail.length>1?'No requests on this page':tab==='incoming'?"You’re up to date":'No requests yet'} description={filtered?'Try another search or request type.':trail.length>1?'Use Previous to return to earlier requests.':tab==='incoming'?'Requests assigned to you will appear here.':'Your submitted approval requests will appear here.'}/>}
     </div>
-    <nav aria-label="Approval queue pages" className="flex shrink-0 items-center justify-between gap-2 border-t p-3"><Button size="sm" variant="outline" className="min-h-10" disabled={busy||trail.length===1} onClick={()=>{setTrail(current=>current.slice(0,-1));setMobileReview(false)}}>Previous</Button><span className="text-xs text-muted-foreground">Page {trail.length}</span><Button size="sm" variant="outline" className="min-h-10" disabled={busy||!page.hasNextPage} onClick={()=>{if(page.nextCursor)setTrail(current=>[...current,page.nextCursor]);setMobileReview(false)}}>Next</Button></nav>
+    <nav aria-label="Approval queue pages" className="flex shrink-0 items-center justify-between gap-2 border-t p-3"><Button size="sm" variant="outline" className="min-h-10" disabled={busy||trail.length===1} onClick={()=>{setTrail(current=>current.slice(0,-1));leaveLink()}}>Previous</Button><span className="text-xs text-muted-foreground">Page {trail.length}</span><Button size="sm" variant="outline" className="min-h-10" disabled={busy||!page.hasNextPage} onClick={()=>{if(page.nextCursor)setTrail(current=>[...current,page.nextCursor]);leaveLink()}}>Next</Button></nav>
    </div>
    <fieldset disabled={busy||error||stale} className={cn('h-full min-h-0 min-w-0 flex-col border-0 p-0 lg:flex',mobileReview?'flex':'hidden')}>
-    {selected?(selected.kind==='record_void'?<RecordVoidReview key={`${selected.kind}:${selected.id}`} row={selected.row} incoming={tab==='incoming'}/>:selected.kind==='void'?<VoidApprovalReview key={`${selected.kind}:${selected.id}`} row={selected.row} incoming={tab==='incoming'}/>:selected.kind==='quotation'?<QuotationApprovalCard key={`${selected.kind}:${selected.id}`} row={selected.row} incoming={tab==='incoming'}/>:selected.kind==='funnel_create'?<FunnelCreationReview key={`${selected.kind}:${selected.id}`} row={selected.row} incoming={tab==='incoming'}/>:selected.kind==='lead'?<LeadConversionApprovalCard key={`${selected.kind}:${selected.id}`} row={selected.row} incoming={tab==='incoming'}/>:<StageApprovalReview key={`${selected.kind}:${selected.id}`} row={selected.row} incoming={tab==='incoming'}/>):<div className="flex h-full items-center justify-center"><EmptyState icon={Inbox} title="Select a request to review" description="Request details and decision controls appear here."/></div>}
+    {selected?(selected.kind==='record_void'?<RecordVoidReview key={`${selected.kind}:${selected.id}`} row={selected.row} incoming={tab==='incoming'}/>:selected.kind==='void'?<VoidApprovalReview key={`${selected.kind}:${selected.id}`} row={selected.row} incoming={tab==='incoming'}/>:selected.kind==='quotation'?<QuotationApprovalCard key={`${selected.kind}:${selected.id}`} links={links} row={selected.row} incoming={tab==='incoming'}/>:selected.kind==='funnel_create'?<FunnelCreationReview key={`${selected.kind}:${selected.id}`} links={links} row={selected.row} incoming={tab==='incoming'}/>:selected.kind==='lead'?<LeadConversionApprovalCard key={`${selected.kind}:${selected.id}`} links={links} row={selected.row} incoming={tab==='incoming'}/>:<StageApprovalReview key={`${selected.kind}:${selected.id}`} links={links} row={selected.row} incoming={tab==='incoming'}/>):<div className="flex h-full items-center justify-center">{unavailable?<EmptyState icon={Inbox} title="This request is not available" description="It was already decided, or it is not in your queue. Choose another request from the list."/>:<EmptyState icon={Inbox} title="Select a request to review" description="Request details and decision controls appear here."/>}</div>}
    </fieldset>
   </div>
  </div>

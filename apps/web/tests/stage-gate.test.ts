@@ -90,6 +90,7 @@ describe("assertTransitionAllowed — stage state machine", () => {
     expect(requiresApprovalForTransition(commit, won, [open1, commit])).toBe(false)
     expect(requiresApprovalForTransition(commit, open1, [open1, commit])).toBe(true)
     expect(requiresApprovalForTransition(parked, open1WithApproval)).toBe(true)
+    expect(requiresApprovalForTransition(parked, won, [open1, commit, won, parked])).toBe(true)
     expect(requiresApprovalForTransition(lost, open1WithApproval)).toBe(false)
   })
 

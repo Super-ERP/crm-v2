@@ -5,6 +5,7 @@ import { db } from "@/db"
 import { user } from "@/db/schema"
 import { auth } from "@/lib/auth"
 import { getDeploymentAccess } from "@/lib/deployment-control"
+import { REQUEST_PATH_HEADER, signInPath } from "@/lib/safe-callback-url"
 
 async function isPlatformMasterRequest(request: NextRequest): Promise<boolean> {
   try {
@@ -32,6 +33,8 @@ async function isPlatformMasterRequest(request: NextRequest): Promise<boolean> {
  */
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname
+
+  const requestPath = path + request.nextUrl.search
 
   if (path === "/api/health") return NextResponse.next()
 
@@ -64,7 +67,7 @@ export async function proxy(request: NextRequest) {
       }
 
       if (!sessionCookie) {
-        return NextResponse.redirect(new URL("/sign-in", request.url))
+        return NextResponse.redirect(new URL(signInPath(requestPath), request.url))
       }
 
       if (!(await isPlatformMasterRequest(request))) {
@@ -80,11 +83,13 @@ export async function proxy(request: NextRequest) {
   if (path.startsWith("/api/")) return NextResponse.next()
 
   if (!sessionCookie && !isPublicRoute) {
-    return NextResponse.redirect(new URL("/sign-in", request.url))
+    return NextResponse.redirect(new URL(signInPath(requestPath), request.url))
   }
   // Cookie presence does not prove that the session still exists. Allow the
   // sign-in and maintenance pages to load without a session cookie.
-  return NextResponse.next()
+  const headers = new Headers(request.headers)
+  headers.set(REQUEST_PATH_HEADER, requestPath)
+  return NextResponse.next({ request: { headers } })
 }
 
 export const config = {

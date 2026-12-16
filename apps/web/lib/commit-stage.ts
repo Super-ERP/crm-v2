@@ -1,6 +1,7 @@
 /** Commit requirements cannot be disabled by tenant stage-field configuration. */
-export function requiresCommitSetup(from: { sortOrder: number }, target: { code: string; kind: string; sortOrder: number }, stages: readonly { code: string; kind: string; sortOrder: number }[]): boolean {
-  if (target.sortOrder <= from.sortOrder) return false
+export function requiresCommitSetup(from: { kind?: string; sortOrder: number }, target: { code: string; kind: string; sortOrder: number }, stages: readonly { code: string; kind: string; sortOrder: number }[]): boolean {
+  // KIV sits after Closed Won in the ladder but a parked deal has not passed 4a.
+  if (from.kind !== 'PARKED' && target.sortOrder <= from.sortOrder) return false
   const commit = stages.find(stage => stage.kind === 'OPEN' && stage.code.toLowerCase() === '4a')
   return target.kind === 'WON' || (!!commit && target.sortOrder >= commit.sortOrder && target.kind === 'OPEN')
 }

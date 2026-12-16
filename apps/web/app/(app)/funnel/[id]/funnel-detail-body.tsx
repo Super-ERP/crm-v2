@@ -70,6 +70,8 @@ import {
   MilestonesPanel,
   type MilestoneItemBase,
 } from "@/components/milestones-panel"
+import { RecordReference } from "@/components/record-reference"
+import { canOpenRecord, type LinkAccess } from "@/lib/record-link-access"
 import { FunnelProductsPanel } from "@/components/funnel-products-panel"
 import { realisationKindLabel } from "@/lib/quotation-won"
 import { updateOpportunity, saveFunnelProductsAction, setFunnelDealScopeModeAction } from "../actions"
@@ -123,6 +125,7 @@ const INVOICE_MONTHS = [
 type StageLite = OpportunityDetail["funnelStagesList"][number]
 
 export type FunnelDetailData = {
+  links?: LinkAccess
   workflowActions?: React.ReactNode
   projectCode?: string | null
   crmProjectCode?: string | null
@@ -358,6 +361,9 @@ export function FunnelDetailBody(props: FunnelDetailData) {
   // primary quotation exists its net IS the deal's real value, so the quoted
   // amount becomes the basis; before any quote, the rep's estimate is all we
   // have. The label states which basis applied.
+  // "Primary quotation net" must be the quotation's own net, not the stored deal value.
+  const quoteNetShown =
+    dealScopeMode !== "independent" && primaryQuotationId ? (props.primaryQuoteNet ?? quotedAmount) : quotedAmount
   const recognizedBasis = quotedAmount ?? estimatedAmount
   const recognizedBasisLabel = quotedAmount ? "quoted" : "estimated"
   // Exact recognized money: when handling partners are authored, derive it from
@@ -501,8 +507,17 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         ),
       },
       {
+        id: "subtotal",
+        accessorFn: (r) => r.netValue,
+        header: rightHeader("Net total (excl. tax)"),
+        cell: moneyCell<(typeof quotations)[number]>(
+          (r) => r.netValue,
+          (r) => r.currency
+        ),
+      },
+      {
         accessorKey: "total",
-        header: rightHeader("Total"),
+        header: rightHeader("Total (incl. tax)"),
         cell: moneyCell<(typeof quotations)[number]>(
           (r) => r.total,
           (r) => r.currency
@@ -697,7 +712,9 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               title="Click to change power sponsor contact"
             />
           ) : (
-            powerSponsor?.name ?? "—"
+            powerSponsor
+              ? <RecordReference href={`/persons/${powerSponsor.id}`} label={powerSponsor.name} available={canOpenRecord(props.links, "person", powerSponsor.id)} />
+              : "—"
           )
         )
       case "powerSponsorBudgetLimit":
@@ -934,9 +951,9 @@ export function FunnelDetailBody(props: FunnelDetailData) {
             <FieldRow label="End customer">
               <div className="flex flex-col items-end gap-0.5 text-right">
                 {accountName ? (
-                  <Link href={`/accounts/${accountId}`} className="font-medium link">
-                    {accountName}
-                  </Link>
+                  <span className="font-medium">
+                    <RecordReference href={`/accounts/${accountId}`} label={accountName} available={canOpenRecord(props.links, "account", accountId)} />
+                  </span>
                 ) : (
                   "—"
                 )}
@@ -968,12 +985,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   title="Click to change contact"
                 />
               ) : personId && personName ? (
-                <Link
-                  href={`/persons/${personId}`}
-                  className="link"
-                >
-                  {personName}
-                </Link>
+                <RecordReference href={`/persons/${personId}`} label={personName} available={canOpenRecord(props.links, "person", personId)} />
               ) : (
                 personName ?? "—"
               )}
@@ -1086,13 +1098,13 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                 dealScopeMode === "independent"
                   ? "Contract amount (Deal Scope, excl. tax)"
                   : primaryQuotationId
-                    ? "Primary quote net (excl. tax)"
+                    ? "Primary quotation net (excl. tax)"
                     : "Stored deal value (excl. tax)"
               }
             >
-              {quotedAmount ? (
+              {quoteNetShown ? (
                 <span className="tabular-nums">
-                  {formatMoney(quotedAmount, currency)}
+                  {formatMoney(quoteNetShown, currency)}
                   {quoteNumber ? (
                     <span className="ml-1 text-xs text-muted-foreground">
                       <Link href={`/quotations/${primaryQuotationId}`} className="link">from {quoteNumber}</Link>
@@ -1418,6 +1430,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
 
         <TabsCard value={tab} onValueChange={setTab}>
               <div className="mb-4 grid grid-cols-2 gap-2 rounded-lg border bg-muted/30 px-3 py-2.5 text-xs sm:grid-cols-4">
+                <p className="col-span-full text-muted-foreground">All amounts excl. tax</p>
                 <div>
                   <span className="block text-muted-foreground">Deal Scope</span>
                   <strong className="text-sm font-semibold text-foreground tabular-nums">
@@ -1445,7 +1458,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   </strong>
                 </div>
                 <div>
-                  <span className="block text-muted-foreground">Planned</span>
+                  <span className="block text-muted-foreground">Not yet invoiced</span>
                   <strong className="text-sm font-semibold text-foreground tabular-nums">
                     {formatMoney(
                       (
@@ -1543,6 +1556,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   key={`${dealScopeMode}-${products.map((p) => `${p.id}:${p.totalPrice}`).join(",")}`}
                   funnelId={funnelId}
                   initialRows={products}
+                  links={props.links}
                   currency={currency}
                   canEdit={
                     props.canEdit &&
@@ -1552,6 +1566,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   primaryQuotationId={primaryQuotationId}
                   primaryQuoteNumber={quoteNumber}
                   primaryQuoteNet={props.primaryQuoteNet ?? null}
+                  unitPriceTaxInclusive={dealScopeMode !== "independent" && !!quotations.find((q) => q.id === primaryQuotationId)?.taxInclusive}
                   dealScopeMode={dealScopeMode}
                   canToggleMode={props.canEdit && status !== "lost"}
                   catalogProducts={props.catalogProducts ?? []}
@@ -1585,27 +1600,29 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                     to prepare the full payment schedule.
                   </p>
                 )}
-                <MilestonesPanel
-                  milestones={milestones as MilestoneItemBase[]}
-                  planHref={primaryQuotationId ? `/quotations/${primaryQuotationId}?tab=milestones` : undefined}
-                  valueCeiling={milestoneValueCeiling}
-                  valueCeilingLabel={
-                    dealScopeMode === "independent"
-                      ? "Deal Scope total"
-                      : primaryQuotationId
-                        ? "Quotation net"
-                        : "Funnel estimate"
-                  }
-                  currency={currency}
-                  canEditPlan={canManageMilestones}
-                  canManage={canManageMilestones && props.milestoneEligible}
-                  onCreate={(values) =>
-                    createFunnelMilestone({ funnelId, ...values })
-                  }
-                  onUpdate={(id, values) => updateFunnelMilestone(id, values)}
-                  onReorder={(order) => reorderFunnelMilestones(funnelId, order)}
-                  onSplit={(parts) => splitFunnelMilestones(funnelId, parts)}
-                />
+                {props.billingSchedule ? null : (
+                  <MilestonesPanel
+                    milestones={milestones as MilestoneItemBase[]}
+                    planHref={primaryQuotationId ? `/quotations/${primaryQuotationId}?tab=milestones` : undefined}
+                    valueCeiling={milestoneValueCeiling}
+                    valueCeilingLabel={
+                      dealScopeMode === "independent"
+                        ? "Deal Scope total"
+                        : primaryQuotationId
+                          ? "Quotation net"
+                          : "Funnel estimate"
+                    }
+                    currency={currency}
+                    canEditPlan={canManageMilestones}
+                    canManage={canManageMilestones && props.milestoneEligible}
+                    onCreate={(values) =>
+                      createFunnelMilestone({ funnelId, ...values })
+                    }
+                    onUpdate={(id, values) => updateFunnelMilestone(id, values)}
+                    onReorder={(order) => reorderFunnelMilestones(funnelId, order)}
+                    onSplit={(parts) => splitFunnelMilestones(funnelId, parts)}
+                  />
+                )}
               </TabsContent> : null}
 
               {availableTabs.includes("projects") ? (

@@ -4,6 +4,9 @@ import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
+  BriefcaseIcon,
+  CreditCardIcon,
+  StampIcon,
   HashIcon,
   SearchIcon,
   PlusIcon,
@@ -39,6 +42,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { PERMISSIONS } from "@/lib/permissions"
+import { APPROVALS_NAV_PERMISSIONS } from "@/lib/approvals-nav"
 import {
   createDisabledModuleMap,
   type ModuleId,
@@ -117,6 +121,7 @@ const NAV_ITEMS: {
   label: string
   href: string
   permission?: string
+  anyPermission?: string[]
   module?: ModuleId
   icon: React.ComponentType<{ className?: string }>
 }[] = [
@@ -124,8 +129,13 @@ const NAV_ITEMS: {
   { label: "Leads", href: "/leads", permission: PERMISSIONS.LEAD_VIEW, icon: TargetIcon },
   { label: "Accounts", href: "/accounts", permission: PERMISSIONS.ACCOUNT_VIEW, icon: Building2Icon },
   { label: "Contacts", href: "/persons", permission: PERMISSIONS.PERSON_VIEW, icon: UsersIcon },
+  { label: "Opportunities", href: "/opportunities", permission: PERMISSIONS.OPPORTUNITY_VIEW, icon: BriefcaseIcon },
   { label: "Funnel", href: "/funnel", permission: PERMISSIONS.OPPORTUNITY_VIEW, icon: FilterIcon },
   { label: "Quotations", href: "/quotations", permission: PERMISSIONS.QUOTATION_VIEW, icon: FileTextIcon },
+  { label: "Products", href: "/products", permission: PERMISSIONS.PRODUCT_VIEW, icon: PackageIcon },
+  { label: "Payment Milestones", href: "/payment-milestones", permission: PERMISSIONS.PAYMENT_MILESTONE_VIEW, icon: CreditCardIcon },
+  { label: "Project Codes", href: "/project-codes", permission: PERMISSIONS.OPPORTUNITY_VIEW, icon: HashIcon },
+  { label: "Approvals", href: "/approvals", anyPermission: APPROVALS_NAV_PERMISSIONS, icon: StampIcon },
   { label: "Sales orders", href: "/sales-orders", permission: PERMISSIONS.SALES_ORDER_VIEW, module: "salesOrders", icon: ReceiptIcon },
   { label: "Projects", href: "/projects", permission: PERMISSIONS.PROJECT_VIEW, module: "projects", icon: FolderKanbanIcon },
   { label: "Forecast", href: "/forecast", permission: PERMISSIONS.FORECAST_VIEW, module: "forecast", icon: TrendingUpIcon },
@@ -152,6 +162,7 @@ export function HeaderActions() {
       NAV_ITEMS.filter(
         (i) =>
           (!i.permission || perms.has(i.permission)) &&
+          (!i.anyPermission || i.anyPermission.some((permission) => perms.has(permission))) &&
           (!i.module || modules[i.module])
       ),
     [modules, perms]

@@ -3,6 +3,8 @@
 import { CRM_TERMS } from "@/lib/crm-terminology"
 import { ProjectCodeLink, ProjectCodeLinks, ProjectCodeSummary } from "@/components/project-code-link"
 import * as React from "react"
+import { RecordReference } from "@/components/record-reference"
+import { canOpenRecord, type LinkAccess } from "@/lib/record-link-access"
 import { OPPORTUNITY_RECORD_TABS } from "@/lib/crm-record-tabs"
 import { useRecordTab } from "@/hooks/use-record-tab"
 import { useRecordEditor } from "@/hooks/use-record-editor"
@@ -40,6 +42,10 @@ import { OpportunityAnalysis } from "@/components/opportunity-analysis"
 import { ActivityTimeline } from "@/components/activity/activity-timeline"
 import { CloneFunnelDialog } from "@/app/(app)/funnel/clone-funnel-dialog"
 import type { ActivityRow } from "@/app/(app)/_shared/activity-actions"
+import { StageBadge } from "@/app/(app)/funnel/stage-badge"
+import { DealValue } from "@/components/deal-value"
+import { StatusBadge } from "@/components/status-badge"
+import { dealValue } from "@/lib/deal-value"
 import { formatMoney } from "@/lib/format"
 import { formatOpportunityEstimatedTotals } from "@/lib/opportunity-currency"
 import {
@@ -52,15 +58,10 @@ type FunnelRow = OpportunityContainerDetail["funnels"][number]
 type QuoteRow = OpportunityContainerDetail["quotations"][number]
 type ProductRow = OpportunityContainerDetail["products"][number]
 
-function stageVariant(kind: string | null): "default" | "secondary" | "destructive" | "outline" {
-  if (kind === "WON") return "default"
-  if (kind === "LOST") return "destructive"
-  if (kind === "PARKED") return "outline"
-  return "secondary"
-}
-
 export function OpportunityDetailBody({
   detail,
+  sourceLeads = [],
+  links,
   activity,
   documents,
   projectNatures,
@@ -71,6 +72,9 @@ export function OpportunityDetailBody({
   canEdit,
 }: {
   detail: OpportunityContainerDetail
+  /** Leads converted into this Opportunity that the viewer can open. */
+  sourceLeads?: { id: string; name: string }[]
+  links?: LinkAccess
   activity: ActivityRow[]
   documents: React.ComponentProps<typeof DocumentsSection>["documents"]
   projectNatures: { code: string; name: string }[]
@@ -137,19 +141,14 @@ export function OpportunityDetailBody({
         accessorKey: "stageName",
         header: "Stage",
         cell: ({ row }) => (
-          <Badge variant={stageVariant(row.original.stageKind)}>
-            {row.original.stageName ?? row.original.status}
-          </Badge>
+          <StageBadge name={row.original.stageName ?? row.original.status} kind={row.original.stageKind} />
         ),
       },
       {
-        accessorKey: "estimatedAmount",
-        header: ({ column }) => <SortableHeader column={column} title="Estimated deal value (excl. tax)" />,
-        cell: ({ row }) => (
-          <span className="tabular-nums">
-            {row.original.estimatedAmount === null ? "Not set" : formatMoney(row.original.estimatedAmount, row.original.currency)}
-          </span>
-        ),
+        id: "estimatedAmount",
+        accessorFn: (row) => dealValue(row).amount,
+        header: ({ column }) => <SortableHeader column={column} title="Deal value (excl. tax)" />,
+        cell: ({ row }) => <DealValue row={row.original} />,
       },
       ...(canCreateFunnel
         ? [
@@ -177,7 +176,7 @@ export function OpportunityDetailBody({
     () => [
       {
         accessorKey: "quoteNumber",
-        header: ({ column }) => <SortableHeader column={column} title="Quote" />,
+        header: ({ column }) => <SortableHeader column={column} title="Quotation" />,
         cell: linkCell<QuoteRow>(
           (r) => `/quotations/${r.id}`,
           (r) => r.quoteNumber
@@ -195,11 +194,20 @@ export function OpportunityDetailBody({
       {
         accessorKey: "status",
         header: "Status",
-        cell: ({ row }) => <Badge variant="secondary">{row.original.status}</Badge>,
+        cell: ({ row }) => <StatusBadge status={row.original.status} />,
+      },
+      {
+        id: "subtotal",
+        accessorFn: (r) => r.netValue,
+        header: rightHeader("Net total (excl. tax)"),
+        cell: moneyCell<QuoteRow>(
+          (r) => r.netValue,
+          (r) => r.currency
+        ),
       },
       {
         accessorKey: "total",
-        header: rightHeader("Total"),
+        header: rightHeader("Total (incl. tax)"),
         cell: moneyCell<QuoteRow>(
           (r) => r.total,
           (r) => r.currency
@@ -215,7 +223,11 @@ export function OpportunityDetailBody({
         accessorKey: "description",
         header: ({ column }) => <SortableHeader column={column} title="Product" />,
         cell: ({ row }) => (
-          <span className="max-w-md truncate">{row.original.description ?? "—"}</span>
+          <span className="max-w-md truncate">
+            {canOpenRecord(links, "product", row.original.productId)
+              ? <RecordReference href={`/products/${row.original.productId}`} label={row.original.description ?? "Product"} />
+              : row.original.description ?? "—"}
+          </span>
         ),
       },
       {
@@ -248,7 +260,7 @@ export function OpportunityDetailBody({
         ),
       },
     ],
-    []
+    [links]
   )
 
   return (
@@ -264,9 +276,9 @@ export function OpportunityDetailBody({
             </FieldRow>
             <FieldRow inline label="End customer">
               <div className="flex flex-wrap items-center justify-end gap-2">
-                <Link href={`/accounts/${detail.accountId}`} className="font-medium link">
-                  {detail.accountName}
-                </Link>
+                <span className="font-medium">
+                  <RecordReference href={`/accounts/${detail.accountId}`} label={detail.accountName} available={canOpenRecord(links, "account", detail.accountId)} />
+                </span>
                 {reassignAccountButton}
               </div>
             </FieldRow>
@@ -320,7 +332,7 @@ export function OpportunityDetailBody({
                   title="Click to change owner contact"
                 />
               ) : (
-                detail.ownerContact ? <Link href={`/persons/${detail.ownerContact.id}`} className="link">{detail.ownerContact.name}</Link> : "—"
+                detail.ownerContact ? <RecordReference href={`/persons/${detail.ownerContact.id}`} label={detail.ownerContact.name} available={canOpenRecord(links, "person", detail.ownerContact.id)} /> : "—"
               )}
               {detail.ownerContact?.designation && o.ownerContactId === detail.opportunity.ownerContactId ? (
                 <span className="text-muted-foreground"> · {detail.ownerContact.designation}</span>
@@ -341,10 +353,10 @@ export function OpportunityDetailBody({
               )}
             </FieldRow>
             <Separator />
-            <FieldRow inline label="Child estimate total (excl. tax)">
+            <FieldRow inline label="Deal value total (excl. tax)">
               <span className="font-semibold tabular-nums">
                 {formatOpportunityEstimatedTotals(o.estimatedTotalsByCurrency, o.currency)}
-                <span className="mt-1 block text-xs font-normal text-muted-foreground">All non-deleted child estimates, by currency, including Won/Lost deals. Excludes quote fallback and current list filters.</span>
+                <span className="mt-1 block text-xs font-normal text-muted-foreground">All Funnels in this Opportunity, by currency: Deal Scope or primary quotation net; manual estimate if neither exists. Includes Won, excludes Lost.</span>
               </span>
             </FieldRow>
           </CardContent>
@@ -352,10 +364,11 @@ export function OpportunityDetailBody({
 
         <RelatedCard
           items={[
-            { kind: "account", label: "Account", href: `/accounts/${detail.accountId}` },
+            ...(canOpenRecord(links, "account", detail.accountId) ? [{ kind: "account" as const, label: "Account", href: `/accounts/${detail.accountId}` }] : []),
             { kind: "funnel", label: "Funnels", count: detail.funnels.length, onSelect: () => setTab("funnels") },
             { kind: "quotation", label: "Quotations", count: detail.quotations.length, onSelect: () => setTab("quotations") },
             { kind: "product", label: "Products", count: detail.products.length, onSelect: () => setTab("products") },
+            ...sourceLeads.map((lead) => ({ kind: "lead" as const, label: `Lead: ${lead.name}`, href: `/leads/${lead.id}` })),
           ]}
         />
       </DetailAside>
@@ -444,6 +457,7 @@ export function OpportunityDetailBody({
                 <OpportunityAnalysis
                   opportunity={o}
                   contact={detail.powerSponsorContact}
+                  contactCanView={canOpenRecord(links, "person", detail.powerSponsorContact?.id)}
                   contactOptions={contactOptions}
                   canEdit={canEdit && editor.editing}
                   onSave={saveField}

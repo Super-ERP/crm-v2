@@ -23,7 +23,7 @@ export type CodeRelatedRecord = { id: string; name: string; role?: string; statu
 type RelatedRecord = CodeRelatedRecord
 type CodeFunnel = {
   id: string; name: string; accountId: string; stageName: string; stageKind: string; status: string
-  estimatedAmount: string | null; currency: string; expectedCloseDate: string | null; ownerName: string | null
+  amount: string | null; primaryQuotationId: string | null; estimatedAmount: string | null; currency: string; expectedCloseDate: string | null; ownerName: string | null
   opportunityId: string; opportunityName: string; opportunityOwner: string | null
   primary: boolean; crossDeal: boolean; crm: boolean
 }
@@ -85,9 +85,9 @@ export async function listProjectCodes(tx: Tx, ctx: ServerContext, input: CodeTa
       min(f.expected_close_date)::text AS "expectedCloseDate"
     FROM code_rows f GROUP BY f.code
   ), currency_totals AS (
-    SELECT code, currency, sum(estimated_amount)::text AS total
-    FROM (SELECT DISTINCT code, id, currency, estimated_amount FROM code_rows) f
-    WHERE estimated_amount IS NOT NULL GROUP BY code, currency
+    SELECT code, currency, sum(coalesce(amount, estimated_amount))::text AS total
+    FROM (SELECT DISTINCT code, id, currency, amount, estimated_amount FROM code_rows) f
+    WHERE coalesce(amount, estimated_amount) IS NOT NULL GROUP BY code, currency
   ), summaries AS (
     SELECT grouped.*, coalesce((SELECT jsonb_agg(jsonb_build_object('currency',currency,'total',total) ORDER BY currency)
       FROM currency_totals t WHERE t.code=grouped.code),'[]'::jsonb) AS "estimatedTotalsByCurrency" FROM grouped
@@ -107,16 +107,18 @@ export async function getProjectCode(tx: Tx, ctx: ServerContext, code: string, p
   const pageSize = normalizeTablePageSize(options.pageSize)
   const search = (options.search ?? "").trim().slice(0, 300)
   const like = `%${search.replace(/[\\%_]/g, "\\$&")}%`
-  const sortColumns: Record<string, SQL> = { name: sql`f.name`, estimatedAmount: sql`f.estimated_amount`, expectedCloseDate: sql`f.expected_close_date`, stageName: sql`f.stage_name` }
+  // The column id stays `estimatedAmount` for saved views; the value is the deal value.
+  const dealValue = sql`coalesce(f.amount, f.estimated_amount)`
+  const sortColumns: Record<string, SQL> = { name: sql`f.name`, estimatedAmount: dealValue, expectedCloseDate: sql`f.expected_close_date`, stageName: sql`f.stage_name` }
   const sortColumn = sortColumns[options.sort?.id ?? "name"] ?? sortColumns.name
   const direction = options.sort?.desc ? sql`DESC` : sql`ASC`
   const crmScope = visible === null ? sql`true` : sql`f.opportunity_owner IN (${sql.join(visible.map(id => sql`${id}`), sql`, `)})`
   const match = sql`(f.project_code = ${code} OR f.cross_deal_project_code = ${code} OR (f.crm_code = ${code} AND ${crmScope}))`
   const relatedFields=await relatedQueryRegistry(tx,ctx,'project-code-funnels',options.filterTree,options.sorting,sql`f.id`)
-  const tableFieldColumns = {name:sql`f.name`,stageName:sql`f.stage_name`,estimatedAmount:sql`f.estimated_amount`,expectedCloseDate:sql`f.expected_close_date`,status:sql`f.status`,ownerName:sql`(SELECT cu.name FROM member cm JOIN "user" cu ON cu.id=cm.user_id WHERE cm.id=f.owner_member_id AND cm.organization_id=f.tenant_id)`,...(ctx.can(PERMISSIONS.ACCOUNT_VIEW)?{account:sql`(SELECT accounts.name FROM accounts WHERE accounts.id=f.account_id AND accounts.tenant_id=f.tenant_id AND accounts.deleted_at IS NULL AND ${accountReadScope(visible)??sql`true`})`}:{}),opportunity:sql`CASE WHEN ${crmScope} THEN f.opportunity_name END`,relationship:sql`array_remove(ARRAY[CASE WHEN f.project_code=${code} THEN 'primary' END,CASE WHEN f.cross_deal_project_code=${code} THEN 'cross-deal' END,CASE WHEN f.crm_code=${code} AND ${crmScope} THEN 'crm' END],NULL)`}
+  const tableFieldColumns = {name:sql`f.name`,stageName:sql`f.stage_name`,estimatedAmount:dealValue,expectedCloseDate:sql`f.expected_close_date`,status:sql`f.status`,ownerName:sql`(SELECT cu.name FROM member cm JOIN "user" cu ON cu.id=cm.user_id WHERE cm.id=f.owner_member_id AND cm.organization_id=f.tenant_id)`,...(ctx.can(PERMISSIONS.ACCOUNT_VIEW)?{account:sql`(SELECT accounts.name FROM accounts WHERE accounts.id=f.account_id AND accounts.tenant_id=f.tenant_id AND accounts.deleted_at IS NULL AND ${accountReadScope(visible)??sql`true`})`}:{}),opportunity:sql`CASE WHEN ${crmScope} THEN f.opportunity_name END`,relationship:sql`array_remove(ARRAY[CASE WHEN f.project_code=${code} THEN 'primary' END,CASE WHEN f.cross_deal_project_code=${code} THEN 'cross-deal' END,CASE WHEN f.crm_code=${code} AND ${crmScope} THEN 'crm' END],NULL)`}
   const rows = await tx.execute<CodeFunnel & { total: number }>(sql`WITH eligible AS (${codeSource(ctx, visible)})
     SELECT f.id, f.name, (count(*) OVER ())::int AS total, f.account_id AS "accountId", f.stage_name AS "stageName", f.stage_kind AS "stageKind", f.status,
-      f.estimated_amount AS "estimatedAmount", f.currency, f.expected_close_date::text AS "expectedCloseDate",
+      f.amount, f.estimated_amount AS "estimatedAmount", f.primary_quotation_id AS "primaryQuotationId", f.currency, f.expected_close_date::text AS "expectedCloseDate",
       (SELECT cu.name FROM member cm JOIN "user" cu ON cu.id = cm.user_id WHERE cm.id = f.owner_member_id AND cm.organization_id = f.tenant_id) AS "ownerName",
       f.opportunity_id AS "opportunityId", f.opportunity_name AS "opportunityName", f.opportunity_owner AS "opportunityOwner",
       coalesce(f.project_code = ${code}, false) AS "primary", coalesce(f.cross_deal_project_code = ${code}, false) AS "crossDeal",
@@ -138,7 +140,7 @@ export async function getProjectCode(tx: Tx, ctx: ServerContext, code: string, p
   const quoteSource = ctx.can(PERMISSIONS.QUOTATION_VIEW) ? sql`SELECT q.* FROM quotations q
     WHERE q.tenant_id = ${ctx.tenantId} AND q.funnel_id IN (${ids}) AND q.deleted_at IS NULL` : sql`SELECT * FROM quotations WHERE false`
   const quotations = ctx.can(PERMISSIONS.QUOTATION_VIEW) ? await tx.execute<RelatedRecord>(sql`
-    SELECT q.id, q.quote_number AS name, 'Quotation' AS role, q.status, q.total AS amount, q.currency FROM (${quoteSource}) q ORDER BY q.quote_number, q.id`) : []
+    SELECT q.id, q.quote_number AS name, 'Quotation' AS role, q.status, (q.subtotal - q.discount_total) AS amount, q.currency FROM (${quoteSource}) q ORDER BY q.quote_number, q.id`) : []
   const relatedAccounts = ctx.can(PERMISSIONS.ACCOUNT_VIEW) ? await tx.execute<RelatedRecord>(sql`
     SELECT DISTINCT accounts.id, accounts.name, accounts.code AS "recordCode", accounts.account_type AS status,
       CASE WHEN accounts.id IN (SELECT account_id FROM funnels WHERE id IN (${ids})) THEN 'End user' ELSE 'Bill to' END AS role
@@ -189,7 +191,7 @@ export async function listProjectCodeRelatedRecords(tx:Tx,ctx:ServerContext,code
   fieldIds=['name']
  }else if(kind==='quotations'){
   if(!ctx.can(PERMISSIONS.QUOTATION_VIEW))return empty
-  source=sql`SELECT q.id,q.quote_number AS name,'Quotation'::text AS role,q.status,q.total AS amount,q.currency FROM (${quoteSource}) q`
+  source=sql`SELECT q.id,q.quote_number AS name,'Quotation'::text AS role,q.status,(q.subtotal - q.discount_total) AS amount,q.currency FROM (${quoteSource}) q`
   fieldIds=['name','status','amount']
  }else if(kind==='accounts'){
   if(!ctx.can(PERMISSIONS.ACCOUNT_VIEW))return empty

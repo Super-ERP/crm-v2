@@ -20,7 +20,7 @@ describe.skipIf(!databaseUrl)("quotation approval inbox PostgreSQL boundary", ()
       await client.unsafe(`
         CREATE TABLE accounts (id text, tenant_id text, name text, deleted_at timestamptz);
         CREATE TABLE funnels (id text, tenant_id text, name text, account_id text, owner_member_id text, deleted_at timestamptz);
-        CREATE TABLE quotations (id uuid, tenant_id text, funnel_id text, quote_number text, total numeric, currency text, status text,
+        CREATE TABLE quotations (id uuid, tenant_id text, funnel_id text, quote_number text, total numeric, subtotal numeric, discount_total numeric DEFAULT 0, currency text, status text,
           approver_member_id text, bill_to_account_id text, billing_snapshot jsonb, rejection_reason text, updated_at timestamptz DEFAULT now(), deleted_at timestamptz);
         CREATE TABLE audit_log (id uuid DEFAULT gen_random_uuid(), tenant_id text, entity_type text, entity_id text, action text,
           actor_member_id text, actor_user_id text, created_at timestamptz DEFAULT now(), "after" jsonb, outcome text DEFAULT 'success');
@@ -38,10 +38,10 @@ describe.skipIf(!databaseUrl)("quotation approval inbox PostgreSQL boundary", ()
         INSERT INTO "user" VALUES ('u-rep', 'Shelly'), ('u-manager', 'Manager');
         INSERT INTO member VALUES ('rep', 'tenant', 'u-rep'), ('manager', 'tenant', 'u-manager');
       `)
-      await client`INSERT INTO quotations (id,tenant_id,funnel_id,quote_number,total,currency,status,approver_member_id,bill_to_account_id) VALUES
-        (${quote},'tenant','f','Q1',1200,'MYR','pending_approval','manager','reseller'),
-        (${hidden},'tenant','hidden','HIDDEN',10,'MYR','pending_approval','manager',null),
-        (${other},'other','other-f','OTHER',10,'MYR','pending_approval','manager',null)`
+      await client`INSERT INTO quotations (id,tenant_id,funnel_id,quote_number,total,subtotal,currency,status,approver_member_id,bill_to_account_id) VALUES
+        (${quote},'tenant','f','Q1',1296,1200,'MYR','pending_approval','manager','reseller'),
+        (${hidden},'tenant','hidden','HIDDEN',10,10,'MYR','pending_approval','manager',null),
+        (${other},'other','other-f','OTHER',10,10,'MYR','pending_approval','manager',null)`
       await client`INSERT INTO audit_log (tenant_id,entity_type,entity_id,action,actor_member_id,actor_user_id,"after") VALUES
         ('tenant','quotation',${quote},'quotation.submitted_for_approval','rep','u-rep','{"approverMemberId":"manager"}')`
       const db = drizzle(client)

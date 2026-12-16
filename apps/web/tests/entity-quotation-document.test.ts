@@ -65,6 +65,13 @@ describe("EntityQuotationDocument", () => {
     expect(html).toContain("Saved customer note")
   })
 
+  it.each(["cc", "qar"] as const)("marks %s unit prices as tax-inclusive only when the quotation is", (template) => {
+    const render = (taxInclusive: boolean) => renderToStaticMarkup(createElement(EntityQuotationDocument, {
+      doc: { ...doc, quotation: { ...doc.quotation, taxInclusive } }, template,
+    })).match(/<thead>[\s\S]*?Unit Price[^<]*/)?.[0].split("Unit Price")[1]
+    expect(render(true)).toContain("incl. tax")
+    expect(render(false)).not.toContain("incl. tax")
+  })
   it("renders saved terms and attention contact in external templates", () => {
     const html = renderToStaticMarkup(
       createElement(ExternalQuotationDocument, {

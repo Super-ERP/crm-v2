@@ -30,6 +30,6 @@ export const PROJECT_STATUS_OPTIONS: StatusOption[] = [
 ]
 
 export const MILESTONE_STATUS_OPTIONS: StatusOption[] = [
-  { value: "pending_invoicing", label: "Pending invoicing" },
+  { value: "pending_invoicing", label: "Not yet invoiced" },
   { value: "invoiced", label: "Invoiced" },
 ]

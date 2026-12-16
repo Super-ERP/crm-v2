@@ -25,6 +25,7 @@ const ISOLATED_DB_TESTS = [
   "tests/project-code-directory-db.test.ts",
   "tests/quotation-approval-inbox-db.test.ts",
   "tests/quotation-numbering-concurrency-db.test.ts",
+  "tests/process-lock-exits-db.test.ts",
   "tests/quotation-won-db.test.ts",
   "tests/record-void-db.test.ts",
   "tests/record-void-queue-db.test.ts",

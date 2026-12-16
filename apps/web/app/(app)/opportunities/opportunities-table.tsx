@@ -3,6 +3,7 @@
 import { ProjectCodeLinks, ProjectCodeSummary } from "@/components/project-code-link"
 import { RecordReference } from "@/components/record-reference"
 import * as React from "react"
+import Link from "next/link"
 import { Briefcase } from "lucide-react"
 import type { ColumnDef } from "@tanstack/react-table"
 
@@ -39,10 +40,10 @@ export function OpportunitiesTable({ initialPage, filterOptions }: {
       },
       {
         accessorKey: "totalEstimatedFunnelAmount",
-        header: "Child estimate total (excl. tax)",
+        header: "Deal value total (excl. tax)",
         enableSorting: false,
         cell: ({ row }) => (
-          <span className="tabular-nums" title="All non-deleted child estimates, by currency, including Won/Lost; excludes quote fallback and list filters.">
+          <span className="tabular-nums" title="All Funnels in this Opportunity, by currency: Deal Scope or primary quotation net; manual estimate if neither exists. Includes Won, excludes Lost. List filters do not change it.">
             {formatOpportunityEstimatedTotals(row.original.estimatedTotalsByCurrency, row.original.currency)}
           </span>
         ),
@@ -63,9 +64,11 @@ export function OpportunitiesTable({ initialPage, filterOptions }: {
         accessorKey: "funnelCount",
         header: ({ column }) => <SortableHeader column={column} title="Funnels" />,
         cell: ({ row }) => (
-          <Badge variant="secondary" className="tabular-nums">
-            {row.original.funnelCount}
-          </Badge>
+          <Link href={`/opportunities/${row.original.id}`} aria-label={`${row.original.name}: ${row.original.funnelCount} funnels`}>
+            <Badge variant="secondary" className="tabular-nums">
+              {row.original.funnelCount}
+            </Badge>
+          </Link>
         ),
       },
       {

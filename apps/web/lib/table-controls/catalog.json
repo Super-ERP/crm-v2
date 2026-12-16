@@ -38,6 +38,7 @@
       "projectCode",
       "status",
       "quoteNumber",
+      "subtotal",
       "total",
       "accountType"
     ],
@@ -206,6 +207,7 @@
     "fields": [
       "quoteNumber",
       "status",
+      "subtotal",
       "total",
       "projectCode",
       "name",
@@ -318,6 +320,7 @@
       "quoteNumber",
       "funnelName",
       "status",
+      "subtotal",
       "total",
       "description",
       "productCategory",
@@ -440,6 +443,7 @@
       "unitPrice",
       "quoteNumber",
       "status",
+      "subtotal",
       "total"
     ],
     "adapters": {

@@ -1,4 +1,4 @@
-import { APPROVAL_KINDS, type ApprovalKind } from "@/lib/approval-queue"
+import { APPROVAL_KINDS, approvalQueueInputSchema, type ApprovalKind, type LinkedApproval } from "@/lib/approval-queue"
 import { SiteHeader } from "@/components/site-header"
 import { PageBody } from "@/components/page-header"
 import { Forbidden } from "@/components/forbidden"
@@ -58,6 +58,21 @@ export default async function ApprovalsPage({
     tab === "incoming" ? listManagerStageNotices() : [],
   ])
 
+  // A linked request can be beyond the first page, so read it by ID through the
+  // same scoped queue. An unknown or decided request stays null.
+  let linked: LinkedApproval | null = null
+  if (initialSelectedKey) {
+    const linkInput = approvalQueueInputSchema.safeParse({ tab, type: initialType, id: rawId })
+    const found = linkInput.success && !queue.items.some((entry) => entry.id === linkInput.data.id)
+      ? await listApprovalQueue(linkInput.data)
+      : queue
+    linked = {
+      key: initialSelectedKey,
+      item: found.items.find((entry) => `${entry.kind}:${entry.id}` === initialSelectedKey) ?? null,
+      links: found.links,
+    }
+  }
+
   return (
     <>
       <SiteHeader title="Approvals" />
@@ -67,7 +82,7 @@ export default async function ApprovalsPage({
           tab={tab}
           initialPage={queue}
           initialType={initialType}
-          initialSelectedKey={initialSelectedKey}
+          linked={linked}
         />
         <StageChangeNotices rows={notices} />
       </PageBody>

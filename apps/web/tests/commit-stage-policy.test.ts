@@ -7,6 +7,11 @@ describe('mandatory commit setup',()=>{
   expect(requiresCommitSetup(stages[3],stages[1],stages)).toBe(false)
   expect(requiresCommitSetup(stages[0],stages[4],stages)).toBe(false)
  })
+ it('treats a KIV deal as not yet past 4a, wherever KIV sits in the ladder',()=>{
+  const kiv={code:'kiv',kind:'PARKED',sortOrder:8}
+  expect(requiresCommitSetup(kiv,stages[3],[...stages,kiv])).toBe(true)
+  expect(requiresCommitSetup(kiv,stages[4],[...stages,kiv])).toBe(false)
+ })
  it('validates manual identifiers without renumbering historical formats',()=>{
   expect(normalizeProjectCode(' 26-qm-acme-l-390 ')).toBe('26-QM-ACME-L-390')
   for(const input of ['','<script>','a b','x'.repeat(81)])expect(()=>normalizeProjectCode(input)).toThrow()

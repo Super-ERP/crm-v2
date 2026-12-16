@@ -10,7 +10,7 @@ import { enrichTableRows } from "@/server/services/table-controls/dataset-fields
 import { getTableFields } from "@/lib/table-controls/registry"
 import { recordFilterRelated, recordSort } from "@/server/services/table-controls/record-filter"
 
-import { milestoneReadScope } from "@/server/services/milestone-access"
+import { milestoneDetailScope, milestoneReadScope } from "@/server/services/milestone-access"
 import { milestoneStatusForFunnel, milestoneContextForFunnel } from "@/server/services/milestone-status"
 import { getAccountFamily, isAccountInFamily } from "@/server/services/account-family"
 
@@ -70,6 +70,7 @@ const milestonePhaseSql = sql<MilestonePhase>`case
 
 /** A single milestone plus its resolved funnel name + quote number. */
 export type PaymentMilestoneDetail = PaymentMilestoneRow & {
+  phase?: MilestonePhase
   hasFinanceHistory?: boolean
   currency: string | null
   funnelName: string | null
@@ -206,11 +207,13 @@ export async function getPaymentMilestone(
         currency: milestoneCurrency,
         funnelName: funnels.name,
         quoteNumber: quotations.quoteNumber,
+        phase: milestonePhaseSql,
       })
       .from(paymentMilestones)
       .leftJoin(funnels, eq(paymentMilestones.funnelId, funnels.id))
+      .leftJoin(pipelineStages, eq(funnels.currentStageId, pipelineStages.id))
       .leftJoin(quotations, eq(paymentMilestones.quotationId, quotations.id))
-      .where(and(isNull(paymentMilestones.deletedAt), and(eq(paymentMilestones.id, id), await milestoneReadScope(tx, ctx))))
+      .where(and(isNull(paymentMilestones.deletedAt), and(eq(paymentMilestones.id, id), await milestoneDetailScope(tx, ctx))))
       .limit(1)
     if (!row) return null
     const product = await resolveMilestoneProduct(tx, row.m.quotationId, row.m.title, row.m.quotationLineItemId)
@@ -220,6 +223,7 @@ export async function getPaymentMilestone(
       currency: row.currency,
       funnelName: row.funnelName,
       quoteNumber: row.quoteNumber,
+      phase: row.phase,
       ...product,
     }
   })
@@ -524,7 +528,7 @@ export async function updateFunnelMilestone(
           nextStatus !== existing.status &&
           !canTransitionPaymentMilestone(existing.status, nextStatus)
         ) {
-          throw new Error("Only milestones pending invoicing can be marked invoiced.")
+          throw new Error("Only milestones not yet invoiced can be marked invoiced.")
         }
         if (nextStatus === "invoiced" && existing.status !== "invoiced") {
           await milestoneStatusForFunnel(tx, existing.funnelId)
@@ -830,7 +834,7 @@ export async function revertMilestoneInvoiced(
         entityType: "opportunity",
         entityId: existing.funnelId,
         type: "system",
-        subject: `Milestone ${existing.title} reverted to pending invoicing`,
+        subject: `Milestone ${existing.title} is no longer marked invoiced`,
         body: trimmed,
       })
       await writeAudit(tx, ctx, {

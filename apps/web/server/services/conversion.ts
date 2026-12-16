@@ -208,8 +208,8 @@ async function validateLeadAndAccount(tx: Tx, ctx: ServerContext, lead: typeof l
       !ownsOrManages(visible, rootAccount.ownerMemberId)
     ) throw new Error("FORBIDDEN: not permitted on this account")
     if (!normalizeRegistrationNumber(account.registrationNumber)) throw new Error("Add the existing account SSM registration number before conversion")
-    if (!account.code?.trim()) throw new Error("Assign the existing account code before conversion")
-    if (!account.ownerMemberId) throw new Error("Assign an account owner before converting this lead.")
+    if (!account.code?.trim()) throw new Error("This account has no Account Code. Ask Sales Admin to assign it, then convert the lead.")
+    if (!account.ownerMemberId) throw new Error("This account has no account owner. Ask Sales Admin to assign one, then convert the lead.")
     if (input.createOpportunity && !input.existingOpportunityId && isPureResellerAccount(account)) {
       throw new Error(PURE_RESELLER_DEAL_ERROR)
     }
@@ -550,7 +550,7 @@ async function executeConversion(tx: Tx, ctx: ServerContext, input: LeadConversi
       if (!rootAccountId) rootAccountId = acc.id
       accountOwnerMemberId = acc.ownerMemberId
     }
-    if (!accountOwnerMemberId) throw new Error("Assign an account owner before converting this lead.")
+    if (!accountOwnerMemberId) throw new Error("This account has no account owner. Ask Sales Admin to assign one, then convert the lead.")
     const recordOwnerMemberId = isResellerFamily
       ? (convertingOwnerMemberId ?? accountOwnerMemberId)
       : accountOwnerMemberId

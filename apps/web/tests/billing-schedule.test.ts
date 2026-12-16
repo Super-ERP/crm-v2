@@ -77,6 +77,15 @@ describe("flexible milestone % helpers, presets, and subaccount summary", () => 
       { accountId: "sub-b", accountName: "Branch B", productCents: 45000, milestoneCents: 40000, deltaCents: -5000 },
     ])
   })
+  it("puts unassigned rows under the deal's own customer instead of listing it twice", () => {
+    expect(summarizeMilestonesByAccount(
+      [{ accountId: "main", amount: "1000.00" }],
+      [{ accountId: null, totalPrice: "1000.00" }],
+      [{ id: "main", name: "Main" }, { id: "sub", name: "Sub" }],
+      "Main",
+      "main"
+    )).toEqual([{ accountId: "main", accountName: "Main", productCents: 100000, milestoneCents: 100000, deltaCents: 0 }])
+  })
 })
 
 import { summarizeMilestonesByProduct, formatRinggit } from "@/lib/billing-schedule"

@@ -2,6 +2,7 @@
 
 import { ProjectCodeLink, ProjectCodeSummary } from "@/components/project-code-link"
 import Link from "next/link"
+import { RecordReference } from "@/components/record-reference"
 import type { ColumnDef } from "@tanstack/react-table"
 
 import { DataTable, SortableHeader, linkCell } from "@/components/data-table"
@@ -45,7 +46,9 @@ export function QuotationsTable({
               label: [row.accountCode, row.accountName].filter(Boolean).join(" — "),
             }
           : null,
-      cell: ({ row }) => row.original.accountName ?? "—",
+      cell: ({ row }) => row.original.accountName
+        ? <RecordReference href={`/accounts/${row.original.accountId}`} label={row.original.accountName} available={row.original.accountCanView} />
+        : "—",
       sortingFn: (a, b) =>
         (a.original.accountName ?? "").localeCompare(b.original.accountName ?? ""),
     },
@@ -75,7 +78,9 @@ export function QuotationsTable({
                 .join(" — "),
             }
           : null,
-      cell: ({ row }) => row.original.opportunityName ?? "—",
+      cell: ({ row }) => row.original.opportunityName
+        ? <RecordReference href={`/opportunities/${row.original.opportunityId}`} label={row.original.opportunityName} available={row.original.opportunityCanView} />
+        : "—",
       sortingFn: (a, b) =>
         (a.original.opportunityName ?? "").localeCompare(b.original.opportunityName ?? ""),
     },
@@ -93,7 +98,9 @@ export function QuotationsTable({
         <SortableHeader column={column} title="Funnel" />
       ),
       accessorFn: (row) => ({ id: row.funnelId, label: row.funnelName ?? "" }),
-      cell: ({ row }) => row.original.funnelName ?? "—",
+      cell: ({ row }) => row.original.funnelName
+        ? <RecordReference href={`/funnel/${row.original.funnelId}`} label={row.original.funnelName} available={row.original.funnelCanView} />
+        : "—",
       sortingFn: (a, b) =>
         (a.original.funnelName ?? "").localeCompare(b.original.funnelName ?? ""),
     },
@@ -108,9 +115,10 @@ export function QuotationsTable({
       ),
     },
     {
-      accessorKey: "subtotal",
+      id: "subtotal",
+      accessorFn: (row) => (Number(row.subtotal) - Number(row.discountTotal ?? 0)).toFixed(2),
       header: ({ column }) => (
-        <SortableHeader column={column} title="Total excl. tax" />
+        <SortableHeader column={column} title="Net total (excl. tax)" />
       ),
       cell: ({ row }) => {
         const netExTax =
@@ -124,7 +132,7 @@ export function QuotationsTable({
     },
     {
       accessorKey: "taxTotal",
-      header: ({ column }) => <SortableHeader column={column} title="Tax amount" />,
+      header: ({ column }) => <SortableHeader column={column} title="Tax" />,
       cell: ({ row }) => (
         <span className="tabular-nums">
           {formatMoney(row.original.taxTotal, row.original.currency)}
@@ -134,7 +142,7 @@ export function QuotationsTable({
     {
       accessorKey: "total",
       header: ({ column }) => (
-        <SortableHeader column={column} title="Total incl. tax" />
+        <SortableHeader column={column} title="Total (incl. tax)" />
       ),
       cell: ({ row }) => (
         <span className="tabular-nums">

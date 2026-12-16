@@ -499,8 +499,8 @@
 }
 
 @media print {
-  html:has(#quote-doc[data-template="citruscloud"]),
-  body:has(#quote-doc[data-template="citruscloud"]) {
+  html:has(#quote-doc),
+  body:has(#quote-doc) {
     background-color: #fff !important;
   }
   body:has(#quote-doc) > :not(:has(#quote-doc)),

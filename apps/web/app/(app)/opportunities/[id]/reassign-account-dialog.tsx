@@ -213,7 +213,7 @@ export function ReassignOpportunityAccountDialog({
                     </label>
                   ) : impact.currentAccountIsReseller && impact.quotationCount > 0 ? (
                     <p className="text-xs text-muted-foreground rounded-md border bg-muted/20 px-3 py-2">
-                      All {impact.quotationCount} existing live quotation(s) already keep <strong>{impact.currentAccountName}</strong> (or an explicit Bill To) and retain their quote numbers and sent PDFs unchanged.
+                      All {impact.quotationCount} existing live quotation(s) already keep <strong>{impact.currentAccountName}</strong> (or an explicit Bill To) and retain their quotation numbers and sent PDFs unchanged.
                     </p>
                   ) : null}
 
@@ -237,7 +237,7 @@ export function ReassignOpportunityAccountDialog({
                       rows={2}
                       value={reason}
                       onChange={(e) => setReason(e.target.value)}
-                      placeholder="e.g. Manual quotes created under Reseller instead of End User"
+                      placeholder="e.g. Manual quotations created under Reseller instead of End User"
                       required
                     />
                   </div>

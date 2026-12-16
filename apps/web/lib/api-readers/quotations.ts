@@ -61,7 +61,9 @@ export async function quotationsList(
   const term = query?.search?.trim()
   const pattern = term ? `%${term.replace(/[\\%_]/g, "\\$&")}%` : null
   const relatedFields = await relatedQueryRegistry(tx, ctx, "quotations", query?.filterTree, query?.sorting)
-  const tableFieldColumns = { quoteNumber: quotations.quoteNumber, accountId: resolvedAccountIdSql, projectCode: visibleProjectCode(funnels.projectCode), crossDealProjectCode: visibleProjectCode(funnels.crossDealProjectCode), opportunityId: opportunities.id, accountOwnerMemberId: accounts.ownerMemberId, funnelId: funnels.id, lineItemCount: sql`(select count(*) from ${quotationLineItems} where ${quotationLineItems.quotationId}=${quotations.id})`, subtotal: quotations.subtotal, taxTotal: quotations.taxTotal, total: quotations.total, status: quotations.status, primary: quotations.isPrimary, validUntil: quotations.validUntil }
+  // The list shows net of header discount, so sort and filter on the same figure.
+  const netTotal = sql<string>`(${quotations.subtotal} - ${quotations.discountTotal})`
+  const tableFieldColumns = { quoteNumber: quotations.quoteNumber, accountId: resolvedAccountIdSql, projectCode: visibleProjectCode(funnels.projectCode), crossDealProjectCode: visibleProjectCode(funnels.crossDealProjectCode), opportunityId: opportunities.id, accountOwnerMemberId: accounts.ownerMemberId, funnelId: funnels.id, lineItemCount: sql`(select count(*) from ${quotationLineItems} where ${quotationLineItems.quotationId}=${quotations.id})`, subtotal: netTotal, taxTotal: quotations.taxTotal, total: quotations.total, status: quotations.status, primary: quotations.isPrimary, validUntil: quotations.validUntil }
   const where = and(
     recordFilterRelated('quotations', query?.filterTree, tableFieldColumns, relatedFields, { currency: quotations.currency, dateOnly: ['validUntil'], relationNames: { accountId: accounts.name, opportunityId: opportunities.name, accountOwnerMemberId: accountOwnerUser.name, funnelId: funnels.name } }),
     isNull(quotations.deletedAt),
@@ -97,7 +99,7 @@ export async function quotationsList(
     opportunityId: opportunities.name,
     funnelId: funnels.name,
     lineItemCount,
-    subtotal: quotations.subtotal,
+    subtotal: netTotal,
     taxTotal: quotations.taxTotal,
     total: quotations.total,
     status: quotations.status,

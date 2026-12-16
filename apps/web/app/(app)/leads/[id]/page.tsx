@@ -11,6 +11,9 @@ import { listActivities } from "@/app/(app)/_shared/activity-actions"
 import { listEntityAttachments } from "@/app/(app)/_shared/attachment-actions"
 import { listFunnelsWithStages } from "@/lib/lookups"
 import { formatDate } from "@/lib/format"
+import { approvalLinkRequest } from "@/lib/approval-links"
+import { canOpenRecord } from "@/lib/record-link-access"
+import { pageLinkAccess } from "@/server/services/record-link-access"
 import { getLead } from "../actions"
 import { listLeadConversionApprovals } from "../../approvals/lead-conversion-actions"
 import { LeadConversionStatus } from "../../approvals/lead-conversion-cards"
@@ -121,6 +124,13 @@ export default async function LeadDetailPage({
   const [myConversions, incomingConversions] = await Promise.all([listLeadConversionApprovals("mine", 0, id), listLeadConversionApprovals("incoming", 0, id)])
   const conversion = incomingConversions.rows[0] ?? myConversions.rows[0]
 
+  const request = approvalLinkRequest(conversion ? [{ kind: "lead", row: conversion }] : [])
+  const links = await pageLinkAccess({
+    ...request,
+    account: [...(request.account ?? []), lead.convertedAccountId],
+    person: [lead.convertedPersonId],
+  })
+
   return (
     <>
       <PageBody>
@@ -138,7 +148,7 @@ export default async function LeadDetailPage({
               </div>
             </div> : stageName ? <Badge variant="outline" className="justify-self-start font-normal">{stageName}</Badge> : null}
             {conversion ? <div className={!isConverted && conversion.status !== "pending" ? "border-t pt-4" : undefined}>
-              <LeadConversionStatus row={conversion} incoming={incomingConversions.rows.length > 0} />
+              <LeadConversionStatus row={conversion} links={links} incoming={incomingConversions.rows.length > 0} />
             </div> : null}
           </>}
           canVoid={ctx.can(PERMISSIONS.LEAD_UPDATE)}
@@ -152,9 +162,9 @@ export default async function LeadDetailPage({
           converted={
             isConverted
               ? {
-                  accountId: lead.convertedAccountId,
+                  accountId: canOpenRecord(links, "account", lead.convertedAccountId) ? lead.convertedAccountId : null,
                   accountName,
-                  personId: lead.convertedPersonId,
+                  personId: canOpenRecord(links, "person", lead.convertedPersonId) ? lead.convertedPersonId : null,
                   personName,
                   funnelId: convertedOpportunityLabel ? lead.convertedOpportunityId : null,
                   funnelName: convertedOpportunityLabel,

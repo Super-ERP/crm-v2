@@ -50,8 +50,8 @@ const url = process.env.TEST_DATABASE_ADMIN_URL
     await client`insert into quotations values (${quotation}, 'qm', 'Q-1', ${active}, ${reseller}, ${contact}, null)`
     await client`insert into projects values (${delivery}, 'qm', 'Delivery', 'A/a & #1', ${active}, ${account}, 'rep', null)`
     await client.unsafe(`
-      alter table funnels add column estimated_amount numeric default 1000, add column currency text default 'MYR', add column expected_close_date date;
-      alter table quotations add column status text default 'draft', add column total numeric default 1000, add column currency text default 'MYR';
+      alter table funnels add column amount numeric, add column primary_quotation_id uuid, add column estimated_amount numeric default 1000, add column currency text default 'MYR', add column expected_close_date date;
+      alter table quotations add column status text default 'draft', add column subtotal numeric default 1000, add column discount_total numeric default 0, add column total numeric default 1000, add column currency text default 'MYR';
       alter table accounts add column code text;
       alter table persons add column email text, add column title text;
       alter table projects add column status text default 'active', add column value numeric default 1000, add column currency text default 'MYR';
@@ -105,7 +105,7 @@ const url = process.env.TEST_DATABASE_ADMIN_URL
   })
   it("aggregates selectable fields without counting a funnel twice or mixing currencies", async () => {
     await client`update funnels set cross_deal_project_code = project_code, expected_close_date = '2026-11-15' where id = ${active}`
-    await client`update funnels set currency = 'USD', estimated_amount = 250, expected_close_date = '2026-12-15' where id = ${cross}`
+    await client`update funnels set currency = 'USD', amount = 250, estimated_amount = 100, expected_close_date = '2026-12-15' where id = ${cross}`
     try {
       const row = (await listProjectCodes(tx, ctx, { search: 'A/a & #1' })).rows[0]
       expect(row).toMatchObject({ funnelCount: 2, expectedCloseDate: '2026-11-15', ownerName: ['Sales representative'] })
@@ -130,7 +130,7 @@ const url = process.env.TEST_DATABASE_ADMIN_URL
       expect(restricted.linkedAccounts).toEqual([])
     } finally {
       await client`update funnels set cross_deal_project_code = 'CROSS', expected_close_date = null where id = ${active}`
-      await client`update funnels set currency = 'MYR', estimated_amount = 1000, expected_close_date = null where id = ${cross}`
+      await client`update funnels set currency = 'MYR', amount = null, estimated_amount = 1000, expected_close_date = null where id = ${cross}`
     }
   })
   it("returns standard table totals and funnels with CRM summary fields", async () => {

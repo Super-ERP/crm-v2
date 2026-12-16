@@ -140,6 +140,9 @@ describe("module-owned nested API readers", () => {
     ])
     const result = await opportunitiesGet(tx,ctx,"o")
     expect(result?.ownerName).toBe("Opportunity owner")
+    // Deal value needs both figures: quotation or Deal Scope value first, estimate as the fallback.
+    const childSelect = vi.mocked(tx.select).mock.calls.map(call => call[0] as unknown as Record<string, unknown>).find(fields => fields?.stageKind)
+    expect(childSelect).toMatchObject({ amount: funnels.amount, estimatedAmount: funnels.estimatedAmount })
     expect(result?.accountOwnerName).toBe("Account owner")
   })
 

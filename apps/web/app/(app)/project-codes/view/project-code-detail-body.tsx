@@ -9,10 +9,12 @@ import { DataTable, SortableHeader, moneyCell } from "@/components/data-table"
 import { DetailAside, DetailCardHeader, DetailTabs, RelatedCard, CountTab, FieldRow } from "@/components/detail-page"
 import { Card, CardContent } from "@/components/ui/card"
 import { SharedProjectCodeRename } from "@/components/shared-project-code-rename"
+import { DealValue } from "@/components/deal-value"
 import { StatusBadge } from "@/components/status-badge"
 import { Badge } from "@/components/ui/badge"
 import { TabsContent, TabsList } from "@/components/ui/tabs"
 import { ObjectTile, type ObjectKind } from "@/components/object-tile"
+import { dealValue } from "@/lib/deal-value"
 import { formatDate } from "@/lib/format"
 import type { ServerTableQuery } from "@/lib/table-pagination"
 import type { CodeDetail, CodeRelatedRecord } from "@/server/services/project-codes"
@@ -43,7 +45,7 @@ function RecordTable({ rows, kind, base, tableId, code }: { code:string; rows: C
     if (kind === "accounts" || kind === "projects") result.push({ accessorKey: "recordCode", header: "Code", cell: ({ row }) => row.original.recordCode ?? "—" })
     if (kind === "accounts") result.push({ accessorKey: "role", header: "Relationship", cell: ({ row }) => <Badge variant="outline">{row.original.role}</Badge> })
     if (kind === "quotations" || kind === "accounts" || kind === "projects") result.push({ accessorKey: "status", header: kind === "accounts" ? "Type" : "Status", cell: ({ row }) => row.original.status ? <StatusBadge status={row.original.status} className="capitalize" /> : "—" })
-    if (kind === "quotations" || kind === "projects") result.push({ accessorKey: "amount", header: "Amount", cell: moneyCell(r => r.amount, r => r.currency ?? "MYR") })
+    if (kind === "quotations" || kind === "projects") result.push({ accessorKey: "amount", header: kind === "quotations" ? "Net total (excl. tax)" : "Project value (excl. tax)", cell: moneyCell(r => r.amount, r => r.currency ?? "MYR") })
     if (kind === "contacts") result.push({ accessorKey: "title", header: "Designation", cell: ({ row }) => row.original.title ?? "—" }, { accessorKey: "email", header: "Email", cell: ({ row }) => row.original.email ?? "—" })
     return result
   }, [base, kind, meta.label, meta.object])
@@ -70,7 +72,7 @@ export function ProjectCodeDetailBody({ initialDetail, initialTab }: { initialDe
     { accessorKey: "name", header: ({ column }) => <SortableHeader column={column} title="Funnel" />, cell: ({ row }) => objectLink("funnel", `/funnel/${row.original.id}`, row.original.name) },
     { id: "relationship", header: "Relationship", enableSorting: false, cell: ({ row }) => <CodeRoles {...row.original} /> },
     { accessorKey: "stageName", header: ({ column }) => <SortableHeader column={column} title="Stage" />, cell: ({ row }) => <StageBadge name={row.original.stageName ?? row.original.status} kind={row.original.stageKind} /> },
-    { accessorKey: "estimatedAmount", header: ({ column }) => <SortableHeader column={column} title="Estimated deal value (excl. tax)" />, cell: moneyCell(r => r.estimatedAmount, r => r.currency) },
+    { id: "estimatedAmount", accessorFn: row => dealValue(row).amount, header: ({ column }) => <SortableHeader column={column} title="Deal value (excl. tax)" />, cell: ({ row }) => <DealValue row={row.original} /> },
     { accessorKey: "expectedCloseDate", header: ({ column }) => <SortableHeader column={column} title="Expected close date" />, cell: ({ row }) => formatDate(row.original.expectedCloseDate) },
     { id: "account", header: "Account", enableSorting: false, cell: ({ row }) => { const a = accounts.get(row.original.accountId); return a ? objectLink("account", `/accounts/${a.id}`, a.name) : "—" } },
     { id: "opportunity", header: "Opportunity", enableSorting: false, cell: ({ row }) => { const o = row.original.opportunity; return o ? objectLink("opportunity", `/opportunities/${o.id}`, o.name) : "—" } },

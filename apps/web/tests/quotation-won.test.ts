@@ -83,7 +83,7 @@ describe("evaluateWonChecks", () => {
     for (const funnelStatus of ["lost", "on_hold"] as const) {
       const c = find({ funnelStatus }, "funnel_closed")
       expect(c?.level).toBe("blocker")
-      expect(c?.message).toContain("Reopen the Funnel first")
+      expect(c?.message).toContain(funnelStatus === "lost" ? "Clone the Funnel" : "Reopen the Funnel first")
     }
   })
   it("only lets Sales Admin start from Draft, Approved or Expired", () => {

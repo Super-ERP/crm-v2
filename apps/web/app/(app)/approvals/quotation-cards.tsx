@@ -1,5 +1,7 @@
 "use client"
 
+import { RecordReference } from "@/components/record-reference"
+import { canOpenRecord, type LinkAccess } from "@/lib/record-link-access"
 import * as React from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
@@ -49,12 +51,12 @@ function QuotationDecision({ row, action }: { row: QuotationApprovalRow; action:
   </AlertDialog>
 }
 
-export function QuotationApprovalCard({ row, incoming }: { row: QuotationApprovalRow; incoming: boolean }) {
- return <ApprovalReviewFrame kind="quotation" title={row.quoteNumber} subtitle={row.funnelName} status={row.status} recordHref={`/quotations/${row.id}`} recordLabel="View quotation" actions={incoming && row.status==='pending_approval'?<><QuotationDecision row={row} action="reject"/><QuotationDecision row={row} action="approve"/></>:row.canRecall?<QuotationDecision row={row} action="recall"/>:null}>
+export function QuotationApprovalCard({ row, incoming, links }: { row: QuotationApprovalRow; incoming: boolean; links?: LinkAccess }) {
+ return <ApprovalReviewFrame kind="quotation" title={row.quoteNumber} subtitle={<RecordReference href={`/funnel/${row.funnelId}`} label={row.funnelName} available={canOpenRecord(links,'funnel',row.funnelId)}/>} status={row.status} recordHref={`/quotations/${row.id}`} recordLabel="View quotation" actions={incoming && row.status==='pending_approval'?<><QuotationDecision row={row} action="reject"/><QuotationDecision row={row} action="approve"/></>:row.canRecall?<QuotationDecision row={row} action="recall"/>:null}>
   {row.status==='pending_approval'?<ApprovalSection title="What approval does"><p className="text-sm text-muted-foreground">Approves this quotation so it can be sent. Review its line items, prices and terms before deciding.</p></ApprovalSection>:null}
   <dl className="grid gap-5 sm:grid-cols-2">
-   <ApprovalFact label="Quotation total"><span className="text-2xl font-semibold tabular-nums">{formatMoney(row.total,row.currency)}</span></ApprovalFact>
-   <ApprovalFact label="Customer / end user">{row.customerName}</ApprovalFact><ApprovalFact label="Bill to">{row.billToName}</ApprovalFact>
+   <ApprovalFact label="Net total (excl. tax)"><span className="text-2xl font-semibold tabular-nums">{formatMoney(row.netTotal,row.currency)}</span><span className="block text-sm text-muted-foreground tabular-nums">{formatMoney(row.total,row.currency)} incl. tax</span></ApprovalFact>
+   <ApprovalFact label="Customer / end user"><RecordReference href={`/accounts/${row.customerId}`} label={row.customerName} available={canOpenRecord(links,'account',row.customerId)}/></ApprovalFact><ApprovalFact label="Bill to"><RecordReference href={`/accounts/${row.billToId}`} label={row.billToName} available={canOpenRecord(links,'account',row.billToId)}/></ApprovalFact>
   </dl>
   <ApprovalRequestMetadata row={row} incoming={incoming}/>
   <ApprovalOutcome label="Rejection reason" text={row.rejectionReason} tone="danger"/>

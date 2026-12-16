@@ -17,6 +17,8 @@ import { listPersonsWithAccount } from "@/app/(app)/funnel/actions"
 import { OpportunityForm } from "@/app/(app)/funnel/opportunity-form"
 import { listEntityAttachments } from "@/app/(app)/_shared/attachment-actions"
 import { listEntityTimeline } from "@/app/(app)/_shared/activity-actions"
+import { listSourceLeads } from "@/app/(app)/leads/actions"
+import { pageLinkAccess } from "@/server/services/record-link-access"
 import { OpportunityDetailBody } from "./opportunity-detail-body"
 
 export default async function OpportunityDetailPage({
@@ -48,6 +50,14 @@ export default async function OpportunityDetailPage({
   ])
   if (!detail) notFound()
   const o = detail.opportunity
+  const [sourceLeads, links] = await Promise.all([
+    listSourceLeads({ opportunityId: id }),
+    pageLinkAccess({
+      account: [detail.accountId],
+      person: [detail.ownerContact?.id, detail.powerSponsorContact?.id],
+      product: detail.products.map((product) => product.productId),
+    }),
+  ])
   const canUpdate = ctx.can(PERMISSIONS.OPPORTUNITY_UPDATE)
   const canCreateFunnel = ctx.can(PERMISSIONS.OPPORTUNITY_CREATE)
   const canReassignAccount = ctx.can(PERMISSIONS.OPPORTUNITY_VIEW) && canManageAllRecords(ctx)
@@ -84,6 +94,8 @@ export default async function OpportunityDetailPage({
         <h1 className="text-xl font-semibold tracking-tight break-words">{detail.opportunity.name}</h1>
         <OpportunityDetailBody
           detail={detail}
+          sourceLeads={sourceLeads}
+          links={links}
           activity={activity}
           documents={documents}
           projectNatures={projectNatures}

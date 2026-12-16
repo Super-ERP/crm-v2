@@ -35,6 +35,8 @@ import {
   listAccountQuotations,
   type BillingAddress,
 } from "../actions"
+import { listSourceLeads } from "@/app/(app)/leads/actions"
+import { pageLinkAccess } from "@/server/services/record-link-access"
 import { AccountDetailBody, type AccountDetailSection } from "./account-detail-body"
 
 export default async function AccountDetailPage({
@@ -73,13 +75,16 @@ export default async function AccountDetailPage({
     accountOpportunities,
     accountProjects,
     accountQuotations,
+    sourceLeads,
   ] = await Promise.all([
     listEntityTimeline("account", id),
     listEntityDocuments("account", id),
     listAccountOpportunities(id),
     listAccountProjects(id),
     listAccountQuotations(id),
+    listSourceLeads({ accountId: id }),
   ])
+  const links = await pageLinkAccess({ projectCode: accountProjects.map((project) => project.projectCode) })
 
   // "New funnel" in the Funnels tab (account preset). Pure Reseller accounts
   // cannot own Opportunities/Funnels, so hide the shortcut on those pages.
@@ -232,6 +237,8 @@ export default async function AccountDetailPage({
           projects={accountProjects}
           projectsEnabled={modules.projects}
           quotations={accountQuotations}
+          sourceLeads={sourceLeads}
+          links={links}
           childAccounts={children}
           activity={activity}
           documents={documents}

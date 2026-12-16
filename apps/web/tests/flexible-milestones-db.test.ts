@@ -115,7 +115,7 @@ describe.skipIf(!url)("JIE-22 flexible milestones, per-row lock & 3-way equality
           ],
         })
       )
-    ).rejects.toThrow("Funnel Product List total")
+    ).rejects.toThrow("Deal Scope total must equal")
 
     // Fix product B to 400 -> products sum = 1000 === quote net
     await pg`UPDATE opportunity_products SET total_price = 400, unit_price = 400 WHERE id = ${prodBId}`

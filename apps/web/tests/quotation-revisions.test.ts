@@ -111,7 +111,7 @@ const source = {
   taxTotal: "7.60",
   total: "102.60",
   quoteDate: "2026-08-18",
-  validUntil: "2026-09-18",
+  validUntil: "2099-09-18",
   notes: "Approved notes",
   delivery: "30 days",
   paymentTerm: "Net 30",
@@ -189,7 +189,7 @@ describe("quotation revisions", () => {
         taxTotal: "7.60",
         total: "102.60",
         quoteDate: "2026-08-18",
-        validUntil: "2026-09-18",
+        validUntil: "2099-09-18",
         attentionContactId: "contact-1",
         notes: "Approved notes",
         delivery: "30 days",
@@ -238,6 +238,14 @@ describe("quotation revisions", () => {
     mocks.withTenant.mockImplementation(async (_permission, work) => work(currentTx, ctx))
     return fixture
   }
+
+  it("drops a Valid Until date that has already passed, so the revision can be sent once approved", async () => {
+    mocks.ownsOrManages.mockReturnValue(true)
+    mocks.nextQuoteNumber.mockResolvedValue({ quoteNumber: "Q10001-3", version: 3, seriesKey: "Q10001" })
+    const fixture = configureRevision({ validUntil: "2020-01-01" })
+    expect(await createQuotationRevision(source.id)).toMatchObject({ ok: true })
+    expect(fixture.inserts[0]).toMatchObject({ validUntil: null })
+  })
 
   it.each(["draft", "pending_approval", "approved", "won"])(
     "duplicates a live %s quotation in the same funnel with a clean Draft",

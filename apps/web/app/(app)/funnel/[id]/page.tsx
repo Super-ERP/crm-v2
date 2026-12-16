@@ -1,6 +1,6 @@
 
 import { canEnterProjectCodes } from "@/lib/project-code-permissions"
-import { isPaymentMilestoneEligible } from "@/lib/payment-milestone-lifecycle"
+import { isPaymentMilestoneEligible, milestonePhase } from "@/lib/payment-milestone-lifecycle"
 import { isPrimaryEligibleStatus } from "@/lib/quotation-primary"
 import { QuotationBillingSchedule } from "@/components/quotation-billing-schedule"
 import { sql } from "drizzle-orm"
@@ -42,6 +42,7 @@ import { StageAdvanceDialog } from "../stage-advance-dialog"
 import { isTerminalKind, selectableTargets } from "../stage-transitions"
 import { listDealCosts } from "../cost-actions"
 import { listContractYears } from "../contract-actions"
+import { pageLinkAccess } from "@/server/services/record-link-access"
 import { FunnelDetailBody } from "./funnel-detail-body"
 import { CloneFunnelDialog } from "../clone-funnel-dialog"
 
@@ -201,6 +202,15 @@ export default async function OpportunityDetailPage({
   )
   const terminal = isTerminalKind(stage.kind) && selectable.length === 0
   const pendingApproval = detail.pendingApproval
+  const pendingApprovalHref = pendingApproval
+    ? `/approvals?tab=${pendingApproval.requesterMemberId === ctx.memberId ? "mine" : "incoming"}&kind=stage&id=${pendingApproval.id}`
+    : "/approvals"
+  const links = await pageLinkAccess({
+    person: [container?.powerSponsorContactId, opp.primaryPersonId],
+    product: relatedProducts.map((row) => row.productId),
+    quotation: relatedProducts.map((row) => row.quotationId),
+    account: [opp.accountId, ...relatedProducts.map((row) => row.accountId)],
+  })
 
   // Per-affordance gates — mirrors the server-action permission checks so a
   // read-only role sees a clean detail view with no create/edit/advance CTAs.
@@ -265,6 +275,13 @@ export default async function OpportunityDetailPage({
           }))}
         lockedIds={lockedMilestoneIds}
         fallbackAccountName={accountName}
+        defaultAccountId={opp.accountId}
+        canOperate={canManageMilestones && milestoneEligible}
+        planHref={
+          canManageMilestones && primaryQuotation
+            ? `/quotations/${primaryQuotation.id}?tab=milestones`
+            : undefined
+        }
         products={relatedProducts.map((p) => ({
           id: p.id,
           description: p.description,
@@ -282,7 +299,16 @@ export default async function OpportunityDetailPage({
           amount: row.amount,
           description: row.description,
           dueDate: row.dueDate,
+          invoiceNumber: row.invoiceNumber,
+          invoiceDate: row.invoiceDate,
           status: row.status,
+          phase: milestonePhase({
+            status: row.status,
+            stageCode: stage.code,
+            stageKind: stage.kind,
+            funnelStatus: opp.status,
+            quotationStatus: detail.quotations.find((q) => q.id === row.quotationId)?.status,
+          }),
           quotationId: row.quotationId,
           quotationLineItemId:
             lockedMilestoneSet.has(row.id) ||
@@ -340,7 +366,7 @@ export default async function OpportunityDetailPage({
               <Button
                 variant="outline"
                 nativeButton={false}
-                render={<Link href="/approvals" />}
+                render={<Link href={pendingApprovalHref} />}
               >
                 <ClockIcon />
                 Awaiting approval
@@ -398,7 +424,7 @@ export default async function OpportunityDetailPage({
               </span>
               . This Funnel can&apos;t advance until the request is decided.
             </span>
-            <Link href="/approvals" className="font-medium underline">
+            <Link href={pendingApprovalHref} className="font-medium underline">
               View in Approvals
             </Link>
             {pendingApproval.requesterMemberId === ctx.memberId || canManageAllRecords(ctx) || ctx.isSuperadmin ? (
@@ -412,6 +438,7 @@ export default async function OpportunityDetailPage({
 
         <FunnelDetailBody
           workflowActions={workflowActions}
+          links={links}
           crmProjectCode={detail.container?.projectCode}
           projectCode={opp.projectCode}
           crossDealProjectCode={opp.crossDealProjectCode}

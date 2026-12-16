@@ -119,12 +119,12 @@ export function RelatedQuickLinks({ items }: { items: QuickLink[] }) {
         )
         const className = "flex min-w-0 items-center gap-2 text-left"
         return it.href ? (
-          <Link key={it.label} href={it.href} className={className}>
+          <Link key={it.href ?? `${it.kind}:${it.label}`} href={it.href} className={className}>
             {inner}
           </Link>
         ) : (
           <button
-            key={it.label}
+            key={it.href ?? `${it.kind}:${it.label}`}
             type="button"
             onClick={it.onSelect}
             className={className}

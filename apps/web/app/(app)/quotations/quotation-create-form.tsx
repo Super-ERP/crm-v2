@@ -483,8 +483,8 @@ export function QuotationCreateForm({
                         label: o.name,
                       }))}
                       placeholder="Select a funnel…"
-                      searchPlaceholder="Search pipelines…"
-                      emptyMessage="No pipelines found."
+                      searchPlaceholder="Search funnels…"
+                      emptyMessage="No funnels found."
                       aria-invalid={!!fieldState.error}
                     />
                   </FormControl>
@@ -539,7 +539,7 @@ export function QuotationCreateForm({
                       placeholder="Select client / billing account…"
                     />
                   </FormControl>
-                  <p className="text-xs text-muted-foreground">Pick the parent or specific subaccount this quotation bills to (updates quote code when billed to a subaccount).</p>
+                  <p className="text-xs text-muted-foreground">Pick the parent or specific subaccount this quotation bills to (updates quotation code when billed to a subaccount).</p>
                   <FormMessage />
                 </FormItem>
               )}
@@ -548,7 +548,7 @@ export function QuotationCreateForm({
 
           <details className="rounded-md border px-4 py-3 sm:col-span-2">
             <summary className="cursor-pointer font-medium marker:text-muted-foreground">
-              Optional quote settings
+              Optional quotation settings
               <span className="mt-1 block text-xs font-normal text-muted-foreground">
                 Defaults are applied. Open to change tax, validity, contact, discount, or customer terms.
               </span>
@@ -835,13 +835,13 @@ export function QuotationCreateForm({
                   <th className="w-20 py-2 pr-2 text-right font-medium">Qty</th>
                   <th className="w-14 py-2 pr-2 font-medium">UOM</th>
                   <th className="w-28 py-2 pr-2 text-right font-medium">
-                    Unit price
+                    Unit price{taxInclusive ? " (incl. tax)" : ""}
                   </th>
                   <th className="w-28 py-2 pr-2 text-right font-medium">
                     Disc ({displayCurrency})
                   </th>
                   <th className="w-28 py-2 pr-2 text-right font-medium">
-                    Line total
+                    Amount (excl. tax)
                   </th>
                   <th className="w-8 py-2 pr-2" />
                 </tr>
@@ -932,7 +932,7 @@ export function QuotationCreateForm({
                         />
                       </td>
                       <td className="py-1.5 pr-2 text-right font-medium tabular-nums">
-                        {formatMoney(line?.lineTotal ?? 0, displayCurrency)}
+                        {formatMoney(line?.lineSubtotal ?? 0, displayCurrency)}
                       </td>
                       <td className="py-1.5 pr-2 text-right">
                         <div className="flex items-center justify-end gap-0.5">
@@ -987,7 +987,7 @@ export function QuotationCreateForm({
             </CardHeader>
             <CardContent className="grid gap-2 text-sm">
               <Row
-                label="Subtotal"
+                label="Subtotal (excl. tax)"
                 value={formatMoney(totals.subtotal, displayCurrency)}
               />
               <Row
@@ -995,14 +995,18 @@ export function QuotationCreateForm({
                 value={formatMoney(totals.discountTotal, displayCurrency)}
               />
               <Row
-                label={`Tax${taxInclusive ? " (incl.)" : ""} (${Number(
+                label="Net total (excl. tax)"
+                value={formatMoney(totals.subtotal - totals.discountTotal, displayCurrency)}
+              />
+              <Row
+                label={`Tax (${Number(
                   ratePercent
                 ).toFixed(2)}%)`}
                 value={formatMoney(totals.taxTotal, displayCurrency)}
               />
               <Separator className="my-1" />
               <div className="flex items-center justify-between font-medium">
-                <span>Total</span>
+                <span>Total (incl. tax)</span>
                 <span className="tabular-nums">
                   {formatMoney(totals.total, displayCurrency)}
                 </span>

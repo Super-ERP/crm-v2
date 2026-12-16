@@ -98,7 +98,7 @@ const columns: ColumnDef<ForecastRow>[] = [
     ),
     cell: ({ row }) => (
       <span className="tabular-nums">
-        {formatMoney(row.original.opportunityValue, row.original.currency ?? "MYR")}<span className="block text-xs text-muted-foreground">{row.original.source === "own" ? "Estimated deal value (excl. tax)" : "Our allocated deal basis"}</span>
+        {formatMoney(row.original.opportunityValue, row.original.currency ?? "MYR")}<span className="block text-xs text-muted-foreground">{row.original.source === "own" ? "Deal value (excl. tax)" : "Our allocated deal basis"}</span>
       </span>
     ),
   },
@@ -345,7 +345,7 @@ function ForecastClient({
           <CardDescription>Forecast total</CardDescription>
           {byCurrency.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              No forecast-eligible pipelines.
+              No forecast-eligible funnels.
             </p>
           ) : (
             <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
@@ -374,7 +374,7 @@ function ForecastClient({
             </div>
           )}
           <p className="mt-2 text-xs text-muted-foreground">
-            Own rows use estimated deal value (excl. tax); inbound rows use our allocated deal basis. These are forecasts, not invoices, receipts or accounting recognition. Stages included in the forecast are configured in Settings → Funnel
+            Own rows use deal value (excl. tax): Deal Scope or primary quotation net; manual estimate if neither exists. Inbound rows use our allocated deal basis. These are forecasts, not invoices, receipts or accounting recognition. Stages included in the forecast are configured in Settings → Funnel
             Stages. Inbound rows are this entity&apos;s share of sibling
             entities&apos; intercompany deals.
           </p>
@@ -438,8 +438,8 @@ function ForecastClient({
         data={rows}
         tableId="forecast"
         searchColumn="opportunityName"
-        searchPlaceholder="Search pipelines…"
-        emptyMessage="No forecast-eligible pipelines."
+        searchPlaceholder="Search funnels…"
+        emptyMessage="No forecast-eligible funnels."
         pageSize={15}
       />
     </div>

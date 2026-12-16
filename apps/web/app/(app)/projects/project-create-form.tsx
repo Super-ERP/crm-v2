@@ -464,8 +464,8 @@ export function ProjectCreateForm({
                         })),
                       ]}
                       placeholder="Link a funnel…"
-                      searchPlaceholder="Search pipelines…"
-                      emptyMessage="No pipelines found."
+                      searchPlaceholder="Search funnels…"
+                      emptyMessage="No funnels found."
                     />
                   </FormControl>
                   <FormMessage />
