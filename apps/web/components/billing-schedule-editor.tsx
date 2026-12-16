@@ -10,14 +10,13 @@ import { Input } from "./ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table"
 import { StatusBadge } from "./status-badge"
+import { MilestoneBalances } from "./milestone-balances"
 import { formatDate, formatMoney } from "@/lib/format"
 import {
   BILLING_MONTHS,
   amountFromPercent,
   percentFromAmount,
   milestonePresetRows,
-  summarizeMilestonesByAccount,
-  summarizeMilestonesByProduct,
   type BillingScheduleInput,
   type MilestonePreset,
 } from "@/lib/billing-schedule"
@@ -58,6 +57,7 @@ export function BillingScheduleEditor({
   expandInitially = false,
   quotationId,
   fallbackAccountName = "Default customer",
+  defaultAccountId,
 }: {
   rows: ScheduleRow[]
   onChange: (rows: ScheduleRow[]) => void
@@ -77,6 +77,8 @@ export function BillingScheduleEditor({
   errors?: ScheduleErrors
   quotationId?: string
   fallbackAccountName?: string
+  /** The deal's own customer, which a milestone without a subaccount belongs to. */
+  defaultAccountId?: string | null
 }) {
   const [expanded, setExpanded] = useState<string[]>(() =>
     expandInitially ? rows.map((row, index) => row.id || `new-${index}`) : []
@@ -95,6 +97,7 @@ export function BillingScheduleEditor({
 
   const hasProducts = products.length > 0
   const hasAccounts = accounts.length > 1
+  const defaultOption = accounts.some(a => a.id === defaultAccountId) ? defaultAccountId! : NONE_OPTION
   const showQuotations = quotations.length > 0 && (quotations.length > 1 || dealScopeMode === "independent")
   const showQuotationLines = !hasProducts && lines.length > 0
   const showItemColumn = hasProducts || showQuotationLines
@@ -148,10 +151,9 @@ export function BillingScheduleEditor({
     onChange([...lockedRows, ...nextRows])
   }
 
-  const subaccountBalances =
-    hasAccounts || hasProducts
-      ? summarizeMilestonesByAccount(rows, products, accounts, fallbackAccountName)
-      : []
+  // Fixed columns plus a readable milestone title; narrower screens scroll.
+  const minWidth =
+    820 + (showItemColumn ? 176 : 0) + (showQuotations ? 160 : 0) + (hasAccounts ? 160 : 0) + (showPercent && !readOnly ? 80 : 0)
 
   return (
     <fieldset disabled={disabled} className="grid min-w-0 gap-3 border-0 p-0">
@@ -189,13 +191,13 @@ export function BillingScheduleEditor({
       </div>
 
       <div className="min-w-0 overflow-x-auto rounded-lg border">
-        <Table className="min-w-[920px] table-fixed">
+        <Table className="table-fixed" style={{ minWidth }}>
           <colgroup>
             <col className="w-10" />
-            <col className="w-[22%]" />
-            {showItemColumn ? <col className="w-[20%]" /> : null}
-            {showQuotations ? <col className="w-[16%]" /> : null}
-            {hasAccounts ? <col className="w-[16%]" /> : null}
+            <col />
+            {showItemColumn ? <col className="w-44" /> : null}
+            {showQuotations ? <col className="w-40" /> : null}
+            {hasAccounts ? <col className="w-40" /> : null}
             <col className="w-56" />
             {showPercent && !readOnly ? <col className="w-20" /> : null}
             <col className="w-36" />
@@ -395,7 +397,7 @@ export function BillingScheduleEditor({
                         ) : (
                           <Select
                             disabled={rowLocked}
-                            value={row.accountId || NONE_OPTION}
+                            value={row.accountId || defaultOption}
                             onValueChange={value =>
                               update(index, { accountId: value === NONE_OPTION ? null : value })
                             }
@@ -408,7 +410,7 @@ export function BillingScheduleEditor({
                               </SelectValue>
                             </SelectTrigger>
                             <SelectContent alignItemWithTrigger={false}>
-                              <SelectItem value={NONE_OPTION}>{fallbackAccountName}</SelectItem>
+                              {defaultOption === NONE_OPTION ? <SelectItem value={NONE_OPTION}>{fallbackAccountName}</SelectItem> : null}
                               {accounts.map(acc => (
                                 <SelectItem key={acc.id} value={acc.id}>
                                   {acc.label ?? acc.name}
@@ -697,50 +699,14 @@ export function BillingScheduleEditor({
         </Button>
       ) : null}
 
-      {hasProducts ? (
-        <div className="rounded-md border bg-muted/20 px-3 py-2 text-xs">
-          <div className="mb-1 font-medium text-muted-foreground">Per-Product Balance (excl. tax)</div>
-          <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
-            {summarizeMilestonesByProduct(rows, products).map(item => {
-              const off = item.milestoneCents !== item.productCents
-              return (
-                <div
-                  key={item.productId}
-                  data-product-balance={item.productId}
-                  data-balanced={!off}
-                  className="flex items-center justify-between gap-2 rounded border bg-background px-2 py-1 tabular-nums"
-                >
-                  <span className="truncate font-medium">{item.description}</span>
-                  <span className={off ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}>
-                    {formatMoney((item.milestoneCents / 100).toFixed(2), currency || "MYR")} /{" "}
-                    {formatMoney((item.productCents / 100).toFixed(2), currency || "MYR")}
-                  </span>
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      ) : null}
-
-      {subaccountBalances.length > 1 || (subaccountBalances.length === 1 && hasAccounts) ? (
-        <div className="rounded-md border bg-muted/20 px-3 py-2 text-xs">
-          <div className="mb-1 font-medium text-muted-foreground">Per-Subaccount Balance (excl. tax)</div>
-          <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
-            {subaccountBalances.map(item => (
-              <div
-                key={item.accountId ?? "__unassigned__"}
-                className="flex items-center justify-between gap-2 rounded border bg-background px-2 py-1 tabular-nums"
-              >
-                <span className="truncate font-medium">{item.accountName}</span>
-                <span className="text-muted-foreground">
-                  {formatMoney((item.milestoneCents / 100).toFixed(2), currency)}
-                  {hasProducts ? ` / ${formatMoney((item.productCents / 100).toFixed(2), currency)}` : ""}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : null}
+      <MilestoneBalances
+        rows={rows}
+        products={products}
+        accounts={accounts}
+        currency={currency}
+        fallbackAccountName={fallbackAccountName}
+        defaultAccountId={defaultAccountId}
+      />
     </fieldset>
   )
 }

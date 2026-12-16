@@ -501,8 +501,17 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         ),
       },
       {
+        id: "subtotal",
+        accessorFn: (r) => r.netValue,
+        header: rightHeader("Net total (excl. tax)"),
+        cell: moneyCell<(typeof quotations)[number]>(
+          (r) => r.netValue,
+          (r) => r.currency
+        ),
+      },
+      {
         accessorKey: "total",
-        header: rightHeader("Total"),
+        header: rightHeader("Total (incl. tax)"),
         cell: moneyCell<(typeof quotations)[number]>(
           (r) => r.total,
           (r) => r.currency
@@ -1585,27 +1594,29 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                     to prepare the full payment schedule.
                   </p>
                 )}
-                <MilestonesPanel
-                  milestones={milestones as MilestoneItemBase[]}
-                  planHref={primaryQuotationId ? `/quotations/${primaryQuotationId}?tab=milestones` : undefined}
-                  valueCeiling={milestoneValueCeiling}
-                  valueCeilingLabel={
-                    dealScopeMode === "independent"
-                      ? "Deal Scope total"
-                      : primaryQuotationId
-                        ? "Quotation net"
-                        : "Funnel estimate"
-                  }
-                  currency={currency}
-                  canEditPlan={canManageMilestones}
-                  canManage={canManageMilestones && props.milestoneEligible}
-                  onCreate={(values) =>
-                    createFunnelMilestone({ funnelId, ...values })
-                  }
-                  onUpdate={(id, values) => updateFunnelMilestone(id, values)}
-                  onReorder={(order) => reorderFunnelMilestones(funnelId, order)}
-                  onSplit={(parts) => splitFunnelMilestones(funnelId, parts)}
-                />
+                {props.billingSchedule ? null : (
+                  <MilestonesPanel
+                    milestones={milestones as MilestoneItemBase[]}
+                    planHref={primaryQuotationId ? `/quotations/${primaryQuotationId}?tab=milestones` : undefined}
+                    valueCeiling={milestoneValueCeiling}
+                    valueCeilingLabel={
+                      dealScopeMode === "independent"
+                        ? "Deal Scope total"
+                        : primaryQuotationId
+                          ? "Quotation net"
+                          : "Funnel estimate"
+                    }
+                    currency={currency}
+                    canEditPlan={canManageMilestones}
+                    canManage={canManageMilestones && props.milestoneEligible}
+                    onCreate={(values) =>
+                      createFunnelMilestone({ funnelId, ...values })
+                    }
+                    onUpdate={(id, values) => updateFunnelMilestone(id, values)}
+                    onReorder={(order) => reorderFunnelMilestones(funnelId, order)}
+                    onSplit={(parts) => splitFunnelMilestones(funnelId, parts)}
+                  />
+                )}
               </TabsContent> : null}
 
               {availableTabs.includes("projects") ? (

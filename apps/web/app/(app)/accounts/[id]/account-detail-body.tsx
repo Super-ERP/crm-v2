@@ -305,8 +305,17 @@ export function AccountDetailBody(props: AccountDetailData) {
         cell: ({ row }) => <StatusBadge status={row.original.status} />,
       },
       {
+        id: "subtotal",
+        accessorFn: (r) => r.netValue,
+        header: rightHeader("Net total (excl. tax)"),
+        cell: moneyCell(
+          (r) => r.netValue,
+          (r) => r.currency
+        ),
+      },
+      {
         accessorKey: "total",
-        header: rightHeader("Total"),
+        header: rightHeader("Total (incl. tax)"),
         cell: moneyCell(
           (r) => r.total,
           (r) => r.currency

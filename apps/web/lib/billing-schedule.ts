@@ -183,11 +183,14 @@ export function summarizeMilestonesByAccount(
   milestones: readonly { accountId?: string | null; amount: string }[],
   products: readonly { accountId?: string | null; totalPrice: string }[],
   accounts: readonly { id: string; name: string }[],
-  fallbackName = "Customer / Unassigned"
+  fallbackName = "Customer / Unassigned",
+  /** The deal's own customer: a blank account means this one, so both share a row. */
+  defaultAccountId?: string | null
 ): AccountMilestoneBalance[] {
   const names = new Map(accounts.map(a => [a.id, a.name]))
   const buckets = new Map<string, { accountId: string | null; productCents: number; milestoneCents: number }>()
-  const ensure = (accId: string | null | undefined) => {
+  const ensure = (rowAccountId: string | null | undefined) => {
+    const accId = rowAccountId || defaultAccountId
     const key = accId || "__unassigned__"
     let entry = buckets.get(key)
     if (!entry) {
@@ -204,7 +207,9 @@ export function summarizeMilestonesByAccount(
   }
   return [...buckets.values()].map(b => ({
     accountId: b.accountId,
-    accountName: b.accountId ? names.get(b.accountId) ?? "Subaccount" : fallbackName,
+    accountName: b.accountId
+      ? names.get(b.accountId) ?? (b.accountId === defaultAccountId ? fallbackName : "Subaccount")
+      : fallbackName,
     productCents: b.productCents,
     milestoneCents: b.milestoneCents,
     deltaCents: b.milestoneCents - b.productCents,

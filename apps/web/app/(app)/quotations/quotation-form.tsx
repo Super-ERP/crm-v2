@@ -92,7 +92,6 @@ import {
 import { quotationActionsFor } from "@/lib/quotation-transitions"
 import { canCreateQuotationRevision } from "@/lib/quotation-revision-policy"
 import { realisationKindLabel } from "@/lib/quotation-won"
-import { resolveQuotationPdfTemplate } from "@/lib/quotation-pdf-template"
 import {
   getQuotationFormMeta,
   getFunnelProductsForQuotationImport,
@@ -112,7 +111,7 @@ import {
   type QuotationDetail,
   type QuotationDocument,
 } from "./actions"
-import { EntityQuotationDocument } from "./[id]/preview/entity-quotation-document"
+import { QuotationDocumentView } from "./[id]/preview/quotation-document-view"
 import { PrintButton } from "./[id]/preview/print-button"
 
 const schema = z.object({
@@ -316,11 +315,11 @@ export function QuotationForm({
   })
 
   const watchedForm = useWatch({ control: form.control })
-  const savedValues = React.useRef(form.getValues())
-  const confirmDiscard = useUnsavedChanges(editing && JSON.stringify(watchedForm) !== JSON.stringify(savedValues.current), busy)
+  const [savedValues, setSavedValues] = React.useState(() => form.getValues())
+  const confirmDiscard = useUnsavedChanges(editing && JSON.stringify(watchedForm) !== JSON.stringify(savedValues), busy)
   function cancelEditing() {
     if (!confirmDiscard()) return
-    form.reset(savedValues.current)
+    form.reset(savedValues)
     setEditing(false)
   }
 
@@ -365,6 +364,7 @@ export function QuotationForm({
   const hasSubaccounts = accountFamily.length > 1
   React.useEffect(() => {
     let active = true
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- marks the fetch this effect starts
     setBillingLoading(true)
     void getQuotationFormMeta(quotation.funnelId,
       watchedBillToAccountId === "__funnel__" ? null : watchedBillToAccountId, quotation.id).then(meta => {
@@ -431,24 +431,11 @@ export function QuotationForm({
         taxTotal: Number(quotation.taxTotal),
         total: Number(quotation.total),
       }
-  const lineTotalAt = (i: number): number | string =>
-    isLive ? totals.lines[i]?.lineTotal ?? 0 : lines[i]?.lineTotal ?? 0
+  /** Before tax and header discount, so the column adds up to the subtotal. */
+  const lineAmountAt = (i: number): number | string =>
+    isLive ? totals.lines[i]?.lineSubtotal ?? 0 : lines[i]?.lineSubtotal ?? 0
 
-  const resolvedEntityTemplate = preview
-    ? resolveQuotationPdfTemplate({
-        accountTemplateCode: preview.accountQuotationTemplateCode,
-        rawTemplateCode: preview.resolvedTemplateCode,
-        entityCode: preview.entityCode,
-        entitySlug: preview.entitySlug,
-        entityName: preview.entityName,
-        legacyKey: preview.pdfTemplateKey,
-      })
-    : "default"
-  const entityTemplate =
-    resolvedEntityTemplate === "qar" || resolvedEntityTemplate === "cc"
-      ? resolvedEntityTemplate
-      : null
-  const liveEntityPreview = preview && isLive
+  const livePreview = preview && isLive
     ? {
         ...preview,
         account: billingAccount,
@@ -461,11 +448,13 @@ export function QuotationForm({
           delivery: watchedDelivery || null,
           paymentTerm: watchedPaymentTerm || null,
           taxInclusive,
+          taxRateSnapshot: ratePercent,
           subtotal: String(totals.subtotal),
           discountTotal: String(totals.discountTotal),
           taxTotal: String(totals.taxTotal),
           total: String(totals.total),
         },
+        taxSetting: taxOptions.find((t) => t.id === watchedTaxId) ?? null,
         lines: (watchedLines ?? []).map((line, index) => ({
           ...(preview.lines[index] ?? lines[index]),
           ...line,
@@ -479,26 +468,6 @@ export function QuotationForm({
   // A draft tracks the live tenant flag; a frozen quote shows the value snapshot
   // onto it at create/send time, so the label never drifts after a settings flip.
   const labelTaxInclusive = isLive ? taxInclusive : quotation.taxInclusive
-
-  // Rows for the read-only Preview document — live form values for a draft, the
-  // frozen snapshot otherwise.
-  const previewLines = isLive
-    ? (watchedLines ?? []).map((l, i) => ({
-        description: l.description,
-        quantity: l.quantity,
-        uom: l.uom,
-        unitPrice: l.unitPrice,
-        discount: l.discountAmount,
-        lineTotal: totals.lines[i]?.lineTotal ?? 0,
-      }))
-    : lines.map((l) => ({
-        description: l.description,
-        quantity: formatQuantity(l.quantity),
-        uom: l.uom ?? "",
-        unitPrice: l.unitPrice,
-        discount: l.discountAmount,
-        lineTotal: l.lineTotal,
-      }))
 
   // Project-nature options for the picker. Include the quote's stored code even if
   // it's no longer in the tenant picklist, so a stale snapshot stays selectable.
@@ -551,7 +520,7 @@ export function QuotationForm({
       return
     }
     const saved = { ...values, lines: values.lines.map((line,index)=>({...line,lineId:res.data.lineIds[index]})) }
-    savedValues.current = saved
+    setSavedValues(saved)
     form.reset(saved)
     setEditing(false)
     toast.success("Quotation saved")
@@ -1030,10 +999,10 @@ export function QuotationForm({
                             Quantity
                           </th>
                           <th className="w-28 py-2 pr-2 text-right font-medium">
-                            Unit Price
+                            Unit price{labelTaxInclusive ? " (incl. tax)" : ""}
                           </th>
                           <th className="w-28 py-2 pr-2 text-right font-medium">Discount ({quotation.currency})</th>
-                          <th className="w-28 py-2 pr-2 text-right font-medium">Line total incl. tax</th>
+                          <th className="w-28 py-2 pr-2 text-right font-medium">Amount (excl. tax)</th>
                           {canEditDraft ? <th className="w-8 py-2" /> : null}
                         </tr>
                       </thead>
@@ -1151,7 +1120,7 @@ export function QuotationForm({
                                 />
                               </td>
                               <td className="py-1.5 pr-2 text-right font-medium tabular-nums">
-                                {formatMoney(lineTotalAt(i), quotation.currency)}
+                                {formatMoney(lineAmountAt(i), quotation.currency)}
                               </td>
                               {canEditDraft ? (
                                 <td className="py-1.5 text-right">
@@ -1201,7 +1170,6 @@ export function QuotationForm({
                     </table>
                   </div>
                 )}
-                <p className="text-xs text-muted-foreground">Line totals include tax and allocated header discount.</p>
               </CardContent>
             </Card>
 
@@ -1221,14 +1189,14 @@ export function QuotationForm({
                 voidTarget={showVoid ? { type: "quotation", id: quotation.id } : undefined} />
             </div>} />
           <CardContent className="grid gap-2 text-sm">
-            <Row label="Subtotal" value={formatMoney(display.subtotal, quotation.currency)} />
+            <Row label="Subtotal (excl. tax)" value={formatMoney(display.subtotal, quotation.currency)} />
             <Row
               label="Discount"
               value={formatMoney(display.discountTotal, quotation.currency)}
             />
-            <Row label="Quoted amount (excl. tax)" value={formatMoney(Number(display.subtotal) - Number(display.discountTotal), quotation.currency)} />
+            <Row label="Net total (excl. tax)" value={formatMoney(Number(display.subtotal) - Number(display.discountTotal), quotation.currency)} />
             <Row
-              label={`Tax${labelTaxInclusive ? " (incl.)" : ""}`}
+              label="Tax"
               value={formatMoney(display.taxTotal, quotation.currency)}
             />
             {quotation.taxRateSnapshot != null ? (
@@ -1239,7 +1207,7 @@ export function QuotationForm({
             ) : null}
             <Separator className="my-1" />
             <div className="flex items-center justify-between font-medium">
-              <span>Total</span>
+              <span>Total (incl. tax)</span>
               <span className="tabular-nums">
                 {formatMoney(display.total, quotation.currency)}
               </span>
@@ -1604,135 +1572,11 @@ export function QuotationForm({
           {detail.crossDealProjectCode && detail.crossDealProjectCode !== detail.projectCode ? <p><span className="text-muted-foreground">Cross-deal reference: </span><ProjectCodeLink code={detail.crossDealProjectCode} /></p> : null}
         </div>
         {/* PDF-style A4 document floating on a desk background. */}
-        <div className="flex justify-center rounded-lg bg-muted/40 p-4 sm:p-6">
-          {liveEntityPreview && entityTemplate ? (
-            <EntityQuotationDocument doc={liveEntityPreview} template={entityTemplate} />
+        <div className="overflow-x-auto rounded-lg bg-muted/40 p-4 sm:p-6">
+          {livePreview ? (
+            <QuotationDocumentView doc={livePreview} />
           ) : (
-            <div className="w-[210mm] max-w-full min-h-[297mm] overflow-hidden rounded-sm bg-white text-zinc-900 shadow-lg ring-1 ring-zinc-200">
-            <div className="h-2 w-full bg-red-600" />
-            <div className="grid gap-6 p-[14mm]">
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-200 pb-5">
-              <div className="grid gap-0.5">
-                <span className="text-[0.65rem] font-medium uppercase tracking-[0.2em] text-zinc-400">
-                  Quotation
-                </span>
-                <span className="font-mono text-xl font-semibold text-red-600">
-                  {quotation.quoteNumber}
-                </span>
-                {opportunityName ? (
-                  <span className="text-sm text-zinc-500">{opportunityName}</span>
-                ) : null}
-              </div>
-              <div className="grid justify-items-end gap-1 text-sm">
-                <StatusBadge status={quotation.status} className="capitalize" />
-                {quotation.validUntil ? (
-                  <span className="text-zinc-500">
-                    Valid until {formatDate(quotation.validUntil)}
-                  </span>
-                ) : null}
-              </div>
-            </div>
-
-            {liveEntityPreview?.account ? (
-              <div className="grid gap-0.5">
-                <span className="text-[0.65rem] font-medium uppercase tracking-[0.2em] text-zinc-400">
-                  Bill to
-                </span>
-                <span className="font-medium">{liveEntityPreview.account.name}</span>
-                {liveEntityPreview.contact ? <span>{liveEntityPreview.contact.name}</span> : null}
-                {liveEntityPreview.account.address ? <span className="text-sm text-zinc-500">{Object.values(liveEntityPreview.account.address).filter(Boolean).join(", ")}</span> : null}
-              </div>
-            ) : null}
-
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-sm">
-                <thead>
-                  <tr className="border-b border-zinc-200 text-left text-xs text-zinc-400">
-                    <th className="w-8 py-2 pr-2 font-medium">#</th>
-                    <th className="py-2 pr-2 font-medium">Description</th>
-                    <th className="py-2 pr-2 font-medium">UOM</th>
-                    <th className="py-2 pr-2 text-right font-medium">Quantity</th>
-                    <th className="py-2 pr-2 text-right font-medium">Unit Price</th>
-                    <th className="py-2 pr-2 text-right font-medium">Item Discount</th>
-                    <th className="py-2 pr-2 text-right font-medium">Line total incl. tax</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {previewLines.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-3 text-zinc-400">
-                        No line items.
-                      </td>
-                    </tr>
-                  ) : (
-                    previewLines.map((l, i) => (
-                      <tr
-                        key={i}
-                        className="border-b border-zinc-200 last:border-0"
-                      >
-                        <td className="py-2 pr-2 text-zinc-400 tabular-nums">
-                          {i + 1}
-                        </td>
-                        <td className="py-2 pr-2"><QuotationDescription value={l.description || "—"} /></td>
-                        <td className="py-2 pr-2 text-zinc-500">
-                          {l.uom || "—"}
-                        </td>
-                        <td className="py-2 pr-2 text-right tabular-nums">
-                          {formatQuantity(l.quantity)}
-                        </td>
-                        <td className="py-2 pr-2 text-right tabular-nums">
-                          {formatMoney(l.unitPrice, quotation.currency)}
-                        </td>
-                        <td className="py-2 pr-2 text-right tabular-nums">
-                          {Number(l.discount) > 0
-                            ? `−${formatMoney(l.discount, quotation.currency)}`
-                            : "—"}
-                        </td>
-                        <td className="py-2 pr-2 text-right font-medium tabular-nums">
-                          {formatMoney(l.lineTotal, quotation.currency)}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            <p className="text-xs text-zinc-500">Line totals include tax and allocated header discount.</p>
-            <div className="ml-auto grid w-full max-w-xs gap-1 text-sm">
-              <DocRow
-                label="Subtotal"
-                value={formatMoney(display.subtotal, quotation.currency)}
-              />
-              <DocRow
-                label="Discount"
-                value={formatMoney(display.discountTotal, quotation.currency)}
-              />
-              <DocRow
-                label={`Tax${labelTaxInclusive ? " (incl.)" : ""}`}
-                value={formatMoney(display.taxTotal, quotation.currency)}
-              />
-              <div className="my-1 border-t border-zinc-200" />
-              <div className="flex items-center justify-between text-base font-semibold">
-                <span>Total</span>
-                <span className="tabular-nums">
-                  {formatMoney(display.total, quotation.currency)}
-                </span>
-              </div>
-            </div>
-
-            {(isDraft ? form.watch("notes") : quotation.notes) ? (
-              <div className="grid gap-0.5 border-t border-zinc-200 pt-4">
-                <span className="text-[0.65rem] font-medium uppercase tracking-[0.2em] text-zinc-400">
-                  Notes
-                </span>
-                <p className="text-sm whitespace-pre-wrap text-zinc-600">
-                  {isDraft ? form.watch("notes") : quotation.notes}
-                </p>
-              </div>
-            ) : null}
-            </div>
-            </div>
+            <p className="text-sm text-muted-foreground">The document can’t be shown right now. Reload the page to try again.</p>
           )}
         </div>
       </TabsContent>
@@ -1745,16 +1589,6 @@ function Row({ label, value }: { label: string; value: string }) {
     <div className="flex items-center justify-between text-muted-foreground">
       <span>{label}</span>
       <span className="tabular-nums text-foreground">{value}</span>
-    </div>
-  )
-}
-
-/** Totals row inside the white PDF-style preview document (fixed zinc colours). */
-function DocRow({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex items-center justify-between text-zinc-500">
-      <span>{label}</span>
-      <span className="tabular-nums text-zinc-900">{value}</span>
     </div>
   )
 }

@@ -16,6 +16,7 @@ export type QuotationApprovalRow = ApprovalQueueMeta & {
   funnelName: string
   customerName: string
   billToName: string
+  netTotal: string
   total: string
   currency: string
   status: string
@@ -48,7 +49,7 @@ export async function listQuotationApprovals(tab: "incoming" | "mine", page: unk
         concat_ws(' ',q.quote_number,f.name,customer.name,bill_to.name,requester.name) AS "queueSearch", q.id, q.quote_number AS "quoteNumber", f.name AS "funnelName",
         customer.name AS "customerName",
         coalesce(q.billing_snapshot->'account'->>'name', bill_to.name, customer.name) AS "billToName",
-        q.total, q.currency, q.status, requester.name AS "requesterName",
+        (q.subtotal - q.discount_total) AS "netTotal", q.total, q.currency, q.status, requester.name AS "requesterName",
         approver.name AS "approverName", submission.created_at AS "requestedAt",
         decision.created_at AS "decidedAt", q.rejection_reason AS "rejectionReason",
         (${ctx.can(PERMISSIONS.QUOTATION_UPDATE)} AND submission.actor_member_id = ${ctx.memberId}

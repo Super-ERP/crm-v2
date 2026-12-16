@@ -75,6 +75,7 @@ export type OpportunityContainerDetail = {
     id: string
     quoteNumber: string
     status: string
+    netValue: string | null
     total: string | null
     currency: string
     funnelId: string

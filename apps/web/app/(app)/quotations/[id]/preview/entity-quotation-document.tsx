@@ -126,7 +126,7 @@ function QarLines({ doc }: { doc: QuotationDocument }) {
       <colgroup><col className="w-[8%]"/><col className="w-[44%]"/><col className="w-[12%]"/><col className="w-[16%]"/><col className="w-[20%]"/></colgroup>
       <thead><tr className="h-9 border-b border-black">
         <th className="border-r border-black font-normal">No</th><th className="border-r border-black font-normal">Description</th>
-        <th className="border-r border-black text-right font-normal">QTY</th><th className="border-r border-black text-right font-normal">Unit Price</th><th className="text-right font-normal">Total Price</th>
+        <th className="border-r border-black text-right font-normal">QTY</th><th className="border-r border-black text-right font-normal">Unit Price</th><th className="px-2 text-right font-normal">Total Price (excl. tax)</th>
       </tr></thead>
       <tbody>
         {doc.lines.map((line, index) => {
@@ -140,7 +140,7 @@ function QarLines({ doc }: { doc: QuotationDocument }) {
               </td>
               <td className="border-r border-black px-2 py-1 text-right">{Number(line.quantity)}</td>
               <td className="border-r border-black px-2 py-1 text-right">{plainMoney(line.unitPrice, doc.quotation.currency)}</td>
-              <td className="px-2 py-1 text-right">{plainMoney(line.lineTotal, doc.quotation.currency)}</td>
+              <td className="px-2 py-1 text-right">{plainMoney(line.lineSubtotal, doc.quotation.currency)}</td>
             </tr>
           )
         })}
@@ -155,7 +155,7 @@ function CcLines({ doc }: { doc: QuotationDocument }) {
     <table data-quotation-lines className="w-full table-fixed border-collapse text-[9px]">
       <colgroup><col className="w-[8%]"/><col className="w-[8%]"/><col className="w-[36%]"/><col className="w-[8%]"/><col className="w-[8%]"/><col className="w-[12%]"/><col className="w-[10%]"/><col className="w-[10%]"/></colgroup>
       <thead><tr className="h-8 border-b border-black">
-        {['Item','SKU','Description','QTY','UOM',`Unit Price\n${doc.quotation.currency}`,`Subtotal\n${doc.quotation.currency}`,`Total Price\n${doc.quotation.currency}`].map((heading) => <th key={heading} className="px-1 text-right font-normal whitespace-pre-line first:text-left nth-[2]:text-left nth-[3]:text-left">{heading}</th>)}
+        {['Item','SKU','Description','QTY','UOM',`Unit Price\n${doc.quotation.currency}`,`Subtotal\nexcl. tax`,`Total\nincl. tax`].map((heading) => <th key={heading} className="px-1 text-right font-normal whitespace-pre-line first:text-left nth-[2]:text-left nth-[3]:text-left">{heading}</th>)}
       </tr></thead>
       {doc.lines.map((line, index) => {
         const { title, body } = splitQuotationDescriptionTitle(line.description)

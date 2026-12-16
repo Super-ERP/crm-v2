@@ -90,6 +90,7 @@ export default async function QuotationDetailPage({
         .select({
           currency: funnels.currency,
           status: funnels.status,
+          accountId: funnels.accountId,
           primaryQuotationId: funnels.primaryQuotationId,
           dealScopeMode: funnels.dealScopeMode,
         })
@@ -122,6 +123,7 @@ export default async function QuotationDetailPage({
       return {
         funnelCurrency: funnel?.currency ?? null,
         funnelStatus: funnel?.status ?? null,
+        funnelAccountId: funnel?.accountId ?? null,
         dealScopeMode: ((funnel?.dealScopeMode ?? "synced") as "synced" | "independent"),
         funnelQuotes,
         hasExistingPrimary: !!funnel?.primaryQuotationId && funnel.primaryQuotationId !== id,
@@ -217,6 +219,8 @@ export default async function QuotationDetailPage({
                 dealScopeMode={funnelMeta.dealScopeMode}
                 quotations={funnelMeta.funnelQuotes}
                 lockedIds={lockedMilestoneIds}
+                defaultAccountId={funnelMeta.funnelAccountId}
+                fallbackAccountName={formMeta.accountFamily.find((m) => m.id === funnelMeta.funnelAccountId)?.name}
                 products={funnelProducts.map((p) => ({
                   id: p.id,
                   description: p.description,
@@ -234,6 +238,8 @@ export default async function QuotationDetailPage({
                   amount: row.amount,
                   description: row.description,
                   dueDate: row.dueDate,
+                  invoiceNumber: row.invoiceNumber,
+                  invoiceDate: row.invoiceDate,
                   status: row.status,
                   quotationId: row.quotationId,
                   quotationLineItemId:

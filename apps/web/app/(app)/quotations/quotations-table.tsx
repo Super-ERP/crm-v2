@@ -108,9 +108,10 @@ export function QuotationsTable({
       ),
     },
     {
-      accessorKey: "subtotal",
+      id: "subtotal",
+      accessorFn: (row) => (Number(row.subtotal) - Number(row.discountTotal ?? 0)).toFixed(2),
       header: ({ column }) => (
-        <SortableHeader column={column} title="Total excl. tax" />
+        <SortableHeader column={column} title="Net total (excl. tax)" />
       ),
       cell: ({ row }) => {
         const netExTax =
@@ -124,7 +125,7 @@ export function QuotationsTable({
     },
     {
       accessorKey: "taxTotal",
-      header: ({ column }) => <SortableHeader column={column} title="Tax amount" />,
+      header: ({ column }) => <SortableHeader column={column} title="Tax" />,
       cell: ({ row }) => (
         <span className="tabular-nums">
           {formatMoney(row.original.taxTotal, row.original.currency)}
@@ -134,7 +135,7 @@ export function QuotationsTable({
     {
       accessorKey: "total",
       header: ({ column }) => (
-        <SortableHeader column={column} title="Total incl. tax" />
+        <SortableHeader column={column} title="Total (incl. tax)" />
       ),
       cell: ({ row }) => (
         <span className="tabular-nums">

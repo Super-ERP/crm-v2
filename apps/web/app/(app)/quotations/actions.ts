@@ -1489,7 +1489,8 @@ export async function submitQuotationForApproval(
           emailDetails: [
             { label: "Quotation", value: quotation.quoteNumber },
             { label: "Funnel", value: funnelName },
-            { label: "Total", value: `${quotation.currency} ${quotation.total}` },
+            { label: "Net total (excl. tax)", value: `${quotation.currency} ${(Number(quotation.subtotal) - Number(quotation.discountTotal)).toFixed(2)}` },
+            { label: "Total (incl. tax)", value: `${quotation.currency} ${quotation.total}` },
             { label: "Submitted By", value: requesterName },
           ],
         })

@@ -271,6 +271,8 @@ export type AccountQuotationItem = {
   id: string
   quoteNumber: string
   status: typeof quotations.$inferSelect.status
+  /** Before tax, after discounts. */
+  netValue: string
   total: string
   currency: string
 }
@@ -289,6 +291,7 @@ export async function listAccountQuotations(
         id: quotations.id,
         quoteNumber: quotations.quoteNumber,
         status: quotations.status,
+        netValue: sql<string>`${quotations.subtotal} - ${quotations.discountTotal}`,
         total: quotations.total,
         currency: quotations.currency,
       })

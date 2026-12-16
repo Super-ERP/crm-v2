@@ -3,6 +3,7 @@
 export type FieldMeaning = { label: string; description: string }
 const estimate: FieldMeaning = {label:'Estimated deal value (excl. tax)',description:'Manual Funnel estimate in its own currency, excluding tax. A missing estimate is not a zero or a quotation total.'}
 const quoteTotal: FieldMeaning = {label:'Total (incl. tax)',description:'Quotation total after line and header discounts, including tax, in the quotation currency.'}
+const quoteNet: FieldMeaning = {label:'Net total (excl. tax)',description:'Quotation total after line and header discounts, before tax, in the quotation currency. This is the figure Funnels, Deal Scope and payment milestones use.'}
 const childTotal: FieldMeaning = {label:'Child estimate total (excl. tax)',description:'Manual estimates of non-deleted child Funnels, grouped by currency. Includes all child stages; this is not a current-filter or invoiced total.'}
 const documentTotal: FieldMeaning = {label:'Document total (as recorded)',description:'The amount recorded on the finance document in its own currency. Historical tax components are not separately recorded; this is not a net Project value.'}
 const planned: FieldMeaning = {label:'Planned amount (excl. tax)',description:'Scheduled payment milestone amount in its linked quotation, Funnel or Project currency. Planning status does not prove invoice creation or cash received.'}
@@ -20,8 +21,8 @@ const meanings: Record<string, Record<string, FieldMeaning>> = {
   'project-code-funnels':{estimatedAmount:estimate},
   'payment-milestones':{amount:planned},'so-milestones':{amount:planned},
   'finance-sale':{amount:documentTotal},'finance-purchase':{amount:documentTotal},'so-finance-docs':{amount:documentTotal},
-  quotations:{total:quoteTotal,subtotal:{label:'Subtotal (excl. tax)',description:'Sum of net line amounts before header discount and tax.'},taxTotal:{label:'Tax',description:'Quotation tax on the net amount after header discount.'}},
-  'account-quotations':{total:quoteTotal},'opp-quotations':{total:quoteTotal},'funnel-quotes':{total:quoteTotal},'product-usage':{total:quoteTotal},
+  quotations:{total:quoteTotal,subtotal:quoteNet,taxTotal:{label:'Tax',description:'Quotation tax on the net amount after header discount.'}},
+  'account-quotations':{subtotal:quoteNet,total:quoteTotal},'opp-quotations':{subtotal:quoteNet,total:quoteTotal},'funnel-quotes':{subtotal:quoteNet,total:quoteTotal},'product-usage':{subtotal:quoteNet,total:quoteTotal},
   forecast:{
     opportunityName:{label:'Funnel / deal name',description:'Source Funnel for own records; inbound rows refer to the linked intercompany allocation.'},
     opportunityValue:{label:'Estimated deal value / allocated basis',description:'Own rows use the manual estimate (missing = zero). Inbound rows use our allocated share of quoted net, falling back to estimate.'},

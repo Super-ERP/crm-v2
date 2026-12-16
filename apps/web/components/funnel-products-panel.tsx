@@ -126,7 +126,7 @@ export function FunnelProductsPanel({
   const activeRows = editing ? draft : toDraftRows(savedRows)
   const totalCents = activeRows.reduce((acc, r) => acc + toCents(r.totalPrice), 0)
   const targetCents = primaryQuotationId && primaryQuoteNet != null ? toCents(primaryQuoteNet) : null
-  const diffCents = targetCents == null ? 0 : targetCents - totalCents
+  const diffCents = targetCents == null ? 0 : totalCents - targetCents
   const sumMatched = isIndependent || targetCents == null || diffCents === 0
 
   async function handleToggleMode(nextMode: "synced" | "independent") {
@@ -247,7 +247,7 @@ export function FunnelProductsPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span>
-            Deal Scope total:{" "}
+            Deal Scope total (excl. tax):{" "}
             <strong className="text-foreground tabular-nums">
               {formatMoney(formatCents(totalCents), currency)}
             </strong>
@@ -268,7 +268,7 @@ export function FunnelProductsPanel({
               )}
               {sumMatched
                 ? `Matches primary ${primaryQuoteNumber ?? ""} (${formatMoney(primaryQuoteNet, currency)})`
-                : `Difference vs primary ${primaryQuoteNumber ?? ""}: ${formatMoney(formatCents(diffCents), currency)}`}
+                : `${formatMoney(formatCents(Math.abs(diffCents)), currency)} ${diffCents > 0 ? "over" : "short of"} primary ${primaryQuoteNumber ?? ""}`}
             </Badge>
           ) : (
             <Badge variant="outline">Unlocked (no primary quotation selected)</Badge>
@@ -359,7 +359,7 @@ export function FunnelProductsPanel({
                 <th className="w-20 p-2 text-right font-medium">Qty</th>
                 <th className="w-24 p-2 text-right font-medium">Unit price</th>
                 <th className="w-24 p-2 text-right font-medium">Discount</th>
-                <th className="w-28 p-2 text-right font-medium">Net ({currency})</th>
+                <th className="w-28 p-2 text-right font-medium">Net {currency} (excl. tax)</th>
                 <th className="w-10 p-2" />
               </tr>
             </thead>
@@ -497,7 +497,7 @@ export function FunnelProductsPanel({
                 <th className="px-3 py-2 font-medium">UOM</th>
                 <th className="px-3 py-2 text-right font-medium">Qty</th>
                 <th className="px-3 py-2 text-right font-medium">Unit price</th>
-                <th className="px-3 py-2 text-right font-medium">Net ({currency})</th>
+                <th className="px-3 py-2 text-right font-medium">Net {currency} (excl. tax)</th>
               </tr>
             </thead>
             <tbody className="divide-y">

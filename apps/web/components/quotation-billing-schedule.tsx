@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState, useTransition } from "react"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { PencilIcon, PlusIcon } from "lucide-react"
@@ -20,17 +21,27 @@ import {
 import { BillingScheduleEditor, type ScheduleErrors } from "./billing-schedule-editor"
 import { useUnsavedChanges } from "@/hooks/use-unsaved-changes"
 import { Button } from "./ui/button"
-import { MilestoneAllocation } from "./payment-milestone-table"
+import { PaymentPlanLedger, PaymentPlanSummary } from "./payment-plan-ledger"
+import { MilestoneBalances } from "./milestone-balances"
+import { MilestoneRowActions } from "./milestone-row-actions"
 
 type ScheduleRow = BillingScheduleInput & {
   id?: string
   status?: string
   description?: string | null
   dueDate?: string | null
+  invoiceNumber?: string | null
+  invoiceDate?: string | null
 }
 
+/** Editable copy: the invoice reference is display only and never goes back to the server. */
 function draftRows(rows: ScheduleRow[]): ScheduleRow[] {
-  return rows.map(row => ({ ...row }))
+  return rows.map(row => {
+    const draft = { ...row }
+    delete draft.invoiceNumber
+    delete draft.invoiceDate
+    return draft
+  })
 }
 
 export function QuotationBillingSchedule({
@@ -48,6 +59,9 @@ export function QuotationBillingSchedule({
   netValue,
   dateOnly = false,
   fallbackAccountName = "Default customer",
+  defaultAccountId,
+  canOperate = false,
+  planHref,
 }: {
   quotationId?: string
   funnelId?: string
@@ -63,6 +77,11 @@ export function QuotationBillingSchedule({
   netValue: string
   dateOnly?: boolean
   fallbackAccountName?: string
+  defaultAccountId?: string | null
+  /** Offer move, invoice and split on each saved milestone. */
+  canOperate?: boolean
+  /** Where the plan can be edited when it can't be edited here. */
+  planHref?: string
 }) {
   const [editing, setEditing] = useState(false)
   const [rows, setRows] = useState<ScheduleRow[]>([])
@@ -92,7 +111,33 @@ export function QuotationBillingSchedule({
   const scheduled = displayed.reduce((sum, row) => sum + Math.round(Number(row.amount || 0) * 100), 0) / 100
   const remaining = (Math.round(Number(netValue) * 100) - Math.round(scheduled * 100)) / 100
 
+  const netLabel = dealScopeMode === "independent" ? "Deal Scope total" : "Quotation net"
   const items = quotationItemAllocations(lines, netValue)
+  const showQuotations = quotations.length > 0 && (quotations.length > 1 || dealScopeMode === "independent")
+  const order = initial.flatMap(row => (row.id ? [row.id] : []))
+
+  /** What the milestone bills for, only where that adds something to its title. */
+  function itemLabel(index: number) {
+    const row = initial[index]
+    const item =
+      products.find(p => p.id === row.opportunityProductId)?.description ??
+      lines.find(line => line.id === row.quotationLineItemId)?.description
+    const account =
+      accounts.length > 1 && row.accountId && row.accountId !== defaultAccountId
+        ? accounts.find(a => a.id === row.accountId)?.name
+        : null
+    return [item && item.trim() !== row.title.trim() ? item : null, account].filter(Boolean).join(" · ") || null
+  }
+
+  function quotationCell(index: number) {
+    const id = initial[index].quotationId
+    const found = quotations.find(q => q.id === id)
+    return id ? (
+      <Link className="link whitespace-nowrap" href={`/quotations/${id}`}>{found?.quoteNumber ?? "Linked quotation"}</Link>
+    ) : (
+      <span className="text-muted-foreground">Not linked</span>
+    )
+  }
   const dirty = JSON.stringify(rows) !== JSON.stringify(draftRows(initial))
   const confirmDiscard = useUnsavedChanges(editing && dirty, pending)
 
@@ -214,6 +259,12 @@ export function QuotationBillingSchedule({
             {initial.length ? "Edit payment plan" : "Create payment plan"}
           </Button>
         ) : null}
+        {!canManage && planHref ? (
+          <Button variant="outline" nativeButton={false} render={<Link href={planHref} />}>
+            <PencilIcon />
+            Edit payment plan
+          </Button>
+        ) : null}
         {editing ? (
           <div className="flex items-center gap-2">
             <span className="text-xs text-muted-foreground">{dirty ? "Unsaved changes" : "No changes"}</span>
@@ -233,12 +284,7 @@ export function QuotationBillingSchedule({
         ) : null}
       </div>
 
-      <MilestoneAllocation
-        total={netValue}
-        scheduled={scheduled}
-        currency={currency}
-        totalLabel={dealScopeMode === "independent" ? "Deal Scope total" : "Quotation net"}
-      />
+      <PaymentPlanSummary rows={displayed} net={netValue} netLabel={`${netLabel} (excl. tax)`} currency={currency} />
       {!editing && initial.length > 0 && remaining !== 0 ? (
         <p
           role="status"
@@ -264,7 +310,36 @@ export function QuotationBillingSchedule({
         </p>
       ) : null}
 
-      {displayed.length || editing ? (
+      {!editing && initial.length ? (
+        <>
+          <PaymentPlanLedger
+            rows={initial}
+            net={netValue}
+            netLabel={netLabel}
+            currency={currency}
+            itemLabel={itemLabel}
+            quotationCell={showQuotations ? quotationCell : undefined}
+            rowActions={
+              canOperate && funnelId
+                ? index => {
+                    const row = initial[index]
+                    return row.id ? (
+                      <MilestoneRowActions funnelId={funnelId} milestone={{ ...row, id: row.id }} order={order} currency={currency} />
+                    ) : null
+                  }
+                : undefined
+            }
+          />
+          <MilestoneBalances
+            rows={initial}
+            products={products}
+            accounts={accounts}
+            currency={currency}
+            fallbackAccountName={fallbackAccountName}
+            defaultAccountId={defaultAccountId}
+          />
+        </>
+      ) : editing ? (
         <>
           <BillingScheduleEditor
             quotationId={quotationId}
@@ -283,11 +358,11 @@ export function QuotationBillingSchedule({
             targetNet={netValue}
             disabled={pending}
             dateOnly={dateOnly}
-            readOnly={!editing}
             errors={fieldErrors}
             fallbackAccountName={fallbackAccountName}
+            defaultAccountId={defaultAccountId}
           />
-          {editing && Object.keys(fieldErrors).length ? (
+          {Object.keys(fieldErrors).length ? (
             <p role="alert" className="text-sm text-destructive">
               Correct the highlighted billing rows before saving.
             </p>

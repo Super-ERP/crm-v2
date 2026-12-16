@@ -265,6 +265,13 @@ export default async function OpportunityDetailPage({
           }))}
         lockedIds={lockedMilestoneIds}
         fallbackAccountName={accountName}
+        defaultAccountId={opp.accountId}
+        canOperate={canManageMilestones && milestoneEligible}
+        planHref={
+          canManageMilestones && primaryQuotation
+            ? `/quotations/${primaryQuotation.id}?tab=milestones`
+            : undefined
+        }
         products={relatedProducts.map((p) => ({
           id: p.id,
           description: p.description,
@@ -282,6 +289,8 @@ export default async function OpportunityDetailPage({
           amount: row.amount,
           description: row.description,
           dueDate: row.dueDate,
+          invoiceNumber: row.invoiceNumber,
+          invoiceDate: row.invoiceDate,
           status: row.status,
           quotationId: row.quotationId,
           quotationLineItemId:

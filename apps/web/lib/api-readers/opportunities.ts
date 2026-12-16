@@ -175,6 +175,7 @@ export type OpportunityContainerDetail = {
     id: string
     quoteNumber: string
     status: string
+    netValue: string | null
     total: string | null
     currency: string
     funnelId: string
@@ -276,6 +277,7 @@ export async function opportunitiesGet(
           id: quotations.id,
           quoteNumber: quotations.quoteNumber,
           status: quotations.status,
+          netValue: sql<string>`${quotations.subtotal} - ${quotations.discountTotal}`,
           total: quotations.total,
           currency: quotations.currency,
           funnelId: quotations.funnelId,

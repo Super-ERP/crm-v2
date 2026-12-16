@@ -198,8 +198,17 @@ export function OpportunityDetailBody({
         cell: ({ row }) => <Badge variant="secondary">{row.original.status}</Badge>,
       },
       {
+        id: "subtotal",
+        accessorFn: (r) => r.netValue,
+        header: rightHeader("Net total (excl. tax)"),
+        cell: moneyCell<QuoteRow>(
+          (r) => r.netValue,
+          (r) => r.currency
+        ),
+      },
+      {
         accessorKey: "total",
-        header: rightHeader("Total"),
+        header: rightHeader("Total (incl. tax)"),
         cell: moneyCell<QuoteRow>(
           (r) => r.total,
           (r) => r.currency
