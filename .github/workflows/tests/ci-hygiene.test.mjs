@@ -11,8 +11,6 @@ const dockerfileUrl = new URL("../../../Dockerfile", import.meta.url)
 const WORKFLOW_FILES = [
   "quality.yml",
   "release.yml",
-  "release-images.yml",
-  "deploy-staging.yml",
   "deploy.yml",
 ]
 
@@ -21,11 +19,11 @@ function loadYamlFile(url) {
   return { source, doc: parse(source) }
 }
 
-test("composite setup action exists and all third-party actions are SHA-pinned", () => {
+test("composite setup action and all workflows SHA-pin third-party actions", () => {
   assert.equal(existsSync(setupActionUrl), true, "missing .github/actions/setup-workspace/action.yml")
   const targets = [
     setupActionUrl,
-    new URL("../quality.yml", import.meta.url),
+    ...WORKFLOW_FILES.map((file) => new URL(`../${file}`, import.meta.url)),
   ]
 
   for (const url of targets) {
@@ -56,9 +54,12 @@ test("every workflow job sets timeout-minutes and avoids floating ubuntu-latest"
   }
 })
 
-test("quality.yml scopes pnpm installs, splits unit/DB suites, and caches web build/lint", () => {
+test("quality.yml skips duplicate push runs on main, scopes installs, and caches web checks", () => {
   const { doc } = loadYamlFile(new URL("../quality.yml", import.meta.url))
   const jobs = doc.jobs ?? {}
+
+  assert.deepEqual(doc.on?.pull_request?.branches, ["main", "staging"])
+  assert.deepEqual(doc.on?.push?.branches, ["staging"])
 
   const setupFilter = (jobName) => {
     const step = (jobs[jobName]?.steps ?? []).find((s) => s.uses === "./.github/actions/setup-workspace")

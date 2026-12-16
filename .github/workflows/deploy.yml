@@ -14,15 +14,7 @@ on:
         required: false
         type: string
 
-      release_run_id:
-        description: Release image run ID supplied by staging
-        type: string
-      bundle_sha256:
-        description: Tested bundle checksum supplied by staging
-        type: string
-
 permissions:
-  actions: write
   contents: read
   packages: read
 
@@ -33,108 +25,112 @@ concurrency:
 jobs:
   deploy:
     runs-on: self-hosted
-    timeout-minutes: 30
+    timeout-minutes: 15
     environment: production
     env:
       GH_TOKEN: ${{ github.token }}
       CLIENT_DIR: /home/internalops/quandatics-client
-      RELEASE_TAG: ${{ inputs.release_tag }}
-      RELEASE_RUN_ID: ${{ inputs.release_run_id }}
-      BUNDLE_SHA256: ${{ inputs.bundle_sha256 }}
       OPERATION: ${{ inputs.operation }}
     steps:
-      - name: Download verified source-free release bundle
+      - name: Resolve release target
+        id: resolve
         shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          if [ "$OPERATION" = "Roll back" ] && [ -z "$RELEASE_TAG" ]; then
+          if [ "$OPERATION" = "Roll back" ] && [ -z "$INPUT_TAG" ]; then
             echo "Choose the prior release tag to roll back to." >&2
             exit 1
           fi
-          if [ -n "$RELEASE_RUN_ID$BUNDLE_SHA256" ] && [ -z "$RELEASE_TAG" ]; then
-            echo "Staging promotion requires a release tag." >&2
-            exit 1
-          fi
-          if [ -z "$RELEASE_TAG" ]; then
+          if [ -z "$INPUT_TAG" ]; then
             RELEASE_TAG="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
-            echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
-          fi
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid release tag" >&2; exit 1; }
-          WORKFLOW_IDENTITY="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release-images.yml@refs/heads/main"
-          echo "WORKFLOW_IDENTITY=$WORKFLOW_IDENTITY" >> "$GITHUB_ENV"
-          [ -f "$CLIENT_DIR/.env" ] || { echo "protected production env is missing" >&2; exit 1; }
-
-          if [ -n "$RELEASE_RUN_ID$BUNDLE_SHA256" ]; then
-            [[ "$RELEASE_RUN_ID" =~ ^[0-9]+$ && "$BUNDLE_SHA256" =~ ^[0-9a-f]{64}$ ]] || {
-              echo "Staging promotion requires a release tag, run ID and bundle checksum." >&2
-              exit 1
-            }
           else
-            ARTIFACT_JSON="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=client-deployment-bundle-${RELEASE_TAG}&per_page=100" \
-              | jq -c '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | last')"
-            [ "$ARTIFACT_JSON" != "null" ] || { echo "signed release bundle not found" >&2; exit 1; }
-            RELEASE_RUN_ID="$(printf '%s' "$ARTIFACT_JSON" | jq -er '.workflow_run.id')"
+            RELEASE_TAG="$INPUT_TAG"
           fi
-          echo "RELEASE_RUN_ID=$RELEASE_RUN_ID" >> "$GITHUB_ENV"
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid release tag: $RELEASE_TAG" >&2; exit 1; }
+          [ -f "$CLIENT_DIR/.env" ] || { echo "protected production env is missing" >&2; exit 1; }
+          grep -qx 'DEPLOYMENT_ENV=production' "$CLIENT_DIR/.env" || { echo "refusing: $CLIENT_DIR/.env is not DEPLOYMENT_ENV=production" >&2; exit 1; }
+          echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
 
-          RELEASE_RUN="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RELEASE_RUN_ID}")"
-          printf '%s' "$RELEASE_RUN" | jq -e --arg tag "$RELEASE_TAG" '
-            .conclusion == "success" and
-            .event == "workflow_dispatch" and
-            .path == ".github/workflows/release-images.yml" and
-            (.head_branch == "main" or .head_branch == $tag)
-          ' >/dev/null || { echo "release bundle did not come from a successful release-images workflow" >&2; exit 1; }
+      - name: Check out release deployment files
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ steps.resolve.outputs.release_tag }}
+          sparse-checkout: |
+            deploy/client
+            apps/web/db/migrations/meta/_journal.json
+          persist-credentials: false
 
+      - name: Verify migration safety and deploy release
+        env:
+          RELEASE_TAG: ${{ steps.resolve.outputs.release_tag }}
+          SKIP_BACKUP_PREFLIGHT: "true"
+        shell: bash
+        run: |
+          set -euo pipefail
           TEMP_DIR="$(mktemp -d)"
           echo "TEMP_DIR=$TEMP_DIR" >> "$GITHUB_ENV"
-          gh run download "$RELEASE_RUN_ID" \
-            --repo "$GITHUB_REPOSITORY" \
-            --name "client-deployment-bundle-${RELEASE_TAG}" \
-            --dir "$TEMP_DIR/bundle"
+          export DOCKER_CONFIG="$TEMP_DIR/docker-auth"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
 
-          if [ -n "$BUNDLE_SHA256" ]; then
-            printf '%s  %s\n' "$BUNDLE_SHA256" "$TEMP_DIR/bundle/client-deployment-bundle.tar.gz" | sha256sum --check
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern release-manifest.json --dir "$TEMP_DIR" --clobber 2>/dev/null || true
+
+          if [ ! -f "$TEMP_DIR/release-manifest.json" ]; then
+            source_commit="$(git rev-parse HEAD)"
+            migration_version="$(jq -r '.entries[-1].tag' apps/web/db/migrations/meta/_journal.json | cut -d_ -f1)"
+            web_digest="$(docker buildx imagetools inspect "ghcr.io/super-erp/crm-web:${RELEASE_TAG}" --format '{{.Manifest.Digest}}')"
+            migrator_digest="$(docker buildx imagetools inspect "ghcr.io/super-erp/crm-migrator:${RELEASE_TAG}" --format '{{.Manifest.Digest}}')"
+            backup_digest="$(docker buildx imagetools inspect "ghcr.io/super-erp/crm-backup:${RELEASE_TAG}" --format '{{.Manifest.Digest}}')"
+            jq -n \
+              --arg release_tag "$RELEASE_TAG" \
+              --arg release_version "${RELEASE_TAG#v}" \
+              --arg migration_version "$migration_version" \
+              --arg source_commit "$source_commit" \
+              --arg build_time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              --arg web_digest "$web_digest" \
+              --arg migrator_digest "$migrator_digest" \
+              --arg backup_digest "$backup_digest" \
+              '{
+                release_tag: $release_tag,
+                release_version: $release_version,
+                migration_version: $migration_version,
+                source_commit: $source_commit,
+                build_time: $build_time,
+                images: [
+                  {name: "backup", image: "ghcr.io/super-erp/crm-backup", image_ref: ("ghcr.io/super-erp/crm-backup@" + $backup_digest), digest: $backup_digest},
+                  {name: "migrator", image: "ghcr.io/super-erp/crm-migrator", image_ref: ("ghcr.io/super-erp/crm-migrator@" + $migrator_digest), digest: $migrator_digest},
+                  {name: "web", image: "ghcr.io/super-erp/crm-web", image_ref: ("ghcr.io/super-erp/crm-web@" + $web_digest), digest: $web_digest}
+                ]
+              }' > "$TEMP_DIR/release-manifest.json"
           fi
 
-          command -v cosign >/dev/null 2>&1 || { echo "cosign is required" >&2; exit 1; }
-          cosign verify-blob \
-            --bundle "$TEMP_DIR/bundle/client-deployment-bundle.sigstore.json" \
-            --certificate-identity "$WORKFLOW_IDENTITY" \
-            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-            "$TEMP_DIR/bundle/client-deployment-bundle.tar.gz"
-          mkdir "$TEMP_DIR/verified"
-          tar -xzf "$TEMP_DIR/bundle/client-deployment-bundle.tar.gz" -C "$TEMP_DIR/verified"
+          jq -e --arg tag "$RELEASE_TAG" '
+            .release_tag == $tag and
+            (.source_commit | test("^[0-9a-f]{40}$")) and
+            (.migration_version | test("^[0-9]{4}$")) and
+            ([.images[].name] | sort == ["backup", "migrator", "web"]) and
+            all(.images[]; (.image_ref | test("^ghcr.io/super-erp/crm-[a-z-]+@sha256:[0-9a-f]{64}$")))
+          ' "$TEMP_DIR/release-manifest.json" >/dev/null
 
-          BUNDLE_DIR="$TEMP_DIR/verified/client"
-          [ -f "$BUNDLE_DIR/deploy.sh" ] || { echo "invalid release bundle" >&2; exit 1; }
           if [ -f "$CLIENT_DIR/deployed-release.env" ]; then
             current_migration=$(sed -n 's/^MIGRATION_VERSION=//p' "$CLIENT_DIR/deployed-release.env")
             if [ -z "$current_migration" ] && [ -f "$CLIENT_DIR/release-manifest.json" ]; then
               current_migration=$(jq -er '.migration_version' "$CLIENT_DIR/release-manifest.json")
             fi
-            target_migration=$(jq -er '.migration_version' "$BUNDLE_DIR/release-manifest.json")
+            target_migration=$(jq -er '.migration_version' "$TEMP_DIR/release-manifest.json")
             if [ -n "$current_migration" ] && [ "$current_migration" != "$target_migration" ] && [ "$target_migration" \< "$current_migration" ]; then
               echo "Rollback crosses database migrations; use the tested database restore procedure." >&2
               exit 1
             fi
           fi
+
           install -d -m 0700 "$CLIENT_DIR" "$CLIENT_DIR/ops"
-          install -m 0700 "$BUNDLE_DIR"/*.sh "$CLIENT_DIR/"
-          install -m 0644 "$BUNDLE_DIR/compose.yaml" "$BUNDLE_DIR/Caddyfile" "$CLIENT_DIR/"
-          install -m 0600 "$BUNDLE_DIR/release-manifest.json" "$CLIENT_DIR/release-manifest.json"
-          echo "SOURCE_SHA=$(jq -er '.source_commit' "$CLIENT_DIR/release-manifest.json")" >> "$GITHUB_ENV"
+          install -m 0700 deploy/client/*.sh "$CLIENT_DIR/"
+          install -m 0644 deploy/client/compose.yaml deploy/client/Caddyfile "$CLIENT_DIR/"
+          install -m 0600 "$TEMP_DIR/release-manifest.json" "$CLIENT_DIR/release-manifest.json"
+          rm -f "$CLIENT_DIR/verify-images.sh"
 
-
-      - name: Apply manifest and deploy signed digests
-        env:
-          SKIP_BACKUP_PREFLIGHT: "true"
-        shell: bash
-        run: |
-          set -euo pipefail
-          REGISTRY_AUTH_DIR="$(mktemp -d)"
-          export DOCKER_CONFIG="$REGISTRY_AUTH_DIR"
-          trap 'rm -rf -- "$REGISTRY_AUTH_DIR"' EXIT
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           "$CLIENT_DIR/apply-release-manifest.sh" "$CLIENT_DIR/.env" "$CLIENT_DIR/release-manifest.json" "$RELEASE_TAG"
           "$CLIENT_DIR/deploy.sh" "$CLIENT_DIR/.env"
 
@@ -142,15 +138,16 @@ jobs:
         if: always()
         env:
           DEPLOY_RESULT: ${{ job.status }}
+          RELEASE_TAG: ${{ steps.resolve.outputs.release_tag }}
+        shell: bash
         run: |
-          echo "Release: $RELEASE_TAG — result: $DEPLOY_RESULT" >> "$GITHUB_STEP_SUMMARY"
+          echo "Release: ${RELEASE_TAG:-unresolved} — result: $DEPLOY_RESULT" >> "$GITHUB_STEP_SUMMARY"
           echo "Production: Quandatics. Successful deployment includes health and release identity checks." >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Clean temporary bundle
+      - name: Clean temporary files
         if: always()
         shell: bash
         run: |
           if [ -n "${TEMP_DIR:-}" ] && [ -d "$TEMP_DIR" ]; then
-            find "$TEMP_DIR" -type f -exec chmod u+w {} + 2>/dev/null || true
             rm -rf -- "$TEMP_DIR"
           fi

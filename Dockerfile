@@ -31,25 +31,10 @@ ENV NEXT_TELEMETRY_DISABLED=1
 RUN --mount=type=cache,id=nextjs-web-cache,target=/app/apps/web/.next/cache \
     pnpm --filter web run build --turbopack
 
-# ---- compile architecture-neutral migrate/seed assets on the native runner ----
-FROM --platform=$BUILDPLATFORM node:22-alpine AS migrator-base
-RUN apk upgrade --no-cache && apk add --no-cache \
-    libc6-compat \
-    "libcrypto3>=3.5.10-r0" \
-    "libssl3>=3.5.10-r0" \
-    "busybox>=1.38.0-r9" \
-    "ssl_client>=1.38.0-r9" \
-    && npm install -g pnpm@11.6.0
-WORKDIR /app
-
-FROM migrator-base AS migrator-deps
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY apps/web/package.json ./apps/web/package.json
-RUN pnpm install --filter web... --frozen-lockfile
-
-FROM migrator-base AS migrator-build
-COPY --from=migrator-deps /app/node_modules ./node_modules
-COPY --from=migrator-deps /app/apps/web/node_modules ./apps/web/node_modules
+# ---- compile migrate/seed assets reusing the shared web dependency layer ----
+FROM base AS migrator-build
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=deps /app/apps/web/node_modules ./apps/web/node_modules
 COPY . .
 RUN pnpm --filter web run build:migrator
 

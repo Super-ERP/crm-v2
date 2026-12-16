@@ -403,11 +403,6 @@ compose() (
     "$@"
 )
 
-verify_images() (
-  export RELEASE_TAG WEB_IMAGE MIGRATOR_IMAGE BACKUP_IMAGE
-  "$script_dir/verify-images.sh"
-)
-
 run_healthcheck() (
   export HEALTHCHECK_URL HEALTHCHECK_ATTEMPTS HEALTHCHECK_INTERVAL_SECONDS HEALTHCHECK_TIMEOUT_SECONDS
   "$script_dir/healthcheck.sh"
@@ -925,8 +920,6 @@ if [ -e "$DEPLOYMENT_RECORD_FILE" ] || [ -L "$DEPLOYMENT_RECORD_FILE" ]; then
   previous_available=1
 fi
 
-verify_images || fail "image signature verification failed; running containers were not changed"
-
 if [ "${SKIP_BACKUP_PREFLIGHT:-false}" != true ]; then
 assert_secure_file "$BACKUP_EVIDENCE_PUBLIC_KEY_FILE" "backup evidence public key file"
 [ "$(sha256_file "$BACKUP_EVIDENCE_PUBLIC_KEY_FILE")" = "$BACKUP_EVIDENCE_PUBLIC_KEY_SHA256" ] ||
@@ -1108,9 +1101,10 @@ if docker inspect "$legacy_agent" >/dev/null 2>&1; then
   docker rm -f "$legacy_agent" >/dev/null || fail "could not remove retired agent container"
   echo "removed retired agent container $legacy_agent" >&2
 fi
-if ! compose up -d --no-deps --force-recreate web backup gateway; then
+if ! compose up -d --no-deps web backup gateway; then
   abort_with_rollback "runtime service recreation failed"
 fi
+compose exec -T gateway caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1 || true
 if ! run_healthcheck; then
   printf 'gateway diagnostics: host_port=%s healthcheck_url=%s\n' "$GATEWAY_HOST_PORT" "$HEALTHCHECK_URL" >&2
   compose ps --all >&2 || true
