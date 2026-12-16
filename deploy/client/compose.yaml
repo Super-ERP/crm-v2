@@ -91,9 +91,11 @@ services:
       DEMO_MODE: ${DEMO_MODE:-false}
       STORAGE_DRIVER: local
       STORAGE_LOCAL_DIR: /data/uploads
+      BACKUP_DIR: /backups
       GOTENBERG_URL: http://gotenberg:3000
     volumes:
       - appfiles:/data/uploads
+      - backups:/backups
     depends_on:
       db:
         condition: service_healthy

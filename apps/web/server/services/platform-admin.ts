@@ -1,5 +1,8 @@
 import "server-only"
 
+import * as fs from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
 import { and, desc, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm"
 
 import { db, runInTenant } from "@/db"
@@ -9,9 +12,9 @@ import {
   member,
   memberRoles,
   membershipProfiles,
-  operatorAlerts,
   organization,
   pendingInvites,
+  rateLimit,
   roles,
   session,
   tenantSettings,
@@ -26,9 +29,22 @@ import {
 } from "@/lib/deployment-control"
 import { getDeploymentSeatUsage, type DeploymentSeatResult } from "@/lib/deployment-seats"
 import { env } from "@/lib/env"
-import { drainEmailOutbox, getEmailStatusSummary, type EmailStatusSummary } from "@/server/services/mailer"
-import { listOperatorAlerts } from "@/server/services/operator-alerts"
+import {
+  drainDueEmailOutboxes,
+  drainEmailOutbox,
+  getEmailStatusSummary,
+  type EmailStatusSummary,
+  type OutboxSweepResult,
+} from "@/server/services/mailer"
+import { queryOperatorAlerts } from "@/server/services/operator-alerts"
 import type { OperatorAlertRow } from "@/server/services/operator-alerts-types"
+import { writePlatformAudit } from "@/server/services/platform-admin-db"
+import { getBackupStatusSnapshot } from "@/server/services/platform-backups"
+import type {
+  BackupStatusSnapshot,
+  PlatformRateLimitRow,
+  PlatformUserSessionRow,
+} from "@/server/services/platform-admin-types"
 
 export type PlatformUserMembership = {
   organizationId: string
@@ -120,6 +136,19 @@ export type PlatformSystemDiagnostics = {
   storageDriver: string
   demoMode: boolean
   demoTenantId: string
+  uptimeSeconds: number
+  nodeVersion: string
+  memoryRssBytes: number
+  memoryHeapUsedBytes: number
+  memoryHeapTotalBytes: number
+  loadAvg1m: number
+  gotenbergHealthy: boolean | null
+  gotenbergLatencyMs: number | null
+  uploadsBytes: number | null
+  uploadsFileCount: number | null
+  diskFreeBytes: number | null
+  diskTotalBytes: number | null
+  rateLimitCount: number
 }
 
 export type PlatformAdminSnapshot = {
@@ -137,7 +166,10 @@ export type PlatformAdminSnapshot = {
   outboxCounts: PlatformOutboxCounts
   outboxItems: PlatformOutboxItem[]
   system: PlatformSystemDiagnostics
+  backups: BackupStatusSnapshot
   alerts: OperatorAlertRow[]
+  alertSources: string[]
+  totalAlertCount: number
   unresolvedAlertCount: number
 }
 
@@ -162,19 +194,16 @@ export async function loadPlatformAdminSnapshot(
     settingsRow,
     seatUsage,
     organizations,
-    alerts,
-    unresolvedRow,
+    alertResult,
     system,
+    backups,
   ] = await Promise.all([
     getDeploymentSettings(),
     getDeploymentSeatUsage(),
     listAllOrganizations(),
-    listOperatorAlerts({ limit: 100 }),
-    db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(operatorAlerts)
-      .where(isNull(operatorAlerts.resolvedAt)),
+    queryOperatorAlerts({ limit: 100 }),
     loadSystemDiagnostics(actorUserId, allowUnreleasedModules, demoTenantId),
+    getBackupStatusSnapshot(),
   ])
 
   const [usersData, { outboxCounts, outboxItems }] = await Promise.all([
@@ -201,8 +230,11 @@ export async function loadPlatformAdminSnapshot(
     outboxCounts,
     outboxItems,
     system,
-    alerts,
-    unresolvedAlertCount: Number(unresolvedRow[0]?.count ?? 0),
+    backups,
+    alerts: alertResult.rows,
+    alertSources: alertResult.sources,
+    totalAlertCount: alertResult.totalCount,
+    unresolvedAlertCount: alertResult.unresolvedCount,
   }
 }
 
@@ -454,6 +486,86 @@ async function loadEmailOutboxSummary(
   return { outboxCounts: counts, outboxItems: items.slice(0, 25) }
 }
 
+async function probeGotenbergHealth(): Promise<{
+  gotenbergHealthy: boolean | null
+  gotenbergLatencyMs: number | null
+}> {
+  const baseUrl = env.GOTENBERG_URL.trim().replace(/\/+$/, "")
+  if (!baseUrl) return { gotenbergHealthy: null, gotenbergLatencyMs: null }
+  const startedAt = Date.now()
+  try {
+    const res = await fetch(`${baseUrl}/health`, {
+      method: "GET",
+      signal: AbortSignal.timeout(2000),
+      cache: "no-store",
+    })
+    return {
+      gotenbergHealthy: res.ok,
+      gotenbergLatencyMs: Date.now() - startedAt,
+    }
+  } catch {
+    return { gotenbergHealthy: false, gotenbergLatencyMs: null }
+  }
+}
+
+async function measureUploadsStorage(): Promise<{
+  uploadsBytes: number | null
+  uploadsFileCount: number | null
+  diskFreeBytes: number | null
+  diskTotalBytes: number | null
+}> {
+  const uploadsRoot = path.resolve(env.STORAGE_LOCAL_DIR || "./var/uploads")
+  try {
+    const rootStat = await fs.stat(uploadsRoot)
+    if (!rootStat.isDirectory()) {
+      return {
+        uploadsBytes: null,
+        uploadsFileCount: null,
+        diskFreeBytes: null,
+        diskTotalBytes: null,
+      }
+    }
+  } catch {
+    return {
+      uploadsBytes: 0,
+      uploadsFileCount: 0,
+      diskFreeBytes: null,
+      diskTotalBytes: null,
+    }
+  }
+
+  let uploadsBytes = 0
+  let uploadsFileCount = 0
+  const maxEntries = 5000
+  const stack = [uploadsRoot]
+
+  while (stack.length > 0 && uploadsFileCount < maxEntries) {
+    const current = stack.pop()!
+    const entries = await fs.readdir(current, { withFileTypes: true }).catch(() => [])
+    for (const entry of entries) {
+      if (uploadsFileCount >= maxEntries) break
+      const fullPath = path.join(current, entry.name)
+      if (entry.isDirectory()) {
+        stack.push(fullPath)
+      } else if (entry.isFile()) {
+        const s = await fs.stat(fullPath).catch(() => null)
+        if (s) {
+          uploadsBytes += s.size
+          uploadsFileCount += 1
+        }
+      }
+    }
+  }
+
+  const statfs = await fs.statfs(uploadsRoot).catch(() => null)
+  return {
+    uploadsBytes,
+    uploadsFileCount,
+    diskFreeBytes: statfs ? Number(statfs.bavail) * Number(statfs.bsize) : null,
+    diskTotalBytes: statfs ? Number(statfs.blocks) * Number(statfs.bsize) : null,
+  }
+}
+
 async function loadSystemDiagnostics(
   actorUserId: string,
   allowUnreleasedModules: boolean,
@@ -475,26 +587,34 @@ async function loadSystemDiagnostics(
     migration_published_at: Date | string | null
     configured_owner_email: string | null
   }
-  const metaRows = (await db
-    .execute(sql`select * from read_platform_system_metadata(${actorUserId})`)
-    .catch(() => [])) as unknown as MetadataRow[]
-  const meta = metaRows[0]
+  const [metaRows, locationRows, rateLimitRows, gotenberg, storage] =
+    await Promise.all([
+      db
+        .execute(sql`select * from read_platform_system_metadata(${actorUserId})`)
+        .catch(() => []) as Promise<unknown[]>,
+      db
+        .execute(
+          sql`select source, imported_at from location_catalogue_imports order by imported_at desc limit 1`
+        )
+        .catch(() => []) as Promise<unknown[]>,
+      db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(rateLimit)
+        .catch(() => [{ count: 0 }]),
+      probeGotenbergHealth(),
+      measureUploadsStorage(),
+    ])
 
-  type LocationRow = {
-    source: string
-    imported_at: Date | string
-  }
-  const locationRows = (await db
-    .execute(
-      sql`select source, imported_at from location_catalogue_imports order by imported_at desc limit 1`
-    )
-    .catch(() => [])) as unknown as LocationRow[]
-  const location = locationRows[0]
+  const meta = (metaRows as MetadataRow[])[0]
+  type LocationRow = { source: string; imported_at: Date | string }
+  const location = (locationRows as LocationRow[])[0]
 
   const allowedDomains = (process.env.MICROSOFT_ALLOWED_DOMAINS ?? "")
     .split(",")
     .map((d) => d.trim())
     .filter(Boolean)
+
+  const mem = process.memoryUsage()
 
   return {
     deploymentEnv: env.DEPLOYMENT_ENV,
@@ -518,6 +638,19 @@ async function loadSystemDiagnostics(
     storageDriver: env.STORAGE_DRIVER,
     demoMode: process.env.DEMO_MODE === "true",
     demoTenantId,
+    uptimeSeconds: Math.floor(process.uptime()),
+    nodeVersion: process.version,
+    memoryRssBytes: mem.rss,
+    memoryHeapUsedBytes: mem.heapUsed,
+    memoryHeapTotalBytes: mem.heapTotal,
+    loadAvg1m: os.loadavg()[0] ?? 0,
+    gotenbergHealthy: gotenberg.gotenbergHealthy,
+    gotenbergLatencyMs: gotenberg.gotenbergLatencyMs,
+    uploadsBytes: storage.uploadsBytes,
+    uploadsFileCount: storage.uploadsFileCount,
+    diskFreeBytes: storage.diskFreeBytes,
+    diskTotalBytes: storage.diskTotalBytes,
+    rateLimitCount: Number(rateLimitRows[0]?.count ?? 0),
   }
 }
 
@@ -535,6 +668,15 @@ export async function flushNonAdminSessions(
     .delete(session)
     .where(inArray(session.userId, nonAdminIds))
     .returning({ id: session.id })
+
+  await writePlatformAudit({
+    actorUserId,
+    action: "platform_admin.flush_sessions",
+    entityType: "session",
+    entityId: "bulk_non_admin",
+    metadata: { deletedCount: deleted.length },
+  })
+
   return { deletedCount: deleted.length }
 }
 
@@ -549,6 +691,153 @@ export async function revokeSingleUserSessions(
     .delete(session)
     .where(eq(session.userId, targetUserId))
     .returning({ id: session.id })
+
+  await writePlatformAudit({
+    actorUserId,
+    action: "platform_admin.revoke_user_sessions",
+    entityType: "user",
+    entityId: targetUserId,
+    metadata: { deletedCount: deleted.length },
+  })
+
+  return { deletedCount: deleted.length }
+}
+
+export async function listUserSessions(
+  targetUserId: string
+): Promise<PlatformUserSessionRow[]> {
+  const now = new Date()
+  const [rows, orgs] = await Promise.all([
+    db
+      .select({
+        id: session.id,
+        ipAddress: session.ipAddress,
+        userAgent: session.userAgent,
+        activeOrganizationId: session.activeOrganizationId,
+        createdAt: session.createdAt,
+        expiresAt: session.expiresAt,
+      })
+      .from(session)
+      .where(and(eq(session.userId, targetUserId), gt(session.expiresAt, now)))
+      .orderBy(desc(session.createdAt)),
+    db.select({ id: organization.id, name: organization.name }).from(organization),
+  ])
+
+  const orgMap = new Map(orgs.map((o) => [o.id, o.name]))
+  return rows.map((row) => ({
+    id: row.id,
+    ipAddress: row.ipAddress ?? null,
+    userAgent: row.userAgent ?? null,
+    activeOrganizationId: row.activeOrganizationId ?? null,
+    activeOrganizationName: row.activeOrganizationId
+      ? (orgMap.get(row.activeOrganizationId) ?? row.activeOrganizationId)
+      : null,
+    createdAt: row.createdAt.toISOString(),
+    expiresAt: row.expiresAt.toISOString(),
+  }))
+}
+
+export async function revokeSingleSession(
+  actorUserId: string,
+  currentSessionId: string | null,
+  sessionId: string
+): Promise<{ deletedCount: number }> {
+  if (currentSessionId && sessionId === currentSessionId) {
+    throw new Error("You cannot revoke your own active Platform Master session.")
+  }
+  const deleted = await db
+    .delete(session)
+    .where(eq(session.id, sessionId))
+    .returning({ id: session.id, userId: session.userId })
+
+  await writePlatformAudit({
+    actorUserId,
+    action: "platform_admin.revoke_session",
+    entityType: "session",
+    entityId: sessionId,
+    metadata: { targetUserId: deleted[0]?.userId ?? null },
+  })
+
+  return { deletedCount: deleted.length }
+}
+
+export async function resetUserTwoFactor(
+  actorUserId: string,
+  targetUserId: string
+): Promise<{ clearedSessions: number }> {
+  if (targetUserId === actorUserId) {
+    throw new Error("You cannot reset two-factor authentication on your own Platform Master account.")
+  }
+
+  const [target] = await db
+    .select({ id: user.id, email: user.email, isSuperadmin: user.isSuperadmin })
+    .from(user)
+    .where(eq(user.id, targetUserId))
+    .limit(1)
+  if (!target) {
+    throw new Error("User not found.")
+  }
+  if (target.isSuperadmin) {
+    throw new Error("Cannot reset 2FA on another Platform Master account from UI.")
+  }
+
+  const clearedSessions = await db.transaction(async (tx) => {
+    await tx.delete(twoFactor).where(eq(twoFactor.userId, targetUserId))
+    await tx
+      .update(user)
+      .set({ twoFactorEnabled: false, updatedAt: new Date() })
+      .where(eq(user.id, targetUserId))
+    const deleted = await tx
+      .delete(session)
+      .where(eq(session.userId, targetUserId))
+      .returning({ id: session.id })
+    return deleted.length
+  })
+
+  await writePlatformAudit({
+    actorUserId,
+    action: "platform_admin.reset_2fa",
+    entityType: "user",
+    entityId: targetUserId,
+    metadata: { targetEmail: target.email, clearedSessions },
+  })
+
+  return { clearedSessions }
+}
+
+export async function listRateLimitEntries(): Promise<PlatformRateLimitRow[]> {
+  const rows = await db
+    .select()
+    .from(rateLimit)
+    .orderBy(desc(rateLimit.lastRequest))
+    .limit(100)
+  return rows.map((row) => ({
+    id: row.id,
+    key: row.key,
+    count: row.count,
+    lastRequestAt: new Date(row.lastRequest).toISOString(),
+  }))
+}
+
+export async function clearRateLimitEntries(
+  actorUserId: string,
+  id?: string
+): Promise<{ deletedCount: number }> {
+  const deleted = id
+    ? await db
+        .delete(rateLimit)
+        .where(eq(rateLimit.id, id))
+        .returning({ id: rateLimit.id })
+    : await db.delete(rateLimit).returning({ id: rateLimit.id })
+
+  await writePlatformAudit({
+    actorUserId,
+    action: "platform_admin.clear_rate_limit",
+    entityType: "rate_limit",
+    entityId: id ?? "all",
+    metadata: { deletedCount: deleted.length },
+  })
+
   return { deletedCount: deleted.length }
 }
 
@@ -625,6 +914,46 @@ export async function retryPlatformEmailOutbox(
     sent: drain.sent,
     failed: drain.failed,
   }
+}
+
+export async function drainEmailOutboxNow(
+  actorUserId: string
+): Promise<OutboxSweepResult> {
+  const result = await drainDueEmailOutboxes()
+  await writePlatformAudit({
+    actorUserId,
+    action: "platform_admin.drain_email_outbox",
+    entityType: "email_outbox",
+    entityId: "all",
+    metadata: result,
+  })
+  return result
+}
+
+export async function retryAllFailedEmailOutboxes(
+  actorUserId: string
+): Promise<{ retriedCount: number; sent: number; failed: number }> {
+  const orgs = await db.select({ id: organization.id }).from(organization)
+  let retriedCount = 0
+  let sent = 0
+  let failed = 0
+
+  for (const org of orgs) {
+    const res = await retryPlatformEmailOutbox(org.id)
+    retriedCount += res.retriedCount
+    sent += res.sent
+    failed += res.failed
+  }
+
+  await writePlatformAudit({
+    actorUserId,
+    action: "platform_admin.retry_failed_emails",
+    entityType: "email_outbox",
+    entityId: "all_failed",
+    metadata: { retriedCount, sent, failed },
+  })
+
+  return { retriedCount, sent, failed }
 }
 
 export async function toggleDemoWorkspaceStatus(active: boolean): Promise<void> {

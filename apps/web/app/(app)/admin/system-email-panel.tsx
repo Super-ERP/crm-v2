@@ -5,7 +5,7 @@ import { MailIcon, RotateCwIcon, SendIcon, ServerIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { EmptyState } from "@/components/empty-state"
-import { StatusBadge } from "@/components/status-badge"
+import { StatusBadge, statusLabel } from "@/components/status-badge"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -32,7 +32,13 @@ import type {
   PlatformOutboxItem,
   PlatformSystemDiagnostics,
 } from "@/server/services/platform-admin"
-import { retryFailedEmailsAction, sendPlatformTestEmailAction } from "./actions"
+import {
+  drainEmailOutboxNowAction,
+  retryAllFailedEmailsAction,
+  retryFailedEmailsAction,
+  sendPlatformTestEmailAction,
+} from "./actions"
+import { formatBytes, formatDurationSeconds } from "./format-utils"
 
 export function SystemEmailPanel({
   emailStatus,
@@ -85,6 +91,34 @@ export function SystemEmailPanel({
     onChanged()
   }
 
+  async function handleDrainAll() {
+    setRetryingKey("drain_all")
+    const res = await drainEmailOutboxNowAction()
+    setRetryingKey(null)
+    if (!res.ok) {
+      showActionError(res)
+      return
+    }
+    toast.success(
+      `Outbox sweep complete: ${res.data.sent} sent, ${res.data.failed} failed`
+    )
+    onChanged()
+  }
+
+  async function handleRetryAllFailed() {
+    setRetryingKey("retry_all_failed")
+    const res = await retryAllFailedEmailsAction()
+    setRetryingKey(null)
+    if (!res.ok) {
+      showActionError(res)
+      return
+    }
+    toast.success(
+      `Retried ${res.data.retriedCount} failed email(s): ${res.data.sent} sent, ${res.data.failed} failed`
+    )
+    onChanged()
+  }
+
   return (
     <div className="grid gap-6">
       {/* Outbound Email & Test */}
@@ -101,13 +135,41 @@ export function SystemEmailPanel({
                 queue.
               </CardDescription>
             </div>
-            <Badge variant={emailStatus.configured ? "default" : "secondary"}>
-              {emailStatus.configured
-                ? "Active"
-                : emailStatus.enabled
-                  ? "Missing provider config"
-                  : "Disabled"}
-            </Badge>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={retryingKey !== null}
+                onClick={() => void handleDrainAll()}
+              >
+                <RotateCwIcon
+                  className={`size-3.5 ${retryingKey === "drain_all" ? "animate-spin" : ""}`}
+                />
+                Drain queue now
+              </Button>
+              {outboxCounts.failed > 0 ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={retryingKey !== null}
+                  onClick={() => void handleRetryAllFailed()}
+                >
+                  <RotateCwIcon
+                    className={`size-3.5 ${retryingKey === "retry_all_failed" ? "animate-spin" : ""}`}
+                  />
+                  Retry all failed ({outboxCounts.failed})
+                </Button>
+              ) : null}
+              <Badge variant={emailStatus.configured ? "default" : "secondary"}>
+                {emailStatus.configured
+                  ? "Active"
+                  : emailStatus.enabled
+                    ? "Missing provider config"
+                    : "Disabled"}
+              </Badge>
+            </div>
           </div>
         </CardHeader>
         <CardContent className="grid gap-5">
@@ -210,7 +272,7 @@ export function SystemEmailPanel({
                     <TableCell>
                       <StatusBadge
                         status={item.status === "failed" ? "rejected" : "pending"}
-                        label={`${item.status} (${item.attempts}/${item.maxAttempts})`}
+                        label={`${statusLabel(item.status)} (${item.attempts}/${item.maxAttempts})`}
                       />
                     </TableCell>
                     <TableCell className="max-w-xs truncate text-xs text-muted-foreground">
@@ -318,6 +380,29 @@ export function SystemEmailPanel({
             <p className="text-xs text-muted-foreground">Bootstrap Owner</p>
             <p className="mt-1 text-sm font-medium break-all">
               {system.configuredOwnerEmail || "Not configured"}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-muted-foreground">Runtime Uptime &amp; Memory</p>
+            <p className="mt-1 text-sm font-medium">
+              {formatDurationSeconds(system.uptimeSeconds)} · RSS{" "}
+              {formatBytes(system.memoryRssBytes)}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-muted-foreground">Gotenberg PDF Service</p>
+            <p className="mt-1 text-sm font-medium">
+              {system.gotenbergHealthy === true
+                ? `Healthy (${system.gotenbergLatencyMs ?? 0} ms)`
+                : system.gotenbergHealthy === false
+                  ? "Unreachable"
+                  : "Not checked"}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-muted-foreground">Uploads Disk</p>
+            <p className="mt-1 text-sm font-medium">
+              {formatBytes(system.uploadsBytes)} ({system.uploadsFileCount ?? "—"} files)
             </p>
           </div>
         </CardContent>

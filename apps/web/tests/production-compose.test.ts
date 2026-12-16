@@ -37,7 +37,10 @@ const deploymentEnvironment: Record<string, string> = {
 type ComposeConfig = {
   services: {
     migrate: { environment: Record<string, string> }
-    web: { environment: Record<string, string> }
+    web: {
+      environment: Record<string, string>
+      volumes?: Array<string | { type?: string; source?: string; target?: string }>
+    }
   }
   networks: Record<string, unknown>
   volumes: Record<string, unknown>
@@ -94,6 +97,7 @@ describe("production Compose configuration", { timeout: 15_000 }, () => {
 
     expect(config.services.web.environment).toMatchObject({
       TZ: "Asia/Kuala_Lumpur",
+      BACKUP_DIR: "/backups",
       PLATFORM_MASTER_EMAIL: deploymentEnvironment.PLATFORM_MASTER_EMAIL,
       DEPLOYMENT_ENV: "production",
       ALLOW_UNRELEASED_MODULES: "false",
@@ -102,6 +106,11 @@ describe("production Compose configuration", { timeout: 15_000 }, () => {
       EMAIL_ENABLED: "false",
       EMAIL_PROVIDER: "auto",
     })
+    const webTargets = (config.services.web.volumes ?? []).map((v) =>
+      typeof v === "string" ? v : `${v.source ?? ""}:${v.target ?? ""}`
+    )
+    expect(webTargets).toContain("appfiles:/data/uploads")
+    expect(webTargets).toContain("backups:/backups")
     for (const removed of [
       "DEPLOYMENT_ID",
       "AGENT_WEB_SECRET",
