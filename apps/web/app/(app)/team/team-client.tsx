@@ -75,6 +75,7 @@ import {
 
 function AddMemberDialog({ roles }: { roles: TeamRoleView[] }) {
   const router = useRouter()
+  const formId = React.useId()
   const [open, setOpen] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
   const [email, setEmail] = React.useState("")
@@ -122,7 +123,7 @@ function AddMemberDialog({ roles }: { roles: TeamRoleView[] }) {
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(next) => !saving && setOpen(next)}>
       <DialogTrigger
         render={
           <Button size="sm">
@@ -139,14 +140,10 @@ function AddMemberDialog({ roles }: { roles: TeamRoleView[] }) {
             invite is recorded and they join automatically on first sign-in.
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={onSubmit} className="grid gap-4">
+        <form id={formId} onSubmit={onSubmit} className="grid gap-4">
           <div className="grid gap-2">
-            <Label htmlFor="add-member-email">
+            <Label htmlFor="add-member-email" required>
               Email
-              <span aria-hidden="true" className="text-destructive">
-                {" "}
-                *
-              </span>
             </Label>
             <Input
               id="add-member-email"
@@ -155,15 +152,12 @@ function AddMemberDialog({ roles }: { roles: TeamRoleView[] }) {
               onChange={(e) => setEmail(e.target.value)}
               placeholder="person@example.com"
               required
+              disabled={saving}
             />
           </div>
           <div className="grid gap-2">
-            <Label htmlFor="add-member-role">
+            <Label htmlFor="add-member-role" required>
               Role
-              <span aria-hidden="true" className="text-destructive">
-                {" "}
-                *
-              </span>
             </Label>
             <Select value={roleId} onValueChange={onRoleChange} items={roleItems}>
               <SelectTrigger id="add-member-role" width="full">
@@ -182,12 +176,15 @@ function AddMemberDialog({ roles }: { roles: TeamRoleView[] }) {
               union of every role.
             </p>
           </div>
-          <DialogFooter>
-            <Button type="submit" disabled={saving || !roleId}>
-              {saving ? "Adding…" : "Add member"}
-            </Button>
-          </DialogFooter>
         </form>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={saving}>
+            Cancel
+          </Button>
+          <Button type="submit" form={formId} disabled={saving || !roleId}>
+            {saving ? "Adding…" : "Add member"}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )
@@ -209,6 +206,7 @@ function EditMemberDialog({
   members: TeamMemberView[]
 }) {
   const router = useRouter()
+  const formId = React.useId()
   const [saving, setSaving] = React.useState(false)
   const [name, setName] = React.useState(member.name)
   const [roleIds, setRoleIds] = React.useState<string[]>(member.roleIds)
@@ -266,16 +264,16 @@ function EditMemberDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Edit member</DialogTitle>
           <DialogDescription>{member.email}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={onSubmit} className="grid gap-4">
+        <form id={formId} onSubmit={onSubmit} className="grid gap-4">
           <div className="grid gap-2">
-            <Label htmlFor="team-member-name">Display name</Label>
-            <Input id="team-member-name" value={name} onChange={(event) => setName(event.target.value)} maxLength={100} required />
+            <Label htmlFor="team-member-name" required>Display name</Label>
+            <Input id="team-member-name" value={name} onChange={(event) => setName(event.target.value)} maxLength={100} required disabled={saving} />
           </div>
           <div className="grid gap-2">
             <Label>Roles</Label>
@@ -293,6 +291,7 @@ function EditMemberDialog({
                   >
                     <Checkbox
                       checked={checked}
+                      disabled={saving}
                       onCheckedChange={(v) => toggleRole(r.id, v === true)}
                     />
                     <span className="font-medium">{r.name}</span>
@@ -312,6 +311,7 @@ function EditMemberDialog({
               value={managerId}
               onValueChange={(v) => setManagerId(v ?? "none")}
               items={managerItems}
+              disabled={saving}
             >
               <SelectTrigger id="team-member-manager" width="full">
                 <SelectValue placeholder="No manager" />
@@ -325,12 +325,15 @@ function EditMemberDialog({
               </SelectContent>
             </Select>
           </div>
-          <DialogFooter>
-            <Button type="submit" disabled={saving}>
-              {saving ? "Saving…" : "Save changes"}
-            </Button>
-          </DialogFooter>
         </form>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
+            Cancel
+          </Button>
+          <Button type="submit" form={formId} disabled={saving}>
+            {saving ? "Saving…" : "Save changes"}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )
@@ -416,7 +419,7 @@ function MemberRowActions({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+      <AlertDialog open={confirmOpen} onOpenChange={(next) => !busy && setConfirmOpen(next)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Remove member?</AlertDialogTitle>
@@ -426,11 +429,11 @@ function MemberRowActions({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              variant="destructive"
               onClick={onRemove}
               disabled={busy}
-              className="bg-destructive text-white hover:bg-destructive/90"
             >
               {busy ? "Removing…" : "Remove"}
             </AlertDialogAction>
@@ -561,6 +564,7 @@ function RoleFormDialog({
   role?: TeamRoleView
 }) {
   const router = useRouter()
+  const formId = React.useId()
   const [saving, setSaving] = React.useState(false)
   const [name, setName] = React.useState(role?.name ?? "")
 
@@ -590,7 +594,7 @@ function RoleFormDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{role ? "Edit role" : "New role"}</DialogTitle>
@@ -599,21 +603,17 @@ function RoleFormDialog({
             editor — a member&apos;s access is the union of all their roles.
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={onSubmit} className="grid gap-4">
+        <form id={formId} onSubmit={onSubmit} className="grid gap-4">
           <div className="grid gap-2">
-            <Label htmlFor="role-name">
+            <Label htmlFor="role-name" required>
               Name
-              <span aria-hidden="true" className="text-destructive">
-                {" "}
-                *
-              </span>
             </Label>
             <Input
               id="role-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Regional Manager"
-              disabled={role?.isSystem}
+              disabled={role?.isSystem || saving}
               required
             />
             {role?.isSystem ? (
@@ -622,12 +622,15 @@ function RoleFormDialog({
               </p>
             ) : null}
           </div>
-          <DialogFooter>
-            <Button type="submit" disabled={saving}>
-              {saving ? "Saving…" : role ? "Save changes" : "Create role"}
-            </Button>
-          </DialogFooter>
         </form>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
+            Cancel
+          </Button>
+          <Button type="submit" form={formId} disabled={saving}>
+            {saving ? "Saving…" : role ? "Save changes" : "Create role"}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )
@@ -718,7 +721,7 @@ function RoleCard({
 
       <RoleFormDialog open={editOpen} onOpenChange={setEditOpen} role={role} />
 
-      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+      <AlertDialog open={confirmOpen} onOpenChange={(next) => !busy && setConfirmOpen(next)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete role?</AlertDialogTitle>
@@ -728,11 +731,11 @@ function RoleCard({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              variant="destructive"
               onClick={onDelete}
               disabled={busy}
-              className="bg-destructive text-white hover:bg-destructive/90"
             >
               {busy ? "Deleting…" : "Delete"}
             </AlertDialogAction>

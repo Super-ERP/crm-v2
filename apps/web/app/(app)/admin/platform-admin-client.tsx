@@ -6,10 +6,14 @@ import {
   ActivityIcon,
   BellIcon,
   Building2Icon,
-  LockIcon,
+  DatabaseIcon,
+  HardDriveIcon,
+  HistoryIcon,
   MailIcon,
   RefreshCwIcon,
+  ServerIcon,
   ShieldCheckIcon,
+  TerminalIcon,
   UsersIcon,
 } from "lucide-react"
 
@@ -20,11 +24,15 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { StatusBadge, type StatusTone } from "@/components/status-badge"
 import type { ServiceMode } from "@/lib/deployment-control"
 import type { PlatformAdminSnapshot } from "@/server/services/platform-admin"
-import { ServiceAccessPanel } from "./service-access-panel"
-import { OrganizationsPanel } from "./organizations-panel"
-import { UsersAccessPanel } from "./users-access-panel"
-import { SystemEmailPanel } from "./system-email-panel"
+import { AuditLogPanel } from "./audit-log-panel"
+import { BackupsPanel } from "./backups-panel"
+import { DatabasePanel } from "./database-panel"
+import { LiveLogsPanel } from "./live-logs-panel"
 import { OperatorAlertsPanel } from "./operator-alerts-panel"
+import { OrganizationsPanel } from "./organizations-panel"
+import { ServiceAccessPanel } from "./service-access-panel"
+import { SystemEmailPanel } from "./system-email-panel"
+import { UsersAccessPanel } from "./users-access-panel"
 
 const MODE_PRESENTATION: Record<ServiceMode, { label: string; tone: StatusTone }> = {
   active: { label: "Active", tone: "success" },
@@ -32,17 +40,46 @@ const MODE_PRESENTATION: Record<ServiceMode, { label: string; tone: StatusTone }
   maintenance: { label: "Maintenance", tone: "danger" },
 }
 
+const VALID_TABS = new Set([
+  "service",
+  "alerts",
+  "logs",
+  "database",
+  "backups",
+  "organizations",
+  "users",
+  "system",
+  "audit",
+])
+
 export function PlatformAdminClient({
   initialSnapshot,
   currentUserId,
   currentUserEmail,
+  initialTab,
 }: {
   initialSnapshot: PlatformAdminSnapshot
   currentUserId: string
   currentUserEmail: string
+  initialTab?: string
 }) {
   const router = useRouter()
   const [isPending, startTransition] = React.useTransition()
+  const [activeTab, setActiveTab] = React.useState<string>(() =>
+    initialTab && VALID_TABS.has(initialTab) ? initialTab : "service"
+  )
+
+  function handleTabChange(nextTab: string) {
+    if (!VALID_TABS.has(nextTab)) return
+    setActiveTab(nextTab)
+    const url = new URL(window.location.href)
+    if (nextTab === "service") {
+      url.searchParams.delete("tab")
+    } else {
+      url.searchParams.set("tab", nextTab)
+    }
+    window.history.replaceState(null, "", url.toString())
+  }
 
   function refreshAll() {
     startTransition(() => {
@@ -59,6 +96,16 @@ export function PlatformAdminClient({
       ? `${totalOccupiedSeats} used · Unlimited`
       : `${totalOccupiedSeats} / ${initialSnapshot.settings.seatLimit} seats`
 
+  const backupSummaryLabel = !initialSnapshot.backups.mounted
+    ? "Volume unmounted"
+    : initialSnapshot.backups.health === "healthy"
+      ? `${initialSnapshot.backups.archives.length} archive(s) · Healthy`
+      : initialSnapshot.backups.health === "error"
+        ? "Backup failed"
+        : initialSnapshot.backups.health === "stale"
+          ? "Backup stale"
+          : "Pending first run"
+
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -67,8 +114,8 @@ export function PlatformAdminClient({
             Platform Administration
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Server-local control for workspace access, seats, feature modules,
-            organizations, users, email health, and operator alerts.
+            Server control center for access modes, operator alerts, live logs,
+            PostgreSQL inspection, backups, tenants, users, email health, and audit logs.
           </p>
         </div>
         <Button
@@ -89,12 +136,19 @@ export function PlatformAdminClient({
           <CardContent className="flex items-center justify-between gap-3 pt-4">
             <div className="min-w-0">
               <p className="text-xs text-muted-foreground">Service Mode</p>
-              <div className="mt-1 flex items-center gap-2">
+              <div className="mt-1 flex flex-wrap items-center gap-2">
                 <StatusBadge
                   status={initialSnapshot.settings.serviceMode}
                   tone={modeBadge.tone}
                   label={modeBadge.label}
                 />
+                <Badge
+                  variant={
+                    initialSnapshot.allowUnreleasedModules ? "secondary" : "outline"
+                  }
+                >
+                  {initialSnapshot.deploymentEnv}
+                </Badge>
                 <span className="text-xs text-muted-foreground">
                   rev {initialSnapshot.settings.revision}
                 </span>
@@ -107,23 +161,21 @@ export function PlatformAdminClient({
         <Card>
           <CardContent className="flex items-center justify-between gap-3 pt-4">
             <div className="min-w-0">
-              <p className="text-xs text-muted-foreground">Release Ceiling</p>
-              <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                <Badge
-                  variant={
-                    initialSnapshot.allowUnreleasedModules ? "secondary" : "outline"
-                  }
-                >
-                  {initialSnapshot.deploymentEnv}
-                </Badge>
-                <span className="text-xs font-medium">
-                  {initialSnapshot.allowUnreleasedModules
-                    ? "All modules unlockable"
-                    : "Unreleased locked"}
-                </span>
-              </div>
+              <p className="text-xs text-muted-foreground">Runtime &amp; Backups</p>
+              <p className="mt-1 text-sm font-semibold">
+                {initialSnapshot.system.dbHealthy
+                  ? `DB ${initialSnapshot.system.dbLatencyMs ?? 0}ms`
+                  : "DB down"}{" "}
+                ·{" "}
+                {initialSnapshot.system.gotenbergHealthy === true
+                  ? "PDF OK"
+                  : initialSnapshot.system.gotenbergHealthy === false
+                    ? "PDF down"
+                    : "PDF —"}
+              </p>
+              <p className="text-xs text-muted-foreground">{backupSummaryLabel}</p>
             </div>
-            <LockIcon className="size-5 shrink-0 text-muted-foreground" />
+            <ServerIcon className="size-5 shrink-0 text-muted-foreground" />
           </CardContent>
         </Card>
 
@@ -159,11 +211,44 @@ export function PlatformAdminClient({
         </Card>
       </div>
 
-      <Tabs defaultValue="service" className="gap-4">
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) => {
+          if (typeof value === "string") handleTabChange(value)
+        }}
+        className="gap-4"
+      >
         <TabsList>
           <TabsTrigger value="service">
             <ShieldCheckIcon className="size-4" />
-            Service &amp; Access
+            Service &amp; Ops
+          </TabsTrigger>
+          <TabsTrigger value="alerts">
+            <ActivityIcon className="size-4" />
+            Alerts
+            {initialSnapshot.unresolvedAlertCount > 0 ? (
+              <Badge variant="destructive" className="ml-1 h-4 px-1.5 text-[10px]">
+                {initialSnapshot.unresolvedAlertCount}
+              </Badge>
+            ) : null}
+          </TabsTrigger>
+          <TabsTrigger value="logs">
+            <TerminalIcon className="size-4" />
+            Live Logs
+          </TabsTrigger>
+          <TabsTrigger value="database">
+            <DatabaseIcon className="size-4" />
+            Database
+          </TabsTrigger>
+          <TabsTrigger value="backups">
+            <HardDriveIcon className="size-4" />
+            Backups
+            {initialSnapshot.backups.health === "error" ||
+            initialSnapshot.backups.health === "stale" ? (
+              <Badge variant="destructive" className="ml-1 h-4 px-1.5 text-[10px]">
+                !
+              </Badge>
+            ) : null}
           </TabsTrigger>
           <TabsTrigger value="organizations">
             <Building2Icon className="size-4" />
@@ -177,14 +262,9 @@ export function PlatformAdminClient({
             <MailIcon className="size-4" />
             Email &amp; System
           </TabsTrigger>
-          <TabsTrigger value="alerts">
-            <ActivityIcon className="size-4" />
-            Alerts
-            {initialSnapshot.unresolvedAlertCount > 0 ? (
-              <Badge variant="destructive" className="ml-1 h-4 px-1.5 text-[10px]">
-                {initialSnapshot.unresolvedAlertCount}
-              </Badge>
-            ) : null}
+          <TabsTrigger value="audit">
+            <HistoryIcon className="size-4" />
+            Audit Log
           </TabsTrigger>
         </TabsList>
 
@@ -193,8 +273,37 @@ export function PlatformAdminClient({
             key={initialSnapshot.settings.revision}
             settings={initialSnapshot.settings}
             seatUsage={initialSnapshot.seatUsage}
+            system={initialSnapshot.system}
             allowUnreleasedModules={initialSnapshot.allowUnreleasedModules}
             activeNonAdminSessionCount={initialSnapshot.activeNonAdminSessionCount}
+            onChanged={refreshAll}
+          />
+        </TabsContent>
+
+        <TabsContent value="alerts">
+          <OperatorAlertsPanel
+            initialResult={{
+              rows: initialSnapshot.alerts,
+              totalCount: initialSnapshot.totalAlertCount,
+              unresolvedCount: initialSnapshot.unresolvedAlertCount,
+              sources: initialSnapshot.alertSources,
+            }}
+            currentUserEmail={currentUserEmail}
+            onChanged={refreshAll}
+          />
+        </TabsContent>
+
+        <TabsContent value="logs">
+          <LiveLogsPanel active={activeTab === "logs"} />
+        </TabsContent>
+
+        <TabsContent value="database">
+          <DatabasePanel active={activeTab === "database"} />
+        </TabsContent>
+
+        <TabsContent value="backups">
+          <BackupsPanel
+            initialSnapshot={initialSnapshot.backups}
             onChanged={refreshAll}
           />
         </TabsContent>
@@ -214,6 +323,7 @@ export function PlatformAdminClient({
             pendingInvites={initialSnapshot.pendingInvites}
             apiKeys={initialSnapshot.apiKeys}
             currentUserId={currentUserId}
+            rateLimitCount={initialSnapshot.system.rateLimitCount}
             onChanged={refreshAll}
           />
         </TabsContent>
@@ -228,14 +338,10 @@ export function PlatformAdminClient({
           />
         </TabsContent>
 
-        <TabsContent value="alerts">
-          <OperatorAlertsPanel
-            key={initialSnapshot.alerts
-              .map((a) => `${a.id}:${a.resolvedAt ?? ""}`)
-              .join("|")}
-            initialAlerts={initialSnapshot.alerts}
-            currentUserEmail={currentUserEmail}
-            onChanged={refreshAll}
+        <TabsContent value="audit">
+          <AuditLogPanel
+            active={activeTab === "audit"}
+            organizations={initialSnapshot.organizations}
           />
         </TabsContent>
       </Tabs>

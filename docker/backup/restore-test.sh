@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+umask 007
 case $# in 2) ;; *) echo "usage: restore-test ARTIFACT TARGET_DATABASE_URL" >&2; exit 2 ;; esac
 artifact=$1
 target_url=$2

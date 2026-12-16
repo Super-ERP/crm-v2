@@ -54,6 +54,9 @@ test("release workflow handles SemVer labels, conditional backup reuse, and sing
   assert.equal(installs.length, 1, "Dockerfile must install web dependencies once and reuse them for migrator")
   assert.doesNotMatch(dockerfile, /FROM .* AS migrator-base/)
   assert.doesNotMatch(dockerfile, /FROM .* AS migrator-deps/)
+  assert.match(dockerfile, /SKIP_TYPECHECK=1/)
+  assert.match(dockerfile, /DISABLE_TURBOPACK_FS_CACHE=1/)
+  assert.doesNotMatch(releaseSource, /mode=max/)
 })
 
 test("Trivy, SBOM, Cosign, smoke double-boot, and retired workflows are removed", () => {

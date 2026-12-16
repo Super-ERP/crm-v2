@@ -266,20 +266,19 @@ export function MilestonesPanel({
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel className="min-h-11" disabled={pending}>
+              <AlertDialogCancel disabled={pending}>
                 Cancel
               </AlertDialogCancel>
               <AlertDialogAction
-                className="min-h-11"
                 disabled={pending}
-                onClick={(event) => {
+                onClick={async (event) => {
                   event.preventDefault()
                   const target = confirmInvoiceMilestone
-                  save(() => onUpdate(target.id, { status: "invoiced" }))
+                  await save(() => onUpdate(target.id, { status: "invoiced" }))
                   setConfirmInvoiceMilestone(null)
                 }}
               >
-                Mark invoiced
+                {pending ? "Saving…" : "Mark invoiced"}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>

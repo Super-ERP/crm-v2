@@ -85,6 +85,7 @@ function TaxDialog({
   trigger?: React.ReactNode
 }) {
   const router = useRouter()
+  const formId = React.useId()
   const [saving, setSaving] = React.useState(false)
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -130,7 +131,7 @@ function TaxDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
       {trigger}
       <DialogContent>
         <DialogHeader>
@@ -140,15 +141,15 @@ function TaxDialog({
           </DialogDescription>
         </DialogHeader>
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="grid gap-4">
+          <form id={formId} onSubmit={form.handleSubmit(onSubmit)} className="grid gap-4">
             <FormField
               control={form.control}
               name="name"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Name</FormLabel>
+                  <FormLabel required>Name</FormLabel>
                   <FormControl>
-                    <Input placeholder="e.g. SST 6%" {...field} />
+                    <Input placeholder="e.g. SST 6%" {...field} disabled={saving} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -159,9 +160,9 @@ function TaxDialog({
               name="ratePercent"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Rate (%)</FormLabel>
+                  <FormLabel required>Rate (%)</FormLabel>
                   <FormControl>
-                    <Input type="number" step="0.001" min="0" {...field} />
+                    <Input type="number" step="0.001" min="0" {...field} disabled={saving} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -206,13 +207,16 @@ function TaxDialog({
                 </FormItem>
               )}
             />
-            <DialogFooter>
-              <Button type="submit" disabled={saving}>
-                {saving ? "Saving…" : initial ? "Save changes" : "Create"}
-              </Button>
-            </DialogFooter>
           </form>
         </Form>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
+            Cancel
+          </Button>
+          <Button type="submit" form={formId} disabled={saving}>
+            {saving ? "Saving…" : initial ? "Save changes" : "Create"}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )
@@ -270,7 +274,7 @@ function RowActions({ row }: { row: TaxSettingRow }) {
         </DropdownMenuContent>
       </DropdownMenu>
       <TaxDialog open={editOpen} onOpenChange={setEditOpen} initial={row} />
-      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+      <AlertDialog open={confirmOpen} onOpenChange={(next) => !busy && setConfirmOpen(next)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete tax setting?</AlertDialogTitle>
@@ -279,11 +283,11 @@ function RowActions({ row }: { row: TaxSettingRow }) {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              variant="destructive"
               onClick={onDelete}
               disabled={busy}
-              className="bg-destructive text-white hover:bg-destructive/90"
             >
               {busy ? "Deleting…" : "Delete"}
             </AlertDialogAction>

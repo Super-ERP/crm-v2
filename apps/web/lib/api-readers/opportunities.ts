@@ -163,6 +163,7 @@ export type OpportunityContainerDetail = {
   funnels: {
     id: string
     name: string
+    ownerMemberId?: string | null
     projectCode?: string | null
     crossDealProjectCode?: string | null
     stageName: string | null
@@ -255,6 +256,7 @@ export async function opportunitiesGet(
     .select({
       id: funnels.id,
       name: funnels.name,
+      ownerMemberId: funnels.ownerMemberId,
       projectCode: displayedFunnelProjectCode(visible),
       crossDealProjectCode: visibleProjectCode(funnels.crossDealProjectCode),
       status: funnels.status,

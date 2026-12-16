@@ -226,8 +226,8 @@ function ConversionDecision({ row, decision, unavailable = false }: { row: LeadC
       </AlertDialogHeader>
       {decision === "rejected" ? <div className="grid gap-2"><Label required htmlFor={`lead-reject-${row.id}`}>Rejection reason</Label><Textarea id={`lead-reject-${row.id}`} value={reason} maxLength={1000} rows={3} onChange={e => setReason(e.target.value)} /></div> : null}
       <AlertDialogFooter>
-        <AlertDialogCancel className="min-h-11" disabled={pending}>{cancelling ? "Keep request" : "Back"}</AlertDialogCancel>
-        <AlertDialogAction className="min-h-11" variant={decision === "approved" ? "default" : "destructive"} disabled={blocked} onClick={e => { e.preventDefault(); submit() }}>{pending ? "Saving…" : label}</AlertDialogAction>
+        <AlertDialogCancel disabled={pending}>{cancelling ? "Keep request" : "Back"}</AlertDialogCancel>
+        <AlertDialogAction variant={decision === "approved" ? "default" : "destructive"} disabled={blocked} onClick={e => { e.preventDefault(); submit() }}>{pending ? "Saving…" : label}</AlertDialogAction>
       </AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>

@@ -271,7 +271,7 @@ export function CostsPanel({
                 onValueChange={(v) => setPartyKind(String(v))}
                 items={PARTY_KINDS.map((k) => ({ value: k.value, label: k.label }))}
               >
-                <SelectTrigger size="sm">
+                <SelectTrigger width="full" size="sm">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -327,7 +327,7 @@ export function CostsPanel({
                 onValueChange={(v) => setCurr(String(v))}
                 items={currencyItems.map((c) => ({ value: c, label: c }))}
               >
-                <SelectTrigger size="sm">
+                <SelectTrigger width="full" size="sm">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

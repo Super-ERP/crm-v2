@@ -295,4 +295,115 @@ describe("Platform Admin actions & maintenance boundary", () => {
     expect(ctx).not.toBeNull()
     expect(ctx?.isSuperadmin).toBe(true)
   })
+
+  it("gates remote operations, SQL console, and backups behind Platform Master and blocks vendor support", async () => {
+    vi.doMock("@/lib/server-context", async () => {
+      const actual = await vi.importActual<typeof import("@/lib/server-context")>(
+        "@/lib/server-context"
+      )
+      return {
+        ...actual,
+        getServerContext: harness.getServerContext,
+      }
+    })
+    vi.doMock("@/lib/deployment-control", async () => {
+      const actual = await vi.importActual<typeof import("@/lib/deployment-control")>(
+        "@/lib/deployment-control"
+      )
+      return {
+        ...actual,
+        getDeploymentAccess: vi.fn(async () => ({
+          mode: "active" as const,
+          reason: null,
+          maintenanceMessage: null,
+          writeAllowed: true,
+          seatLimit: null,
+          moduleIds: ["advancedRoles", "documentation"] as const,
+          revision: 1,
+        })),
+      }
+    })
+    vi.doMock("@/server/services/platform-admin-db", () => ({
+      writePlatformAudit: vi.fn(async () => undefined),
+      executeAdminSql: vi.fn(async () => ({
+        mode: "read_only",
+        columns: ["ok"],
+        rows: [{ ok: 1 }],
+        rowCount: 1,
+        affectedRows: null,
+        truncated: false,
+        durationMs: 2,
+      })),
+      cancelDatabaseQuery: vi.fn(async () => ({ cancelled: true })),
+      getDatabaseOverview: vi.fn(),
+      listDatabaseTables: vi.fn(),
+      inspectDatabaseTable: vi.fn(),
+      listPlatformAuditLog: vi.fn(),
+    }))
+    vi.doMock("@/server/services/platform-backups", () => ({
+      BACKUP_FILENAME_RE: /^crm-\d{8}T\d{6}Z\.tar$/,
+      triggerBackupNow: vi.fn(async () => ({ queued: true })),
+      getBackupStatusSnapshot: vi.fn(),
+      triggerRestoreTest: vi.fn(),
+      verifyBackupChecksum: vi.fn(),
+      deleteBackupArchive: vi.fn(),
+      triggerBackupPrune: vi.fn(),
+    }))
+
+    const {
+      revalidateAppCacheAction,
+      resetUserTwoFactorAction,
+      executeAdminSqlAction,
+      triggerBackupNowAction,
+    } = await import("@/app/(app)/admin/actions")
+
+    // Non-superadmin callers (including vendor support, which resolves isSuperadmin=false) must be rejected
+    harness.getServerContext.mockResolvedValue({
+      userId: "vendor-1",
+      userName: "Vendor Support",
+      userEmail: "vendor@example.com",
+      isSuperadmin: false,
+      tenantId: "",
+      memberId: null,
+      tierLevel: 0,
+      roleName: null,
+      status: "active",
+      tenantSuspended: false,
+      subscriptionInactive: false,
+      permissions: new Set(),
+      can: () => false,
+    })
+
+    const vendorDenied = await triggerBackupNowAction()
+    expect(vendorDenied.ok).toBe(false)
+
+    // True Platform Master can execute remote operations and SQL queries
+    harness.getServerContext.mockResolvedValue({
+      userId: "master-1",
+      userName: "Platform Master",
+      userEmail: "master@example.com",
+      isSuperadmin: true,
+      tenantId: "",
+      memberId: null,
+      tierLevel: 0,
+      roleName: null,
+      status: "active",
+      tenantSuspended: false,
+      subscriptionInactive: false,
+      permissions: new Set(),
+      can: () => true,
+    })
+
+    const revalRes = await revalidateAppCacheAction()
+    expect(revalRes.ok).toBe(true)
+
+    const selfReset2fa = await resetUserTwoFactorAction("master-1")
+    expect(selfReset2fa.ok).toBe(false)
+
+    const sqlRes = await executeAdminSqlAction({ sqlText: "SELECT 1 AS ok" })
+    expect(sqlRes.ok).toBe(true)
+
+    const backupRes = await triggerBackupNowAction()
+    expect(backupRes.ok).toBe(true)
+  }, 15_000)
 })

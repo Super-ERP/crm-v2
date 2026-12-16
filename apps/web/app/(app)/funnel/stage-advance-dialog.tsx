@@ -548,7 +548,7 @@ export function StageAdvanceDialog({
 
             </div>
             {validationError ? <p role="alert" tabIndex={-1} data-validation-summary className="py-2 text-sm text-destructive">{validationError}</p> : null}
-            <DialogFooter className={commitRequired ? "shrink-0 border-t pt-4" : undefined}>
+            <DialogFooter className={commitRequired ? "shrink-0" : undefined}>
               <Button
                 disabled={submitting}
                 type="button"
@@ -581,7 +581,9 @@ export function StageAdvanceDialog({
                 onClick={onSubmit}
                 disabled={submitting || contextLoading || (commitRequired ? missing.length>0 || !setup || setup.missingAccountCode || !!setupError || (needsReason && !reason.trim()) : blocked)}
               >
-                {needsApproval ? "Request approval" : rollback ? "Move back" : commitRequired ? `Advance to ${target?.code}` : "Advance"}
+                {submitting
+                  ? needsApproval ? "Submitting…" : "Advancing…"
+                  : needsApproval ? "Request approval" : rollback ? "Move back" : commitRequired ? `Advance to ${target?.code}` : "Advance"}
               </Button>
               )}
             </DialogFooter>

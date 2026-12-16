@@ -26,6 +26,7 @@ import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { QuotationDescriptionEditor } from "@/components/quotation-description"
 import { QuotationDescription } from "@/components/quotation-description-view"
@@ -234,6 +235,16 @@ export function QuotationForm({
   const lapsed = isQuotationLapsed(quotation.validUntil, businessToday())
   const createProjectHref = `/projects/new?funnelId=${quotation.funnelId}`
   const [busy, setBusy] = React.useState(false)
+  const [confirmAction, setConfirmAction] = React.useState<
+    | null
+    | "submit"
+    | "approve"
+    | "reject_approval"
+    | "send"
+    | "customer_reject"
+    | "reset_or_recall"
+    | "revision"
+  >(null)
   const [approvalReason, setApprovalReason] = React.useState("")
   // "Build" = the editor; "Preview" = the finished quotation document (toggle
   // like the funnel board/list).
@@ -587,6 +598,7 @@ export function QuotationForm({
       setBusy(false)
       return
     }
+    setConfirmAction(null)
     if (res.data.attentionNeedsSelection) toast.warning("Draft created. Select Attention from the Bill To account or funnel customer.")
     else toast.success("Revision created")
     router.push(`/quotations/${res.data.id}`)
@@ -604,6 +616,7 @@ export function QuotationForm({
       setBusy(false)
       return
     }
+    setConfirmAction(null)
     toast.success(typeof successMsg === "function" ? successMsg(res.data) : successMsg)
     if (options?.redirect) router.push(options.redirect)
     setBusy(false)
@@ -1260,7 +1273,10 @@ export function QuotationForm({
           </CardHeader>
           <CardContent className="grid gap-2">
             {showSubmit ? (
-              <AlertDialog>
+              <AlertDialog
+                open={confirmAction === "submit"}
+                onOpenChange={(next) => !busy && setConfirmAction(next ? "submit" : null)}
+              >
                 <AlertDialogTrigger
                   render={
                     <Button variant="default" disabled={busy}>
@@ -1276,16 +1292,20 @@ export function QuotationForm({
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
                     <AlertDialogAction
-                      onClick={() =>
-                        submitAction(
+                      disabled={busy}
+                      onClick={(event) => {
+                        event.preventDefault()
+                        void submitAction(
                           () => submitQuotationForApproval(quotation.id),
                           data => data.status === "approved" ? "Quotation approved" : "Quotation submitted for approval"
                         )
-                      }
+                      }}
                     >
-                      {perms.canDirectApprove ? "Approve" : "Submit"}
+                      {busy
+                        ? perms.canDirectApprove ? "Approving…" : "Submitting…"
+                        : perms.canDirectApprove ? "Approve" : "Submit"}
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </AlertDialogContent>
@@ -1293,7 +1313,10 @@ export function QuotationForm({
             ) : null}
             {showApproval ? (
               <>
-                <AlertDialog>
+                <AlertDialog
+                  open={confirmAction === "approve"}
+                  onOpenChange={(next) => !busy && setConfirmAction(next ? "approve" : null)}
+                >
                   <AlertDialogTrigger
                     render={
                       <Button variant="default" disabled={busy}>
@@ -1309,21 +1332,26 @@ export function QuotationForm({
                       </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
-                      <AlertDialogCancel>Cancel</AlertDialogCancel>
+                      <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
                       <AlertDialogAction
-                        onClick={() =>
-                          submitAction(
+                        disabled={busy}
+                        onClick={(event) => {
+                          event.preventDefault()
+                          void submitAction(
                             () => approveQuotation(quotation.id),
                             "Quotation approved"
                           )
-                        }
+                        }}
                       >
-                        Approve
+                        {busy ? "Approving…" : "Approve"}
                       </AlertDialogAction>
                     </AlertDialogFooter>
                   </AlertDialogContent>
                 </AlertDialog>
-                <AlertDialog>
+                <AlertDialog
+                  open={confirmAction === "reject_approval"}
+                  onOpenChange={(next) => !busy && setConfirmAction(next ? "reject_approval" : null)}
+                >
                   <AlertDialogTrigger
                     render={
                       <Button variant="outline" disabled={busy}>
@@ -1338,24 +1366,33 @@ export function QuotationForm({
                         Rejection reason is required. The quotation owner can edit and resubmit after this decision.
                       </AlertDialogDescription>
                     </AlertDialogHeader>
-                    <Textarea
-                      value={approvalReason}
-                      onChange={(event) => setApprovalReason(event.target.value)}
-                      placeholder="Reason for rejection"
-                      maxLength={2000}
-                    />
+                    <div className="grid gap-2">
+                      <Label htmlFor={`reject-approval-reason-${quotation.id}`} required>
+                        Reason for rejection
+                      </Label>
+                      <Textarea
+                        id={`reject-approval-reason-${quotation.id}`}
+                        value={approvalReason}
+                        onChange={(event) => setApprovalReason(event.target.value)}
+                        placeholder="Reason for rejection"
+                        maxLength={2000}
+                        disabled={busy}
+                      />
+                    </div>
                     <AlertDialogFooter>
-                      <AlertDialogCancel>Cancel</AlertDialogCancel>
+                      <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
                       <AlertDialogAction
-                        disabled={!approvalReason.trim()}
-                        onClick={() =>
-                          submitAction(
+                        variant="destructive"
+                        disabled={busy || !approvalReason.trim()}
+                        onClick={(event) => {
+                          event.preventDefault()
+                          void submitAction(
                             () => rejectQuotation(quotation.id, approvalReason),
                             "Quotation returned to Draft"
                           )
-                        }
+                        }}
                       >
-                        Reject approval
+                        {busy ? "Rejecting…" : "Reject approval"}
                       </AlertDialogAction>
                     </AlertDialogFooter>
                   </AlertDialogContent>
@@ -1363,7 +1400,10 @@ export function QuotationForm({
               </>
             ) : null}
             {showSend ? (
-              <AlertDialog>
+              <AlertDialog
+                open={confirmAction === "send"}
+                onOpenChange={(next) => !busy && setConfirmAction(next ? "send" : null)}
+              >
                 <AlertDialogTrigger
                   render={
                     <Button variant="default" disabled={busy}>
@@ -1382,16 +1422,18 @@ export function QuotationForm({
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
                     <AlertDialogAction
-                      onClick={() =>
-                        submitAction(
+                      disabled={busy}
+                      onClick={(event) => {
+                        event.preventDefault()
+                        void submitAction(
                           () => sendQuotation(quotation.id),
                           "Quotation sent"
                         )
-                      }
+                      }}
                     >
-                      Send
+                      {busy ? "Sending…" : "Send"}
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </AlertDialogContent>
@@ -1415,7 +1457,10 @@ export function QuotationForm({
             {showUndoWon ? <UndoWonDialog quotationId={quotation.id} quoteNumber={quotation.quoteNumber} /> : null}
             {showCustomerReject ? (
               <>
-                <AlertDialog>
+                <AlertDialog
+                  open={confirmAction === "customer_reject"}
+                  onOpenChange={(next) => !busy && setConfirmAction(next ? "customer_reject" : null)}
+                >
                   <AlertDialogTrigger
                     render={
                       <Button variant="outline" disabled={busy}>
@@ -1435,16 +1480,19 @@ export function QuotationForm({
                       </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
-                      <AlertDialogCancel>Cancel</AlertDialogCancel>
+                      <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
                       <AlertDialogAction
-                        onClick={() =>
-                          submitAction(
+                        variant="destructive"
+                        disabled={busy}
+                        onClick={(event) => {
+                          event.preventDefault()
+                          void submitAction(
                             () => rejectCustomerQuotation(quotation.id),
                             "Quotation rejected"
                           )
-                        }
+                        }}
                       >
-                        Reject
+                        {busy ? "Rejecting…" : "Reject"}
                       </AlertDialogAction>
                     </AlertDialogFooter>
                   </AlertDialogContent>
@@ -1452,7 +1500,10 @@ export function QuotationForm({
               </>
             ) : null}
             {showReset || showRecall ? (
-              <AlertDialog>
+              <AlertDialog
+                open={confirmAction === "reset_or_recall"}
+                onOpenChange={(next) => !busy && setConfirmAction(next ? "reset_or_recall" : null)}
+              >
                 <AlertDialogTrigger
                   render={
                     <Button variant="outline" disabled={busy}>
@@ -1468,16 +1519,18 @@ export function QuotationForm({
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
                     <AlertDialogAction
-                      onClick={() =>
-                        submitAction(
+                      disabled={busy}
+                      onClick={(event) => {
+                        event.preventDefault()
+                        void submitAction(
                           () => showRecall ? recallQuotation(quotation.id) : returnApprovedQuotationToDraft(quotation.id),
                           "Quotation returned to Draft"
                         )
-                      }
+                      }}
                     >
-                      Return to Draft
+                      {busy ? "Returning…" : "Return to Draft"}
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </AlertDialogContent>
@@ -1498,7 +1551,10 @@ export function QuotationForm({
                 billToAccountId={quotation.billToAccountId} attentionContactId={quotation.attentionContactId} onCreate={onDuplicate}/>
             ) : null}
             {showRevision ? (
-              <AlertDialog>
+              <AlertDialog
+                open={confirmAction === "revision"}
+                onOpenChange={(next) => !busy && setConfirmAction(next ? "revision" : null)}
+              >
                 <AlertDialogTrigger
                   render={
                     <Button variant="outline" disabled={busy}>
@@ -1516,9 +1572,15 @@ export function QuotationForm({
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction onClick={onCreateRevision}>
-                      Create revision
+                    <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+                    <AlertDialogAction
+                      disabled={busy}
+                      onClick={(event) => {
+                        event.preventDefault()
+                        void onCreateRevision()
+                      }}
+                    >
+                      {busy ? "Creating…" : "Create revision"}
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </AlertDialogContent>

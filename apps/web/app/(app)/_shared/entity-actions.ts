@@ -282,3 +282,34 @@ export async function archiveOrganization(
     return undefined
   })
 }
+
+/** Restore an archived organization back to active visibility. */
+export async function unarchiveOrganization(
+  id: string
+): Promise<ActionResult<void>> {
+  return runPlatformAction(async () => {
+    const ctx = await getServerContext()
+    if (!ctx) throw new Error("UNAUTHENTICATED")
+    if (!ctx.isSuperadmin) {
+      throw new Error("Only the platform master can restore organizations.")
+    }
+
+    const [existing] = await db
+      .select({ id: organization.id, status: organization.status })
+      .from(organization)
+      .where(eq(organization.id, id))
+      .limit(1)
+    if (!existing) throw new Error("Organization not found.")
+    if (existing.status === "active") {
+      throw new Error("This organization is already active.")
+    }
+
+    await db
+      .update(organization)
+      .set({ status: "active", archivedAt: null })
+      .where(eq(organization.id, id))
+
+    revalidatePath("/")
+    return undefined
+  })
+}

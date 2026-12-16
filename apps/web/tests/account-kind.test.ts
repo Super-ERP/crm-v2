@@ -4,10 +4,12 @@ import {
   accountKindFields,
   accountKindLabel,
   accountKindOf,
+  accountKindParts,
   convertedLeadAccountFields,
   isPureResellerAccount,
   normalizeCustomerStatus,
   PURE_RESELLER_DEAL_ERROR,
+  toggleAccountKind,
 } from "@/lib/account-kind"
 
 describe("account kind (JIE-116)", () => {
@@ -16,6 +18,24 @@ describe("account kind (JIE-116)", () => {
   })
   it("round-trips every kind through its stored fields", () => {
     for (const kind of ACCOUNT_KINDS) expect(accountKindOf(accountKindFields(kind.value))).toBe(kind.value)
+  })
+  it("breaks account kinds into independent Client / Prospect / Reseller button states", () => {
+    expect(accountKindParts("prospect")).toEqual({ client: false, prospect: true, reseller: false })
+    expect(accountKindParts("reseller")).toEqual({ client: false, prospect: false, reseller: true })
+    expect(accountKindParts("reseller-client")).toEqual({ client: true, prospect: false, reseller: true })
+    expect(accountKindParts("reseller-prospect")).toEqual({ client: false, prospect: true, reseller: true })
+  })
+  it("toggles Reseller alongside Client or Prospect and never leaves zero roles active", () => {
+    expect(toggleAccountKind("client", "reseller")).toBe("reseller-client")
+    expect(toggleAccountKind("prospect", "reseller")).toBe("reseller-prospect")
+    expect(toggleAccountKind("reseller", "client")).toBe("reseller-client")
+    expect(toggleAccountKind("reseller", "prospect")).toBe("reseller-prospect")
+    expect(toggleAccountKind("reseller-client", "prospect")).toBe("reseller-prospect")
+    expect(toggleAccountKind("reseller-client", "client")).toBe("reseller")
+    expect(toggleAccountKind("reseller-client", "reseller")).toBe("client")
+    expect(toggleAccountKind("client", "client")).toBe("client")
+    expect(toggleAccountKind("prospect", "prospect")).toBe("prospect")
+    expect(toggleAccountKind("reseller", "reseller")).toBe("reseller")
   })
   it("treats an end user with no status as a Prospect, but lets a reseller have neither", () => {
     expect(normalizeCustomerStatus("client", null)).toBe(false)

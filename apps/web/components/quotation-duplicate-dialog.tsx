@@ -4,6 +4,7 @@ import * as React from "react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Combobox } from "@/components/ui/combobox"
+import { Label } from "@/components/ui/label"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogTrigger } from "@/components/ui/dialog"
 import { getQuotationFormMeta, listOpportunityOptions } from "@/app/(app)/quotations/actions"
 
@@ -40,13 +41,13 @@ export function QuotationDuplicateDialog({funnelId,currency,billToAccountId,atte
   },[open,target,billTo])
   return <Dialog open={open} onOpenChange={next=>{if(busy)return;if(next){setOptions([]);setLoading(true);setFailed(false);setMeta(null);setTarget(funnelId);setBillTo(billToAccountId??'__funnel__');setAttention(attentionContactId??'__none__')}setOpen(next)}}>
     <DialogTrigger render={<Button variant="outline" disabled={disabled}>Duplicate</Button>}/>
-    <DialogContent>
+    <DialogContent size="md">
       <DialogHeader><DialogTitle>Duplicate quotation</DialogTitle><DialogDescription>Create an independent draft with a new quotation number. Products, prices and terms are copied. Approval history and expiry are reset.</DialogDescription></DialogHeader>
       <div className="space-y-4">
-        <div className="space-y-2"><label htmlFor={`${controlId}-funnel`} className="text-sm font-medium">Destination funnel</label><Combobox id={`${controlId}-funnel`} value={target} onChange={value=>{setLoading(true);setFailed(false);setMeta(null);setTarget(value);setBillTo('__funnel__');setAttention('__none__')}} options={options.map(row=>({value:row.id,label:`${row.name}${row.id===funnelId?' (same funnel)':''}`}))} placeholder="Choose funnel"/></div>
+        <div className="grid gap-1.5"><Label htmlFor={`${controlId}-funnel`}>Destination funnel</Label><Combobox id={`${controlId}-funnel`} value={target} onChange={value=>{setLoading(true);setFailed(false);setMeta(null);setTarget(value);setBillTo('__funnel__');setAttention('__none__')}} options={options.map(row=>({value:row.id,label:`${row.name}${row.id===funnelId?' (same funnel)':''}`}))} placeholder="Choose funnel"/></div>
         <p className="text-xs text-muted-foreground">Only accessible funnels in {currency} are available.</p>
-        <div className="space-y-2"><label htmlFor={`${controlId}-bill-to`} className="text-sm font-medium">Bill To</label><Combobox id={`${controlId}-bill-to`} value={billTo} onChange={value=>{setLoading(true);setFailed(false);setMeta(null);setBillTo(value);setAttention('__none__')}} options={[{value:'__funnel__',label:'End customer (destination funnel)'},...(meta?.billToAccounts??[]).map(account=>({value:account.id,label:account.name}))]} placeholder="Choose Bill To"/></div>
-        <div className="space-y-2"><label htmlFor={`${controlId}-attention`} className="text-sm font-medium">Attention</label><Combobox id={`${controlId}-attention`} value={attention} onChange={setAttention} options={[{value:'__none__',label:'Select later'},...(meta?.contacts??[]).map(contact=>({value:contact.id,label:`${contact.name}${contact.companyName ? ` — ${contact.companyName}` : ""}`}))]} placeholder="Choose contact"/></div>
+        <div className="grid gap-1.5"><Label htmlFor={`${controlId}-bill-to`}>Bill To</Label><Combobox id={`${controlId}-bill-to`} value={billTo} onChange={value=>{setLoading(true);setFailed(false);setMeta(null);setBillTo(value);setAttention('__none__')}} options={[{value:'__funnel__',label:'End customer (destination funnel)'},...(meta?.billToAccounts??[]).map(account=>({value:account.id,label:account.name}))]} placeholder="Choose Bill To"/></div>
+        <div className="grid gap-1.5"><Label htmlFor={`${controlId}-attention`}>Attention</Label><Combobox id={`${controlId}-attention`} value={attention} onChange={setAttention} options={[{value:'__none__',label:'Select later'},...(meta?.contacts??[]).map(contact=>({value:contact.id,label:`${contact.name}${contact.companyName ? ` — ${contact.companyName}` : ""}`}))]} placeholder="Choose contact"/></div>
         {loading?<p className="text-sm text-muted-foreground">Loading billing details…</p>:null}
         {failed?<p role="alert" className="text-sm text-destructive">Billing details unavailable. Choose the end customer or another available Bill To account.</p>:null}
       </div>

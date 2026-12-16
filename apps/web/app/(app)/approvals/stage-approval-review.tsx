@@ -145,9 +145,8 @@ function DecisionDialog({
           />
         </div>
         <AlertDialogFooter>
-          <AlertDialogCancel className="min-h-11" disabled={pending}>Back</AlertDialogCancel>
+          <AlertDialogCancel disabled={pending}>Back</AlertDialogCancel>
           <AlertDialogAction
-            className="min-h-11"
             variant={approve ? "default" : "destructive"}
             disabled={pending}
             onClick={(e) => {
@@ -203,9 +202,8 @@ function CancelDialog({ row }: { row: ApprovalRow }) {
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel className="min-h-11" disabled={pending}>Keep request</AlertDialogCancel>
+          <AlertDialogCancel disabled={pending}>Keep request</AlertDialogCancel>
           <AlertDialogAction
-            className="min-h-11"
             variant="destructive"
             disabled={pending}
             onClick={(e) => {

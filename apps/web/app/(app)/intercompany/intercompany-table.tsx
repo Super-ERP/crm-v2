@@ -15,7 +15,7 @@ import type { ColumnDef } from "@tanstack/react-table"
 
 import { DataTable, SortableHeader } from "@/components/data-table"
 import { Badge } from "@/components/ui/badge"
-import { StatusBadge } from "@/components/status-badge"
+import { StatusBadge, statusLabel } from "@/components/status-badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -101,7 +101,7 @@ function DeclineDialog({
           <DialogTitle>Decline “{deal.name}”?</DialogTitle>
         </DialogHeader>
         <div className="grid gap-2">
-          <Label htmlFor="interco-decline-reason">Reason</Label>
+          <Label htmlFor="interco-decline-reason" required>Reason</Label>
           <Input
             id="interco-decline-reason"
             value={reason}
@@ -484,8 +484,8 @@ export function IntercompanyTable({
         server={{ total: initialPage.total, loadPage: listInboundIntercompanyDealPage }}
         tableId="intercompany-inbound"
         filters={[
-          { type: "enum", columnId: "status", title: "Status", options: filterOptions.statuses.map((value) => ({ value, label: value })) },
-          { type: "enum", columnId: "response", title: "Response", options: filterOptions.responses.map((value) => ({ value, label: value })) },
+          { type: "enum", columnId: "status", title: "Status", options: filterOptions.statuses.map((value) => ({ value, label: statusLabel(value) })) },
+          { type: "enum", columnId: "response", title: "Response", options: filterOptions.responses.map((value) => ({ value, label: statusLabel(value) })) },
         ]}
         searchColumn="name"
         searchPlaceholder="Search deals…"

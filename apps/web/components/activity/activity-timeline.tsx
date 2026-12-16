@@ -161,7 +161,7 @@ export function ActivityTimeline({
               onValueChange={(v) => setType((v as ActivityKind) ?? "note")}
               items={TYPES}
             >
-              <SelectTrigger>
+              <SelectTrigger width="full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

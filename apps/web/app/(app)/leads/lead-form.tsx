@@ -22,7 +22,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { DialogClose } from "@/components/ui/dialog"
+import { DialogClose, DialogFooter } from "@/components/ui/dialog"
 import { Combobox } from "@/components/ui/combobox"
 import { PhoneInput } from "@/components/phone-input"
 import type { Option } from "@/lib/lookups"
@@ -70,6 +70,7 @@ export function LeadForm({
   onSubmit: (values: LeadInput) => Promise<void>
   submitLabel?: string
 }) {
+  const formId = React.useId()
   const [submitting, setSubmitting] = React.useState(false)
 
   // Keep a stored source selectable even if it was removed from the picklist.
@@ -111,8 +112,9 @@ export function LeadForm({
   }
 
   return (
-    <Form {...form}>
-      <form onSubmit={form.handleSubmit(handleSubmit)} className="grid gap-4">
+    <>
+      <Form {...form}>
+        <form id={formId} onSubmit={form.handleSubmit(handleSubmit)} className="grid gap-4">
         <FormField
           control={form.control}
           name="name"
@@ -257,16 +259,16 @@ export function LeadForm({
             )}
           />
         </div>
-
-        <div className="-mx-4 -mb-4 mt-2 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 p-4 sm:flex-row sm:justify-end">
-          <DialogClose render={<Button type="button" variant="outline" />}>
-            Cancel
-          </DialogClose>
-          <Button type="submit" disabled={submitting}>
-            {submitting ? "Saving…" : submitLabel}
-          </Button>
-        </div>
-      </form>
-    </Form>
+        </form>
+      </Form>
+      <DialogFooter>
+        <DialogClose render={<Button type="button" variant="outline" disabled={submitting} />}>
+          Cancel
+        </DialogClose>
+        <Button type="submit" form={formId} disabled={submitting}>
+          {submitting ? "Saving…" : submitLabel}
+        </Button>
+      </DialogFooter>
+    </>
   )
 }

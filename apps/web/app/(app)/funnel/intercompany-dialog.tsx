@@ -85,9 +85,9 @@ export function IntercompanyDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => !submitting && onOpenChange(next)}>
       <DialogTrigger render={trigger} />
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>Intercompany deal</DialogTitle>
           <DialogDescription>
@@ -136,7 +136,7 @@ export function IntercompanyDialog({
                   return (
                     <div
                       key={index}
-                      className="grid grid-cols-[1fr_auto_1fr_auto] items-start gap-2"
+                      className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto] items-start gap-2"
                     >
                       <Combobox
                         value={row.partnerEntityId}
@@ -161,6 +161,10 @@ export function IntercompanyDialog({
                             )
                           )
                         }
+                        items={[
+                          { value: "amount", label: "Amount" },
+                          { value: "percent", label: "Percent" },
+                        ]}
                       >
                         <SelectTrigger className="w-[90px]">
                           <SelectValue />
@@ -202,11 +206,11 @@ export function IntercompanyDialog({
         </div>
 
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+          <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={submitting}>
             Cancel
           </Button>
           <Button type="button" onClick={onSave} disabled={submitting}>
-            Save
+            {submitting ? "Saving…" : "Save"}
           </Button>
         </DialogFooter>
       </DialogContent>

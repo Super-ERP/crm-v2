@@ -16,6 +16,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DIALOG_FORM_BODY_CLASS,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -92,6 +93,7 @@ export function OpportunityForm({
   trigger?: React.ReactElement
 }) {
   const router = useRouter()
+  const formId = React.useId()
   const [open, setOpen] = React.useState(false)
   const [natureOptions, setNatureOptions] = React.useState<{ code: string; name: string }[]>([])
   React.useEffect(() => { if (open) void getProjectNatureOptions().then(setNatureOptions).catch(() => toast.error("Could not load Project Natures")) }, [open])
@@ -206,13 +208,15 @@ export function OpportunityForm({
     }
   }
 
+  const busy = form.formState.isSubmitting
+
   return (
     <>
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
       <DialogTrigger
         render={trigger ?? <Button>New Funnel</Button>}
       />
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>New Funnel</DialogTitle>
           <DialogDescription>
@@ -222,8 +226,9 @@ export function OpportunityForm({
 
         <Form {...form}>
           <form
+            id={formId}
             onSubmit={form.handleSubmit(onSubmit)}
-            className="grid gap-4"
+            className={DIALOG_FORM_BODY_CLASS}
           >
             <FormField control={form.control} name="projectNatureCode" render={({ field }) => <FormItem><FormLabel required>Project Nature</FormLabel><FormControl><Combobox value={field.value ?? ""} onChange={field.onChange} options={natureOptions.map(n => ({ value: n.code, label: n.name }))} placeholder="Select Project Nature" /></FormControl><FormMessage /></FormItem>} />
 
@@ -402,7 +407,7 @@ export function OpportunityForm({
                         }))}
                       >
                         <FormControl>
-                          <SelectTrigger>
+                          <SelectTrigger width="full">
                             <SelectValue placeholder="Pick a stage…" />
                           </SelectTrigger>
                         </FormControl>
@@ -439,7 +444,7 @@ export function OpportunityForm({
                     items={currencies.map((c) => ({ value: c, label: c }))}
                   >
                     <FormControl>
-                      <SelectTrigger>
+                      <SelectTrigger width="full">
                         <SelectValue placeholder="Pick a currency…" />
                       </SelectTrigger>
                     </FormControl>
@@ -516,20 +521,22 @@ export function OpportunityForm({
               )}
             />
 
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={form.formState.isSubmitting}>
-                Submit Funnel
-              </Button>
-            </DialogFooter>
           </form>
         </Form>
+
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setOpen(false)}
+            disabled={busy}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" form={formId} disabled={busy}>
+            {busy ? "Submitting…" : "Submit Funnel"}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
 

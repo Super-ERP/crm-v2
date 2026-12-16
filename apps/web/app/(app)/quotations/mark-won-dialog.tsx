@@ -20,6 +20,8 @@ import { StatusCallout } from "@/components/status-callout"
 import { ProjectCodePicker } from "@/components/project-code-picker"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
+import { usePermissions } from "@/components/command-palette"
+import { PERMISSIONS } from "@/lib/permissions"
 import { CloneFunnelDialog } from "@/app/(app)/funnel/clone-funnel-dialog"
 import { createQuotationRevision } from "./actions"
 import { getWonPreflightAction, markQuotationWonAction, undoQuotationWonAction } from "./won-actions"
@@ -96,6 +98,7 @@ export function MarkWonDialog({
   onWon?: (result: { funnelId: string; outcome: "moved" | "approval_requested" | "already_won" }) => void
 }) {
   const router = useRouter()
+  const canCloneFunnel = usePermissions().has(PERMISSIONS.OPPORTUNITY_CREATE)
   const today = todayInMalaysia()
   const [open, setOpen] = React.useState(false)
   const [acceptedOn, setAcceptedOn] = React.useState(today)
@@ -268,7 +271,9 @@ export function MarkWonDialog({
         const firstOther = preflight.otherRealised?.[0] ?? preflight.otherWon
         return (
           <>
-            <CloneFunnelDialog sourceFunnelId={preflight.funnel.id} sourceFunnelName={preflight.funnel.name} label="Create Funnel for VO" />
+            {canCloneFunnel ? (
+              <CloneFunnelDialog sourceFunnelId={preflight.funnel.id} sourceFunnelName={preflight.funnel.name} label="Create Funnel for VO" />
+            ) : null}
             {manageAny && firstOther ? <Link className="link text-sm" href={`/quotations/${firstOther.id}`} target="_blank">Undo Won on {firstOther.quoteNumber} ↗</Link> : null}
           </>
         )
@@ -334,6 +339,13 @@ export function MarkWonDialog({
                   <Select
                     value={realisationKind ?? preflight.realisationKind}
                     onValueChange={(value) => setRealisationKind(value as RealisationKind)}
+                    items={[
+                      ...(preflight.otherRealised.length === 0
+                        ? [{ value: "full", label: "Full deal — replace Primary and close full Funnel" }]
+                        : []),
+                      { value: "partial", label: "Subsidiary / partial realisation — keep Primary & Deal Scope" },
+                      { value: "addendum", label: "Additional scope (Addendum) — add to Deal Scope" },
+                    ]}
                   >
                     <SelectTrigger id="won-realisation-kind" width="full">
                       <SelectValue />

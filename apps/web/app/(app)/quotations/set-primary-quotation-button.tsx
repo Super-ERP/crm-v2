@@ -30,6 +30,17 @@ export function SetPrimaryQuotationButton({
   hasExistingPrimary?: boolean
 }) {
   const [confirmOpen, setConfirmOpen] = React.useState(false)
+  const [busy, setBusy] = React.useState(false)
+
+  async function handleConfirm() {
+    setBusy(true)
+    try {
+      await onSetPrimary()
+      setConfirmOpen(false)
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
     <>
@@ -45,7 +56,7 @@ export function SetPrimaryQuotationButton({
         </TooltipProvider>
       </div>
 
-      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+      <AlertDialog open={confirmOpen} onOpenChange={(next) => !busy && setConfirmOpen(next)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
@@ -59,14 +70,15 @@ export function SetPrimaryQuotationButton({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              onClick={() => {
-                setConfirmOpen(false)
-                void onSetPrimary()
+              disabled={busy}
+              onClick={(event) => {
+                event.preventDefault()
+                void handleConfirm()
               }}
             >
-              Confirm primary quotation
+              {busy ? "Saving…" : "Confirm primary quotation"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

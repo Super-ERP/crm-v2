@@ -11,7 +11,8 @@ import { FolderPlusIcon, ClockIcon, FileTextIcon } from "lucide-react"
 
 import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
-import { canManageAllRecords } from "@/lib/access-scope"
+import { canManageAllRecords, ownsOrManages } from "@/lib/access-scope"
+import { manageableMemberIds } from "@/lib/write-scope"
 import { CancelPendingStageButton } from "../cancel-pending-stage-button"
 import { getEntitledModuleMap } from "@/lib/modules.server"
 import {
@@ -335,10 +336,23 @@ export default async function OpportunityDetailPage({
   const canCreateProject =
     modules.projects && ctx.can(PERMISSIONS.PROJECT_CREATE)
 
+  const canCreateFunnel = ctx.can(PERMISSIONS.OPPORTUNITY_CREATE)
+  const canCloneAnyOrForOwner =
+    canManageAllRecords(ctx) || ctx.can(PERMISSIONS.FUNNEL_CREATE_FOR_OWNER)
+  const manageableForClone =
+    canCreateFunnel && !canCloneAnyOrForOwner && opp.ownerMemberId !== ctx.memberId
+      ? await withTenant(PERMISSIONS.OPPORTUNITY_CREATE, (tx, tctx) => manageableMemberIds(tx, tctx))
+      : null
+  const canCloneFunnel =
+    canCreateFunnel &&
+    (canCloneAnyOrForOwner ||
+      opp.ownerMemberId === ctx.memberId ||
+      ownsOrManages(manageableForClone, opp.ownerMemberId))
+
   const workflowActions = (
         <div className="flex flex-wrap items-center justify-end gap-2" aria-label="Workflow actions">
             <span className="mr-auto text-sm font-semibold">Workflow actions</span>
-            {ctx.can(PERMISSIONS.OPPORTUNITY_CREATE) ? (
+            {canCloneFunnel ? (
               <CloneFunnelDialog sourceFunnelId={opp.id} sourceFunnelName={opp.name} />
             ) : null}
             {canCreateQuote ? (

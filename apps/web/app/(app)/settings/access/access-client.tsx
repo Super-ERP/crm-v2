@@ -60,6 +60,7 @@ function CreateKeyDialog({
   onOpenChange: (o: boolean) => void
 }) {
   const router = useRouter()
+  const formId = React.useId()
   const [saving, setSaving] = React.useState(false)
   const [created, setCreated] = React.useState<{ fullKey: string } | null>(null)
   const form = useForm<FormValues>({
@@ -91,9 +92,9 @@ function CreateKeyDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => !saving && handleOpenChange(next)}>
       <DialogTrigger render={<Button size="sm">Create API key</Button>} />
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent size="md">
         {created ? (
           <>
             <DialogHeader>
@@ -143,27 +144,35 @@ function CreateKeyDialog({
               </DialogDescription>
             </DialogHeader>
             <Form {...form}>
-              <form onSubmit={form.handleSubmit(onSubmit)} className="grid gap-4">
+              <form id={formId} onSubmit={form.handleSubmit(onSubmit)} className="grid gap-4">
                 <FormField
                   control={form.control}
                   name="name"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Name</FormLabel>
+                      <FormLabel required>Name</FormLabel>
                       <FormControl>
-                        <Input placeholder="e.g. Zapier integration" {...field} />
+                        <Input placeholder="e.g. Zapier integration" {...field} disabled={saving} />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
-                <DialogFooter>
-                  <Button type="submit" disabled={saving}>
-                    {saving ? "Creating…" : "Create"}
-                  </Button>
-                </DialogFooter>
               </form>
             </Form>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => handleOpenChange(false)}
+                disabled={saving}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" form={formId} disabled={saving}>
+                {saving ? "Creating…" : "Create"}
+              </Button>
+            </DialogFooter>
           </>
         )}
       </DialogContent>
@@ -226,11 +235,23 @@ function RevokeAction({ row }: { row: ApiKeyRow }) {
           </DialogHeader>
           <Input value={rotatedKey ?? ""} readOnly className="font-mono" />
           <DialogFooter>
-            <Button onClick={() => navigator.clipboard.writeText(rotatedKey ?? "")}>Copy key</Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                navigator.clipboard.writeText(rotatedKey ?? "")
+                toast.success("API key copied")
+              }}
+            >
+              Copy key
+            </Button>
+            <Button type="button" onClick={() => setRotatedKey(null)}>
+              Done
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+      <AlertDialog open={confirmOpen} onOpenChange={(next) => !busy && setConfirmOpen(next)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Revoke this API key?</AlertDialogTitle>
@@ -241,11 +262,11 @@ function RevokeAction({ row }: { row: ApiKeyRow }) {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              variant="destructive"
               onClick={onRevoke}
               disabled={busy}
-              className="bg-destructive text-white hover:bg-destructive/90"
             >
               {busy ? "Revoking…" : "Revoke"}
             </AlertDialogAction>

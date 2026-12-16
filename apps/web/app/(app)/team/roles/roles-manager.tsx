@@ -102,6 +102,7 @@ export function RolesManager({
   const [createOpen, setCreateOpen] = React.useState(false)
   const [editOpen, setEditOpen] = React.useState(false)
   const [confirmDelete, setConfirmDelete] = React.useState(false)
+  const [deleting, setDeleting] = React.useState(false)
 
   // Reset the working set whenever the selected role changes
   // (adjust-during-render — no effect, matches the app's set-state convention).
@@ -311,7 +312,7 @@ export function RolesManager({
         onDone={() => router.refresh()}
       />
 
-      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+      <AlertDialog open={confirmDelete} onOpenChange={(next) => !deleting && setConfirmDelete(next)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete “{selected.name}”?</AlertDialogTitle>
@@ -321,19 +322,25 @@ export function RolesManager({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              className="bg-destructive text-white hover:bg-destructive/90"
+              variant="destructive"
+              disabled={deleting}
               onClick={async () => {
-                const res = await deleteRole(selected.id)
-                setConfirmDelete(false)
-                if (!res.ok) return showActionError(res)
-                toast.success("Role deleted")
-                setSelectedId(roles[0]?.id ?? "")
-                router.refresh()
+                setDeleting(true)
+                try {
+                  const res = await deleteRole(selected.id)
+                  if (!res.ok) return showActionError(res)
+                  setConfirmDelete(false)
+                  toast.success("Role deleted")
+                  setSelectedId(roles[0]?.id ?? "")
+                  router.refresh()
+                } finally {
+                  setDeleting(false)
+                }
               }}
             >
-              Delete
+              {deleting ? "Deleting…" : "Delete"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -363,7 +370,9 @@ function RoleFormDialog({
     if (open) setName(role?.name ?? "")
   }
 
-  async function submit() {
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!name.trim()) return
     setBusy(true)
     const res = role
       ? await updateRole(role.id, { name: name.trim() })
@@ -376,19 +385,20 @@ function RoleFormDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{role ? "Rename role" : "New role"}</DialogTitle>
         </DialogHeader>
-        <div className="grid gap-4 py-2">
+        <form id="roles-mgr-form" onSubmit={submit} className="grid gap-4 py-2">
           <div className="grid gap-2">
-            <Label htmlFor="role-name">Name</Label>
+            <Label htmlFor="role-name" required>Name</Label>
             <Input
               id="role-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Sales Manager"
+              disabled={busy}
               autoFocus
             />
             <p className="text-xs text-muted-foreground">
@@ -396,12 +406,12 @@ function RoleFormDialog({
               member&apos;s access is the union of all the roles they hold.
             </p>
           </div>
-        </div>
+        </form>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={submit} disabled={busy || !name.trim()}>
+          <Button type="submit" form="roles-mgr-form" disabled={busy || !name.trim()}>
             {busy ? "Saving…" : role ? "Save" : "Create"}
           </Button>
         </DialogFooter>

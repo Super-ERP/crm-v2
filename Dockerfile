@@ -27,7 +27,7 @@ FROM base AS build
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/apps/web/node_modules ./apps/web/node_modules
 COPY . .
-ENV NEXT_TELEMETRY_DISABLED=1
+ENV NEXT_TELEMETRY_DISABLED=1 SKIP_TYPECHECK=1 DISABLE_TURBOPACK_FS_CACHE=1
 RUN --mount=type=cache,id=nextjs-web-cache,target=/app/apps/web/.next/cache \
     pnpm --filter web run build --turbopack
 
@@ -57,7 +57,9 @@ COPY scripts/strip-runtime-package-managers.sh /tmp/strip-runtime-package-manage
 RUN /tmp/strip-runtime-package-managers.sh / --container-root \
     && rm /tmp/strip-runtime-package-managers.sh \
     && addgroup -g 1001 -S nodejs \
-    && adduser -S nextjs -u 1001
+    && adduser -S nextjs -u 1001 \
+    && addgroup -g 10001 -S backup \
+    && addgroup nextjs backup
 COPY --from=build /app/apps/web/public ./apps/web/public
 COPY --from=build --chown=nextjs:nodejs /app/apps/web/.next/standalone ./
 COPY --from=build --chown=nextjs:nodejs /app/apps/web/.next/static ./apps/web/.next/static

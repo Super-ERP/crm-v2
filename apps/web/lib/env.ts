@@ -51,9 +51,11 @@ export const env = {
   SMTP_PASS: read("SMTP_PASS"),
   EMAIL_FROM: read("EMAIL_FROM"),
 
-  // File storage
+  // File storage & sidecar services
   STORAGE_DRIVER: (process.env.STORAGE_DRIVER ?? "local") as "local" | "s3",
   STORAGE_LOCAL_DIR: process.env.STORAGE_LOCAL_DIR ?? "./var/uploads",
+  BACKUP_DIR: read("BACKUP_DIR", ""),
+  GOTENBERG_URL: read("GOTENBERG_URL", "http://gotenberg:3000"),
 
   NODE_ENV: process.env.NODE_ENV ?? "development",
 }

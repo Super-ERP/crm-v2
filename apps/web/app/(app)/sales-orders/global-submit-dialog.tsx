@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -47,15 +48,22 @@ export function GlobalSubmitSalesOrderDialog({
       <DialogTrigger
         render={trigger ?? <Button size="sm">Submit sales order</Button>}
       />
-      <DialogContent>
+      <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>Submit sales order</DialogTitle>
         </DialogHeader>
         {projects.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            You have no projects to submit against yet. Create a project first,
-            then submit its sales order from the project page.
-          </p>
+          <>
+            <p className="text-sm text-muted-foreground">
+              You have no projects to submit against yet. Create a project first,
+              then submit its sales order from the project page.
+            </p>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+                Close
+              </Button>
+            </DialogFooter>
+          </>
         ) : (
           <SubmitSalesOrderForm
             projectId={projectId}

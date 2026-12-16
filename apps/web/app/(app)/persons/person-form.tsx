@@ -80,6 +80,7 @@ export function PersonForm({
   onSaved?: () => void
 }) {
   const [open, setOpen] = useDialogOpen(controlledOpen, onOpenChange)
+  const formId = React.useId()
   const editing = !!person
 
   const form = useForm<FormValues>({
@@ -148,9 +149,11 @@ export function PersonForm({
     onSaved?.()
   }
 
+  const busy = form.formState.isSubmitting
+
   return (
     <>
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
       {trigger ? (
         <DialogTrigger render={trigger as React.ReactElement} />
       ) : null}
@@ -163,7 +166,7 @@ export function PersonForm({
           <form
             onSubmit={form.handleSubmit(onSubmit)}
             className="grid gap-4"
-            id="person-form"
+            id={formId}
           >
             {!accountLocked && accounts ? (
               <FormField
@@ -305,15 +308,15 @@ export function PersonForm({
         </Form>
 
         <DialogFooter>
-          <DialogClose render={<Button type="button" variant="outline" />}>
+          <DialogClose render={<Button type="button" variant="outline" disabled={busy} />}>
             Cancel
           </DialogClose>
           <Button
             type="submit"
-            form="person-form"
-            disabled={form.formState.isSubmitting}
+            form={formId}
+            disabled={busy}
           >
-            {editing ? "Save changes" : "Create contact"}
+            {busy ? "Saving…" : editing ? "Save changes" : "Create contact"}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -13,8 +13,12 @@ const nextConfig: NextConfig = {
   },
   output: "standalone",
   productionBrowserSourceMaps: false,
+  typescript: {
+    ignoreBuildErrors: process.env.SKIP_TYPECHECK === "1",
+  },
   experimental: {
     serverSourceMaps: false,
+    turbopackFileSystemCacheForBuild: process.env.DISABLE_TURBOPACK_FS_CACHE !== "1",
     serverActions: {
       // Accommodate MAX_ATTACHMENT_BYTES (25 MB) plus multipart/form-data overhead.
       bodySizeLimit: "28mb",

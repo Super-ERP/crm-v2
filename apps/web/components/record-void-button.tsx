@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { MoreHorizontal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription,DialogFooter } from '@/components/ui/dialog'
 import { DropdownMenu,DropdownMenuTrigger,DropdownMenuContent,DropdownMenuItem,DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
@@ -78,18 +79,18 @@ export function RecordVoidButton({target,allowVoid=true,allowRelated=target.type
    </DropdownMenuContent>
   </DropdownMenu>
   <Dialog open={open} onOpenChange={next=>{if(!busy)setOpen(next)}}>
-   <DialogContent finalFocus={moreButton} className="max-h-[90dvh] overflow-y-auto">
+   <DialogContent size="md" finalFocus={moreButton} className="max-h-[90dvh] overflow-y-auto">
     <DialogHeader><DialogTitle>Request to void</DialogTitle><DialogDescription>Review the impact and enter a reason. Nothing changes until an authorised reviewer approves.</DialogDescription></DialogHeader>
     <form id={id} className="grid gap-4" onSubmit={submit}>
      {loading?<p role="status">Loading impact…</p>:impact?<VoidImpactDetails impact={impact}/>:null}
-     <label className="grid gap-2 text-sm">Reason<Textarea required value={reason} maxLength={1000} disabled={busy} onChange={event=>setReason(event.target.value)}/></label>
+     <div className="grid gap-2"><Label htmlFor={`${id}-reason`} required>Reason</Label><Textarea id={`${id}-reason`} required value={reason} maxLength={1000} disabled={busy} onChange={event=>setReason(event.target.value)}/></div>
      {error?<p role="alert" className="text-sm text-destructive">{error}</p>:null}
     </form>
-    <DialogFooter><Button variant="outline" disabled={busy} onClick={()=>setOpen(false)}>Cancel</Button><Button type="submit" form={id} disabled={busy||loading||!impact||!reason.trim()}>{busy?'Submitting…':'Submit request'}</Button></DialogFooter>
+    <DialogFooter><Button variant="outline" disabled={busy} onClick={()=>setOpen(false)}>Cancel</Button><Button type="submit" variant="destructive" form={id} disabled={busy||loading||!impact||!reason.trim()}>{busy?'Submitting…':'Submit request'}</Button></DialogFooter>
    </DialogContent>
   </Dialog>
   <Dialog open={relatedOpen} onOpenChange={setRelatedOpen}>
-   <DialogContent finalFocus={()=>openingChild.current?false:moreButton.current}>
+   <DialogContent size="md" finalFocus={()=>openingChild.current?false:moreButton.current}>
     <DialogHeader><DialogTitle>Related records</DialogTitle><DialogDescription>Linked contracts, contract years and purchase costs. Review these here when they need correction.</DialogDescription></DialogHeader>
     {relatedLoading?<p role="status">Loading related records…</p>:relatedError?<div role="alert" className="grid gap-2 text-sm"><p>{relatedError}</p><Button variant="outline" onClick={()=>{setRelatedLoading(true);setRelatedError('');setRetry(value=>value+1)}}>Retry</Button></div>:<>
      {related.rows.length?<ul className="grid gap-3">{related.rows.map(row=><li key={`${row.type}:${row.id}`} className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b pb-3"><div className="min-w-0 text-sm [overflow-wrap:anywhere]"><p>{row.label}</p><p className="text-xs text-muted-foreground">{VOID_ENTITY_LABELS[row.type]}{row.status?` · ${row.status}`:''}</p></div><Button size="sm" variant="outline" onClick={()=>{openingChild.current=true;setRelatedOpen(false);openVoid(row)}}>Review void…</Button></li>)}</ul>:<p className="text-sm text-muted-foreground">No related records available to you.</p>}

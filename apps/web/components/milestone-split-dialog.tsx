@@ -11,9 +11,17 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DIALOG_FORM_BODY_CLASS,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { showActionError } from "@/lib/show-action-error"
 import { formatMoney } from "@/lib/format"
 import { BILLING_MONTHS } from "@/lib/billing-schedule"
@@ -44,9 +52,11 @@ export function MilestoneSplitDialog({
     parts: Part[]
   ) => Promise<ActionResult<unknown>>
 }) {
+  const [pending, setPending] = React.useState(false)
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+    <Dialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
+      <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>Split payment</DialogTitle>
           <DialogDescription>
@@ -54,12 +64,14 @@ export function MilestoneSplitDialog({
             Amounts must add up exactly — nothing saves until they do.
           </DialogDescription>
         </DialogHeader>
-        {/* Mounted fresh each time the dialog opens, so its form state (parts,
-            pending) always starts clean without an effect-based reset. */}
+        {/* Mounted fresh each time the dialog opens, so its form state always
+            starts clean without an effect-based reset. */}
         {open ? (
           <SplitForm
             targetAmount={targetAmount}
             currency={currency}
+            pending={pending}
+            setPending={setPending}
             onSplit={onSplit}
             onOpenChange={onOpenChange}
           />
@@ -69,22 +81,28 @@ export function MilestoneSplitDialog({
   )
 }
 
+const MONTH_ITEMS = BILLING_MONTHS.map((month) => ({ value: month, label: month }))
+
 function SplitForm({
   targetAmount,
   currency,
+  pending,
+  setPending,
   onSplit,
   onOpenChange,
 }: {
   targetAmount: number
   currency: string
+  pending: boolean
+  setPending: React.Dispatch<React.SetStateAction<boolean>>
   onSplit: (parts: Part[]) => Promise<ActionResult<unknown>>
   onOpenChange: (open: boolean) => void
 }) {
+  const formId = React.useId()
   const [parts, setParts] = React.useState<Part[]>([
     { title: "", amount: "" },
     { title: "", amount: "" },
   ])
-  const [pending, setPending] = React.useState(false)
 
   const sum = parts.reduce((n, p) => n + (Number(p.amount) || 0), 0)
   const remaining = targetAmount - sum
@@ -122,74 +140,101 @@ function SplitForm({
   }
 
   return (
-    <form onSubmit={onSubmit} className="grid gap-3">
-      <div className="grid gap-2">
-        {parts.map((p, i) => (
-          <div
-            key={i}
-            className="grid grid-cols-2 items-center gap-2"
-          >
-            <Input
-              aria-label={`Part ${i + 1} title`}
-              value={p.title}
-              onChange={(e) => updatePart(i, { title: e.target.value })}
-              placeholder={`Part ${i + 1}`}
-              autoFocus={i === 0}
-            />
-            <Input
-              type="number"
-              step="0.01"
-              min="0"
-              aria-label={`Part ${i + 1} amount (${currency}, excluding tax)`}
-              value={p.amount}
-              onChange={(e) => updatePart(i, { amount: e.target.value })}
-              placeholder="0.00"
-              className="w-28 text-right tabular-nums"
-            />
-            <select aria-label={`Part ${i + 1} expected invoice month`} className="h-9 rounded border px-2 text-sm" value={p.expectedInvoiceMonth ?? ""} onChange={e => updatePart(i, { expectedInvoiceMonth: e.target.value })}><option value="">Expected month</option>{BILLING_MONTHS.map(month => <option key={month}>{month}</option>)}</select>
-            <Input aria-label={`Part ${i + 1} expected invoice year`} type="number" min="1900" max="9999" placeholder="Expected year" value={p.expectedInvoiceYear ?? ""} onChange={e => updatePart(i, { expectedInvoiceYear: Number(e.target.value) })} />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              disabled={parts.length <= 2}
-              onClick={() => removePart(i)}
-              aria-label="Remove part"
-            >
-              <Trash2 className="size-4 text-muted-foreground" />
-            </Button>
-          </div>
-        ))}
-      </div>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        onClick={addPart}
-        className="justify-self-start"
-      >
-        <Plus className="size-4" />
-        Add part
-      </Button>
-      <div
-        className={cn(
-          "flex items-center justify-between rounded-md border px-3 py-2 text-sm tabular-nums",
-          matches
-            ? "border-success/30 text-success"
-            : "border-warning/30 text-warning"
-        )}
-      >
-        <span>Remaining</span>
-        <span className="font-semibold">{formatMoney(remaining, currency)}</span>
-      </div>
+    <>
+      <form id={formId} onSubmit={onSubmit} className={DIALOG_FORM_BODY_CLASS}>
+        <div className="grid gap-2">
+          {parts.map((p, i) => (
+            <div key={i} className="grid gap-2 rounded-lg border p-3">
+              <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_8rem_auto] items-center gap-2">
+                <Input
+                  aria-label={`Part ${i + 1} title`}
+                  value={p.title}
+                  onChange={(e) => updatePart(i, { title: e.target.value })}
+                  placeholder={`Part ${i + 1}`}
+                  autoFocus={i === 0}
+                />
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  aria-label={`Part ${i + 1} amount (${currency}, excluding tax)`}
+                  value={p.amount}
+                  onChange={(e) => updatePart(i, { amount: e.target.value })}
+                  placeholder="0.00"
+                  className="text-right tabular-nums"
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  disabled={parts.length <= 2 || pending}
+                  onClick={() => removePart(i)}
+                  aria-label="Remove part"
+                >
+                  <Trash2 className="size-4 text-muted-foreground" />
+                </Button>
+              </div>
+              <div className="grid min-w-0 grid-cols-2 gap-2">
+                <Select
+                  value={p.expectedInvoiceMonth || null}
+                  onValueChange={(month) => updatePart(i, { expectedInvoiceMonth: month ?? "" })}
+                  items={MONTH_ITEMS}
+                >
+                  <SelectTrigger width="full" aria-label={`Part ${i + 1} expected invoice month`}>
+                    <SelectValue placeholder="Expected month" />
+                  </SelectTrigger>
+                  <SelectContent alignItemWithTrigger={false}>
+                    {MONTH_ITEMS.map((m) => (
+                      <SelectItem key={m.value} value={m.value}>
+                        {m.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Input
+                  aria-label={`Part ${i + 1} expected invoice year`}
+                  type="number"
+                  min="1900"
+                  max="9999"
+                  placeholder="Expected year"
+                  value={p.expectedInvoiceYear ?? ""}
+                  onChange={(e) => updatePart(i, { expectedInvoiceYear: Number(e.target.value) })}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={addPart}
+          disabled={pending}
+          className="justify-self-start"
+        >
+          <Plus className="size-4" />
+          Add part
+        </Button>
+        <div
+          className={cn(
+            "flex items-center justify-between rounded-md border px-3 py-2 text-sm tabular-nums",
+            matches
+              ? "border-success/30 text-success"
+              : "border-warning/30 text-warning"
+          )}
+        >
+          <span>Remaining</span>
+          <span className="font-semibold">{formatMoney(remaining, currency)}</span>
+        </div>
+      </form>
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+        <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
           Cancel
         </Button>
-        <Button type="submit" disabled={!matches || pending}>
-          Split into {parts.length} parts
+        <Button type="submit" form={formId} disabled={!matches || pending}>
+          {pending ? "Splitting…" : `Split into ${parts.length} parts`}
         </Button>
       </DialogFooter>
-    </form>
+    </>
   )
 }

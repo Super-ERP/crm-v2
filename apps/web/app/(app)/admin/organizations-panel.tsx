@@ -1,11 +1,21 @@
 "use client"
 
 import * as React from "react"
-import { EditIcon, PlusIcon, Trash2Icon } from "lucide-react"
+import { useRouter } from "next/navigation"
+import {
+  ArchiveRestoreIcon,
+  EditIcon,
+  ExternalLinkIcon,
+  PauseCircleIcon,
+  PlayCircleIcon,
+  PlusIcon,
+  Trash2Icon,
+} from "lucide-react"
 import { toast } from "sonner"
 
 import {
   archiveOrganization,
+  unarchiveOrganization,
   updateOrganization,
   type OrgRow,
 } from "@/app/(app)/_shared/entity-actions"
@@ -50,8 +60,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { showActionError } from "@/lib/show-action-error"
 import type { ServiceMode } from "@/lib/deployment-control"
+import { showActionError } from "@/lib/show-action-error"
 import { toggleDemoWorkspaceAction } from "./actions"
 
 function EditOrgModal({
@@ -153,9 +163,12 @@ export function OrganizationsPanel({
   serviceMode: ServiceMode
   onChanged: () => void
 }) {
+  const router = useRouter()
   const [createOpen, setCreateOpen] = React.useState(false)
   const [editing, setEditing] = React.useState<OrgRow | null>(null)
   const [archiving, setArchiving] = React.useState<OrgRow | null>(null)
+  const [suspendTarget, setSuspendTarget] = React.useState<OrgRow | null>(null)
+  const [switchingOrgId, setSwitchingOrgId] = React.useState<string | null>(null)
   const [busy, setBusy] = React.useState(false)
   const creationBlocked = serviceMode !== "active"
 
@@ -174,6 +187,65 @@ export function OrganizationsPanel({
     toast.success(`"${archiving.name}" archived`)
     setArchiving(null)
     onChanged()
+  }
+
+  async function handleRestore(org: OrgRow) {
+    setBusy(true)
+    const res = await unarchiveOrganization(org.id)
+    setBusy(false)
+    if (!res.ok) {
+      showActionError(res)
+      return
+    }
+    toast.success(`"${org.name}" restored to active organizations`)
+    onChanged()
+  }
+
+  async function confirmSuspendToggle() {
+    if (!suspendTarget) return
+    const nextSuspended = suspendTarget.tenantStatus !== "suspended"
+    setBusy(true)
+    const res = await updateOrganization(suspendTarget.id, {
+      suspended: nextSuspended,
+    })
+    setBusy(false)
+    if (!res.ok) {
+      showActionError(res)
+      return
+    }
+    toast.success(
+      nextSuspended
+        ? `"${suspendTarget.name}" suspended`
+        : `"${suspendTarget.name}" reactivated`
+    )
+    setSuspendTarget(null)
+    onChanged()
+  }
+
+  async function handleOpenWorkspace(org: OrgRow) {
+    setSwitchingOrgId(org.id)
+    try {
+      const response = await fetch("/api/superadmin/active-organization", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ organizationId: org.id }),
+      })
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as {
+          error?: string
+        } | null
+        throw new Error(body?.error || "Unable to switch active organization.")
+      }
+      toast.success(`Switched workspace context to "${org.name}"`)
+      router.push("/dashboard")
+      router.refresh()
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Failed to open workspace"
+      )
+    } finally {
+      setSwitchingOrgId(null)
+    }
   }
 
   async function handleDemoToggle(nextActive: boolean) {
@@ -200,7 +272,7 @@ export function OrganizationsPanel({
                 Demo Workspace ({demoOrg.name})
               </p>
               <p className="text-xs text-muted-foreground">
-                Quickly enable or suspend the seeded sample tenant ({demoOrg.id}).
+                Quickly enable or suspend the seeded sample workspace ({demoOrg.slug}).
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -225,7 +297,8 @@ export function OrganizationsPanel({
             <div>
               <CardTitle>Organizations</CardTitle>
               <CardDescription>
-                Manage customer organizations, entity codes, suspension, and archival.
+                Manage customer organizations, workspace switching, entity codes,
+                suspension, and archival.
               </CardDescription>
               {creationBlocked ? (
                 <p className="mt-1 text-xs text-muted-foreground">
@@ -263,65 +336,101 @@ export function OrganizationsPanel({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {organizations.map((org) => (
-                  <TableRow key={org.id}>
-                    <TableCell>
-                      <div className="font-medium">{org.name}</div>
-                      <div className="text-xs text-muted-foreground">
-                        {org.slug}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      {org.entityCode ? (
-                        <Badge variant="outline">{org.entityCode}</Badge>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">—</span>
-                      )}
-                    </TableCell>
-                    <TableCell>{org.memberCount}</TableCell>
-                    <TableCell>
-                      <StatusBadge
-                        status={
-                          org.tenantStatus === "suspended" ? "disabled" : "active"
-                        }
-                        label={
-                          org.tenantStatus === "suspended" ? "Suspended" : "Active"
-                        }
-                      />
-                    </TableCell>
-                    <TableCell>
-                      <StatusBadge
-                        status={org.status === "archived" ? "draft" : "active"}
-                        label={org.status === "archived" ? "Archived" : "Live"}
-                      />
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="inline-flex items-center gap-1">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setEditing(org)}
-                        >
-                          <EditIcon className="size-3.5" />
-                          Edit
-                        </Button>
-                        {org.status === "active" ? (
+                {organizations.map((org) => {
+                  const isSuspended = org.tenantStatus === "suspended"
+                  return (
+                    <TableRow key={org.id}>
+                      <TableCell>
+                        <div className="font-medium">{org.name}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {org.slug}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        {org.entityCode ? (
+                          <Badge variant="outline">{org.entityCode}</Badge>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell>{org.memberCount}</TableCell>
+                      <TableCell>
+                        <StatusBadge
+                          status={isSuspended ? "disabled" : "active"}
+                          label={isSuspended ? "Suspended" : "Active"}
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <StatusBadge
+                          status={org.status === "archived" ? "draft" : "active"}
+                          label={org.status === "archived" ? "Archived" : "Live"}
+                        />
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1">
+                          {org.status === "active" ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              disabled={switchingOrgId === org.id}
+                              onClick={() => void handleOpenWorkspace(org)}
+                            >
+                              <ExternalLinkIcon className="size-3.5" />
+                              {switchingOrgId === org.id ? "Opening…" : "Open"}
+                            </Button>
+                          ) : null}
                           <Button
                             type="button"
                             variant="ghost"
                             size="sm"
-                            className="text-destructive hover:text-destructive"
-                            onClick={() => setArchiving(org)}
+                            onClick={() => setEditing(org)}
                           >
-                            <Trash2Icon className="size-3.5" />
-                            Archive
+                            <EditIcon className="size-3.5" />
+                            Edit
                           </Button>
-                        ) : null}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => setSuspendTarget(org)}
+                          >
+                            {isSuspended ? (
+                              <PlayCircleIcon className="size-3.5" />
+                            ) : (
+                              <PauseCircleIcon className="size-3.5" />
+                            )}
+                            {isSuspended ? "Activate" : "Suspend"}
+                          </Button>
+                          {org.status === "active" ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="text-destructive hover:text-destructive"
+                              onClick={() => setArchiving(org)}
+                            >
+                              <Trash2Icon className="size-3.5" />
+                              Archive
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              disabled={busy}
+                              onClick={() => void handleRestore(org)}
+                            >
+                              <ArchiveRestoreIcon className="size-3.5" />
+                              Restore
+                            </Button>
+                          )}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
               </TableBody>
             </Table>
           )}
@@ -343,8 +452,46 @@ export function OrganizationsPanel({
       ) : null}
 
       <AlertDialog
+        open={suspendTarget !== null}
+        onOpenChange={(open) => !open && !busy && setSuspendTarget(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {suspendTarget?.tenantStatus === "suspended"
+                ? `Reactivate "${suspendTarget?.name}"?`
+                : `Suspend "${suspendTarget?.name}"?`}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {suspendTarget?.tenantStatus === "suspended"
+                ? "Allows active members of this organization to sign in and resume work."
+                : "Immediately blocks all organization members from signing in or using CRM endpoints until reactivated."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant={
+                suspendTarget?.tenantStatus === "suspended"
+                  ? "default"
+                  : "destructive"
+              }
+              disabled={busy}
+              onClick={() => void confirmSuspendToggle()}
+            >
+              {busy
+                ? "Updating…"
+                : suspendTarget?.tenantStatus === "suspended"
+                  ? "Reactivate"
+                  : "Suspend"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
         open={archiving !== null}
-        onOpenChange={(open) => !open && setArchiving(null)}
+        onOpenChange={(open) => !open && !busy && setArchiving(null)}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -355,13 +502,13 @@ export function OrganizationsPanel({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
               disabled={busy}
               onClick={() => void confirmArchive()}
             >
-              Archive
+              {busy ? "Archiving…" : "Archive"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

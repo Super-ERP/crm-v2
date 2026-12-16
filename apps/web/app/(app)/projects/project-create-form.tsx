@@ -129,6 +129,7 @@ export function ProjectCreateForm({
   defaultOpen?: boolean
 }) {
   const router = useRouter()
+  const formId = React.useId()
   const [open, setOpen] = React.useState(defaultOpen ?? false)
   const [submitting, setSubmitting] = React.useState(false)
 
@@ -248,7 +249,7 @@ export function ProjectCreateForm({
 
   return (
     <>
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(next) => !submitting && setOpen(next)}>
       {trigger ? (
         <DialogTrigger render={trigger as React.ReactElement} />
       ) : null}
@@ -261,7 +262,7 @@ export function ProjectCreateForm({
           <form
             onSubmit={form.handleSubmit(handleSubmit)}
             className={DIALOG_FORM_BODY_CLASS}
-            id="project-form"
+            id={formId}
           >
             <FormField
               control={form.control}
@@ -546,10 +547,10 @@ export function ProjectCreateForm({
         </Form>
 
         <DialogFooter>
-          <DialogClose render={<Button type="button" variant="outline" />}>
+          <DialogClose render={<Button type="button" variant="outline" disabled={submitting} />}>
             Cancel
           </DialogClose>
-          <Button type="submit" form="project-form" disabled={submitting}>
+          <Button type="submit" form={formId} disabled={submitting}>
             {submitting ? "Creating…" : "Create project"}
           </Button>
         </DialogFooter>

@@ -53,3 +53,44 @@ export function isPureResellerAccount(account: {
 }): boolean {
   return accountKindOf(account) === "reseller"
 }
+
+export type AccountKindRole = "client" | "prospect" | "reseller"
+
+/** Breaks a canonical 5-way AccountKind into independent UI button states. */
+export function accountKindParts(kind: AccountKind): {
+  client: boolean
+  prospect: boolean
+  reseller: boolean
+} {
+  return {
+    client: kind === "client" || kind === "reseller-client",
+    prospect: kind === "prospect" || kind === "reseller-prospect",
+    reseller: kind === "reseller" || kind === "reseller-client" || kind === "reseller-prospect",
+  }
+}
+
+/**
+ * Toggles one role button in the interactive Account Type control:
+ * - Reseller toggles independently and can light up alongside Client or Prospect.
+ * - Client and Prospect are mutually exclusive.
+ * - At least one button always stays active.
+ */
+export function toggleAccountKind(current: AccountKind, role: AccountKindRole): AccountKind {
+  const parts = accountKindParts(current)
+  if (role === "reseller") {
+    if (parts.reseller) {
+      if (parts.client) return "client"
+      if (parts.prospect) return "prospect"
+      return "reseller"
+    }
+    if (parts.client) return "reseller-client"
+    if (parts.prospect) return "reseller-prospect"
+    return "reseller"
+  }
+  if (role === "client") {
+    if (parts.client) return parts.reseller ? "reseller" : "client"
+    return parts.reseller ? "reseller-client" : "client"
+  }
+  if (parts.prospect) return parts.reseller ? "reseller" : "prospect"
+  return parts.reseller ? "reseller-prospect" : "prospect"
+}

@@ -10,6 +10,7 @@ import { Building2, MoreHorizontal, Plus } from "lucide-react"
 import type { ColumnDef } from "@tanstack/react-table"
 
 import { DataTable, SortableHeader, linkCell } from "@/components/data-table"
+import { statusLabel } from "@/components/status-badge"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 
@@ -174,7 +175,7 @@ export function AccountsTable({
       server={{ total: initialPage.total, loadPage: listAccountPage }}
       tableId="accounts"
       filters={[
-        { type: "enum", columnId: "accountType", title: "Type", options: filterOptions.types.map((value) => ({ value, label: value })) },
+        { type: "enum", columnId: "accountType", title: "Type", options: filterOptions.types.map((value) => ({ value, label: value === "reseller" ? "Reseller" : value === "client" ? "Client / Prospect" : statusLabel(value) })) },
         { type: "enum", columnId: "industry", title: "Industry", options: filterOptions.industries.map((value) => ({ value, label: value })) },
         { type: "relation", columnId: "ownerName", title: "Owner", options: filterOptions.owners.map((value) => ({ value, label: value })) },
       ]}

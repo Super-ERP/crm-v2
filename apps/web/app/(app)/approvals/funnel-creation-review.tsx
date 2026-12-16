@@ -42,8 +42,8 @@ function FunnelCreationDecision({ row, decision }: { row: FunnelCreationApproval
         <Textarea id={`funnel-reject-${row.id}`} value={reason} maxLength={1000} onChange={e => setReason(e.target.value)} rows={3} />
       </div> : null}
       <AlertDialogFooter>
-        <AlertDialogCancel className="min-h-11" disabled={pending}>{decision === "cancelled" ? "Keep request" : "Back"}</AlertDialogCancel>
-        <AlertDialogAction className="min-h-11" variant={decision === "approved" ? "default" : "destructive"} disabled={pending || (decision === "rejected" && !reason.trim())} onClick={e => {
+        <AlertDialogCancel disabled={pending}>{decision === "cancelled" ? "Keep request" : "Back"}</AlertDialogCancel>
+        <AlertDialogAction variant={decision === "approved" ? "default" : "destructive"} disabled={pending || (decision === "rejected" && !reason.trim())} onClick={e => {
           e.preventDefault()
           startTransition(async () => {
             const result = await decideFunnelCreation(row.id, decision, reason)

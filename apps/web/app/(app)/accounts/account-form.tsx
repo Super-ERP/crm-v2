@@ -1,6 +1,7 @@
 "use client"
 
-import { ACCOUNT_KINDS, accountKindFields, accountKindOf } from "@/lib/account-kind"
+import { accountKindFields, accountKindOf } from "@/lib/account-kind"
+import { AccountKindToggle } from "@/components/account-kind-toggle"
 import { LocationFields } from "@/components/location-fields"
 
 import * as React from "react"
@@ -20,6 +21,7 @@ import {
   Dialog,
   DialogClose,
   DialogContent,
+  DialogFooter,
   DIALOG_FORM_BODY_CLASS,
   DialogHeader,
   DialogTitle,
@@ -56,8 +58,6 @@ import {
 } from "./actions"
 
 const NONE = "__none__"
-
-const ACCOUNT_TYPE_ITEMS = ACCOUNT_KINDS.map(kind => ({ value: kind.value, label: kind.label }))
 
 const schema = (country: string, currentCode?: string | null) =>
   z.object({
@@ -364,9 +364,6 @@ export function AccountForm({
                         }
                       />
                     </FormControl>
-                    <FormDescription>
-
-                    </FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}
@@ -400,19 +397,21 @@ export function AccountForm({
                   </FormItem>
                 )}
               />
-              <FormField
-                control={form.control}
-                name="phone"
-                render={({ field }) => (
-                  <PhoneInput
-                    value={field.value}
-                    onChange={field.onChange}
-                    label="Office phone"
-                    placeholder="012 345 6789"
-                    defaultCountry={form.getValues("defaultCountry") as string}
-                  />
-                )}
-              />
+              <div className="sm:col-span-2">
+                <FormField
+                  control={form.control}
+                  name="phone"
+                  render={({ field }) => (
+                    <PhoneInput
+                      value={field.value}
+                      onChange={field.onChange}
+                      label="Office phone"
+                      placeholder="012 345 6789"
+                      defaultCountry={form.getValues("defaultCountry") as string}
+                    />
+                  )}
+                />
+              </div>
             </div>
 
             <FormField
@@ -456,34 +455,22 @@ export function AccountForm({
                 control={form.control}
                 name="accountType"
                 render={({ field }) => (
-                  <FormItem>
+                  <FormItem className="sm:col-span-2">
                     <FormLabel>Type</FormLabel>
-                    <Select
-                      value={field.value}
-                      onValueChange={(v) => {
-                        field.onChange(v)
-                        // An end user is its own end user — clear the link.
-                        if (accountKindFields(v as string).accountType !== "reseller") {
-                          form.setValue("endUserAccountId", "", {
-                            shouldValidate: true,
-                          })
-                        }
-                      }}
-                      items={ACCOUNT_TYPE_ITEMS}
-                    >
-                      <FormControl>
-                        <SelectTrigger width="full">
-                          <SelectValue placeholder="Select type…" />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        {ACCOUNT_TYPE_ITEMS.map((t) => (
-                          <SelectItem key={t.value} value={t.value}>
-                            {t.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    <FormControl>
+                      <AccountKindToggle
+                        value={field.value}
+                        onChange={(next) => {
+                          field.onChange(next)
+                          // An end user is its own end user — clear the link.
+                          if (accountKindFields(next).accountType !== "reseller") {
+                            form.setValue("endUserAccountId", "", {
+                              shouldValidate: true,
+                            })
+                          }
+                        }}
+                      />
+                    </FormControl>
                     <FormMessage />
                   </FormItem>
                 )}
@@ -617,14 +604,21 @@ export function AccountForm({
           </form>
         </Form>
 
-        <div className={embedded ? "sticky bottom-0 flex flex-wrap justify-end gap-2 border-t bg-card py-4" : "flex justify-end gap-2 pt-4"}>
-          {embedded ? <Button type="button" variant="outline" disabled={form.formState.isSubmitting} onClick={onCancel}>Cancel</Button> : (
+        {embedded ? (
+          <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t bg-card py-4">
+            <Button type="button" variant="outline" disabled={form.formState.isSubmitting} onClick={onCancel}>Cancel</Button>
+            <Button type="submit" form={formId} disabled={form.formState.isSubmitting || !form.formState.isDirty}>
+              {form.formState.isSubmitting ? "Saving…" : editing ? "Save changes" : "Create account"}
+            </Button>
+          </div>
+        ) : (
+          <DialogFooter>
             <DialogClose render={<Button type="button" variant="outline" disabled={form.formState.isSubmitting} />}>Cancel</DialogClose>
-          )}
-          <Button type="submit" form={formId} disabled={form.formState.isSubmitting || (embedded && !form.formState.isDirty)}>
-            {form.formState.isSubmitting ? "Saving…" : editing ? "Save changes" : "Create account"}
-          </Button>
-        </div>
+            <Button type="submit" form={formId} disabled={form.formState.isSubmitting}>
+              {form.formState.isSubmitting ? "Saving…" : editing ? "Save changes" : "Create account"}
+            </Button>
+          </DialogFooter>
+        )}
     </>
   )
 
