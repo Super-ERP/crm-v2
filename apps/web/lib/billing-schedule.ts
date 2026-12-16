@@ -216,7 +216,27 @@ export function summarizeMilestonesByAccount(
   }))
 }
 
-export type ProductTotal = { id: string; description: string; totalPrice: string }
+export type ProductTotal = { id: string; productName?: string | null; description: string; totalPrice: string }
+
+/** Concise 1-line title for a Deal Scope or billing product row, preferring catalog name. */
+export function conciseProductLabel(
+  product: { productName?: string | null; description: string },
+  maxLen = 90
+): string {
+  const catalogName = product.productName?.trim()
+  if (catalogName) return catalogName
+  const firstLine =
+    product.description
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .find(Boolean) ?? product.description.trim()
+  let clean = firstLine.replace(/\s+/g, " ").trim()
+  if (clean.length >= 2 && clean.startsWith('"') && clean.endsWith('"')) {
+    clean = clean.slice(1, -1).trim()
+  }
+  if (clean.length <= maxLen) return clean
+  return `${clean.slice(0, maxLen - 1).trimEnd()}…`
+}
 
 const moneyCents = (value: string | null | undefined) => Math.round(Number(value || 0) * 100)
 
@@ -230,9 +250,10 @@ export function formatRinggit(cents: number): string {
 export function summarizeMilestonesByProduct(
   rows: readonly Pick<BillingScheduleInput, "amount" | "opportunityProductId">[],
   products: readonly ProductTotal[]
-): { productId: string; description: string; productCents: number; milestoneCents: number }[] {
+): { productId: string; productName?: string | null; description: string; productCents: number; milestoneCents: number }[] {
   return products.map(product => ({
     productId: product.id,
+    ...(product.productName !== undefined ? { productName: product.productName } : {}),
     description: product.description,
     productCents: moneyCents(product.totalPrice),
     milestoneCents: rows

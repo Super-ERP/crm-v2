@@ -2,6 +2,7 @@
 
 import { approvalQueueSql } from "@/server/services/approval-queue-query"
 import type { ApprovalQueueRead, ApprovalQueueMeta } from "@/lib/approval-queue"
+import { managerApproverQuery } from "@/server/services/approval-routing"
 import { sql, and, desc, eq, inArray, type SQL } from "drizzle-orm"
 import { alias } from "drizzle-orm/pg-core"
 import { revalidatePath } from "next/cache"
@@ -106,11 +107,40 @@ export async function listIncomingApprovals(page: unknown = 0, queue?: ApprovalQ
   const adminCancelOverride = ctx.isSuperadmin || (canManageAllRecords(ctx) && ctx.can(PERMISSIONS.TENANT_MANAGE_USERS))
   return runInTenant(ctx.tenantId, async (tx) => {
     const conditions: SQL[] = [eq(stageApprovalRequests.status, "pending")]
+    let forceIncomingCanApprove = false
     if (!adminCancelOverride) {
       if (!ctx.memberId || !ctx.can(PERMISSIONS.STAGE_ADVANCE_APPROVE)) return { rows: [], pageIndex, hasNextPage: false }
-      conditions.push(eq(stageApprovalRequests.approverMemberId, ctx.memberId))
+      let useLiveRouting = false
+      if (queue) {
+        const [hasProfiles] = await tx.execute<{ exists: boolean }>(
+          sql`SELECT exists(select 1 from information_schema.tables where table_schema = current_schema() and table_name = 'membership_profiles') AS "exists"`
+        )
+        useLiveRouting = Boolean(hasProfiles?.exists)
+      }
+      if (useLiveRouting) {
+        forceIncomingCanApprove = true
+        const requesterExpr = sql`${stageApprovalRequests.requesterMemberId}`
+        const ownerExpr = sql`${funnels.ownerMemberId}`
+        conditions.push(
+          sql`${stageApprovalRequests.requesterMemberId} <> ${ctx.memberId} AND (
+            (${managerApproverQuery(requesterExpr, PERMISSIONS.STAGE_ADVANCE_APPROVE)}) = ${ctx.memberId}
+            OR (
+              (${managerApproverQuery(requesterExpr, PERMISSIONS.STAGE_ADVANCE_APPROVE)}) IS NULL
+              AND (
+                ${stageApprovalRequests.approverMemberId} = ${ctx.memberId}
+                OR (
+                  ${stageApprovalRequests.wonQuotationId} IS NOT NULL
+                  AND (${managerApproverQuery(ownerExpr, PERMISSIONS.STAGE_ADVANCE_APPROVE)}) = ${ctx.memberId}
+                )
+              )
+            )
+          )`
+        )
+      } else {
+        conditions.push(eq(stageApprovalRequests.approverMemberId, ctx.memberId))
+      }
     }
-    if(queue)return stageQueuePage(tx,and(...conditions),queue,ctx)
+    if(queue)return stageQueuePage(tx,and(...conditions),queue,ctx,forceIncomingCanApprove)
     const rows = await buildApprovalQuery(tx, and(...conditions)).limit(APPROVAL_PAGE_SIZE + 1).offset(pageIndex * APPROVAL_PAGE_SIZE)
     const names = await nameMap(tx, [...rows.map(r => r.requesterUserId), ...rows.map(r => r.approverMemberId)])
     return { rows: rows.slice(0, APPROVAL_PAGE_SIZE).map(r => shape(r, names, ctx)), pageIndex, hasNextPage: rows.length > APPROVAL_PAGE_SIZE }
@@ -138,7 +168,7 @@ export async function listMyApprovals(page: unknown = 0, queue?: ApprovalQueueRe
 
 
 /** Queue projection shares the exact routing conditions used by the existing inbox. */
-async function stageQueuePage(tx: Parameters<Parameters<typeof runInTenant>[1]>[0], where: SQL|undefined, queue:ApprovalQueueRead, ctx: ServerContext):Promise<ApprovalPage> {
+async function stageQueuePage(tx: Parameters<Parameters<typeof runInTenant>[1]>[0], where: SQL|undefined, queue:ApprovalQueueRead, ctx: ServerContext, forceIncomingCanApprove = false):Promise<ApprovalPage> {
  const source=sql`SELECT ${stageApprovalRequests.id} AS id, ${stageApprovalRequests.funnelId} AS "funnelId",
    ${funnels.name} AS "opportunityName", ${stageApprovalRequests.requesterMemberId} AS "requesterUserId",
    ${stageApprovalRequests.approverMemberId} AS "approverMemberId", ${fromStage.name} AS "fromStageName", ${targetStage.name} AS "targetStageName",
@@ -155,7 +185,7 @@ async function stageQueuePage(tx: Parameters<Parameters<typeof runInTenant>[1]>[
  const raw=await tx.execute<RawRow & {queueTotal?:number}>(approvalQueueSql(source,'stage',queue))
  const rows=raw.filter(row=>row.id)
  const names=await nameMap(tx,rows.flatMap(row=>[row.requesterUserId,row.approverMemberId]))
- return {rows:rows.map(row=>shape(row,names,ctx)),pageIndex:0,hasNextPage:rows.length>APPROVAL_PAGE_SIZE,total:Number(raw[0]?.queueTotal??0)}
+ return {rows:rows.map(row=>shape(row,names,ctx,forceIncomingCanApprove)),pageIndex:0,hasNextPage:rows.length>APPROVAL_PAGE_SIZE,total:Number(raw[0]?.queueTotal??0)}
 }
 
 /**
@@ -206,7 +236,8 @@ type RawRow = ApprovalQueueMeta & {
 function shape(
   r: RawRow,
   names: Map<string, string>,
-  ctx?: ServerContext
+  ctx?: ServerContext,
+  forceIncomingCanApprove = false
 ): ApprovalRow {
   return {
     id: r.id,
@@ -224,7 +255,7 @@ function shape(
     decidedAt: r.decidedAt ? new Date(r.decidedAt).toISOString() : null,
     canApprove:
       r.status === "pending" &&
-      (!ctx || ctx.isSuperadmin || (ctx.can(PERMISSIONS.STAGE_ADVANCE_APPROVE) && r.approverMemberId === ctx.memberId)),
+      (!ctx || ctx.isSuperadmin || (ctx.can(PERMISSIONS.STAGE_ADVANCE_APPROVE) && (forceIncomingCanApprove || r.approverMemberId === ctx.memberId))),
     canCancel:
       r.status === "pending" &&
       (!ctx || r.requesterUserId === ctx.memberId || canManageAllRecords(ctx) || ctx.isSuperadmin),

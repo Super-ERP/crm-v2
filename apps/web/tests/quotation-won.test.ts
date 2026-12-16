@@ -111,6 +111,21 @@ describe("evaluateWonChecks", () => {
     expect(find({ milestones: { count: 2, relinkable: 2, totalMatches: true } }, "relink")?.level).toBe("info")
     expect(find({ milestones: { count: 0, relinkable: 0, totalMatches: true } }, "seed_milestone")?.level).toBe("info")
   })
+  it("requires baseline milestone alignment before closing an open Funnel with an addendum, while allowing already-Won Funnels", () => {
+    const openBlocker = find(
+      { funnelStatus: "open", realisationKind: "addendum", milestones: { count: 0, relinkable: 0, totalMatches: false } },
+      "billing_mismatch"
+    )
+    expect(openBlocker?.level).toBe("blocker")
+    expect(openBlocker?.message).toContain("baseline payment milestones")
+
+    expect(
+      find(
+        { funnelStatus: "won", realisationKind: "addendum", milestones: { count: 0, relinkable: 0, totalMatches: false } },
+        "billing_mismatch"
+      )
+    ).toBeUndefined()
+  })
   it("seeds no milestone on a Funnel that is already Closed Won (R17)", () => {
     expect(find({ funnelStatus: "won", milestones: { count: 0, relinkable: 0, totalMatches: true } }, "seed_milestone")).toBeUndefined()
   })

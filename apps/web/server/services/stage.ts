@@ -561,13 +561,13 @@ export async function wouldNeedStageApproval(
  * miss: the same gate advanceStageInTx applies (PPVVC is skipped for Closed
  * Won). Read-only; used by the Mark as Won checks.
  */
-export async function missingStageEntryFields(
+export async function missingStageEntryFieldEntries(
   tx: Tx,
   ctx: ServerContext,
   opp: OppRow,
   targetStageId: string,
   opts?: { willSeedMilestone?: boolean }
-): Promise<string[]> {
+): Promise<{ key: string; label: string }[]> {
   const allStages = await tx
     .select()
     .from(pipelineStages)
@@ -603,8 +603,19 @@ export async function missingStageEntryFields(
     if (!satisfied && Number(opp.amount ?? 0) === 0 && (!!opp.primaryQuotationId || opp.dealScopeMode === "independent")) {
       satisfied = true
     }
-    if (satisfied) return missing.filter((m) => m.key !== "expectedInvoice").map((m) => m.label)
+    if (satisfied) return missing.filter((m) => m.key !== "expectedInvoice")
   }
+  return missing
+}
+
+export async function missingStageEntryFields(
+  tx: Tx,
+  ctx: ServerContext,
+  opp: OppRow,
+  targetStageId: string,
+  opts?: { willSeedMilestone?: boolean }
+): Promise<string[]> {
+  const missing = await missingStageEntryFieldEntries(tx, ctx, opp, targetStageId, opts)
   return missing.map((m) => m.label)
 }
 

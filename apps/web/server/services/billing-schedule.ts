@@ -126,20 +126,6 @@ export async function saveBillingSchedule(
         .for("update")
     : []
 
-  if (!independentMode && (!quote || !isPrimaryEligibleStatus(quote.status))) {
-    throw new Error("An approved, sent or Won quotation is required for the billing schedule.")
-  }
-
-  let targetCents = quote ? toCents(quoteNet(quote)) : 0
-  if (independentMode) {
-    const dealScope = await loadDealScopeTotalCents(tx, funnel.tenantId, funnel.id)
-    if (dealScope.count > 0) {
-      targetCents = dealScope.totalCents
-    } else if (!quote) {
-      throw new Error("Add Deal Scope items or a Primary quotation before preparing the billing schedule.")
-    }
-  }
-
   const existing = await tx
     .select({
       id: paymentMilestones.id,
@@ -158,6 +144,37 @@ export async function saveBillingSchedule(
     .from(paymentMilestones)
     .where(and(eq(paymentMilestones.funnelId, funnel.id), isNull(paymentMilestones.deletedAt)))
     .for("update")
+
+  const existingIds = new Set(existing.map(row => row.id))
+  const existingMap = new Map(existing.map(row => [row.id, row]))
+  const retained = input.rows.flatMap(row => (row.id && existingIds.has(row.id) ? [row.id] : []))
+  if (new Set(retained).size !== retained.length) {
+    throw new Error("A milestone cannot appear twice in the same plan.")
+  }
+  const retainedSet = new Set(retained)
+  const amountsUnchanged =
+    existing.length > 0 &&
+    input.rows.length === existing.length &&
+    retained.length === existing.length &&
+    input.rows.every(
+      row =>
+        Boolean(row.id && existingMap.has(row.id)) &&
+        toCents(row.amount) === toCents(existingMap.get(row.id!)!.amount)
+    )
+
+  if (!amountsUnchanged && !independentMode && (!quote || !isPrimaryEligibleStatus(quote.status))) {
+    throw new Error("An approved, sent or Won quotation is required for the billing schedule.")
+  }
+
+  let targetCents = quote ? toCents(quoteNet(quote)) : 0
+  if (independentMode) {
+    const dealScope = await loadDealScopeTotalCents(tx, funnel.tenantId, funnel.id)
+    if (dealScope.count > 0) {
+      targetCents = dealScope.totalCents
+    } else if (!quote && !amountsUnchanged) {
+      throw new Error("Add Deal Scope items or a Primary quotation before preparing the billing schedule.")
+    }
+  }
 
   const financeLinked = await tx.execute<{ id?: string }>(
     sql`select m.id from payment_milestones m where m.funnel_id = ${funnel.id} and m.tenant_id = ${funnel.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))`
@@ -189,29 +206,23 @@ export async function saveBillingSchedule(
     lockedZeroIds,
   })
 
-  const total = input.rows.reduce((sum, row) => sum + toCents(row.amount), 0)
-  if (total > targetCents) {
-    throw new Error(
-      independentMode
-        ? "Billing schedule exceeds Deal Scope total excluding tax."
-        : "Billing schedule exceeds the quoted amount excluding tax."
-    )
+  if (!amountsUnchanged) {
+    const total = input.rows.reduce((sum, row) => sum + toCents(row.amount), 0)
+    if (total > targetCents) {
+      throw new Error(
+        independentMode
+          ? "Billing schedule exceeds Deal Scope total excluding tax."
+          : "Billing schedule exceeds the quoted amount excluding tax."
+      )
+    }
+    if (total !== targetCents) {
+      throw new Error(
+        independentMode
+          ? "Payment milestones must equal the Deal Scope total excluding tax. Allocate the full amount before saving."
+          : "Payment milestones must equal the quotation net amount excluding tax. Allocate the full amount before saving."
+      )
+    }
   }
-  if (total !== targetCents) {
-    throw new Error(
-      independentMode
-        ? "Payment milestones must equal the Deal Scope total excluding tax. Allocate the full amount before saving."
-        : "Payment milestones must equal the quotation net amount excluding tax. Allocate the full amount before saving."
-    )
-  }
-
-  const existingIds = new Set(existing.map(row => row.id))
-  const existingMap = new Map(existing.map(row => [row.id, row]))
-  const retained = input.rows.flatMap(row => (row.id && existingIds.has(row.id) ? [row.id] : []))
-  if (new Set(retained).size !== retained.length) {
-    throw new Error("A milestone cannot appear twice in the same plan.")
-  }
-  const retainedSet = new Set(retained)
 
   // Per-row locking: invoiced or finance-linked rows must remain and only forecast period may change.
   for (const lockedId of lockedIds) {
@@ -225,9 +236,9 @@ export async function saveBillingSchedule(
     }
     const descriptionChanged =
       submitted.description !== undefined &&
-      (submitted.description || null) !== original.description
+      (submitted.description || null) !== (original.description || null)
     const dueDateChanged =
-      submitted.dueDate !== undefined && (submitted.dueDate || null) !== original.dueDate
+      submitted.dueDate !== undefined && (submitted.dueDate || null) !== (original.dueDate || null)
     const lineItemChanged =
       submitted.quotationLineItemId !== undefined &&
       (submitted.quotationLineItemId ?? null) !== original.quotationLineItemId
@@ -335,7 +346,7 @@ export async function saveBillingSchedule(
     }
   }
 
-  if (!independentMode) {
+  if (!independentMode && !amountsUnchanged) {
     await assertProductSumMatchesQuote(tx, funnel.tenantId, funnel.id, targetCents, quote?.id ?? null)
   }
 
@@ -385,10 +396,10 @@ export async function saveBillingSchedule(
 
     const existingRow = row.id ? existingMap.get(row.id) : undefined
     const resolvedRowQuoteId =
-      row.quotationId !== undefined
-        ? (row.quotationId || null)
+      row.quotationId !== undefined && row.quotationId
+        ? row.quotationId
         : independentMode
-          ? (existingRow?.quotationId ?? quote?.id ?? null)
+          ? (row.quotationId !== undefined ? null : (existingRow?.quotationId ?? quote?.id ?? null))
           : (quote?.id ?? null)
     const clearingLineItem =
       row.quotationId !== undefined &&
@@ -507,6 +518,13 @@ export async function assertBillingScheduleForFunnel(
     const dealScope = await loadDealScopeTotalCents(tx, funnel.tenantId, funnelId)
     if (dealScope.count > 0) {
       targetCents = dealScope.totalCents
+    } else if (opts?.realisationKind === "partial" && funnel.primaryQuotationId && funnel.primaryQuotationId !== quote?.id) {
+      const [pq] = await tx
+        .select({ subtotal: quotations.subtotal, discountTotal: quotations.discountTotal })
+        .from(quotations)
+        .where(and(eq(quotations.id, funnel.primaryQuotationId), isNull(quotations.deletedAt)))
+        .limit(1)
+      if (pq) targetCents = toCents(quoteNet(pq))
     }
   }
 

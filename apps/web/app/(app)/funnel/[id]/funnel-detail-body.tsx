@@ -20,7 +20,7 @@ import { ChoiceChip } from "@/components/ui/choice-chip"
 import { Switch } from "@/components/ui/switch"
 import { StatusBadge } from "@/components/status-badge"
 import { canCreateQuotationRevision } from "@/lib/quotation-revision-policy"
-import { canSetQuotationPrimary } from "@/lib/quotation-primary"
+import { canSetQuotationPrimary, isPrimaryEligibleStatus } from "@/lib/quotation-primary"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -209,6 +209,8 @@ export type FunnelDetailData = {
   canCreateProject: boolean
   /** Whether the caller can edit this Funnel (OPPORTUNITY_UPDATE) — gates every inline editor. */
   canEdit: boolean
+  /** Whether the caller can edit/toggle Deal Scope (OPPORTUNITY_UPDATE or QUOTATION_MANAGE_ANY). */
+  canManageDealScope?: boolean
   /** Sales Admin may set the Project Code without broader Funnel edit rights. */
   canEnterProjectCode?: boolean
   /** Whether the finance plugin (intercompany billing) is enabled. */
@@ -336,11 +338,17 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     })
   }
 
-  const contactOptions = React.useMemo(
-    () =>
-      persons.filter((p) => p.accountId === accountId).map((p) => ({ value: p.id, label: p.name })),
-    [persons, accountId]
-  )
+  const contactOptions = React.useMemo(() => {
+    const familyIds = new Set(props.productAccountFamily?.map((a) => a.id) ?? [accountId])
+    familyIds.add(accountId)
+    const familyNames = new Map(props.productAccountFamily?.map((a) => [a.id, a.name]) ?? [])
+    return persons
+      .filter((p) => familyIds.has(p.accountId))
+      .map((p) => {
+        const subName = p.accountId !== accountId ? familyNames.get(p.accountId) : null
+        return { value: p.id, label: subName ? `${p.name} (${subName})` : p.name }
+      })
+  }, [persons, accountId, props.productAccountFamily])
   const currencyLocked = !!primaryQuotationId
   const currencyOptions = React.useMemo(
     () => currencies.map((c) => ({ value: c, label: c })),
@@ -1559,7 +1567,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   links={props.links}
                   currency={currency}
                   canEdit={
-                    props.canEdit &&
+                    (props.canManageDealScope ?? props.canEdit) &&
                     status !== "lost" &&
                     (status !== "won" || dealScopeMode === "independent")
                   }
@@ -1568,7 +1576,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   primaryQuoteNet={props.primaryQuoteNet ?? null}
                   unitPriceTaxInclusive={dealScopeMode !== "independent" && !!quotations.find((q) => q.id === primaryQuotationId)?.taxInclusive}
                   dealScopeMode={dealScopeMode}
-                  canToggleMode={props.canEdit && status !== "lost"}
+                  canToggleMode={(props.canManageDealScope ?? props.canEdit) && status !== "lost"}
                   catalogProducts={props.catalogProducts ?? []}
                   projectNatures={props.projectNatureCatalog}
                   accountFamily={props.productAccountFamily ?? []}
@@ -1582,47 +1590,64 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               </TabsContent>
 
               {availableTabs.includes("milestones") ? <TabsContent value="milestones" className="mt-4 grid gap-4">
-                {props.billingSchedule ? (
-                  props.billingSchedule
-                ) : primaryQuotationId && quoteNumber ? (
-                  <p className="text-sm text-muted-foreground">
-                    Primary quotation:{" "}
-                    <Link className="link" href={`/quotations/${primaryQuotationId}?tab=milestones`}>
-                      {quoteNumber} — view linked items and payment plan
-                    </Link>
-                  </p>
-                ) : (
-                  <p className="text-sm text-muted-foreground">
-                    Approve and set a primary quotation in{" "}
-                    <button type="button" className="link" onClick={() => setTab("quotations")}>
-                      Quotations
-                    </button>{" "}
-                    to prepare the full payment schedule.
-                  </p>
-                )}
-                {props.billingSchedule ? null : (
-                  <MilestonesPanel
-                    milestones={milestones as MilestoneItemBase[]}
-                    planHref={primaryQuotationId ? `/quotations/${primaryQuotationId}?tab=milestones` : undefined}
-                    valueCeiling={milestoneValueCeiling}
-                    valueCeilingLabel={
-                      dealScopeMode === "independent"
-                        ? "Deal Scope total"
-                        : primaryQuotationId
-                          ? "Quotation net"
-                          : "Funnel estimate"
-                    }
-                    currency={currency}
-                    canEditPlan={canManageMilestones}
-                    canManage={canManageMilestones && props.milestoneEligible}
-                    onCreate={(values) =>
-                      createFunnelMilestone({ funnelId, ...values })
-                    }
-                    onUpdate={(id, values) => updateFunnelMilestone(id, values)}
-                    onReorder={(order) => reorderFunnelMilestones(funnelId, order)}
-                    onSplit={(parts) => splitFunnelMilestones(funnelId, parts)}
-                  />
-                )}
+                {(() => {
+                  const primaryQuote = primaryQuotationId
+                    ? quotations.find((q) => q.id === primaryQuotationId && !q.deletedAt)
+                    : undefined
+                  const canEditPrimaryPlan = Boolean(primaryQuote && isPrimaryEligibleStatus(primaryQuote.status))
+                  const eligiblePlanHref =
+                    canEditPrimaryPlan && primaryQuotationId
+                      ? `/quotations/${primaryQuotationId}?tab=milestones`
+                      : undefined
+                  return (
+                    <>
+                      {props.billingSchedule ? (
+                        props.billingSchedule
+                      ) : primaryQuotationId && quoteNumber ? (
+                        <p className="text-sm text-muted-foreground">
+                          Primary quotation:{" "}
+                          <Link
+                            className="link"
+                            href={canEditPrimaryPlan ? `/quotations/${primaryQuotationId}?tab=milestones` : `/quotations/${primaryQuotationId}`}
+                          >
+                            {quoteNumber} — {canEditPrimaryPlan ? "view linked items and payment plan" : "view quotation"}
+                          </Link>
+                        </p>
+                      ) : (
+                        <p className="text-sm text-muted-foreground">
+                          Approve and set a primary quotation in{" "}
+                          <button type="button" className="link" onClick={() => setTab("quotations")}>
+                            Quotations
+                          </button>{" "}
+                          to prepare the full payment schedule.
+                        </p>
+                      )}
+                      {props.billingSchedule ? null : (
+                        <MilestonesPanel
+                          milestones={milestones as MilestoneItemBase[]}
+                          planHref={eligiblePlanHref}
+                          valueCeiling={milestoneValueCeiling}
+                          valueCeilingLabel={
+                            dealScopeMode === "independent"
+                              ? "Deal Scope total"
+                              : primaryQuotationId
+                                ? "Quotation net"
+                                : "Funnel estimate"
+                          }
+                          currency={currency}
+                          canEditPlan={canManageMilestones && canEditPrimaryPlan}
+                          canManage={canManageMilestones && props.milestoneEligible}
+                          onCreate={(values) =>
+                            createFunnelMilestone({ funnelId, ...values })
+                          }
+                          onUpdate={(id, values) => updateFunnelMilestone(id, values)}
+                          onReorder={(order) => reorderFunnelMilestones(funnelId, order)}
+                          onSplit={(parts) => splitFunnelMilestones(funnelId, parts)}
+                        />
+                      )}
+                    </>
+                  )
+                })()}
               </TabsContent> : null}
 
               {availableTabs.includes("projects") ? (

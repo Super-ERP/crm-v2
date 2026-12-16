@@ -45,6 +45,7 @@ export type MilestoneItemBase = {
   expectedInvoiceYear?: number | null
   dueDate: string | null
   status: MilestoneStatus
+  hasFinanceHistory?: boolean
   sortOrder: number
 }
 

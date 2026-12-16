@@ -15,6 +15,7 @@ import { formatDate, formatMoney } from "@/lib/format"
 import { MILESTONE_PHASE_OPTIONS, type MilestonePhase } from "@/lib/payment-milestone-lifecycle"
 import {
   BILLING_MONTHS,
+  conciseProductLabel,
   amountFromPercent,
   percentFromAmount,
   milestonePresetRows,
@@ -64,7 +65,7 @@ export function BillingScheduleEditor({
   rows: ScheduleRow[]
   onChange: (rows: ScheduleRow[]) => void
   lines?: { id: string; description: string; billingAmount?: string }[]
-  products?: { id: string; description: string; accountId?: string | null; totalPrice: string }[]
+  products?: { id: string; productName?: string | null; description: string; accountId?: string | null; totalPrice: string }[]
   accounts?: { id: string; name: string; label?: string }[]
   quotations?: { id: string; quoteNumber: string; status: string; isPrimary?: boolean; realisationKind?: string | null }[]
   dealScopeMode?: "synced" | "independent"
@@ -287,8 +288,14 @@ export function BillingScheduleEditor({
                     {hasProducts ? (
                       <TableCell>
                         {readOnly ? (
-                          <span className="text-muted-foreground">
-                            {products.find(p => p.id === row.opportunityProductId)?.description || "Whole deal (flexible)"}
+                          <span
+                            className="line-clamp-1 text-muted-foreground"
+                            title={products.find(p => p.id === row.opportunityProductId)?.description}
+                          >
+                            {(() => {
+                              const picked = products.find(p => p.id === row.opportunityProductId)
+                              return picked ? conciseProductLabel(picked, 60) : "Whole deal (flexible)"
+                            })()}
                           </span>
                         ) : (
                           <Select
@@ -299,20 +306,23 @@ export function BillingScheduleEditor({
                               const picked = products.find(p => p.id === nextProductId)
                               update(index, {
                                 opportunityProductId: nextProductId,
-                                ...(picked?.accountId && !row.accountId ? { accountId: picked.accountId } : {}),
+                                ...(!rowLocked && picked?.accountId && !row.accountId ? { accountId: picked.accountId } : {}),
                               })
                             }}
                           >
                             <SelectTrigger width="full" aria-label={`Billing row ${index + 1} product`}>
                               <SelectValue>
-                                {products.find(p => p.id === row.opportunityProductId)?.description || "Whole deal (flexible)"}
+                                {(() => {
+                                  const picked = products.find(p => p.id === row.opportunityProductId)
+                                  return picked ? conciseProductLabel(picked, 60) : "Whole deal (flexible)"
+                                })()}
                               </SelectValue>
                             </SelectTrigger>
                             <SelectContent alignItemWithTrigger={false}>
                               <SelectItem value={NONE_OPTION}>Whole deal (flexible)</SelectItem>
                               {products.map((prod, i) => (
-                                <SelectItem key={prod.id} value={prod.id}>
-                                  <span className="whitespace-normal">{i + 1}. {prod.description}</span>
+                                <SelectItem key={prod.id} value={prod.id} title={prod.description}>
+                                  <span className="line-clamp-2 whitespace-normal">{i + 1}. {conciseProductLabel(prod, 75)}</span>
                                 </SelectItem>
                               ))}
                             </SelectContent>
@@ -699,7 +709,20 @@ export function BillingScheduleEditor({
           variant="outline"
           className="justify-self-start"
           onClick={() => {
-            onChange([...rows, { title: "", amount: "", expectedInvoiceMonth: "", expectedInvoiceYear: 0 }])
+            const remainingCents =
+              targetNet != null
+                ? Math.round(Number(targetNet) * 100) -
+                  rows.reduce((sum, r) => sum + Math.round(Number(r.amount || 0) * 100), 0)
+                : 0
+            onChange([
+              ...rows,
+              {
+                title: "",
+                amount: remainingCents > 0 ? (remainingCents / 100).toFixed(2) : "",
+                expectedInvoiceMonth: "",
+                expectedInvoiceYear: 0,
+              },
+            ])
             focusRow(rows.length)
           }}
         >

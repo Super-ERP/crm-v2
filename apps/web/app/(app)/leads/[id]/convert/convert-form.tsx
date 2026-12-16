@@ -29,6 +29,8 @@ import {
 } from "@/components/ui/alert-dialog"
 
 import type { Option, CountryOption } from "@/lib/lookups"
+import { isPureResellerAccount } from "@/lib/account-kind"
+import { Checkbox } from "@/components/ui/checkbox"
 import { convertLeadAction, listOpportunitiesForAccount, updateLead, type Lead, type LeadInput } from "../../actions"
 
 function matchingAccountId(companyName: string | null, accounts: Option[]): string | null {
@@ -82,6 +84,7 @@ export function ConvertForm({
   const [funnelNameTouched, setFunnelNameTouched] = React.useState(false)
   const [expectedCloseDate, setExpectedCloseDate] = React.useState("")
   const [projectNatureCode, setProjectNatureCode] = React.useState("")
+  const [createOpportunityChoice, setCreateOpportunityChoice] = React.useState(true)
   const [submitting, setSubmitting] = React.useState(false)
   const [emailValue, setEmailValue] = React.useState(lead.email ?? "")
   const [emailSaving, setEmailSaving] = React.useState(false)
@@ -122,10 +125,23 @@ export function ConvertForm({
 
   const creatingNew = accountMode === "individual" || accountMode === "subaccount"
   const creatingSubaccount = accountMode === "subaccount"
+  const selectedExistingAccount =
+    accountMode === "existing"
+      ? accountOptions.find((account) => account.id === existingAccountId) ?? null
+      : null
+  const selectedParentAccount =
+    accountMode === "subaccount"
+      ? accountOptions.find((account) => account.id === parentAccountId) ?? null
+      : null
+  const isPureResellerTarget = Boolean(
+    (selectedExistingAccount && isPureResellerAccount(selectedExistingAccount)) ||
+      (selectedParentAccount && isPureResellerAccount(selectedParentAccount))
+  )
+  const effectiveCreateOpportunity = !isPureResellerTarget && createOpportunityChoice
   const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailValue.trim())
   const missingEmail = !validEmail
   const parentAccountName =
-    accountOptions.find((account) => account.id === parentAccountId)?.name ?? ""
+    selectedParentAccount?.name ?? ""
   const existingOpportunity =
     parentOpportunities.find((opp) => opp.id === existingOpportunityId) ?? null
   const selectedAccountName =
@@ -133,7 +149,7 @@ export function ConvertForm({
       ? lead.companyName || lead.name
       : accountMode === "subaccount"
         ? `${lead.companyName || lead.name} (subaccount under ${parentAccountName || "select parent"})`
-        : accountOptions.find((account) => account.id === existingAccountId)?.name ?? "Selected account"
+        : selectedExistingAccount?.name ?? "Selected account"
 
   function onOpportunityNameChange(next: string) {
     setOpportunityName(next)
@@ -143,20 +159,20 @@ export function ConvertForm({
   // Names every unmet requirement so the disabled Convert button is never a
   // silent dead end — the list renders next to it.
   const usingExistingOpportunity =
-    !creatingNew || creatingSubaccount
+    effectiveCreateOpportunity && (!creatingNew || creatingSubaccount)
       ? opportunityMode === "existing"
       : false
   const missing = [
     missingEmail ? "a lead email" : null,
     accountMode === "subaccount" && !parentAccountId ? "Parent Account" : null,
     accountMode === "existing" && !existingAccountId ? "Existing Account" : null,
-    !projectNatureCode ? "Project Nature" : null,
-    usingExistingOpportunity && !existingOpportunityId
+    effectiveCreateOpportunity && !projectNatureCode ? "Project Nature" : null,
+    effectiveCreateOpportunity && usingExistingOpportunity && !existingOpportunityId
       ? "Existing Opportunity"
-      : !usingExistingOpportunity && !opportunityName.trim()
+      : effectiveCreateOpportunity && !usingExistingOpportunity && !opportunityName.trim()
         ? "Opportunity name"
         : null,
-    !funnelName.trim() ? "Funnel name" : null,
+    effectiveCreateOpportunity && !funnelName.trim() ? "Funnel name" : null,
   ].filter((m): m is string => m !== null)
 
   const blocked = submitting || missing.length > 0
@@ -196,18 +212,20 @@ export function ConvertForm({
     try {
       const res = await convertLeadAction({
         leadId: lead.id,
-        createOpportunity: true,
-        opportunityName: usingExistingOpportunity
-          ? existingOpportunity?.name ?? opportunityName
-          : opportunityName,
-        funnelName,
-        expectedCloseDate: expectedCloseDate || null,
-        projectNatureCode,
+        createOpportunity: effectiveCreateOpportunity,
+        opportunityName: effectiveCreateOpportunity
+          ? (usingExistingOpportunity
+              ? existingOpportunity?.name ?? opportunityName
+              : opportunityName)
+          : null,
+        funnelName: effectiveCreateOpportunity ? funnelName : null,
+        expectedCloseDate: effectiveCreateOpportunity ? (expectedCloseDate || null) : null,
+        projectNatureCode: effectiveCreateOpportunity ? projectNatureCode : null,
         accountMode,
         existingAccountId: accountMode === "existing" ? existingAccountId : null,
         parentAccountId: accountMode === "subaccount" ? parentAccountId : null,
         existingOpportunityId:
-          usingExistingOpportunity && existingOpportunityId
+          effectiveCreateOpportunity && usingExistingOpportunity && existingOpportunityId
             ? existingOpportunityId
             : null,
         newAccount: null,
@@ -223,9 +241,11 @@ export function ConvertForm({
         return
       }
       toast.success("Lead converted", {
-        description: creatingNew
-          ? "Company account, contact, opportunity and funnel created."
-          : "Contact, opportunity and funnel added to the existing account.",
+        description: !effectiveCreateOpportunity
+          ? "Contact added to the account."
+          : creatingNew
+            ? "Company account, contact, opportunity and funnel created."
+            : "Contact, opportunity and funnel added to the existing account.",
       })
       if (res.data.opportunityId) {
         router.push(`/opportunities/${res.data.opportunityId}`)
@@ -379,7 +399,21 @@ export function ConvertForm({
       </LeadConversionSection>
 
       <LeadConversionSection kind="opportunity" description="Created together in the Sales Funnel at its first stage.">
-          <div className="grid gap-4 sm:grid-cols-2">
+          {isPureResellerTarget ? (
+            <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+              Pure Reseller accounts hold contacts only — an Opportunity and Funnel will not be created for this conversion.
+            </p>
+          ) : (
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <Checkbox
+                checked={createOpportunityChoice}
+                onCheckedChange={(checked) => setCreateOpportunityChoice(Boolean(checked))}
+              />
+              Create Opportunity &amp; first Funnel
+            </label>
+          )}
+          {effectiveCreateOpportunity ? (
+          <div className="mt-3 grid gap-4 sm:grid-cols-2">
             <div className="grid gap-2"><Label required htmlFor="conversion-nature">Project Nature</Label><Combobox aria-required="true" id="conversion-nature" value={projectNatureCode} onChange={setProjectNatureCode} options={projectNatures.map(n => ({ value: n.code, label: n.name }))} placeholder="Select Project Nature" /></div>
             <div className="grid gap-2">
               <Label htmlFor="opp-close">Expected close date</Label>
@@ -455,6 +489,7 @@ export function ConvertForm({
             </div>
 
           </div>
+          ) : null}
       </LeadConversionSection>
 
       <div className="flex items-center justify-end gap-2">
@@ -496,19 +531,28 @@ export function ConvertForm({
               <dd className="font-medium break-words">{lead.name}</dd>
               <dd className="break-all text-xs text-muted-foreground">{emailValue.trim()}</dd>
             </div>
-            <div className="grid gap-0.5"><dt className="text-muted-foreground">Project Nature</dt><dd className="font-medium">{projectNatures.find(nature=>nature.code===projectNatureCode)?.name}</dd></div>
-            <div className="grid gap-0.5">
-              <dt className="text-muted-foreground">Opportunity</dt>
-              <dd className="font-medium break-words">
-                {usingExistingOpportunity
-                  ? `${existingOpportunity?.name ?? "Existing Opportunity"} (existing on parent)`
-                  : opportunityName}
-              </dd>
-            </div>
-            <div className="grid gap-0.5">
-              <dt className="text-muted-foreground">First funnel</dt>
-              <dd className="font-medium break-words">{funnelName}</dd>
-            </div>
+            {effectiveCreateOpportunity ? (
+              <>
+                <div className="grid gap-0.5"><dt className="text-muted-foreground">Project Nature</dt><dd className="font-medium">{projectNatures.find(nature=>nature.code===projectNatureCode)?.name}</dd></div>
+                <div className="grid gap-0.5">
+                  <dt className="text-muted-foreground">Opportunity</dt>
+                  <dd className="font-medium break-words">
+                    {usingExistingOpportunity
+                      ? `${existingOpportunity?.name ?? "Existing Opportunity"} (existing on parent)`
+                      : opportunityName}
+                  </dd>
+                </div>
+                <div className="grid gap-0.5">
+                  <dt className="text-muted-foreground">First funnel</dt>
+                  <dd className="font-medium break-words">{funnelName}</dd>
+                </div>
+              </>
+            ) : (
+              <div className="grid gap-0.5">
+                <dt className="text-muted-foreground">Opportunity &amp; Funnel</dt>
+                <dd className="text-xs text-muted-foreground">None — contact only.</dd>
+              </div>
+            )}
           </dl>
           <ApprovalProgress label="What happens next" steps={[
             { label: "You submit", state: "current" },

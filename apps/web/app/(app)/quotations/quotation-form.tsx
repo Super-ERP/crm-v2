@@ -630,7 +630,7 @@ export function QuotationForm({
               <StatusCallout tone={perms.canManageAny ? "warning" : "danger"}>
                 {perms.canManageAny
                   ? `The Valid Until date (${formatDate(quotation.validUntil)}) has passed. You can still send it or mark it won; this is recorded in the audit log.`
-                  : `The Valid Until date (${formatDate(quotation.validUntil)}) has passed, so it can't be sent or won. ${quotation.status === "draft" ? "Set a new Valid Until date" : quotation.status === "approved" ? "Use Return to Draft and set a new Valid Until date" : "Create a revision with a new Valid Until date"}, or ask Sales Admin.`}
+                  : `The Valid Until date (${formatDate(quotation.validUntil)}) has passed, so it can't be sent or won. ${quotation.status === "draft" ? "Set a new Valid Until date" : showReset ? "Use Return to Draft and set a new Valid Until date" : "Create a revision with a new Valid Until date"}, or ask Sales Admin.`}
               </StatusCallout>
             ) : null}
             {pendingWonRequest ? <StatusCallout tone="warning">{PENDING_WON_LOCK_MESSAGE}</StatusCallout> : null}

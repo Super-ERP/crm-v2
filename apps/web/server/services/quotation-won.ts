@@ -46,7 +46,7 @@ import {
 import {
   advanceStageInTx,
   cancelOtherPendingApprovalRequests,
-  missingStageEntryFields,
+  missingStageEntryFieldEntries,
   wouldNeedStageApproval,
 } from "./stage"
 import { quoteNet, syncOpportunityAmount } from "./value"
@@ -61,10 +61,11 @@ export type StoredFile = { fileName: string; contentType: string; byteSize: numb
 
 export type WonPreflight = {
   quotation: { id: string; quoteNumber: string; status: QuotationStatus; quoteDate: string | null; validUntil: string | null; net: string; currency: string; isPrimary: boolean }
-  funnel: { id: string; name: string; stageName: string; status: string; projectCode: string | null; projectNatureCode: string | null; accountId: string; dealScopeMode: "synced" | "independent" }
+  funnel: { id: string; opportunityId: string; name: string; stageName: string; status: string; projectCode: string | null; projectNatureCode: string | null; accountId: string; dealScopeMode: "synced" | "independent" }
   checks: WonCheck[]
   outcome: "move" | "approval" | "already_won"
   ask: { nature: boolean; projectCode: boolean }
+  missingStageFieldKeys: string[]
   otherWon: { id: string; quoteNumber: string } | null
   otherRealised: Array<{ id: string; quoteNumber: string; realisationKind: RealisationKind | null }>
   realisationKind: RealisationKind
@@ -135,7 +136,20 @@ async function milestonePlan(
 
   let targetCents = cents(quoteNet(quote))
   if (realisationKind === "addendum") {
-    return { count: rows.length, toMove, relinkSafe: true, targetCents }
+    let baselineCents = 0
+    const [scopeAgg] = await tx.execute<{ n: number; total: string }>(
+      sql`select count(*)::int as n, coalesce(sum(total_price), 0)::text as total from opportunity_products where tenant_id = ${ctx.tenantId} and funnel_id = ${funnelId}`
+    )
+    if (scopeAgg && scopeAgg.n > 0) {
+      baselineCents = cents(scopeAgg.total)
+    } else {
+      const [funnelRow] = await tx.select({ primaryQuotationId: funnels.primaryQuotationId }).from(funnels).where(eq(funnels.id, funnelId)).limit(1)
+      if (funnelRow?.primaryQuotationId && funnelRow.primaryQuotationId !== quote.id) {
+        const [pq] = await tx.select({ subtotal: quotations.subtotal, discountTotal: quotations.discountTotal }).from(quotations).where(eq(quotations.id, funnelRow.primaryQuotationId)).limit(1)
+        if (pq) baselineCents = cents(quoteNet(pq))
+      }
+    }
+    return { count: rows.length, toMove, relinkSafe: rowsSum === baselineCents, targetCents: baselineCents + targetCents }
   }
   if (dealScopeMode === "independent" || realisationKind === "partial") {
     const [scopeAgg] = await tx.execute<{ n: number; total: string }>(
@@ -436,6 +450,7 @@ type WonContext = {
   outcome: WonPreflight["outcome"]
   /** Won request only: the quotation becomes Primary (and takes the milestones) at request time. */
   becomesPrimary: boolean
+  missingStageFieldKeys: string[]
   checkInput: WonCheckInput
 }
 
@@ -475,11 +490,19 @@ async function loadWonContext(
   const plan = await milestonePlan(tx, ctx, funnel.id, quote, realisationKind, dealScopeMode)
   const netCents = cents(quoteNet(quote))
   const zeroValue = netCents === 0 && plan.targetCents === 0
-  const missingStageFields = closing
-    ? await missingStageEntryFields(tx, ctx, funnel, wonStage!.id, {
+  const rawMissingEntries = closing
+    ? await missingStageEntryFieldEntries(tx, ctx, funnel, wonStage!.id, {
         willSeedMilestone: (plan.count === 0 && netCents > 0) || zeroValue,
       })
     : []
+  // When MarkWonDialog prompts inline for Project Nature (!natureConfigured), do
+  // not double-block submission on the "nature" stage-gate key.
+  const filteredStageEntries =
+    closing && !natureConfigured
+      ? rawMissingEntries.filter((entry) => entry.key !== "nature")
+      : rawMissingEntries
+  const missingStageFields = filteredStageEntries.map((entry) => entry.label)
+  const missingStageFieldKeys = filteredStageEntries.map((entry) => entry.key)
 
   // Only `full` realisations take over Primary; `partial` / `addendum` leave the baseline Primary quotation untouched.
   const becomesPrimary =
@@ -564,6 +587,7 @@ async function loadWonContext(
     realisationKind,
     outcome,
     becomesPrimary,
+    missingStageFieldKeys,
     checkInput,
   }
 }
@@ -602,6 +626,7 @@ export async function getWonPreflight(
     },
     funnel: {
       id: funnel.id,
+      opportunityId: funnel.opportunityId,
       name: funnel.name,
       stageName: won.stageName,
       status: funnel.status,
@@ -613,6 +638,7 @@ export async function getWonPreflight(
     checks: evaluateWonChecks(won.checkInput),
     outcome: won.outcome,
     ask: { nature: won.checkInput.missingNature, projectCode: won.checkInput.missingProjectCode },
+    missingStageFieldKeys: won.missingStageFieldKeys,
     otherWon: won.otherWon,
     otherRealised: won.otherRealised,
     realisationKind: won.realisationKind,

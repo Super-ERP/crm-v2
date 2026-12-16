@@ -230,6 +230,20 @@ export const PPVVC_PRESET_KEYS: PresetFieldKey[] = [
   "value",
 ]
 
+/** Stage gate keys stored on the parent Opportunity container (`/opportunities/[id]`). */
+export const OPPORTUNITY_STAGE_FIELD_KEYS: ReadonlySet<string> = new Set([
+  "vision",
+  "objective",
+  "value",
+  "ownerContact",
+  "ownerBudgetLimit",
+  "oppEstimatedBudget",
+  "oppEstimatedCloseDate",
+  "powerSponsorContact",
+  "powerSponsorBudgetLimit",
+  "control",
+])
+
 const PPVVC_PRESET_KEY_SET = new Set(PPVVC_PRESET_KEYS)
 
 type RequiredKeysOptions = {
@@ -354,10 +368,6 @@ export function requiredKeysForStages<
         out.push(k)
       }
     }
-  // A direct Won shortcut may omit PPVVC analysis, but it must still identify
-  // the opportunity owner even when that requirement belongs to the stage
-  // being left rather than one of the entered stages.
-  if (skipPpvvc && !seen.has("ownerContact")) out.push("ownerContact")
   return out
 }
 

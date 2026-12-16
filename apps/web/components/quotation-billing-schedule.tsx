@@ -9,6 +9,7 @@ import { formatMoney } from "@/lib/format"
 import type { MilestonePhase } from "@/lib/payment-milestone-lifecycle"
 import {
   BILLING_MONTHS,
+  conciseProductLabel,
   validateBillingSchedule,
   quotationItemAllocations,
   billingRowsFromQuotationItems,
@@ -65,12 +66,13 @@ export function QuotationBillingSchedule({
   defaultAccountId,
   canOperate = false,
   planHref,
+  hideSummary = false,
 }: {
   quotationId?: string
   funnelId?: string
   initial: ScheduleRow[]
   lines?: { id: string; description: string; lineSubtotal: string | null }[]
-  products?: { id: string; description: string; accountId?: string | null; totalPrice: string }[]
+  products?: { id: string; productName?: string | null; description: string; accountId?: string | null; totalPrice: string }[]
   accounts?: { id: string; name: string; label?: string }[]
   quotations?: { id: string; quoteNumber: string; status: string; isPrimary?: boolean; realisationKind?: string | null }[]
   dealScopeMode?: "synced" | "independent"
@@ -85,6 +87,8 @@ export function QuotationBillingSchedule({
   canOperate?: boolean
   /** Where the plan can be edited when it can't be edited here. */
   planHref?: string
+  /** Hide top summary strip when parent page already shows KPI totals in read-only balanced state. */
+  hideSummary?: boolean
 }) {
   const [editing, setEditing] = useState(false)
   const [rows, setRows] = useState<ScheduleRow[]>([])
@@ -120,11 +124,22 @@ export function QuotationBillingSchedule({
   const order = initial.flatMap(row => (row.id ? [row.id] : []))
 
   /** What the milestone bills for, only where that adds something to its title. */
+  const singleProductForAllRows =
+    products.length === 1 &&
+    initial.length > 0 &&
+    initial.every(r => r.opportunityProductId === products[0].id)
+
   function itemLabel(index: number) {
     const row = initial[index]
-    const item =
-      products.find(p => p.id === row.opportunityProductId)?.description ??
-      lines.find(line => line.id === row.quotationLineItemId)?.description
+    const matchedProduct = products.find(p => p.id === row.opportunityProductId)
+    const rawLineItem = lines.find(line => line.id === row.quotationLineItemId)?.description
+    const item = matchedProduct
+      ? singleProductForAllRows
+        ? null
+        : conciseProductLabel(matchedProduct)
+      : rawLineItem
+        ? conciseProductLabel({ description: rawLineItem })
+        : null
     const account =
       accounts.length > 1 && row.accountId && row.accountId !== defaultAccountId
         ? accounts.find(a => a.id === row.accountId)?.name
@@ -142,6 +157,16 @@ export function QuotationBillingSchedule({
     )
   }
   const dirty = JSON.stringify(rows) !== JSON.stringify(draftRows(initial))
+  const initialById = new Map(initial.flatMap(row => (row.id ? [[row.id, row] as const] : [])))
+  const amountsUnchanged =
+    initial.length > 0 &&
+    rows.length === initial.length &&
+    new Set(rows.flatMap(r => (r.id ? [r.id] : []))).size === initial.length &&
+    rows.every(
+      r =>
+        Boolean(r.id && initialById.has(r.id)) &&
+        Math.round(Number(r.amount || 0) * 100) === Math.round(Number(initialById.get(r.id!)!.amount || 0) * 100)
+    )
   const confirmDiscard = useUnsavedChanges(editing && dirty, pending)
 
   const fieldErrors: ScheduleErrors = {}
@@ -211,7 +236,7 @@ export function QuotationBillingSchedule({
         allowEmpty: targetCents === 0 && effectiveLockedIds.length === 0,
         lockedZeroIds,
       })
-      if (remaining !== 0) {
+      if (remaining !== 0 && !amountsUnchanged) {
         throw new Error(
           `Milestones must equal ${dealScopeMode === "independent" ? "the Deal Scope total" : "the quotation net"}. ${formatMoney(Math.abs(remaining), currency)} is ${
             remaining > 0 ? "still unallocated" : "over allocated"
@@ -280,14 +305,16 @@ export function QuotationBillingSchedule({
             >
               Cancel
             </Button>
-            <Button disabled={pending || !dirty || remaining !== 0} onClick={save}>
+            <Button disabled={pending || !dirty || (remaining !== 0 && !amountsUnchanged)} onClick={save}>
               {pending ? "Saving…" : "Save payment plan"}
             </Button>
           </div>
         ) : null}
       </div>
 
-      <PaymentPlanSummary rows={displayed} net={netValue} netLabel={`${netLabel} (excl. tax)`} currency={currency} />
+      {!hideSummary || editing || remaining !== 0 ? (
+        <PaymentPlanSummary rows={displayed} net={netValue} netLabel={`${netLabel} (excl. tax)`} currency={currency} />
+      ) : null}
       {!editing && initial.length > 0 && remaining !== 0 ? (
         <p
           role="status"
@@ -300,12 +327,20 @@ export function QuotationBillingSchedule({
       ) : null}
       {editing && remaining !== 0 ? (
         <p role="status" className="text-sm text-warning">
-          {remaining > 0 ? "Allocate the remaining amount to save." : "Reduce the allocation to save."}
+          {amountsUnchanged
+            ? "Amounts are unchanged, so forecast dates and product links can still be saved."
+            : remaining > 0
+              ? "Allocate the remaining amount to save."
+              : "Reduce the allocation to save."}
         </p>
       ) : null}
       {allRowsLocked ? (
         <p className="text-sm text-muted-foreground">
-          Invoice history is preserved. Only forecast month and year can be corrected.
+          {dateOnly
+            ? "Invoice history is preserved. Only forecast month and year can be corrected."
+            : remaining > 0
+              ? "Existing invoiced rows are locked (only forecast month and year can change). You can still add new milestones for the remaining balance."
+              : "Invoice history is preserved. Existing invoiced rows only allow forecast month and year updates."}
         </p>
       ) : hasLockedSubset ? (
         <p className="text-sm text-muted-foreground">

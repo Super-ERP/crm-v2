@@ -8,6 +8,7 @@ import {
   percentFromAmount,
   milestonePresetRows,
   summarizeMilestonesByAccount,
+  conciseProductLabel,
 } from "@/lib/billing-schedule"
 const row = { title: "Delivery", amount: "50.00", expectedInvoiceMonth: "January", expectedInvoiceYear: 2027, quotationLineItemId: "same-product" }
 describe("billing schedule validation", () => {
@@ -109,5 +110,31 @@ describe("per-product balance (information only)", () => {
   it("formats ringgit with separators", () => {
     expect(formatRinggit(9_000_000)).toBe("RM 90,000.00")
     expect(formatRinggit(5)).toBe("RM 0.05")
+  })
+})
+
+describe("conciseProductLabel", () => {
+  it("prefers trimmed catalog productName over description", () => {
+    expect(
+      conciseProductLabel({
+        productName: "  Tableau Creator  ",
+        description: '"SV-8 Long CSV row\nSecond line"',
+      })
+    ).toBe("Tableau Creator")
+  })
+
+  it("uses the first non-empty line, strips wrapping quotes, and collapses spaces", () => {
+    expect(
+      conciseProductLabel({
+        productName: "   ",
+        description: '\n  "Annual   Maintenance   Module"  \nDetails follow',
+      })
+    ).toBe("Annual Maintenance Module")
+  })
+
+  it("truncates long labels with an ellipsis at maxLen", () => {
+    const out = conciseProductLabel({ description: "X".repeat(120) }, 20)
+    expect(out.length).toBeLessThanOrEqual(20)
+    expect(out.endsWith("…")).toBe(true)
   })
 })
