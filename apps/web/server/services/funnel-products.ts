@@ -172,7 +172,8 @@ export async function saveFunnelProducts(
   tx: Tx,
   ctx: ServerContext,
   funnelId: string,
-  rows: FunnelProductInput[]
+  rows: FunnelProductInput[],
+  opts?: { autoUnlock?: boolean }
 ): Promise<FunnelProductRow[]> {
   const [funnel] = await tx
     .select({
@@ -208,7 +209,7 @@ export async function saveFunnelProducts(
   if (funnel.status === "lost") {
     throw new Error("Closed Lost Funnels cannot modify Deal Scope.")
   }
-  if (funnel.status === "won" && funnel.dealScopeMode !== "independent") {
+  if (funnel.status === "won" && funnel.dealScopeMode !== "independent" && !opts?.autoUnlock) {
     throw new Error("Unlock Deal Scope first before editing line items on a Closed Won Funnel.")
   }
 
@@ -300,31 +301,51 @@ export async function saveFunnelProducts(
     )
   }
 
-  // JIE-24: In synced single-quotation mode, enforce exact net equality against the Primary quotation.
-  if (funnel.dealScopeMode !== "independent" && funnel.primaryQuotationId) {
-    const [primaryQuote] = await tx
-      .select({
-        id: quotations.id,
-        subtotal: quotations.subtotal,
-        discountTotal: quotations.discountTotal,
-      })
-      .from(quotations)
-      .where(
-        and(
-          eq(quotations.tenantId, ctx.tenantId),
-          eq(quotations.id, funnel.primaryQuotationId),
-          isNull(quotations.deletedAt)
+  // JIE-24: In synced single-quotation mode, enforce exact net equality against the Primary quotation
+  // unless the caller opted into an atomic unlock to Custom/Independent Deal Scope.
+  let effectiveMode = funnel.dealScopeMode
+  if (effectiveMode !== "independent") {
+    let primaryMismatch = false
+    let targetCents = BigInt(0)
+    if (funnel.primaryQuotationId) {
+      const [primaryQuote] = await tx
+        .select({
+          id: quotations.id,
+          subtotal: quotations.subtotal,
+          discountTotal: quotations.discountTotal,
+        })
+        .from(quotations)
+        .where(
+          and(
+            eq(quotations.tenantId, ctx.tenantId),
+            eq(quotations.id, funnel.primaryQuotationId),
+            isNull(quotations.deletedAt)
+          )
         )
-      )
-      .limit(1)
-      .for("update")
-    if (primaryQuote) {
-      const targetCents = toCents(quoteNet(primaryQuote))
-      if (sumCents !== targetCents) {
-        throw new Error(
-          `Deal Scope total (${formatCents(sumCents)}) must equal the primary quotation net amount (${formatCents(targetCents)} excluding tax).`
-        )
+        .limit(1)
+        .for("update")
+      if (primaryQuote) {
+        targetCents = toCents(quoteNet(primaryQuote))
+        primaryMismatch = sumCents !== targetCents
       }
+    }
+    if (opts?.autoUnlock && (funnel.status === "won" || primaryMismatch)) {
+      await tx
+        .update(funnels)
+        .set({ dealScopeMode: "independent", updatedAt: new Date() })
+        .where(eq(funnels.id, funnel.id))
+      await writeAudit(tx, ctx, {
+        action: "funnel.deal_scope_mode_changed",
+        entityType: "opportunity",
+        entityId: funnel.id,
+        before: { dealScopeMode: funnel.dealScopeMode },
+        after: { dealScopeMode: "independent", autoUnlocked: true },
+      })
+      effectiveMode = "independent"
+    } else if (primaryMismatch) {
+      throw new Error(
+        `Deal Scope total (${formatCents(sumCents)}) must equal the primary quotation net amount (${formatCents(targetCents)} excluding tax).`
+      )
     }
   }
 
@@ -367,7 +388,7 @@ export async function saveFunnelProducts(
     const productCategory = r.productId ? catalogById.get(r.productId) ?? null : null
     if (r.id && existingMap.has(r.id)) {
       const prev = existingMap.get(r.id)!
-      const isIndependent = funnel.dealScopeMode === "independent"
+      const isIndependent = effectiveMode === "independent"
       await tx
         .update(opportunityProducts)
         .set({
@@ -405,7 +426,7 @@ export async function saveFunnelProducts(
         tenantId: ctx.tenantId,
         funnelId: funnel.id,
         accountId: r.accountId,
-        quotationId: funnel.dealScopeMode === "independent" ? null : (funnel.primaryQuotationId ?? null),
+        quotationId: effectiveMode === "independent" ? null : (funnel.primaryQuotationId ?? null),
         quotationLineItemId: null,
         productId: r.productId,
         projectNatureCode: r.projectNatureCode,
@@ -421,7 +442,7 @@ export async function saveFunnelProducts(
     }
   }
 
-  if (funnel.dealScopeMode === "independent") {
+  if (effectiveMode === "independent") {
     await recomputeFunnelAmountFromDealScope(tx, ctx.tenantId, funnel.id, ctx)
     // Decision 2 Option A+: if exactly 1 unlocked milestone exists and 0 are locked, keep it synced automatically.
     const liveMilestones = await tx
@@ -456,7 +477,7 @@ export async function saveFunnelProducts(
     after: {
       count: normalized.length,
       total: formatCents(sumCents),
-      dealScopeMode: funnel.dealScopeMode,
+      dealScopeMode: effectiveMode,
     },
   })
 

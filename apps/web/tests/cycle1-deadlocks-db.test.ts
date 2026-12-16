@@ -56,6 +56,7 @@ import {
   setFunnelDealScopeModeAction,
   updateOpportunity,
 } from "@/app/(app)/funnel/actions"
+import { syncFunnelProductsFromQuote } from "@/server/services/quote-sync"
 import { reassignOpportunityAccount } from "@/server/services/opportunity-account-reassign"
 import { getQuotationFormMeta } from "@/app/(app)/quotations/actions"
 import { listUniversalVoidRequests } from "@/app/(app)/_shared/record-void-actions"
@@ -610,5 +611,61 @@ describe.skipIf(!url)("Cycle 1 deadlock regressions D2–D10 (PostgreSQL)", () =
       getSalesVoidImpact(tx, adminCtx, { type: "person", id: endUserBContactId })
     )
     expect(impactMultiple.blockers.some((b) => b.code === "primary_contact")).toBe(true)
+  })
+
+  it("Option A UX: records allocated header discounts on quote sync and supports atomic autoUnlock on Closed Won Deal Scope edits", async () => {
+    const oppId = randomUUID()
+    const funnelId = randomUUID()
+    const quoteId = randomUUID()
+
+    await pg`
+      INSERT INTO opportunities (id, tenant_id, account_id, owner_member_id, opportunity_year, opportunity_number, code, name, project_nature_code, project_natures)
+      VALUES (${oppId}, ${tenant}, ${endUserAId}, 'rep-a', 2026, 806, 'OPP-26-0806', 'Option A Deal Scope Opp', 'L', '["L"]'::jsonb)
+    `
+    await pg`
+      INSERT INTO funnels (id, tenant_id, opportunity_id, name, account_id, pipeline_id, current_stage_id, owner_member_id, currency, primary_quotation_id, deal_scope_mode, status, amount)
+      VALUES (${funnelId}, ${tenant}, ${oppId}, 'Option A Deal Scope Funnel', ${endUserAId}, ${pipelineId}, ${stageWonId}, 'rep-a', 'MYR', null, 'synced', 'won', 900.00)
+    `
+    await pg`
+      INSERT INTO quotations (id, tenant_id, funnel_id, quote_number, series_key, version, is_primary, status, currency, subtotal, discount_total, tax_inclusive, total)
+      VALUES (${quoteId}, ${tenant}, ${funnelId}, 'QM26-OPT-A', 'QM26-OPT-A', 1, true, 'won', 'MYR', 1000.00, 100.00, false, 900.00)
+    `
+    await pg`UPDATE funnels SET primary_quotation_id = ${quoteId} WHERE id = ${funnelId}`
+    await pg`
+      INSERT INTO quotation_line_items (id, tenant_id, quotation_id, description, quantity, unit_price, discount_percent, line_subtotal, line_tax, line_total, sort_order)
+      VALUES
+        (${randomUUID()}, ${tenant}, ${quoteId}, 'Core Server', 1, 800.00, 0, 800.00, 0, 720.00, 0),
+        (${randomUUID()}, ${tenant}, ${quoteId}, 'Training', 1, 200.00, 0, 200.00, 0, 180.00, 1)
+    `
+
+    await inTx((tx) => syncFunnelProductsFromQuote(tx, tenant, funnelId, quoteId))
+    const syncedRows = await pg`
+      SELECT id, unit_price::text, discount::text, total_price::text FROM opportunity_products WHERE funnel_id = ${funnelId} ORDER BY sort_order
+    `
+    expect(syncedRows).toHaveLength(2)
+    expect(syncedRows[0]).toMatchObject({ unit_price: "800.00", discount: "80.00", total_price: "720.00" })
+    expect(syncedRows[1]).toMatchObject({ unit_price: "200.00", discount: "20.00", total_price: "180.00" })
+
+    // Without autoUnlock, editing Closed Won synced Deal Scope remains blocked.
+    runtime.ctx = saCtx
+    const blocked = await saveFunnelProductsAction(funnelId, [
+      { id: syncedRows[0].id, description: "Core Server", quantity: "1", unitPrice: "800.00", discount: "80.00", totalPrice: "720.00" },
+      { id: syncedRows[1].id, description: "Extra Service", quantity: "1", unitPrice: "280.00", discount: "0.00", totalPrice: "280.00" },
+    ])
+    expect(blocked.ok).toBe(false)
+
+    // With autoUnlock: true, saving atomically switches to independent mode and updates funnels.amount.
+    const unlockedSave = await saveFunnelProductsAction(
+      funnelId,
+      [
+        { id: syncedRows[0].id, description: "Core Server", quantity: "1", unitPrice: "800.00", discount: "80.00", totalPrice: "720.00" },
+        { id: syncedRows[1].id, description: "Extra Service", quantity: "1", unitPrice: "280.00", discount: "0.00", totalPrice: "280.00" },
+      ],
+      { autoUnlock: true }
+    )
+    expect(unlockedSave.ok).toBe(true)
+
+    const [funnelAfter] = await pg`SELECT deal_scope_mode, amount::text FROM funnels WHERE id = ${funnelId}`
+    expect(funnelAfter).toEqual({ deal_scope_mode: "independent", amount: "1000.00" })
   })
 })

@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { Plus, Trash2, CheckCircle2, AlertTriangle, Pencil, Save, X, LockOpen, RefreshCw } from "lucide-react"
+import { Plus, Trash2, CheckCircle2, AlertTriangle, Pencil, Save, X, RefreshCw } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -53,24 +53,40 @@ function computeRowNet(qty: string, price: string, discount: string): string {
   return formatCents(Math.max(0, Math.round((q * p - d) * 100)))
 }
 
-function toDraftRows(rows: FunnelProductRow[]): EditableProductRow[] {
-  return rows.map((r, i) => ({
-    localKey: r.id || `row-${i}`,
-    id: r.id,
-    accountId: r.accountId ?? "",
-    productId: r.productId ?? "",
-    projectNatureCode: r.projectNatureCode ?? "",
-    description: r.description,
-    uom: r.uom ?? "",
-    quantity: Number(r.quantity).toString(),
-    unitPrice: Number(r.unitPrice).toFixed(2),
-    discount: Number(r.discount || 0).toFixed(2),
-    totalPrice: Number(r.totalPrice).toFixed(2),
-    quoteNumber: r.quoteNumber,
-    manualTotal:
-      toCents(r.totalPrice) !==
-      Math.max(0, Math.round((Number(r.quantity) * Number(r.unitPrice) - Number(r.discount || 0)) * 100)),
-  }))
+function effectiveRowDiscountCents(
+  row: { quantity: string; unitPrice: string; discount?: string | null; totalPrice: string },
+  unitPriceTaxInclusive: boolean
+): number {
+  const stored = toCents(row.discount)
+  if (stored > 0) return stored
+  if (unitPriceTaxInclusive) return 0
+  const gross = Math.round(Number(row.quantity) * Number(row.unitPrice) * 100)
+  const net = toCents(row.totalPrice)
+  return Math.max(0, gross - net)
+}
+
+function toDraftRows(rows: FunnelProductRow[], unitPriceTaxInclusive = false): EditableProductRow[] {
+  return rows.map((r, i) => {
+    const discCents = effectiveRowDiscountCents(r, unitPriceTaxInclusive)
+    const discountStr = formatCents(discCents)
+    return {
+      localKey: r.id || `row-${i}`,
+      id: r.id,
+      accountId: r.accountId ?? "",
+      productId: r.productId ?? "",
+      projectNatureCode: r.projectNatureCode ?? "",
+      description: r.description,
+      uom: r.uom ?? "",
+      quantity: Number(r.quantity).toString(),
+      unitPrice: Number(r.unitPrice).toFixed(2),
+      discount: discountStr,
+      totalPrice: Number(r.totalPrice).toFixed(2),
+      quoteNumber: r.quoteNumber,
+      manualTotal:
+        toCents(r.totalPrice) !==
+        Math.max(0, Math.round((Number(r.quantity) * Number(r.unitPrice)) * 100) - discCents),
+    }
+  })
 }
 
 export function FunnelProductsPanel({
@@ -79,12 +95,14 @@ export function FunnelProductsPanel({
   links,
   currency,
   canEdit,
+  isWon = false,
   primaryQuotationId,
   primaryQuoteNumber,
   primaryQuoteNet,
   unitPriceTaxInclusive = false,
   dealScopeMode = "synced",
   canToggleMode = false,
+  canResyncPrimary = Boolean(primaryQuotationId),
   catalogProducts,
   projectNatures = [],
   accountFamily = [],
@@ -97,6 +115,7 @@ export function FunnelProductsPanel({
   links?: LinkAccess
   currency: string
   canEdit: boolean
+  isWon?: boolean
   primaryQuotationId: string | null
   primaryQuoteNumber: string | null
   primaryQuoteNet: string | null
@@ -104,12 +123,14 @@ export function FunnelProductsPanel({
   unitPriceTaxInclusive?: boolean
   dealScopeMode?: "synced" | "independent"
   canToggleMode?: boolean
+  canResyncPrimary?: boolean
   catalogProducts: ProductOption[]
   projectNatures?: ProjectNatureOption[]
   accountFamily?: { id: string; name: string; label?: string }[]
   onSave: (
     funnelId: string,
-    rows: FunnelProductInput[]
+    rows: FunnelProductInput[],
+    opts?: { autoUnlock?: boolean }
   ) => Promise<ActionResult<FunnelProductRow[]>>
   onToggleMode?: (
     mode: "synced" | "independent"
@@ -120,13 +141,13 @@ export function FunnelProductsPanel({
   const [savedRows, setSavedRows] = React.useState<FunnelProductRow[]>(initialRows)
   const [prevInitial, setPrevInitial] = React.useState<FunnelProductRow[]>(initialRows)
   const [draft, setDraft] = React.useState<EditableProductRow[]>(() =>
-    toDraftRows(initialRows)
+    toDraftRows(initialRows, unitPriceTaxInclusive)
   )
 
   if (prevInitial !== initialRows) {
     setPrevInitial(initialRows)
     setSavedRows(initialRows)
-    if (!editing) setDraft(toDraftRows(initialRows))
+    if (!editing) setDraft(toDraftRows(initialRows, unitPriceTaxInclusive))
   }
 
   const [togglingMode, setTogglingMode] = React.useState(false)
@@ -134,11 +155,23 @@ export function FunnelProductsPanel({
   const isIndependent = dealScopeMode === "independent"
   const unitPriceLabel = unitPriceTaxInclusive ? "Unit price (incl. tax)" : "Unit price"
   const hasSubaccounts = accountFamily.length > 1
-  const activeRows = editing ? draft : toDraftRows(savedRows)
+  const activeRows = editing ? draft : toDraftRows(savedRows, unitPriceTaxInclusive)
   const totalCents = activeRows.reduce((acc, r) => acc + toCents(r.totalPrice), 0)
   const targetCents = primaryQuotationId && primaryQuoteNet != null ? toCents(primaryQuoteNet) : null
   const diffCents = targetCents == null ? 0 : totalCents - targetCents
   const sumMatched = isIndependent || targetCents == null || diffCents === 0
+  const autoUnlockOnSave = !isIndependent && Boolean(canToggleMode) && (isWon || !sumMatched)
+
+  const distinctQuotes = new Set(savedRows.map((r) => r.quotationId ?? r.quoteNumber).filter(Boolean))
+  const showRowQuoteBadge =
+    distinctQuotes.size > 1 ||
+    (isIndependent && distinctQuotes.size > 0 && savedRows.some((r) => !r.quotationId))
+  const hasAnyDiscount = savedRows.some((r) => effectiveRowDiscountCents(r, unitPriceTaxInclusive) > 0)
+  const totalDiscountCents = savedRows.reduce(
+    (sum, r) => sum + effectiveRowDiscountCents(r, unitPriceTaxInclusive),
+    0
+  )
+  const draftDiscountCents = draft.reduce((sum, r) => sum + toCents(r.discount), 0)
 
   async function handleToggleMode(nextMode: "synced" | "independent") {
     if (!onToggleMode) return
@@ -218,7 +251,7 @@ export function FunnelProductsPanel({
   }
 
   async function handleSave() {
-    if (!sumMatched) {
+    if (!sumMatched && !autoUnlockOnSave) {
       toast.error("Deal Scope total must match the primary quotation net amount excluding tax.")
       return
     }
@@ -240,7 +273,8 @@ export function FunnelProductsPanel({
         unitPrice: r.unitPrice || "0",
         discount: r.discount || "0",
         totalPrice: r.totalPrice || "0.00",
-      }))
+      })),
+      autoUnlockOnSave ? { autoUnlock: true } : undefined
     )
     setSaving(false)
     if (!res.ok) {
@@ -248,60 +282,60 @@ export function FunnelProductsPanel({
       return
     }
     setSavedRows(res.data)
-    setDraft(toDraftRows(res.data))
+    setDraft(toDraftRows(res.data, unitPriceTaxInclusive))
     setEditing(false)
     toast.success("Deal Scope saved")
   }
+
+  const syncQuoteLabel = primaryQuoteNumber ?? "Primary"
+  const showingCustomChip = isIndependent || (editing && autoUnlockOnSave)
 
   return (
     <div className="grid gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <span>
-            Deal Scope total (excl. tax):{" "}
-            <strong className="text-foreground tabular-nums">
-              {formatMoney(formatCents(totalCents), currency)}
-            </strong>
-          </span>
-          {isIndependent ? (
-            <Badge variant="outline" className="gap-1 tabular-nums">
-              Independent Deal Scope
-              {primaryQuotationId && primaryQuoteNet != null
-                ? ` · Primary ${primaryQuoteNumber ?? ""}: ${formatMoney(primaryQuoteNet, currency)}`
-                : ""}
-            </Badge>
+          {showingCustomChip ? (
+            <Badge variant="outline">Custom scope</Badge>
           ) : primaryQuotationId && primaryQuoteNet != null ? (
-            <Badge variant={sumMatched ? "outline" : "destructive"} className="gap-1 tabular-nums">
+            <Badge variant={sumMatched ? "outline" : "destructive"} className="gap-1.5 tabular-nums">
               {sumMatched ? (
                 <CheckCircle2 className="size-3 text-success" />
               ) : (
                 <AlertTriangle className="size-3" />
               )}
-              {sumMatched
-                ? `Matches primary ${primaryQuoteNumber ?? ""} (${formatMoney(primaryQuoteNet, currency)})`
-                : `${formatMoney(formatCents(Math.abs(diffCents)), currency)} ${diffCents > 0 ? "over" : "short of"} primary ${primaryQuoteNumber ?? ""}`}
+              {sumMatched ? (
+                <>
+                  <span>Synced ·</span>
+                  {canOpenRecord(links, "quotation", primaryQuotationId) ? (
+                    <Link href={`/quotations/${primaryQuotationId}`} className="link">
+                      {syncQuoteLabel}
+                    </Link>
+                  ) : (
+                    <span>{syncQuoteLabel}</span>
+                  )}
+                </>
+              ) : (
+                <span>
+                  {syncQuoteLabel} {diffCents > 0 ? "+" : "−"}
+                  {formatMoney(formatCents(Math.abs(diffCents)), currency)}
+                </span>
+              )}
             </Badge>
-          ) : (
-            <Badge variant="outline">Unlocked (no primary quotation selected)</Badge>
-          )}
+          ) : null}
         </div>
 
         {(canToggleMode && onToggleMode) || canEdit ? (
           <div className="flex flex-wrap items-center gap-2">
-            {canToggleMode && onToggleMode ? (
+            {!editing && isIndependent && canToggleMode && onToggleMode && primaryQuotationId && canResyncPrimary ? (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 disabled={togglingMode || editing}
-                onClick={() => handleToggleMode(isIndependent ? "synced" : "independent")}
+                onClick={() => handleToggleMode("synced")}
               >
-                {isIndependent ? <RefreshCw className="size-3.5" /> : <LockOpen className="size-3.5" />}
-                {togglingMode
-                  ? "Updating…"
-                  : isIndependent
-                    ? "Re-sync from Primary"
-                    : "Unlock Deal Scope"}
+                <RefreshCw className="size-3.5" />
+                {togglingMode ? "Syncing…" : `Sync from ${syncQuoteLabel}`}
               </Button>
             ) : null}
             {canEdit ? (
@@ -316,7 +350,7 @@ export function FunnelProductsPanel({
                     size="sm"
                     variant="ghost"
                     onClick={() => {
-                      setDraft(toDraftRows(savedRows))
+                      setDraft(toDraftRows(savedRows, unitPriceTaxInclusive))
                       setEditing(false)
                     }}
                     disabled={saving}
@@ -328,7 +362,7 @@ export function FunnelProductsPanel({
                     type="button"
                     size="sm"
                     onClick={handleSave}
-                    disabled={saving || !sumMatched}
+                    disabled={saving || (!sumMatched && !autoUnlockOnSave)}
                   >
                     <Save className="size-4" />
                     {saving ? "Saving…" : "Save list"}
@@ -340,7 +374,7 @@ export function FunnelProductsPanel({
                   size="sm"
                   variant="outline"
                   onClick={() => {
-                    setDraft(toDraftRows(savedRows))
+                    setDraft(toDraftRows(savedRows, unitPriceTaxInclusive))
                     setEditing(true)
                   }}
                 >
@@ -498,6 +532,20 @@ export function FunnelProductsPanel({
                 </tr>
               ))}
             </tbody>
+            <tfoot>
+              <tr className="border-t bg-muted/20 font-medium">
+                <td colSpan={5 + (hasSubaccounts ? 1 : 0) + (projectNatures.length > 0 ? 1 : 0)} className="px-2 py-2">
+                  Total ({currency})
+                </td>
+                <td className="px-2 py-2 text-right whitespace-nowrap tabular-nums text-muted-foreground">
+                  {draftDiscountCents > 0 ? formatAccounting(-draftDiscountCents) : "—"}
+                </td>
+                <td className="px-2 py-2 text-right whitespace-nowrap tabular-nums">
+                  {formatAccounting(totalCents)}
+                </td>
+                <td />
+              </tr>
+            </tfoot>
           </table>
         </div>
       ) : (
@@ -510,6 +558,9 @@ export function FunnelProductsPanel({
                 <th className="px-3 py-2 whitespace-nowrap font-medium">UOM</th>
                 <th className="px-3 py-2 text-right whitespace-nowrap font-medium">Qty</th>
                 <th className="px-3 py-2 text-right whitespace-nowrap font-medium">{unitPriceLabel} ({currency})</th>
+                {hasAnyDiscount ? (
+                  <th className="px-3 py-2 text-right whitespace-nowrap font-medium">Discount ({currency})</th>
+                ) : null}
                 <th className="px-3 py-2 text-right whitespace-nowrap font-medium">Net {currency} (excl. tax)</th>
               </tr>
             </thead>
@@ -520,6 +571,7 @@ export function FunnelProductsPanel({
                 const hasDetailDesc = trimmedDesc.length > 0 && trimmedDesc.toLowerCase() !== title.toLowerCase()
                 const canToggleExpand = hasDetailDesc && (trimmedDesc.length > 140 || trimmedDesc.includes("\n"))
                 const expanded = expandedIds.has(row.id)
+                const rowDiscountCents = effectiveRowDiscountCents(row, unitPriceTaxInclusive)
                 const toggleExpand = () =>
                   setExpandedIds((prev) => {
                     const next = new Set(prev)
@@ -543,7 +595,7 @@ export function FunnelProductsPanel({
                             {row.productCode}
                           </span>
                         ) : null}
-                        {row.quoteNumber ? (
+                        {showRowQuoteBadge && row.quoteNumber ? (
                           <Badge variant="outline" className="text-[11px]">
                             {row.quotationId
                               ? <RecordReference href={`/quotations/${row.quotationId}`} label={row.quoteNumber} available={canOpenRecord(links, "quotation", row.quotationId)} />
@@ -584,6 +636,11 @@ export function FunnelProductsPanel({
                     <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
                       {formatAccounting(toCents(row.unitPrice))}
                     </td>
+                    {hasAnyDiscount ? (
+                      <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums text-muted-foreground">
+                        {rowDiscountCents > 0 ? formatAccounting(-rowDiscountCents) : "—"}
+                      </td>
+                    ) : null}
                     <td className="px-3 py-2 text-right font-medium whitespace-nowrap tabular-nums">
                       {formatAccounting(toCents(row.totalPrice))}
                     </td>
@@ -596,6 +653,11 @@ export function FunnelProductsPanel({
                 <td colSpan={hasSubaccounts ? 5 : 4} className="px-3 py-2">
                   Total
                 </td>
+                {hasAnyDiscount ? (
+                  <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums text-muted-foreground">
+                    {totalDiscountCents > 0 ? formatAccounting(-totalDiscountCents) : "—"}
+                  </td>
+                ) : null}
                 <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
                   <span className="border-b-3 border-double border-foreground/60 pb-0.5">
                     {formatAccounting(totalCents)}

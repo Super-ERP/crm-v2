@@ -1566,21 +1566,26 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   initialRows={products}
                   links={props.links}
                   currency={currency}
-                  canEdit={
-                    (props.canManageDealScope ?? props.canEdit) &&
-                    status !== "lost" &&
-                    (status !== "won" || dealScopeMode === "independent")
-                  }
+                  canEdit={(props.canManageDealScope ?? props.canEdit) && status !== "lost"}
+                  isWon={status === "won"}
                   primaryQuotationId={primaryQuotationId}
                   primaryQuoteNumber={quoteNumber}
                   primaryQuoteNet={props.primaryQuoteNet ?? null}
                   unitPriceTaxInclusive={dealScopeMode !== "independent" && !!quotations.find((q) => q.id === primaryQuotationId)?.taxInclusive}
                   dealScopeMode={dealScopeMode}
                   canToggleMode={(props.canManageDealScope ?? props.canEdit) && status !== "lost"}
+                  canResyncPrimary={Boolean(
+                    primaryQuotationId &&
+                    isPrimaryEligibleStatus(quotations.find((q) => q.id === primaryQuotationId && !q.deletedAt)?.status)
+                  )}
                   catalogProducts={props.catalogProducts ?? []}
                   projectNatures={props.projectNatureCatalog}
                   accountFamily={props.productAccountFamily ?? []}
-                  onSave={saveFunnelProductsAction}
+                  onSave={async (id, rows, opts) => {
+                    const res = await saveFunnelProductsAction(id, rows, opts)
+                    if (res.ok) router.refresh()
+                    return res
+                  }}
                   onToggleMode={async (mode) => {
                     const res = await setFunnelDealScopeModeAction(funnelId, mode)
                     if (res.ok) router.refresh()
