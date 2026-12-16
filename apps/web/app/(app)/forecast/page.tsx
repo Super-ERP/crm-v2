@@ -32,13 +32,14 @@ export default async function ForecastPage() {
           </h2>
           <p className="text-sm text-muted-foreground">
             Weighted by stage probability across forecast-eligible
-            pipelines. Amounts are grouped by currency — figures in
+            funnels. Amounts are grouped by currency — figures in
             different currencies are never summed together.
           </p>
         </div>
         <p className="text-xs text-muted-foreground">
           Report — derived, read-only. Figures are computed from
-          own Funnel estimates (excl. tax) and inbound allocations (quoted basis, falling back to estimate); nothing
+          own deal values (Deal Scope or primary quotation net excl. tax; manual
+          estimate if neither exists) and inbound allocations (quoted basis, falling back to estimate); nothing
           here is editable. Stages included in the forecast are configured in
           Settings → Funnel Stages.
         </p>

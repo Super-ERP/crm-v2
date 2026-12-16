@@ -4,6 +4,7 @@
 import { accountKindLabel } from "@/lib/account-kind"
 import * as React from "react"
 import Link from "next/link"
+import { RecordReference } from "@/components/record-reference"
 import { useRouter } from "next/navigation"
 import { Building2, MoreHorizontal, Plus } from "lucide-react"
 import type { ColumnDef } from "@tanstack/react-table"
@@ -137,13 +138,12 @@ export function AccountsTable({
         accessorKey: "parentAccountName",
         header: "Parent account",
         cell: ({ row }) =>
-          row.original.parentAccountId ? (
-            <Link
+          row.original.parentAccountId && row.original.parentAccountName ? (
+            <RecordReference
               href={`/accounts/${row.original.parentAccountId}`}
-              className="link"
-            >
-              {row.original.parentAccountName ?? "—"}
-            </Link>
+              label={row.original.parentAccountName}
+              available={row.original.parentCanView}
+            />
           ) : (
             <span className="text-muted-foreground">—</span>
           ),

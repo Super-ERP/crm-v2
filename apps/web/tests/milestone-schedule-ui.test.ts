@@ -42,7 +42,7 @@ describe("explicit milestone setup", () => {
     expect(html).toContain("Mark invoiced")
     expect(html).toContain('aria-label="More actions for Full payment"')
     expect(html).not.toContain("<summary")
-    expect(html).toContain("Pending invoicing")
+    expect(html).toContain("Not yet invoiced")
   })
   it("does not offer splitting or another invoice for an invoiced milestone", () => {
     const html = render([{ ...milestone, status: "invoiced" }])

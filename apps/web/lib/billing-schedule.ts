@@ -62,7 +62,7 @@ export function validateBillingSchedule(
       row.expectedInvoiceYear < 1900 ||
       row.expectedInvoiceYear > 9999
     ) {
-      throw new Error("Every billing row requires a valid expected invoice month and year.")
+      throw new Error(`“${row.title.trim()}” needs an expected invoice month and year. Set it in Payment Milestones.`)
     }
   }
 }

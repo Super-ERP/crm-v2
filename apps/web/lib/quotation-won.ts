@@ -161,7 +161,9 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
   else if (!WON_STARTABLE_STATUSES.includes(i.status)) add("blocker", "status", "This quotation can’t be marked as Won.")
 
   if (i.funnelStatus === "lost" || i.funnelStatus === "on_hold") {
-    add("blocker", "funnel_closed", `This Funnel is ${i.funnelStatus === "lost" ? "Closed Lost" : "On Hold"}. Reopen the Funnel first.`)
+    add("blocker", "funnel_closed", i.funnelStatus === "lost"
+      ? "This Funnel is Closed Lost and can’t be reopened. Clone the Funnel, then duplicate this quotation into the clone."
+      : "This Funnel is On Hold. Reopen the Funnel first.")
   }
   if (i.currencyMismatch) {
     add(

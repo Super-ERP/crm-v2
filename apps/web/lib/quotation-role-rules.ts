@@ -25,7 +25,7 @@ export function isQuotationLapsed(validUntil: string | null | undefined, today: 
 /** Error for a lapsed quotation, or null when the action may go ahead. */
 export function lapsedQuotationBlocker(validUntil: string | null | undefined, today: string, manageAny: boolean, action: "sent" | "won"): string | null {
   if (!isQuotationLapsed(validUntil, today) || manageAny) return null
-  return `This quotation's Valid Until date (${validUntil}) has passed, so it can't be ${action}. Create a revision with a new Valid Until date and get it approved, or ask Sales Admin.`
+  return `This quotation's Valid Until date (${validUntil}) has passed, so it can't be ${action}. Use Return to Draft (approved) or Create revision (sent), set a new Valid Until date and get it approved, or ask Sales Admin.`
 }
 
 /**

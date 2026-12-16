@@ -23,7 +23,7 @@ import { CRM_TERMS } from "@/lib/crm-terminology"
 import { usePermissions } from "@/components/command-palette"
 import { PERMISSIONS } from "@/lib/permissions"
 import { BILLING_MONTHS } from "@/lib/billing-schedule"
-import { canRevertInvoicedMilestone } from "@/lib/payment-milestone-lifecycle"
+import { canRevertInvoicedMilestone, MILESTONE_PHASE_OPTIONS } from "@/lib/payment-milestone-lifecycle"
 import * as React from "react"
 import { RecordHeaderActions } from "@/components/record-header-actions"
 import { useRecordEditor } from "@/hooks/use-record-editor"
@@ -36,35 +36,30 @@ import {
   FieldRow,
   FieldSection,
   RelatedCard,
-  useSaveField,
 } from "@/components/detail-page"
+import { RecordReference } from "@/components/record-reference"
+import { canOpenRecord, type LinkAccess } from "@/lib/record-link-access"
 import { InlineValue } from "@/components/inline-value"
 import { StagePathView, type PathStep } from "@/components/stage-path-view"
 import { formatDate, formatMoney } from "@/lib/format"
-import { paymentMilestoneStatus } from "@/db/schema"
 import {
   revertMilestoneInvoiced,
   updateFunnelMilestone,
-  type FunnelMilestoneUpdateInput,
   type PaymentMilestoneDetail,
 } from "./actions"
-
-const STATUS_ORDER = paymentMilestoneStatus.enumValues
-const STATUS_LABELS: Record<(typeof STATUS_ORDER)[number], string> = {
-  pending_invoicing: "Pending invoicing",
-  invoiced: "Invoiced",
-}
 
 /** Planning-only milestone detail. Finance documents are intentionally absent. */
 export function PaymentMilestoneDetailBody({
   milestone: initial,
+  links,
   funnelProducts = [],
   accountFamily = [],
   canManage,
   canReverse,
 }: {
   milestone: PaymentMilestoneDetail
-  funnelProducts?: { id: string; description: string; totalPrice: string }[]
+  links?: LinkAccess
+  funnelProducts?: { id: string; productId?: string | null; description: string; totalPrice: string }[]
   accountFamily?: { id: string; name: string; label?: string }[]
   canManage: boolean
   canReverse?: boolean
@@ -76,6 +71,7 @@ export function PaymentMilestoneDetailBody({
   const editor = useRecordEditor({ initial, onSave: async (_draft, changes) => updateFunnelMilestone(initial.id, changes) })
   const milestone = editor.record
   const productOptions = funnelProducts.length ? funnelProducts : (milestone.funnelProducts ?? [])
+  const catalogProductId = funnelProducts.find((p) => p.id === milestone.opportunityProductId)?.productId
   const familyOptions = accountFamily.length ? accountFamily : (milestone.accountFamily ?? [])
   const resolvedProductDescription =
     productOptions.find((p) => p.id === milestone.opportunityProductId)?.description ??
@@ -102,9 +98,6 @@ export function PaymentMilestoneDetailBody({
   ) => {
     editor.stage(patch)
   }
-  const saveStatus = useSaveField((patch: FunnelMilestoneUpdateInput) =>
-    updateFunnelMilestone(milestone.id, patch)
-  )
   const [pending, startTransition] = React.useTransition()
   const [markInvoicedOpen, setMarkInvoicedOpen] = React.useState(false)
   const [revertOpen, setRevertOpen] = React.useState(false)
@@ -120,13 +113,14 @@ export function PaymentMilestoneDetailBody({
   const editable = canManage && !historyLocked
   const canEditPeriod = canManage && editor.editing
   const canEditAmount = editable && editor.editing
-  const currentIndex = STATUS_ORDER.indexOf(milestone.status)
-  const steps: PathStep[] = STATUS_ORDER.map((status, index) => ({
-    id: status,
-    label: STATUS_LABELS[status],
+  const phase = milestone.status === "invoiced" ? "invoiced" : (milestone.phase ?? "planned")
+  const currentIndex = MILESTONE_PHASE_OPTIONS.findIndex((option) => option.value === phase)
+  const steps: PathStep[] = MILESTONE_PHASE_OPTIONS.map(({ value, label }, index) => ({
+    id: value,
+    label,
     // Invoiced is terminal: once reached it shows as completed, not in progress.
     state:
-      index < currentIndex || (index === currentIndex && index === STATUS_ORDER.length - 1)
+      index < currentIndex || (index === currentIndex && index === MILESTONE_PHASE_OPTIONS.length - 1)
         ? "done"
         : index === currentIndex
           ? "current"
@@ -176,7 +170,7 @@ export function PaymentMilestoneDetailBody({
               </div>
             )}
             {canViewQuote && milestone.quotationId ? <Link className="link text-sm" href={`/quotations/${milestone.quotationId}?tab=milestones`}>Edit payment plan</Link> : null}
-            {historyLocked ? <p className="text-xs text-muted-foreground">Finance history is locked. Expected invoice month/year and Funnel product can still be updated.</p> : null}
+            {historyLocked ? <p className="text-xs text-muted-foreground">Finance history is locked. Expected invoice month/year and Deal Scope item can still be updated.</p> : null}
           </CardContent>
         </Card>
 
@@ -185,7 +179,7 @@ export function PaymentMilestoneDetailBody({
             ...(milestone.funnelId
               ? [{ kind: "funnel" as const, label: milestone.funnelName || "Funnel", href: `/funnel/${milestone.funnelId}?tab=milestones` }]
               : []),
-            ...(milestone.projectId
+            ...(milestone.projectId && canOpenRecord(links, "project", milestone.projectId)
               ? [{ kind: "project" as const, label: "Project", href: `/projects/${milestone.projectId}` }]
               : []),
             ...(canViewQuote && milestone.quotationId
@@ -227,8 +221,14 @@ export function PaymentMilestoneDetailBody({
                       onClick={(e) => {
                         e.preventDefault()
                         startTransition(async () => {
-                          await saveStatus({ status: "invoiced" })
+                          const res = await updateFunnelMilestone(milestone.id, { status: "invoiced" })
+                          if (!res.ok) {
+                            showActionError(res)
+                            return
+                          }
+                          toast.success("Milestone marked as invoiced")
                           setMarkInvoicedOpen(false)
+                          router.refresh()
                         })
                       }}
                     >
@@ -243,13 +243,13 @@ export function PaymentMilestoneDetailBody({
                 <AlertDialogTrigger
                   render={
                     <Button variant="outline" className="mt-4" disabled={pending || editor.editing}>
-                      Revert to pending invoicing
+                      Undo invoiced
                     </Button>
                   }
                 />
                 <AlertDialogContent>
                   <AlertDialogHeader>
-                    <AlertDialogTitle>Revert milestone to pending invoicing?</AlertDialogTitle>
+                    <AlertDialogTitle>Undo invoiced on this milestone?</AlertDialogTitle>
                     <AlertDialogDescription>
                       This unlocks &ldquo;{milestone.title}&rdquo; ({plannedMoney(milestone.amount)}) so it can be edited, split, or removed from the payment schedule.
                     </AlertDialogDescription>
@@ -282,14 +282,14 @@ export function PaymentMilestoneDetailBody({
                             showActionError(res)
                             return
                           }
-                          toast.success("Milestone reverted to pending invoicing")
+                          toast.success("Milestone is no longer marked invoiced")
                           setRevertOpen(false)
                           setRevertReason("")
                           router.refresh()
                         })
                       }}
                     >
-                      Revert to pending invoicing
+                      Undo invoiced
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </AlertDialogContent>
@@ -328,13 +328,13 @@ export function PaymentMilestoneDetailBody({
                   <FieldRow label="Expected invoice year">
                     {canEditPeriod ? <InlineValue type="number" value={String(milestone.expectedInvoiceYear ?? "")} display={milestone.expectedInvoiceYear ?? "Not set"} onSave={year => saveField({ expectedInvoiceYear: Number(year) })} /> : milestone.expectedInvoiceYear || "Not set"}
                   </FieldRow>
-                  <FieldRow label="Funnel product">
+                  <FieldRow label="Deal Scope item">
                     {canManage && editor.editing && productOptions.length > 0 ? (
                       <Select
                         value={milestone.opportunityProductId || "__none__"}
                         onValueChange={(value) => saveField({ opportunityProductId: value === "__none__" ? null : value })}
                       >
-                        <SelectTrigger width="full" aria-label="Funnel product">
+                        <SelectTrigger width="full" aria-label="Deal Scope item">
                           <SelectValue placeholder="Whole deal (flexible)" />
                         </SelectTrigger>
                         <SelectContent alignItemWithTrigger={false}>
@@ -345,7 +345,9 @@ export function PaymentMilestoneDetailBody({
                         </SelectContent>
                       </Select>
                     ) : (
-                      resolvedProductDescription || "Whole deal (flexible)"
+                      canOpenRecord(links, "product", catalogProductId)
+                        ? <RecordReference href={`/products/${catalogProductId}`} label={resolvedProductDescription || "View product"} />
+                        : resolvedProductDescription || "Whole deal (flexible)"
                     )}
                   </FieldRow>
                   {familyOptions.length > 1 || resolvedAccountName ? (
@@ -366,7 +368,9 @@ export function PaymentMilestoneDetailBody({
                           </SelectContent>
                         </Select>
                       ) : (
-                        resolvedAccountName || "Default customer"
+                        resolvedAccountName && milestone.accountId
+                          ? <RecordReference href={`/accounts/${milestone.accountId}`} label={resolvedAccountName} available={canOpenRecord(links, "account", milestone.accountId)} />
+                          : resolvedAccountName || "Default customer"
                       )}
                     </FieldRow>
                   ) : null}

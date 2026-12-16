@@ -18,7 +18,7 @@ describe('milestone progressive disclosure',()=>{
  it('renders the same core table without duplicated remarks/due columns and without unsupported record links',()=>{
   const html=renderToStaticMarkup(createElement(PaymentMilestoneTable,{rows:[row],currency:'MYR',linkRecords:false}))
   expect(html).toContain('Search milestones…');expect(html).toContain('Columns');expect(html).toContain('Export');expect(html).toContain('Per page');
-  expect(html).toContain('Expected invoice');expect(html).toContain('Pending invoicing');expect(html).toContain('Show details for Deposit')
+  expect(html).toContain('Expected invoice');expect(html).toContain('Not yet invoiced');expect(html).toContain('Show details for Deposit')
   expect(html).not.toContain('Secondary remarks');expect(html).not.toContain('/payment-milestones/m');expect(html).not.toContain('Payment due date')
  })
  it('uses identical column structure and statuses for read and edit modes',()=>{
@@ -27,7 +27,7 @@ describe('milestone progressive disclosure',()=>{
   const edit=renderToStaticMarkup(createElement(BillingScheduleEditor,props))
   const headers=(html:string)=>html.match(/<thead[\s\S]*?<\/thead>/)?.[0]
   expect(headers(read)).toBe(headers(edit))
-  expect(read).toContain('Pending invoicing');expect(edit).toContain('Pending invoicing')
+  expect(read).toContain('Not yet invoiced');expect(edit).toContain('Not yet invoiced')
   expect(read).not.toContain('<input');expect(edit).toContain('data-slot="select-trigger"')
   expect(edit).toContain('sticky left-0');expect(edit).toContain('required=""')
  })

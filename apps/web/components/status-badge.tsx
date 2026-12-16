@@ -69,6 +69,7 @@ export function statusTone(status: string): StatusTone {
 const PILL_CLASS = "rounded-full"
 
 function defaultLabel(status: string) {
+  if (status === "pending_invoicing") return "Not yet invoiced"
   if (!status) return status
   return status
     .replace(/_/g, " ")

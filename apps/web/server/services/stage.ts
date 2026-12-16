@@ -661,13 +661,13 @@ async function assertWonReopenAllowed(
   const row = rows[0]
   if (!row) return null
   if (row.won_quote) {
-    return `Use Undo Won on ${row.won_quote} to reopen this Closed Won Funnel.`
+    return `Use Undo Won on ${row.won_quote} to reopen this Closed Won Funnel. Sales Admin or an Admin can do this.`
   }
   if (row.has_invoiced_or_finance) {
     return "Cannot reopen this Closed Won Funnel because it has invoiced milestones or active finance documents."
   }
   if (row.has_project) {
-    return "Cannot reopen this Closed Won Funnel because a delivery Project is linked. Archive or unlink the Project first."
+    return "Cannot reopen this Closed Won Funnel because a delivery Project is linked. Request Void on that Project first."
   }
   return null
 }

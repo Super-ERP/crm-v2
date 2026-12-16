@@ -168,10 +168,15 @@ export async function getCommitSetup(funnelId:string) {
     code:funnel.projectCode || parent?.projectCode || '',
     codes,
     quote:quote?{id:quote.id,number:quote.quoteNumber,net:quoteNet(quote)}:null,
+    /** What the plan must add up to: Deal Scope when unlocked, otherwise the quotation net. */
+    targetNet,
+    independentScope:funnel.dealScopeMode === "independent",
     lines:items,
     funnelProducts: funnelProducts.map(p => ({ id: p.id, description: p.description, accountId: p.accountId, totalPrice: p.totalPrice })),
     familyAccounts: (family?.allAccounts ?? []).map(m => ({ id: m.id, name: m.name, label: m.code ? `${m.name} (${m.code})` : m.name })),
     lockedIds,
+    /** Only truly invoiced rows; a locked row may just have an open finance document. */
+    invoicedIds:rows.filter(row=>row.status==='invoiced').map(row=>row.id),
     rows:[
       ...(ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW) ? rows : []).map(row=>({
         id:row.id,

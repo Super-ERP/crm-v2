@@ -24,7 +24,7 @@ vi.mock("@/lib/access-scope", () => ({
   ownerScope: vi.fn(),
 }))
 // The pending Won request lock is covered by tests/quotation-won-db.test.ts.
-vi.mock("@/server/services/quotation-won", () => ({ assertNoPendingWonRequest: vi.fn() }))
+vi.mock("@/server/services/quotation-won", () => ({ assertNoPendingWonRequest: vi.fn(), assertNoPendingWonRequestOnFunnel: vi.fn() }))
 vi.mock("@/server/audit", () => ({ writeAudit: mocks.writeAudit }))
 vi.mock("@/server/services/activity", () => ({ logActivity: vi.fn() }))
 vi.mock("@/server/services/quote-sync", () => ({

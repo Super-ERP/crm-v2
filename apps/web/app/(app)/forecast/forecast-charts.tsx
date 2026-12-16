@@ -100,26 +100,29 @@ export function ForecastCharts({
     return out
   }, [rows])
 
-  // Chart 2 — pipeline weighted amount per stage, ordered by sort_order, kept
-  // per currency. v_pipeline_summary already returns one row per (stage,
-  // currency); aggregate only within a currency across pipelines sharing a stage.
+  // Chart 2 — weighted value per stage, kept per currency, from the same rows as
+  // the rest of the page. The pipeline summary only supplies the stage order;
+  // stages it does not know (inbound deals) go last.
   const stageByCurrency = React.useMemo(() => {
-    const byCur = new Map<string, Map<string, StageDatum>>()
+    const order = new Map<string, number>()
     for (const p of pipeline) {
-      const currency = p.currency ?? "MYR"
-      const map = byCur.get(currency) ?? new Map<string, StageDatum>()
       const key = p.stageName ?? p.stageCode ?? "—"
+      order.set(key, Math.min(order.get(key) ?? p.sortOrder, p.sortOrder))
+    }
+    const byCur = new Map<string, Map<string, StageDatum>>()
+    for (const r of rows) {
+      const currency = r.currency ?? "MYR"
+      const map = byCur.get(currency) ?? new Map<string, StageDatum>()
+      const key = r.stageName ?? r.stageCode ?? "—"
       const existing = map.get(key) ?? {
-        sortOrder: p.sortOrder,
-        stage: p.stageName ?? p.stageCode ?? "—",
-        stageCode: p.stageCode ?? p.stageName ?? "—",
+        sortOrder: order.get(key) ?? Number.MAX_SAFE_INTEGER,
+        stage: key,
+        stageCode: r.stageCode ?? key,
         weightedAmount: 0,
         opportunityCount: 0,
       }
-      existing.weightedAmount += Number(p.weightedAmount ?? 0)
-      existing.opportunityCount += Number(p.opportunityCount ?? 0)
-      // keep the lowest sort_order seen for a stable position
-      existing.sortOrder = Math.min(existing.sortOrder, p.sortOrder)
+      existing.weightedAmount += Number(r.weightedValue ?? 0)
+      existing.opportunityCount += 1
       map.set(key, existing)
       byCur.set(currency, map)
     }
@@ -131,7 +134,7 @@ export function ForecastCharts({
       )
     }
     return out
-  }, [pipeline])
+  }, [rows, pipeline])
 
   const currencies = React.useMemo(() => {
     const set = new Set<string>()
@@ -276,7 +279,7 @@ export function ForecastCharts({
                             formatter={(value, _name, item) => (
                               <div className="flex flex-1 justify-between gap-3 leading-none">
                                 <span className="text-muted-foreground">
-                                  {item?.payload?.opportunityCount ?? 0} open
+                                  {item?.payload?.opportunityCount ?? 0} funnel{item?.payload?.opportunityCount === 1 ? "" : "s"}
                                 </span>
                                 <span className="font-mono font-medium tabular-nums">
                                   {formatMoney(Number(value), currency)}

@@ -1,5 +1,7 @@
 "use client"
 
+import { RecordReference } from "@/components/record-reference"
+import { canOpenRecord, type LinkAccess } from "@/lib/record-link-access"
 import { useConversionDuplicateCheck } from "@/hooks/use-conversion-duplicate-check"
 import * as React from "react"
 import { useRouter } from "next/navigation"
@@ -196,7 +198,7 @@ function ConversionDecision({ row, decision, unavailable = false }: { row: LeadC
         {row.inputSnapshot.createOpportunity && <LeadConversionSection kind="opportunity" description="Submitted by Sales">
           <dl className="grid gap-4 sm:grid-cols-2">
             <ApprovalFact label="Project Nature">{row.inputSnapshot.projectNatureCode || "—"}</ApprovalFact>
-            <ApprovalFact label="Expected close date">{row.inputSnapshot.expectedCloseDate || "—"}</ApprovalFact>
+            <ApprovalFact label="Expected close date">{row.inputSnapshot.expectedCloseDate ? formatDate(row.inputSnapshot.expectedCloseDate) : "—"}</ApprovalFact>
             <div className="sm:col-span-2"><ApprovalFact label="Opportunity name">{row.inputSnapshot.opportunityName || row.opportunityName || "—"}</ApprovalFact></div>
             <div className="sm:col-span-2"><ApprovalFact label="Funnel name">{row.inputSnapshot.funnelName || row.inputSnapshot.opportunityName || "—"}</ApprovalFact></div>
           </dl>
@@ -302,7 +304,7 @@ function conversionDecisionActions(row: LeadConversionApprovalRow, incoming: boo
   return row.canCancel ? <ConversionDecision row={row} decision="cancelled" /> : null
 }
 
-function ConversionDetails({ row }: { row: LeadConversionApprovalRow }) {
+function ConversionDetails({ row, links }: { row: LeadConversionApprovalRow; links?: LinkAccess }) {
   const input = row.inputSnapshot
   const address = Object.values(input.newAccount?.address ?? {}).filter(Boolean).join(", ")
   const fallbackName = `${row.companyName || row.leadName} opportunity`
@@ -310,9 +312,9 @@ function ConversionDetails({ row }: { row: LeadConversionApprovalRow }) {
     <ApprovalSection title="Account">
       <ApprovalFacts>
         <ApprovalFact label={input.existingAccountId ? "Existing account" : input.parentAccountId ? "New subaccount" : "New account"}>
-          {row.accountName ?? row.companyName ?? "—"}
+          {input.existingAccountId ? <RecordReference href={`/accounts/${input.existingAccountId}`} label={row.accountName ?? row.companyName ?? "Account"} available={canOpenRecord(links, "account", input.existingAccountId)} /> : row.accountName ?? row.companyName ?? "—"}
           {input.parentAccountId ? (
-            <span className="block text-muted-foreground">Parent: {row.parentAccountName || input.parentAccountId}</span>
+            <span className="block text-muted-foreground">Parent: <RecordReference href={`/accounts/${input.parentAccountId}`} label={row.parentAccountName} available={canOpenRecord(links, "account", input.parentAccountId)} /></span>
           ) : null}
         </ApprovalFact>
         <ApprovalFact label="Contact">{row.leadName}<span className="block text-muted-foreground">{[row.email ?? "No email", row.phone].filter(Boolean).join(" · ")}</span></ApprovalFact>
@@ -328,7 +330,7 @@ function ConversionDetails({ row }: { row: LeadConversionApprovalRow }) {
     {input.createOpportunity ? <ApprovalSection title="Opportunity & Funnel">
       <ApprovalFacts>
         <ApprovalFact label={input.existingOpportunityId ? "Existing Opportunity" : "Opportunity"}>
-          {row.existingOpportunityName || input.opportunityName || fallbackName}
+          {input.existingOpportunityId ? <RecordReference href={`/opportunities/${input.existingOpportunityId}`} label={row.existingOpportunityName} available={canOpenRecord(links, "opportunity", input.existingOpportunityId)} /> : input.opportunityName || fallbackName}
         </ApprovalFact>
         <ApprovalFact label="Funnel">{input.funnelName || input.opportunityName || fallbackName}</ApprovalFact>
         <ApprovalFact label="Project Nature">{input.projectNatureCode || "Missing — cancel and resubmit"}</ApprovalFact>
@@ -342,7 +344,7 @@ function ConversionDetails({ row }: { row: LeadConversionApprovalRow }) {
 }
 
 /** Compact status for the Lead page: progress, outcome and the next action, without repeating the Lead header. */
-export function LeadConversionStatus({ row, incoming }: { row: LeadConversionApprovalRow; incoming: boolean }) {
+export function LeadConversionStatus({ row, incoming, links }: { row: LeadConversionApprovalRow; incoming: boolean; links?: LinkAccess }) {
   const canDecide = incoming && row.canDecide !== false
   const readiness = useConversionReadiness(row, canDecide && row.status === "pending")
   const actions = conversionDecisionActions(row, incoming, readiness)
@@ -356,14 +358,14 @@ export function LeadConversionStatus({ row, incoming }: { row: LeadConversionApp
     {canDecide ? <ReadinessNotice readiness={readiness}/> : null}
     {row.status === "pending" ? <details className="group rounded-md border">
       <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 px-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">Submitted details<ChevronDown className="size-4 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden/></summary>
-      <div className="space-y-6 border-t p-3"><ConversionDetails row={row}/></div>
+      <div className="space-y-6 border-t p-3"><ConversionDetails row={row} links={links}/></div>
     </details> : null}
     {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     {row.status === "pending" && row.canCancel ? <p className="text-xs text-muted-foreground">To change the submitted details, cancel the request and convert again.</p> : null}
   </section>
 }
 
-export function LeadConversionApprovalCard({ row, incoming }: { row: LeadConversionApprovalRow; incoming: boolean }) {
+export function LeadConversionApprovalCard({ row, incoming, links }: { row: LeadConversionApprovalRow; incoming: boolean; links?: LinkAccess }) {
   const confirmed = !!row.accountConfirmedBy
   const canDecide = incoming && row.canDecide !== false
   const readiness = useConversionReadiness(row, canDecide && row.status === "pending")
@@ -376,7 +378,7 @@ export function LeadConversionApprovalCard({ row, incoming }: { row: LeadConvers
         : "Confirms the Account details and Account Code, then sends the request to the salesperson’s reporting Sales Manager."}</p>
     </ApprovalSection> : null}
     <ApprovalOutcome label={row.status === "cancelled" ? "Cancellation note" : "Rejection reason"} text={row.rejectionReason} tone="danger"/>
-    <ConversionDetails row={row}/>
+    <ConversionDetails row={row} links={links}/>
     <ApprovalRequestMetadata row={row.status === "pending" && !confirmed ? { ...row, approverName: "Sales Admin review pool" } : row} incoming={incoming}/>
     {row.status === "pending" && row.canCancel ? <p className="text-xs text-muted-foreground">These are the submitted conversion details. To change them, cancel and resubmit the request.</p> : null}
   </ApprovalReviewFrame>

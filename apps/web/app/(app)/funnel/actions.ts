@@ -387,6 +387,7 @@ export type OpportunityDetail = {
     netValue: string
     total: string
     currency: string
+    taxInclusive: boolean
     isPrimary: boolean
     realisationKind: string | null
     validUntil: string | null

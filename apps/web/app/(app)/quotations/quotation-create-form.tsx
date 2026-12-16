@@ -483,8 +483,8 @@ export function QuotationCreateForm({
                         label: o.name,
                       }))}
                       placeholder="Select a funnel…"
-                      searchPlaceholder="Search pipelines…"
-                      emptyMessage="No pipelines found."
+                      searchPlaceholder="Search funnels…"
+                      emptyMessage="No funnels found."
                       aria-invalid={!!fieldState.error}
                     />
                   </FormControl>
@@ -539,7 +539,7 @@ export function QuotationCreateForm({
                       placeholder="Select client / billing account…"
                     />
                   </FormControl>
-                  <p className="text-xs text-muted-foreground">Pick the parent or specific subaccount this quotation bills to (updates quote code when billed to a subaccount).</p>
+                  <p className="text-xs text-muted-foreground">Pick the parent or specific subaccount this quotation bills to (updates quotation code when billed to a subaccount).</p>
                   <FormMessage />
                 </FormItem>
               )}
@@ -548,7 +548,7 @@ export function QuotationCreateForm({
 
           <details className="rounded-md border px-4 py-3 sm:col-span-2">
             <summary className="cursor-pointer font-medium marker:text-muted-foreground">
-              Optional quote settings
+              Optional quotation settings
               <span className="mt-1 block text-xs font-normal text-muted-foreground">
                 Defaults are applied. Open to change tax, validity, contact, discount, or customer terms.
               </span>

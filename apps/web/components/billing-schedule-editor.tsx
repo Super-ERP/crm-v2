@@ -12,6 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 import { StatusBadge } from "./status-badge"
 import { MilestoneBalances } from "./milestone-balances"
 import { formatDate, formatMoney } from "@/lib/format"
+import { MILESTONE_PHASE_OPTIONS, type MilestonePhase } from "@/lib/payment-milestone-lifecycle"
 import {
   BILLING_MONTHS,
   amountFromPercent,
@@ -47,6 +48,7 @@ export function BillingScheduleEditor({
   quotations = [],
   dealScopeMode = "synced",
   lockedIds = [],
+  phases,
   targetNet = null,
   disabled = false,
   dateOnly = false,
@@ -67,6 +69,8 @@ export function BillingScheduleEditor({
   quotations?: { id: string; quoteNumber: string; status: string; isPrimary?: boolean; realisationKind?: string | null }[]
   dealScopeMode?: "synced" | "independent"
   lockedIds?: string[]
+  /** Saved rows' billing phase by id; unsaved rows show Planned. Without it the stored status shows. */
+  phases?: Record<string, MilestonePhase>
   targetNet?: string | null
   disabled?: boolean
   dateOnly?: boolean
@@ -230,6 +234,7 @@ export function BillingScheduleEditor({
               const open = expanded.includes(key)
               const id = `${prefix}-${index}`
               const problem = errors[index] || {}
+              const phase = (row.id && phases?.[row.id]) || "planned"
               const rowLocked = isRowLocked(row)
               const colSpan =
                 6 +
@@ -529,7 +534,11 @@ export function BillingScheduleEditor({
                     </TableCell>
 
                     <TableCell>
-                      <StatusBadge status={row.status || "pending_invoicing"} />
+                      {phases ? (
+                        <StatusBadge status={phase} label={MILESTONE_PHASE_OPTIONS.find(option => option.value === phase)?.label} />
+                      ) : (
+                        <StatusBadge status={row.status || "pending_invoicing"} />
+                      )}
                     </TableCell>
 
                     <TableCell>

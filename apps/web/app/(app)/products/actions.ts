@@ -144,6 +144,7 @@ export async function listProductDeals(
       .where(
         and(
           eq(opportunityProducts.productId, productId),
+          isNull(funnels.deletedAt),
           ownerScope(funnels.ownerMemberId, visible)
         )
       )
@@ -154,7 +155,7 @@ export async function listProductDeals(
 /**
  * Quotations whose line items reference this product ("where used"), newest
  * first, scoped to what the caller can see. Powers the product detail page's
- * "Used in quotes" tab.
+ * "Used in quotations" tab.
  */
 export async function listProductUsage(
   productId: string

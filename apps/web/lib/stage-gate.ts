@@ -454,7 +454,7 @@ export function requiresApprovalForTransition(
     if (commit) return from.sortOrder >= commit.sortOrder && to.sortOrder < commit.sortOrder
     return from.code?.toLowerCase() === "4a" || (from.kind === "WON" && to.code?.toLowerCase() !== "4a")
   }
-  if (commit) return from.sortOrder < commit.sortOrder &&
+  if (commit) return (from.kind === "PARKED" || from.sortOrder < commit.sortOrder) &&
     (to.kind === "WON" || (to.kind === "OPEN" && to.sortOrder >= commit.sortOrder))
   return to.code?.toLowerCase() === "4a" || (to.kind === "WON" && from.code?.toLowerCase() !== "4a")
 }

@@ -1,6 +1,7 @@
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { BusinessTimezoneProvider } from "@/components/table-controls/business-timezone"
 import type { CSSProperties } from "react"
+import { headers } from "next/headers"
 import { redirect } from "next/navigation"
 import { eq } from "drizzle-orm"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
@@ -15,6 +16,7 @@ import { db } from "@/db"
 import { member, organization } from "@/db/schema"
 import { getEntitledModuleMap } from "@/lib/modules.server"
 import { getDeploymentAccess } from "@/lib/deployment-control"
+import { REQUEST_PATH_HEADER, signInPath } from "@/lib/safe-callback-url"
 import { LicenseReadOnlyError } from "@/lib/write-access"
 
 export default async function AppLayout({
@@ -31,7 +33,7 @@ export default async function AppLayout({
     }
     throw error
   }
-  if (!ctx) redirect("/sign-in")
+  if (!ctx) redirect(signInPath((await headers()).get(REQUEST_PATH_HEADER)))
 
   async function loadTenants(userId: string, isPlatformSuperadmin: boolean) {
     if (isPlatformSuperadmin) {

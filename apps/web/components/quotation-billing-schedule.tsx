@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { PencilIcon, PlusIcon } from "lucide-react"
 import { formatMoney } from "@/lib/format"
+import type { MilestonePhase } from "@/lib/payment-milestone-lifecycle"
 import {
   BILLING_MONTHS,
   validateBillingSchedule,
@@ -28,16 +29,18 @@ import { MilestoneRowActions } from "./milestone-row-actions"
 type ScheduleRow = BillingScheduleInput & {
   id?: string
   status?: string
+  phase?: MilestonePhase
   description?: string | null
   dueDate?: string | null
   invoiceNumber?: string | null
   invoiceDate?: string | null
 }
 
-/** Editable copy: the invoice reference is display only and never goes back to the server. */
+/** Editable copy: the phase and invoice reference are display only and never go back to the server. */
 function draftRows(rows: ScheduleRow[]): ScheduleRow[] {
   return rows.map(row => {
     const draft = { ...row }
+    delete draft.phase
     delete draft.invoiceNumber
     delete draft.invoiceDate
     return draft
@@ -355,6 +358,7 @@ export function QuotationBillingSchedule({
             quotations={quotations}
             dealScopeMode={dealScopeMode}
             lockedIds={effectiveLockedIds}
+            phases={Object.fromEntries(initial.flatMap(row => (row.id && row.phase ? [[row.id, row.phase]] : [])))}
             targetNet={netValue}
             disabled={pending}
             dateOnly={dateOnly}

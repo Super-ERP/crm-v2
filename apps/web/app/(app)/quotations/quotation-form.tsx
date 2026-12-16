@@ -89,6 +89,8 @@ import {
   QUOTATION_CONTENT_LIMITS,
   snapshotQuotationLineDescription,
 } from "@/lib/quotation-content"
+import { RecordReference } from "@/components/record-reference"
+import { canOpenRecord, type LinkAccess } from "@/lib/record-link-access"
 import { quotationActionsFor } from "@/lib/quotation-transitions"
 import { canCreateQuotationRevision } from "@/lib/quotation-revision-policy"
 import { realisationKindLabel } from "@/lib/quotation-won"
@@ -187,6 +189,7 @@ export function QuotationForm({
   hasExistingPrimary = false,
   pendingWonRequest = false,
   perms = ALL_QUOTATION_PERMS,
+  links,
 }: {
   detail: QuotationDetail
   preview?: QuotationDocument | null
@@ -212,6 +215,8 @@ export function QuotationForm({
   pendingWonRequest?: boolean
   documents?: SectionDocument[]
   perms?: QuotationPerms
+  /** Related records this viewer can open. */
+  links?: LinkAccess
 }) {
   const router = useRouter()
   const { quotation, lines, opportunityName } = detail
@@ -358,6 +363,8 @@ export function QuotationForm({
   const [billToAccounts, setBillToAccounts] = React.useState<{ id: string; name: string }[]>(initialBillToAccounts)
   const [accountFamily, setAccountFamily] = React.useState<QuotationAccountFamilyOption[]>(initialAccountFamily)
   const [billingContacts, setBillingContacts] = React.useState(contacts)
+  const lineItemsRef = React.useRef<HTMLDivElement>(null)
+  const attentionContact = contacts.find((contact) => contact.id === quotation.attentionContactId)
   const [billingAccount, setBillingAccount] = React.useState(preview?.account ?? null)
   const watchedAttentionContactId = useWatch({ control: form.control, name: "attentionContactId" })
   const [billingLoading, setBillingLoading] = React.useState(false)
@@ -622,8 +629,8 @@ export function QuotationForm({
             {lapsed && !isAccepted ? (
               <StatusCallout tone={perms.canManageAny ? "warning" : "danger"}>
                 {perms.canManageAny
-                  ? `The Valid Until date (${quotation.validUntil}) has passed. You can still send it or mark it won; this is recorded in the audit log.`
-                  : `The Valid Until date (${quotation.validUntil}) has passed, so it can't be sent or won. Create a revision with a new Valid Until date, or ask Sales Admin.`}
+                  ? `The Valid Until date (${formatDate(quotation.validUntil)}) has passed. You can still send it or mark it won; this is recorded in the audit log.`
+                  : `The Valid Until date (${formatDate(quotation.validUntil)}) has passed, so it can't be sent or won. ${quotation.status === "draft" ? "Set a new Valid Until date" : quotation.status === "approved" ? "Use Return to Draft and set a new Valid Until date" : "Create a revision with a new Valid Until date"}, or ask Sales Admin.`}
               </StatusCallout>
             ) : null}
             {pendingWonRequest ? <StatusCallout tone="warning">{PENDING_WON_LOCK_MESSAGE}</StatusCallout> : null}
@@ -653,7 +660,7 @@ export function QuotationForm({
             ) : null}
             <Card>
               <CardHeader>
-                <CardTitle>Quote Information</CardTitle>
+                <CardTitle>Quotation Information</CardTitle>
               </CardHeader>
               <CardContent className="grid gap-4 sm:grid-cols-2">
                 {hasSubaccounts ? (
@@ -920,7 +927,7 @@ export function QuotationForm({
 
             <Card>
               <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-                <CardTitle>Quote Line Items</CardTitle>
+                <CardTitle>Quotation Line Items</CardTitle>
                 {canEditDraft ? (
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
@@ -978,7 +985,7 @@ export function QuotationForm({
                   </div>
                 ) : null}
               </CardHeader>
-              <CardContent className="grid gap-3">
+              <CardContent ref={lineItemsRef} className="grid scroll-mt-20 gap-3">
                 {form.formState.errors.lines?.root ? (
                   <p className="text-sm text-destructive">
                     {form.formState.errors.lines.root.message}
@@ -1016,7 +1023,14 @@ export function QuotationForm({
                                 {i + 1}
                               </td>
                               <td className="py-1.5 pr-2">
-                                {products.length > 0 ? (
+                                {!canEditDraft && canOpenRecord(links, "product", line?.productId) ? (
+                                  <span className="inline-block min-w-44">
+                                    <RecordReference
+                                      href={`/products/${line?.productId}`}
+                                      label={products.find((product) => product.id === line?.productId)?.name ?? "View product"}
+                                    />
+                                  </span>
+                                ) : products.length > 0 ? (
                                   <Combobox
                                     value={line?.productId || NO_PRODUCT}
                                     onChange={(v) =>
@@ -1225,7 +1239,7 @@ export function QuotationForm({
                     </Badge>
                     <InfoHint label="What is the primary quotation?">
                       The primary quotation supplies the Funnel’s quoted net value.
-                      Manual estimates take precedence in Deal value; own forecast uses estimates.
+                      Deal value and forecast use Deal Scope or primary quotation net; manual estimate if neither exists.
                     </InfoHint>
                   </>
                 ) : null}
@@ -1279,18 +1293,36 @@ export function QuotationForm({
             ) : null}
             {showApproval ? (
               <>
-                <Button
-                  variant="default"
-                  disabled={busy}
-                  onClick={() =>
-                    submitAction(
-                      () => approveQuotation(quotation.id),
-                      "Quotation approved"
-                    )
-                  }
-                >
-                  Approve
-                </Button>
+                <AlertDialog>
+                  <AlertDialogTrigger
+                    render={
+                      <Button variant="default" disabled={busy}>
+                        Approve
+                      </Button>
+                    }
+                  />
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>Approve this quotation?</AlertDialogTitle>
+                      <AlertDialogDescription>
+                        {quotation.quoteNumber} can be sent once it is approved.
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>Cancel</AlertDialogCancel>
+                      <AlertDialogAction
+                        onClick={() =>
+                          submitAction(
+                            () => approveQuotation(quotation.id),
+                            "Quotation approved"
+                          )
+                        }
+                      >
+                        Approve
+                      </AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
                 <AlertDialog>
                   <AlertDialogTrigger
                     render={
@@ -1303,7 +1335,7 @@ export function QuotationForm({
                     <AlertDialogHeader>
                       <AlertDialogTitle>Return quotation to Draft?</AlertDialogTitle>
                       <AlertDialogDescription>
-                        Rejection reason is required. Quote owner can edit and resubmit after this decision.
+                        Rejection reason is required. The quotation owner can edit and resubmit after this decision.
                       </AlertDialogDescription>
                     </AlertDialogHeader>
                     <Textarea
@@ -1376,7 +1408,9 @@ export function QuotationForm({
               />
             ) : null}
             {showReopenFirst ? (
-              <p className="text-sm text-muted-foreground">Reopen the Funnel first to mark this quotation as Won.</p>
+              <p className="text-sm text-muted-foreground">{funnelStatus === "lost"
+                ? "This Funnel is Closed Lost and can’t be reopened. Clone the Funnel, then duplicate this quotation into the clone."
+                : "Reopen the Funnel first to mark this quotation as Won."}</p>
             ) : null}
             {showUndoWon ? <UndoWonDialog quotationId={quotation.id} quoteNumber={quotation.quoteNumber} /> : null}
             {showCustomerReject ? (
@@ -1396,7 +1430,7 @@ export function QuotationForm({
                       </AlertDialogTitle>
                       <AlertDialogDescription>
                         Rejecting {quotation.quoteNumber} drops it from the
-                        funnel’s value. If it’s the primary quote, another live
+                        funnel’s value. If it’s the primary quotation, another live
                         quotation is promoted in its place.
                       </AlertDialogDescription>
                     </AlertDialogHeader>
@@ -1512,12 +1546,13 @@ export function QuotationForm({
           <CardContent>
             <RelatedQuickLinks
               items={[
-                {
-                  kind: "funnel",
-                  label: opportunityName ?? "Funnel",
-                  href: `/funnel/${quotation.funnelId}`,
-                },
-                ...(detail.accountId
+                ...(canOpenRecord(links, "funnel", quotation.funnelId)
+                  ? [{ kind: "funnel" as const, label: opportunityName ?? "Funnel", href: `/funnel/${quotation.funnelId}` }]
+                  : []),
+                ...(detail.container && canOpenRecord(links, "opportunity", detail.container.id)
+                  ? [{ kind: "opportunity" as const, label: detail.container.name, href: `/opportunities/${detail.container.id}` }]
+                  : []),
+                ...(detail.accountId && canOpenRecord(links, "account", detail.accountId)
                   ? [
                       {
                         kind: "account" as const,
@@ -1526,12 +1561,18 @@ export function QuotationForm({
                       },
                     ]
                   : []),
+                ...(attentionContact && canOpenRecord(links, "person", attentionContact.id)
+                  ? [{ kind: "contact" as const, label: `Attention: ${attentionContact.name}`, href: `/persons/${attentionContact.id}` }]
+                  : []),
+                ...(project && canOpenRecord(links, "project", project.id)
+                  ? [{ kind: "project" as const, label: `Project ${project.projectCode}`, href: `/projects/${project.id}` }]
+                  : []),
                 ...(billingSchedule ? [{kind:"milestone" as const,label:"Payment milestones",count:billingScheduleCount,onSelect:()=>setView("milestones")}] : []),
                 {
                   kind: "product" as const,
                   label: "Products",
                   count: lines.filter((l) => l.productId).length,
-                  href: "/products",
+                  onSelect: () => lineItemsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
                 },
               ]}
             />

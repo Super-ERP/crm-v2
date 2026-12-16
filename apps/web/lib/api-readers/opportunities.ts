@@ -168,7 +168,9 @@ export type OpportunityContainerDetail = {
     stageName: string | null
     stageKind: string | null
     status: string
+    amount: string | null
     estimatedAmount: string | null
+    primaryQuotationId?: string | null
     currency: string
   }[]
   quotations: {
@@ -183,6 +185,7 @@ export type OpportunityContainerDetail = {
   }[]
   products: {
     id: string
+    productId: string | null
     description: string | null
     quantity: string
     currency: string
@@ -255,7 +258,9 @@ export async function opportunitiesGet(
       projectCode: displayedFunnelProjectCode(visible),
       crossDealProjectCode: visibleProjectCode(funnels.crossDealProjectCode),
       status: funnels.status,
+      amount: funnels.amount,
       estimatedAmount: funnels.estimatedAmount,
+      primaryQuotationId: funnels.primaryQuotationId,
       currency: funnels.currency,
       stageName: pipelineStages.name,
       stageKind: pipelineStages.kind,
@@ -291,6 +296,7 @@ export async function opportunitiesGet(
     ? await tx
         .select({
           id: opportunityProducts.id,
+          productId: opportunityProducts.productId,
           description: opportunityProducts.description,
           quantity: opportunityProducts.quantity,
           unitPrice: opportunityProducts.unitPrice,

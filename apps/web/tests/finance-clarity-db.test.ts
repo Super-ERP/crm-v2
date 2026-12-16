@@ -9,7 +9,7 @@ import type { Tx } from "@/lib/actions"
 const runtime = vi.hoisted(() => ({ tx: null as unknown as Tx }))
 vi.mock("@/lib/actions", () => ({ withTenant: async (_permission: string, work: (tx: Tx, ctx: object) => unknown) => work(runtime.tx, { tenantId: "clarity" }), withModule: async (_module: string, _permission: string, work: (tx: Tx, ctx: object) => unknown) => work(runtime.tx, { tenantId: "clarity" }) }))
 vi.mock("@/db", () => ({ db: {}, runInTenant: vi.fn() }))
-vi.mock("@/server/services/milestone-access", () => ({ milestoneReadScope: async () => sql`true` }))
+vi.mock("@/server/services/milestone-access", () => ({ milestoneReadScope: async () => sql`true`, milestoneDetailScope: async () => sql`true` }))
 import { getPaymentMilestone } from "@/app/(app)/payment-milestones/actions"
 import { listFinanceSources } from "@/app/(app)/billing/actions"
 const url = process.env.TEST_DATABASE_ADMIN_URL
@@ -20,7 +20,7 @@ describe.skipIf(!url)("finance clarity source resolution", () => {
     const ids = Array.from({ length: 8 }, () => randomUUID())
     try {
       await client.unsafe(`create schema "${namespace}"; set search_path to "${namespace}"`)
-      for (const table of [schema.paymentMilestones, schema.projects, schema.funnels, schema.quotations, schema.quotationLineItems, schema.products, schema.salesOrders, schema.accounts, schema.persons, schema.financeDocs]) {
+      for (const table of [schema.paymentMilestones, schema.projects, schema.funnels, schema.pipelineStages, schema.quotations, schema.quotationLineItems, schema.products, schema.salesOrders, schema.accounts, schema.persons, schema.financeDocs]) {
         const config = getTableConfig(table)
         await client.unsafe(`create table "${config.name}" (${config.columns.map(c => `"${c.name}" ${"enumValues" in c && c.enumValues?.length ? "text" : c.getSQLType()}`).join(",")})`)
       }

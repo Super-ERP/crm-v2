@@ -3,9 +3,10 @@ import { and, asc, isNull, eq, sql } from "drizzle-orm"
 import { withTenant } from "@/lib/actions"
 import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
+import { milestonePhase } from "@/lib/payment-milestone-lifecycle"
 import { getEntitledModuleMap } from "@/lib/modules.server"
 import { QuotationBillingSchedule } from "@/components/quotation-billing-schedule"
-import { tenantSettings, paymentMilestones, funnels, quotations } from "@/db/schema"
+import { tenantSettings, paymentMilestones, funnels, pipelineStages, quotations } from "@/db/schema"
 import { listTaxOptions, listProjectNatures, listProductOptions } from "@/lib/lookups"
 import { PageBody } from "@/components/page-header"
 import { listEntityAttachments } from "@/app/(app)/_shared/attachment-actions"
@@ -18,6 +19,7 @@ import {
   getProjectForQuotation,
   getQuotationFormMeta,
 } from "../actions"
+import { pageLinkAccess } from "@/server/services/record-link-access"
 import { QuotationForm } from "../quotation-form"
 import { pendingWonRequestFor } from "@/server/services/quotation-won"
 
@@ -69,6 +71,15 @@ export default async function QuotationDetailPage({
     canDirectlyApproveQuotation(),
   ])
 
+  const links = await pageLinkAccess({
+    funnel: [detail.quotation.funnelId],
+    account: [detail.accountId],
+    opportunity: [detail.container?.id],
+    person: [detail.quotation.attentionContactId],
+    project: [project?.id],
+    product: detail.lines.map((line) => line.productId),
+  })
+
   const perms = {
     canUpdate: ctx.can(PERMISSIONS.QUOTATION_UPDATE),
     canApprove,
@@ -93,8 +104,11 @@ export default async function QuotationDetailPage({
           accountId: funnels.accountId,
           primaryQuotationId: funnels.primaryQuotationId,
           dealScopeMode: funnels.dealScopeMode,
+          stageCode: pipelineStages.code,
+          stageKind: pipelineStages.kind,
         })
         .from(funnels)
+        .leftJoin(pipelineStages, eq(funnels.currentStageId, pipelineStages.id))
         .where(
           and(
             eq(funnels.id, detail.quotation.funnelId),
@@ -123,6 +137,8 @@ export default async function QuotationDetailPage({
       return {
         funnelCurrency: funnel?.currency ?? null,
         funnelStatus: funnel?.status ?? null,
+        stageCode: funnel?.stageCode ?? null,
+        stageKind: funnel?.stageKind ?? null,
         funnelAccountId: funnel?.accountId ?? null,
         dealScopeMode: ((funnel?.dealScopeMode ?? "synced") as "synced" | "independent"),
         funnelQuotes,
@@ -241,6 +257,13 @@ export default async function QuotationDetailPage({
                   invoiceNumber: row.invoiceNumber,
                   invoiceDate: row.invoiceDate,
                   status: row.status,
+                  phase: milestonePhase({
+                    status: row.status,
+                    stageCode: funnelMeta.stageCode,
+                    stageKind: funnelMeta.stageKind,
+                    funnelStatus: funnelMeta.funnelStatus,
+                    quotationStatus: funnelMeta.funnelQuotes.find((q) => q.id === row.quotationId)?.status,
+                  }),
                   quotationId: row.quotationId,
                   quotationLineItemId:
                     lockedMilestoneSet.has(row.id) ||
@@ -258,6 +281,7 @@ export default async function QuotationDetailPage({
             ) : null
           }
           perms={perms}
+          links={links}
         />
 
       </PageBody>

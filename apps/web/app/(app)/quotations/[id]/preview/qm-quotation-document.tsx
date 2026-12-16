@@ -169,7 +169,7 @@ export function QmQuotationDocument({ doc, template = "qm" }: { doc: QuotationDo
             <col className="qm-col-subtotal" />
           </colgroup>
           <thead><tr>
-            <th>Item</th><th>Description</th><th>Quantity</th><th>UOM</th><th>Unit Price</th>{hasLineDiscounts ? <th>Discount</th> : null}<th>Sub-total</th>
+            <th>Item</th><th>Description</th><th>Quantity</th><th>UOM</th><th>Unit Price{doc.quotation.taxInclusive ? " (incl. tax)" : ""}</th>{hasLineDiscounts ? <th>Discount</th> : null}<th>Sub-total</th>
           </tr></thead>
             {doc.lines.map((line, index) => {
               const { subject, description } = subjectAndDescription(line.description, index)

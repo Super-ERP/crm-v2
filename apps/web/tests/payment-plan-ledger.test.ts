@@ -25,11 +25,17 @@ describe("accounting figures", () => {
 describe("payment plan ledger", () => {
   it("separates invoiced from still to invoice and totals the rows", () => {
     const html = render([m("a", "400.00", "invoiced", { invoiceNumber: "QMI-1", invoiceDate: "2026-03-09" }), m("b", "600.00")])
-    for (const text of ["Scheduled", "Invoiced", "To invoice", "Unscheduled", "Total scheduled", "QMI-1"]) expect(html).toContain(text)
+    for (const text of ["Scheduled", "Invoiced", "Not yet invoiced", "Unscheduled", "Total scheduled", "QMI-1"]) expect(html).toContain(text)
     expect(html.match(/<tfoot[\s\S]*<\/tfoot>/)?.[0]).toContain("1,000.00")
     expect(html).toContain("40.00%")
     expect(html).toContain("60.00%")
     expect(html).not.toContain("Difference")
+  })
+  it("shows the billing phase, so a planned milestone does not read as ready to invoice", () => {
+    const html = render([m("a", "400.00", "pending_invoicing", { phase: "planned" }), m("b", "600.00", "pending_invoicing", { phase: "ready" })])
+    expect(html).toContain(">Planned<")
+    expect(html).toContain(">Ready to invoice<")
+    expect(html).not.toContain("Pending invoicing")
   })
   it("ends with the difference when the plan does not add up", () => {
     const foot = render([m("a", "1220.29")]).match(/<tfoot[\s\S]*<\/tfoot>/)?.[0] ?? ""

@@ -2,6 +2,7 @@ import type { ReactNode } from "react"
 import Link from "next/link"
 import { StatusBadge } from "./status-badge"
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "./ui/table"
+import { MILESTONE_PHASE_OPTIONS, type MilestonePhase } from "@/lib/payment-milestone-lifecycle"
 import { formatAccounting, formatDate, formatMoney, toCents } from "@/lib/format"
 
 export type LedgerRow = {
@@ -9,6 +10,8 @@ export type LedgerRow = {
   title: string
   amount: string
   status?: string
+  /** Planned / Ready to invoice / Invoiced; falls back to the stored status. */
+  phase?: MilestonePhase
   description?: string | null
   dueDate?: string | null
   invoiceNumber?: string | null
@@ -31,7 +34,7 @@ export function PaymentPlanSummary({ rows, net, netLabel, currency }: {
     { label: netLabel, cents: toCents(net) },
     { label: "Scheduled", cents: scheduled },
     { label: "Invoiced", cents: invoiced },
-    { label: "To invoice", cents: scheduled - invoiced },
+    { label: "Not yet invoiced", cents: scheduled - invoiced },
     {
       label: unscheduled < 0 ? "Over scheduled" : "Unscheduled",
       cents: Math.abs(unscheduled),
@@ -114,7 +117,9 @@ export function PaymentPlanLedger({ rows, net, netLabel, currency, itemLabel, qu
             const invoiceMonth = row.expectedInvoiceMonth && row.expectedInvoiceYear
               ? `${row.expectedInvoiceMonth} ${row.expectedInvoiceYear}`
               : <span className="text-warning">Not set</span>
-            const status = <StatusBadge status={row.status || "pending_invoicing"} />
+            const status = row.phase
+              ? <StatusBadge status={row.phase} label={MILESTONE_PHASE_OPTIONS.find(option => option.value === row.phase)?.label} />
+              : <StatusBadge status={row.status || "pending_invoicing"} />
             return (
               <TableRow key={row.id ?? index} className="align-top">
                 <TableCell className={`${wide} text-muted-foreground tabular-nums`}>{index + 1}</TableCell>

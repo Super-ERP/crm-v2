@@ -10,7 +10,7 @@ import type { ApprovalQueueMeta, ApprovalQueueRead } from "@/lib/approval-queue"
 
 export type FunnelCreationApprovalRow = ApprovalQueueMeta & {
   id: string; funnelName: string; accountId: string | null; accountName: string | null
-  opportunityName: string | null; stageName: string | null; projectNatureCode: string | null
+  opportunityId?: string | null; opportunityName: string | null; stageName: string | null; projectNatureCode: string | null
   estimatedAmount: string | null; currency: string | null; expectedCloseDate: string | null
   description: string | null; status: string; funnelId: string | null
   requesterName: string | null; approverName: string | null
@@ -32,7 +32,7 @@ export async function listFunnelCreationApprovals(tab: "incoming" | "mine", queu
       SELECT floor(extract(epoch from r.requested_at)*1000000)::bigint::text AS "queueSortKey",
         concat_ws(' ', r.input->>'name', a.name, o.name, requester.name) AS "queueSearch",
         r.id, r.input->>'name' AS "funnelName", a.id::text AS "accountId", a.name AS "accountName",
-        o.name AS "opportunityName", st.name AS "stageName", r.input->>'projectNatureCode' AS "projectNatureCode",
+        o.id::text AS "opportunityId", o.name AS "opportunityName", st.name AS "stageName", r.input->>'projectNatureCode' AS "projectNatureCode",
         nullif(r.input->>'estimatedAmount', '') AS "estimatedAmount", r.input->>'currency' AS currency,
         nullif(r.input->>'expectedCloseDate', '') AS "expectedCloseDate", nullif(r.input->>'description', '') AS description,
         r.status::text AS status, r.funnel_id::text AS "funnelId",

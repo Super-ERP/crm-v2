@@ -14,8 +14,11 @@ export type QuotationApprovalRow = ApprovalQueueMeta & {
   id: string
   quoteNumber: string
   funnelName: string
+  funnelId?: string
   customerName: string
+  customerId?: string
   billToName: string
+  billToId?: string | null
   netTotal: string
   total: string
   currency: string
@@ -46,8 +49,8 @@ export async function listQuotationApprovals(tab: "incoming" | "mine", page: unk
       : sql`submission.actor_member_id = ${ctx.memberId}`
     const source = sql`
       SELECT floor(extract(epoch from coalesce(submission.created_at,q.updated_at))*1000000)::bigint::text AS "queueSortKey",
-        concat_ws(' ',q.quote_number,f.name,customer.name,bill_to.name,requester.name) AS "queueSearch", q.id, q.quote_number AS "quoteNumber", f.name AS "funnelName",
-        customer.name AS "customerName",
+        concat_ws(' ',q.quote_number,f.name,customer.name,bill_to.name,requester.name) AS "queueSearch", q.id, q.quote_number AS "quoteNumber", f.name AS "funnelName", f.id AS "funnelId",
+        customer.name AS "customerName", customer.id AS "customerId", coalesce(bill_to.id, customer.id) AS "billToId",
         coalesce(q.billing_snapshot->'account'->>'name', bill_to.name, customer.name) AS "billToName",
         (q.subtotal - q.discount_total) AS "netTotal", q.total, q.currency, q.status, requester.name AS "requesterName",
         approver.name AS "approverName", submission.created_at AS "requestedAt",

@@ -3,6 +3,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { RecordReference } from "@/components/record-reference"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { MoreHorizontal, UserPlus } from "lucide-react"
@@ -46,6 +47,7 @@ import {
   disqualifyLead,
   listLeadPage,
   type Lead,
+  type LeadListItem,
   type LeadInput,
 } from "./actions"
 
@@ -62,7 +64,7 @@ export function LeadsTable({
   lossReasons = [],
   defaultCountry,
 }: {
-  initialPage: { rows: Lead[]; total: number }
+  initialPage: { rows: LeadListItem[]; total: number }
   filterSources: string[]
   pipelines: FunnelWithStages[]
   members: MemberOption[]
@@ -122,7 +124,7 @@ export function LeadsTable({
     router.refresh()
   }
 
-  const columns = React.useMemo<ColumnDef<Lead>[]>(
+  const columns = React.useMemo<ColumnDef<LeadListItem>[]>(
     () => [
       {
         accessorKey: "name",
@@ -143,12 +145,11 @@ export function LeadsTable({
           // When converted, link the company to the new account.
           if (lead.convertedAccountId) {
             return (
-              <Link
+              <RecordReference
                 href={`/accounts/${lead.convertedAccountId}`}
-                className="link"
-              >
-                {lead.companyName || "Account"}
-              </Link>
+                label={lead.companyName || "Account"}
+                available={lead.convertedAccountCanView}
+              />
             )
           }
           return lead.companyName || "—"
@@ -232,7 +233,7 @@ export function LeadsTable({
               {name}
             </Badge>
           )
-          return lead.convertedOpportunityId ? (
+          return lead.convertedOpportunityId && lead.convertedOpportunityCanView ? (
             <Link href={`/opportunities/${lead.convertedOpportunityId}`}>{badge}</Link>
           ) : (
             badge
@@ -254,28 +255,25 @@ export function LeadsTable({
           return (
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
               {lead.convertedAccountId ? (
-                <Link
+                <RecordReference
                   href={`/accounts/${lead.convertedAccountId}`}
-                  className="link"
-                >
-                  Account
-                </Link>
+                  label="Account"
+                  available={lead.convertedAccountCanView}
+                />
               ) : null}
               {lead.convertedPersonId ? (
-                <Link
+                <RecordReference
                   href={`/persons/${lead.convertedPersonId}`}
-                  className="link"
-                >
-                  Contact
-                </Link>
+                  label="Contact"
+                  available={lead.convertedPersonCanView}
+                />
               ) : null}
               {lead.convertedOpportunityId ? (
-                <Link
+                <RecordReference
                   href={`/opportunities/${lead.convertedOpportunityId}`}
-                  className="link"
-                >
-                  Funnel
-                </Link>
+                  label="Opportunity"
+                  available={lead.convertedOpportunityCanView}
+                />
               ) : null}
             </div>
           )

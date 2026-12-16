@@ -45,8 +45,8 @@ const STAGE_COLORS = [
 type OwnerRow = { owner: string } & Record<string, number | string>
 
 /**
- * One horizontal bar per Account owner, stacked by Sales Stage; measure =
- * estimated Funnel amount in the selected currency. Stages
+ * One horizontal bar per salesperson, stacked by Sales Stage; measure =
+ * open and won deal value in the selected currency. Stages
  * are ordered by their ladder position so the legend/stack read left→right in
  * pipeline order.
  */
@@ -105,7 +105,7 @@ function SalesByOwnerStageChart({ data }: { data: SalesByOwnerStage[] }) {
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <BarChart3 className="size-4" />
-          Sales by Account owner ({currency})
+          Funnel value by salesperson and stage ({currency})
         </CardTitle>
       </CardHeader>
       <CardContent className="px-2 pt-2 sm:px-6">

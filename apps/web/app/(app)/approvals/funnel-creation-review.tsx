@@ -1,7 +1,8 @@
 "use client"
 
+import { RecordReference } from "@/components/record-reference"
+import { canOpenRecord, type LinkAccess } from "@/lib/record-link-access"
 import * as React from "react"
-import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -57,11 +58,12 @@ function FunnelCreationDecision({ row, decision }: { row: FunnelCreationApproval
   </AlertDialog>
 }
 
-export function FunnelCreationReview({ row, incoming }: { row: FunnelCreationApprovalRow; incoming: boolean }) {
+export function FunnelCreationReview({ row, incoming, links }: { row: FunnelCreationApprovalRow; incoming: boolean; links?: LinkAccess }) {
   const pending = row.status === "pending"
-  const recordHref = row.funnelId ? `/funnel/${row.funnelId}` : row.accountId ? `/accounts/${row.accountId}` : undefined
+  const opensFunnel = canOpenRecord(links, "funnel", row.funnelId)
+  const recordHref = opensFunnel ? `/funnel/${row.funnelId}` : canOpenRecord(links, "account", row.accountId) ? `/accounts/${row.accountId}` : undefined
   return <ApprovalReviewFrame kind="funnel_create" title={row.funnelName} subtitle={row.accountName} status={row.status} statusLabel={pending ? "Awaiting manager" : undefined}
-    recordHref={recordHref} recordLabel={row.funnelId ? "View funnel" : "View account"}
+    recordHref={recordHref} recordLabel={opensFunnel ? "View funnel" : "View account"}
     actions={incoming && pending ? <><FunnelCreationDecision row={row} decision="rejected"/><FunnelCreationDecision row={row} decision="approved"/></> : row.canCancel ? <FunnelCreationDecision row={row} decision="cancelled"/> : null}>
     {pending ? <ApprovalSection title="What approval does">
       <p className="text-sm text-muted-foreground">Creates this Funnel{row.opportunityName ? ` under ${row.opportunityName}` : " with its own Opportunity"} using the submitted details. Nothing is created until the manager approves.</p>
@@ -69,9 +71,9 @@ export function FunnelCreationReview({ row, incoming }: { row: FunnelCreationApp
     <ApprovalOutcome label={row.status === "cancelled" ? "Cancellation note" : "Rejection reason"} text={row.rejectionReason} tone="danger"/>
     <ApprovalSection title="Funnel">
       <ApprovalFacts>
-        <ApprovalFact label="Estimated amount"><span className="text-2xl font-semibold tabular-nums">{row.estimatedAmount ? formatMoney(row.estimatedAmount, row.currency ?? undefined) : "—"}</span></ApprovalFact>
-        <ApprovalFact label="Account">{row.accountId ? <Link className="link" href={`/accounts/${row.accountId}`} target="_blank">{row.accountName ?? "Account"}</Link> : "—"}</ApprovalFact>
-        <ApprovalFact label="Opportunity">{row.opportunityName ?? "New Opportunity"}</ApprovalFact>
+        <ApprovalFact label="Estimated deal value (excl. tax)"><span className="text-2xl font-semibold tabular-nums">{row.estimatedAmount ? formatMoney(row.estimatedAmount, row.currency ?? undefined) : "—"}</span></ApprovalFact>
+        <ApprovalFact label="Account">{row.accountId ? <RecordReference href={`/accounts/${row.accountId}`} label={row.accountName ?? "Account"} available={canOpenRecord(links, "account", row.accountId)} /> : "—"}</ApprovalFact>
+        <ApprovalFact label="Opportunity">{row.opportunityId ? <RecordReference href={`/opportunities/${row.opportunityId}`} label={row.opportunityName} available={canOpenRecord(links, "opportunity", row.opportunityId)} /> : row.opportunityName ?? "New Opportunity"}</ApprovalFact>
         <ApprovalFact label="Starting stage">{row.stageName ?? "—"}</ApprovalFact>
         <ApprovalFact label="Project Nature">{row.projectNatureCode || "—"}</ApprovalFact>
         <ApprovalFact label="Expected close date">{row.expectedCloseDate ? formatDate(row.expectedCloseDate) : "—"}</ApprovalFact>

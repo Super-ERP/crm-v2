@@ -70,6 +70,8 @@ import {
   MilestonesPanel,
   type MilestoneItemBase,
 } from "@/components/milestones-panel"
+import { RecordReference } from "@/components/record-reference"
+import { canOpenRecord, type LinkAccess } from "@/lib/record-link-access"
 import { FunnelProductsPanel } from "@/components/funnel-products-panel"
 import { realisationKindLabel } from "@/lib/quotation-won"
 import { updateOpportunity, saveFunnelProductsAction, setFunnelDealScopeModeAction } from "../actions"
@@ -123,6 +125,7 @@ const INVOICE_MONTHS = [
 type StageLite = OpportunityDetail["funnelStagesList"][number]
 
 export type FunnelDetailData = {
+  links?: LinkAccess
   workflowActions?: React.ReactNode
   projectCode?: string | null
   crmProjectCode?: string | null
@@ -358,7 +361,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
   // primary quotation exists its net IS the deal's real value, so the quoted
   // amount becomes the basis; before any quote, the rep's estimate is all we
   // have. The label states which basis applied.
-  // "Primary quote net" must be the quotation's own net, not the stored deal value.
+  // "Primary quotation net" must be the quotation's own net, not the stored deal value.
   const quoteNetShown =
     dealScopeMode !== "independent" && primaryQuotationId ? (props.primaryQuoteNet ?? quotedAmount) : quotedAmount
   const recognizedBasis = quotedAmount ?? estimatedAmount
@@ -709,7 +712,9 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               title="Click to change power sponsor contact"
             />
           ) : (
-            powerSponsor?.name ?? "—"
+            powerSponsor
+              ? <RecordReference href={`/persons/${powerSponsor.id}`} label={powerSponsor.name} available={canOpenRecord(props.links, "person", powerSponsor.id)} />
+              : "—"
           )
         )
       case "powerSponsorBudgetLimit":
@@ -946,9 +951,9 @@ export function FunnelDetailBody(props: FunnelDetailData) {
             <FieldRow label="End customer">
               <div className="flex flex-col items-end gap-0.5 text-right">
                 {accountName ? (
-                  <Link href={`/accounts/${accountId}`} className="font-medium link">
-                    {accountName}
-                  </Link>
+                  <span className="font-medium">
+                    <RecordReference href={`/accounts/${accountId}`} label={accountName} available={canOpenRecord(props.links, "account", accountId)} />
+                  </span>
                 ) : (
                   "—"
                 )}
@@ -980,12 +985,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   title="Click to change contact"
                 />
               ) : personId && personName ? (
-                <Link
-                  href={`/persons/${personId}`}
-                  className="link"
-                >
-                  {personName}
-                </Link>
+                <RecordReference href={`/persons/${personId}`} label={personName} available={canOpenRecord(props.links, "person", personId)} />
               ) : (
                 personName ?? "—"
               )}
@@ -1098,7 +1098,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                 dealScopeMode === "independent"
                   ? "Contract amount (Deal Scope, excl. tax)"
                   : primaryQuotationId
-                    ? "Primary quote net (excl. tax)"
+                    ? "Primary quotation net (excl. tax)"
                     : "Stored deal value (excl. tax)"
               }
             >
@@ -1458,7 +1458,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   </strong>
                 </div>
                 <div>
-                  <span className="block text-muted-foreground">To invoice</span>
+                  <span className="block text-muted-foreground">Not yet invoiced</span>
                   <strong className="text-sm font-semibold text-foreground tabular-nums">
                     {formatMoney(
                       (
@@ -1556,6 +1556,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   key={`${dealScopeMode}-${products.map((p) => `${p.id}:${p.totalPrice}`).join(",")}`}
                   funnelId={funnelId}
                   initialRows={products}
+                  links={props.links}
                   currency={currency}
                   canEdit={
                     props.canEdit &&
@@ -1565,6 +1566,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   primaryQuotationId={primaryQuotationId}
                   primaryQuoteNumber={quoteNumber}
                   primaryQuoteNet={props.primaryQuoteNet ?? null}
+                  unitPriceTaxInclusive={dealScopeMode !== "independent" && !!quotations.find((q) => q.id === primaryQuotationId)?.taxInclusive}
                   dealScopeMode={dealScopeMode}
                   canToggleMode={props.canEdit && status !== "lost"}
                   catalogProducts={props.catalogProducts ?? []}

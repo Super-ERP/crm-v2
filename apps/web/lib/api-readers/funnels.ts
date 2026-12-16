@@ -306,6 +306,7 @@ export type OpportunityDetail = {
     netValue: string
     total: string
     currency: string
+    taxInclusive: boolean
     isPrimary: boolean
     realisationKind: string | null
     validUntil: string | null
@@ -427,6 +428,7 @@ export async function funnelsGet(
       total: quotations.total,
       netValue: sql<string>`${quotations.subtotal} - ${quotations.discountTotal}`,
       currency: quotations.currency,
+      taxInclusive: quotations.taxInclusive,
       isPrimary: quotations.isPrimary,
       realisationKind: quotations.realisationKind,
       validUntil: quotations.validUntil,

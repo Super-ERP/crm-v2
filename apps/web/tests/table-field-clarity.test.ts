@@ -15,7 +15,7 @@ describe('shared table field meaning', () => {
   })
   it('distinguishes forecast estimates, quote totals and recorded document amounts', () => {
     expect(getTableFields('forecast',['opportunityValue','recognizedWeightedValue']).map(field=>field.label))
-      .toEqual(['Estimated deal value / allocated basis','Our weighted share'])
+      .toEqual(['Deal value / allocated basis','Our weighted share'])
     expect(getTableFields('quotations',['total'])[0].label).toBe('Total (incl. tax)')
     expect(getTableFields('finance-sale',['amount'])[0].label).toBe('Document total (as recorded)')
     expect(getTableFields('payment-milestones',['amount'])[0].label).toBe('Planned amount (excl. tax)')

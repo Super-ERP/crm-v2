@@ -68,7 +68,9 @@ export type OpportunityContainerDetail = {
     stageName: string | null
     stageKind: string | null
     status: string
+    amount: string | null
     estimatedAmount: string | null
+    primaryQuotationId?: string | null
     currency: string
   }[]
   quotations: {
@@ -83,6 +85,7 @@ export type OpportunityContainerDetail = {
   }[]
   products: {
     id: string
+    productId: string | null
     description: string | null
     quantity: string
     currency: string

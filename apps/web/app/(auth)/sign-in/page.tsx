@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 
 import { authClient } from "@/lib/auth-client"
+import { oauthCallbackUrl, safeCallbackUrl } from "@/lib/safe-callback-url"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -15,6 +16,11 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+
+/** Page requested before sign-in. Read on submit, so this page can stay static. */
+function requestedPage() {
+  return new URLSearchParams(window.location.search).get("callbackURL")
+}
 
 export default function SignInPage() {
   const router = useRouter()
@@ -29,7 +35,7 @@ export default function SignInPage() {
     setLoading(true)
     const { error } = await authClient.signIn.oauth2({
       providerId: "microsoft-entra-id",
-      callbackURL: "/dashboard",
+      callbackURL: oauthCallbackUrl(requestedPage()),
     })
     if (error) {
       setLoading(false)
@@ -53,7 +59,7 @@ export default function SignInPage() {
       setRequiresTotp(true)
       return
     }
-    router.push("/dashboard")
+    router.push(safeCallbackUrl(requestedPage()))
   }
 
   async function verifyTotp(e: React.FormEvent) {
@@ -65,7 +71,7 @@ export default function SignInPage() {
       toast.error("Invalid authentication code")
       return
     }
-    router.push("/dashboard")
+    router.push(safeCallbackUrl(requestedPage()))
   }
 
   return (

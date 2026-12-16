@@ -10,6 +10,7 @@ import {
 } from "@/db/schema"
 import { isPrimaryEligibleStatus } from "@/lib/quotation-primary"
 import { getAccountFamily, isAccountInFamily } from "./account-family"
+import { syncFunnelProductsFromQuote } from "./quote-sync"
 import { quoteNet } from "./value"
 import {
   BILLING_MONTHS,
@@ -24,23 +25,38 @@ function toCents(amount: string | number | null | undefined): number {
   return Math.round(Number(amount ?? 0) * 100)
 }
 
+/**
+ * In `synced` mode Deal Scope is a copy of the primary quotation. Rows written
+ * before amounts were stored excl. tax hold the tax-inclusive total, so refresh
+ * the copy before refusing the plan. A quotation without lines has nothing to
+ * copy from, so its rows are left alone.
+ */
 async function assertProductSumMatchesQuote(
   tx: Tx,
   tenantId: string,
   funnelId: string,
   targetCents: number,
-  message = "Funnel Product List total must equal the primary quotation net amount before saving payment milestones."
+  /** The primary quotation Deal Scope copies, or null when checking another quotation. */
+  syncedQuotationId: string | null,
+  message = "Deal Scope total must equal the primary quotation net amount (excl. tax). On the Deal Scope tab, unlock it and choose Re-sync from Primary, or adjust its items."
 ): Promise<void> {
-  const rows = await tx.execute<{ n?: number; total?: string }>(
-    sql`select count(*)::int as n, coalesce(sum(total_price), 0)::text as total from opportunity_products where tenant_id = ${tenantId} and funnel_id = ${funnelId}`
-  )
-  const agg = rows[0]
-  if (agg && typeof agg.n === "number" && agg.n > 0) {
-    const prodCents = toCents(agg.total)
-    if (prodCents !== targetCents) {
-      throw new Error(message)
+  const matches = async () => {
+    const scope = await loadDealScopeTotalCents(tx, tenantId, funnelId)
+    return scope.count === 0 || scope.totalCents === targetCents
+  }
+  if (await matches()) return
+  if (syncedQuotationId) {
+    const [line] = await tx
+      .select({ id: quotationLineItems.id })
+      .from(quotationLineItems)
+      .where(and(eq(quotationLineItems.tenantId, tenantId), eq(quotationLineItems.quotationId, syncedQuotationId)))
+      .limit(1)
+    if (line) {
+      await syncFunnelProductsFromQuote(tx, tenantId, funnelId, syncedQuotationId)
+      if (await matches()) return
     }
   }
+  throw new Error(message)
 }
 
 async function loadDealScopeTotalCents(
@@ -320,7 +336,7 @@ export async function saveBillingSchedule(
   }
 
   if (!independentMode) {
-    await assertProductSumMatchesQuote(tx, funnel.tenantId, funnel.id, targetCents)
+    await assertProductSumMatchesQuote(tx, funnel.tenantId, funnel.id, targetCents, quote?.id ?? null)
   }
 
   const removed = existing
@@ -504,19 +520,23 @@ export async function assertBillingScheduleForFunnel(
     return
   }
 
+  const historical = await tx.execute<{ id: string }>(
+    sql`select m.id from payment_milestones m where m.funnel_id = ${funnelId} and m.tenant_id = ${funnel.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))`
+  )
+  const historicalIds = new Set(historical.map(row => row.id))
+
   validateBillingSchedule(
     rows.map(row => ({
       ...row,
       expectedInvoiceMonth: row.expectedInvoiceMonth ?? "",
       expectedInvoiceYear: row.expectedInvoiceYear ?? 0,
     })),
-    { allowEmpty: targetCents === 0 }
+    {
+      allowEmpty: targetCents === 0,
+      // Same exemption as saving the plan: a locked RM 0.00 row can't be fixed or removed.
+      lockedZeroIds: new Set(rows.filter(row => historicalIds.has(row.id) && toCents(row.amount) === 0).map(row => row.id)),
+    }
   )
-
-  const historical = await tx.execute<{ id: string }>(
-    sql`select m.id from payment_milestones m where m.funnel_id = ${funnelId} and m.tenant_id = ${funnel.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))`
-  )
-  const historicalIds = new Set(historical.map(row => row.id))
   if (!independentMode && quote && rows.some(row => row.quotationId !== quote.id && !historicalIds.has(row.id))) {
     throw new Error(override
       ? "Open billing schedule rows must reference this quotation. Adjust the payment milestones first."
@@ -540,7 +560,7 @@ export async function assertBillingScheduleForFunnel(
   }
 
   if (!independentMode) {
-    await assertProductSumMatchesQuote(tx, funnel.tenantId, funnelId, targetCents, override
+    await assertProductSumMatchesQuote(tx, funnel.tenantId, funnelId, targetCents, quote?.id === funnel.primaryQuotationId ? quote?.id ?? null : null, override
       ? "Deal Scope total must equal this quotation’s net amount. Adjust Deal Scope first."
       : undefined)
   }

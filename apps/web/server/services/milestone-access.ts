@@ -36,3 +36,19 @@ export async function milestoneReadScope(tx: Tx, ctx: ServerContext, includeInvo
     ))
   )`
 }
+
+/** Detail page access. Adds to the list scope: milestones on a live Funnel owned by a
+ * visible member, because that Funnel already shows them. Lists and reports keep
+ * `milestoneReadScope`; edits keep their own ownership checks. */
+export async function milestoneDetailScope(tx: Tx, ctx: ServerContext) {
+  const visible = await visibleMemberIds(tx, ctx)
+  const ownFunnel = visible === null ? sql`true` : visible.length
+    ? inArray(sql`own_funnel.owner_member_id`, visible) : sql`false`
+  return sql`${paymentMilestones.deletedAt} is null and ${paymentMilestones.tenantId} = ${ctx.tenantId} and (
+    (${await milestoneReadScope(tx, ctx)}) or exists (
+      select 1 from funnels own_funnel
+      where own_funnel.id = ${paymentMilestones.funnelId} and own_funnel.tenant_id = ${paymentMilestones.tenantId}
+      and own_funnel.deleted_at is null and ${ownFunnel}
+    )
+  )`
+}

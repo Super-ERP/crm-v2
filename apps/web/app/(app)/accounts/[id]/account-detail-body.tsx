@@ -4,6 +4,9 @@ import { ACCOUNT_KINDS, accountKindFields, accountKindLabel, accountKindOf } fro
 import { LocationField } from "@/components/location-fields"
 
 import * as React from "react"
+import Link from "next/link"
+import { ProjectCodeLink } from "@/components/project-code-link"
+import { canOpenRecord, type LinkAccess } from "@/lib/record-link-access"
 import { usePermissions } from "@/components/command-palette"
 import { PERMISSIONS } from "@/lib/permissions"
 import { formatOpportunityEstimatedTotals } from "@/lib/opportunity-currency"
@@ -12,7 +15,8 @@ import { AccountDraftPhone } from "./account-draft-phone"
 import { FunnelCreateAction } from "./funnel-create-action"
 import { accountRecordTabs } from "@/lib/crm-record-tabs"
 import { useRecordTab } from "@/hooks/use-record-tab"
-import { formatMoney } from "@/lib/format"
+import { DealValue } from "@/components/deal-value"
+import { dealValue } from "@/lib/deal-value"
 import { useRecordEditor } from "@/hooks/use-record-editor"
 import { RecordHeaderActions } from "@/components/record-header-actions"
 import type { AccountRow } from "../actions"
@@ -114,6 +118,9 @@ export type AccountDetailData = {
   projects: AccountProjectItem[]
   projectsEnabled: boolean
   quotations: AccountQuotationItem[]
+  /** Leads converted into this account that the viewer can open. */
+  sourceLeads?: { id: string; name: string }[]
+  links?: LinkAccess
   childAccounts: AccountChild[]
   activity: React.ComponentProps<typeof ActivityTimeline>["items"]
   documents: React.ComponentProps<typeof DocumentsSection>["documents"]
@@ -146,6 +153,8 @@ export function AccountDetailBody(props: AccountDetailData) {
     projects,
     projectsEnabled,
     quotations,
+    sourceLeads = [],
+    links,
     childAccounts,
     activity,
     documents,
@@ -224,14 +233,16 @@ export function AccountDetailBody(props: AccountDetailData) {
         accessorKey: "funnelCount",
         header: "Funnels",
         cell: ({ row }) => (
-          <Badge variant="secondary" className="tabular-nums">
-            {row.original.funnelCount}
-          </Badge>
+          <Link href={`/opportunities/${row.original.id}`} aria-label={`${row.original.name}: ${row.original.funnelCount} funnels`}>
+            <Badge variant="secondary" className="tabular-nums">
+              {row.original.funnelCount}
+            </Badge>
+          </Link>
         ),
       },
       {
         accessorKey: "totalEstimatedFunnelAmount",
-        header: rightHeader("Child estimate total (excl. tax)"),
+        header: rightHeader("Deal value total (excl. tax)"),
         cell: ({ row }) => (
           <span className="tabular-nums">
             {formatOpportunityEstimatedTotals(row.original.estimatedTotalsByCurrency, row.original.currency)}
@@ -261,9 +272,10 @@ export function AccountDetailBody(props: AccountDetailData) {
         ),
       },
       {
-        accessorKey: "amount",
-        header: rightHeader("Estimated deal value (excl. tax)"),
-        cell: ({row}) => row.original.amount === null ? "Not set" : <span className="tabular-nums">{formatMoney(row.original.amount, row.original.currency)}</span>,
+        id: "amount",
+        accessorFn: (row) => dealValue(row).amount,
+        header: rightHeader("Deal value (excl. tax)"),
+        cell: ({ row }) => <DealValue row={row.original} />,
       },
     ],
     []
@@ -280,7 +292,9 @@ export function AccountDetailBody(props: AccountDetailData) {
         accessorKey: "projectCode",
         header: "Code",
         cell: ({ row }) => (
-          <span className="font-mono text-xs">{row.original.projectCode}</span>
+          canOpenRecord(links, "projectCode", row.original.projectCode)
+            ? <ProjectCodeLink code={row.original.projectCode} />
+            : <span className="font-mono text-xs">{row.original.projectCode}</span>
         ),
       },
       {
@@ -289,14 +303,14 @@ export function AccountDetailBody(props: AccountDetailData) {
         cell: ({ row }) => <StatusBadge status={row.original.status} />,
       },
     ],
-    []
+    [links]
   )
 
   const quotationColumns = React.useMemo<ColumnDef<AccountQuotationItem>[]>(
     () => [
       {
         accessorKey: "quoteNumber",
-        header: ({ column }) => <SortableHeader column={column} title="Quote" />,
+        header: ({ column }) => <SortableHeader column={column} title="Quotation" />,
         cell: linkCell((r) => `/quotations/${r.id}`, (r) => r.quoteNumber),
       },
       {
@@ -491,6 +505,7 @@ export function AccountDetailBody(props: AccountDetailData) {
               : []),
             { kind: "quotation", label: "Quotations", count: quotations.length, onSelect: () => changeTab("quotations") },
             { kind: "account", label: "Child accounts", count: childAccounts.length, onSelect: () => changeTab("children") },
+            ...sourceLeads.map((lead) => ({ kind: "lead" as const, label: `Lead: ${lead.name}`, href: `/leads/${lead.id}` })),
           ]}
         />
       </DetailAside>
@@ -548,8 +563,8 @@ export function AccountDetailBody(props: AccountDetailData) {
             data={pipelines}
             tableId="account-pipelines"
             searchColumn="name"
-            searchPlaceholder="Search pipelines…"
-            emptyMessage="No pipelines for this account yet."
+            searchPlaceholder="Search funnels…"
+            emptyMessage="No funnels for this account yet."
             pageSize={5}
             toolbar={newFunnelButton}
           />

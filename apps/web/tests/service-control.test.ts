@@ -170,6 +170,6 @@ describe("proxy maintenance routing", () => {
     const { proxy } = await import("@/proxy")
     const response = await proxy(new NextRequest("https://crm.example.com/admin"))
     expect(response.status).toBe(307)
-    expect(response.headers.get("location")).toBe("https://crm.example.com/sign-in")
+    expect(response.headers.get("location")).toBe("https://crm.example.com/sign-in?callbackURL=%2Fadmin")
   })
 })

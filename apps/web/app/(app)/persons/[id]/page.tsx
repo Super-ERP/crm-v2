@@ -13,6 +13,7 @@ import { listAccountOptions } from "@/lib/lookups"
 import { getEntitledModuleMap } from "@/lib/modules.server"
 import { listEntityTimeline } from "../../_shared/activity-actions"
 import { listEntityDocuments } from "../../_shared/attachment-actions"
+import { pageLinkAccess } from "@/server/services/record-link-access"
 import { getPerson } from "../actions"
 import { PersonDetailBody, type PersonDetailSection } from "./person-detail-body"
 
@@ -37,6 +38,7 @@ export default async function PersonDetailPage({
     listEntityTimeline("person", id),
     listEntityDocuments("person", id),
   ])
+  const links = await pageLinkAccess({ projectCode: projects.map((project) => project.projectCode) })
 
   // Salesforce-named field section (SPEC §7): a single "Contact Information"
   // section grouping the contact's own fields. Only fields already fetched are
@@ -118,6 +120,7 @@ export default async function PersonDetailPage({
           accounts={accounts}
           funnels={funnels}
           projects={projects}
+          links={links}
           projectsEnabled={modules.projects}
           activity={activity}
           documents={documents}

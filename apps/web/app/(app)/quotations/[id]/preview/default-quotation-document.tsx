@@ -110,7 +110,7 @@ export function DefaultQuotationDocument({ doc }: { doc: QuotationDocument }) {
             <th className="py-2 pr-4 font-semibold">Description</th>
             <th className="py-2 pr-4 text-right font-semibold">Qty</th>
             <th className="py-2 pr-4 font-semibold">UOM</th>
-            <th className="py-2 pr-4 text-right font-semibold">Unit price</th>
+            <th className="py-2 pr-4 text-right font-semibold">Unit price{q.taxInclusive ? " (incl. tax)" : ""}</th>
             {hasLineDiscount ? <th className="py-2 pr-4 text-right font-semibold">Discount</th> : null}
             <th className="py-2 text-right font-semibold whitespace-nowrap">Amount ({q.currency})</th>
           </tr>

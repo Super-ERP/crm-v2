@@ -148,7 +148,7 @@ export function ProductDetailBody({
     () => [
       {
         accessorKey: "quoteNumber",
-        header: ({ column }) => <SortableHeader column={column} title="Quote" />,
+        header: ({ column }) => <SortableHeader column={column} title="Quotation" />,
         cell: linkCell<ProductUsageRow>(
           (r) => `/quotations/${r.quotationId}`,
           (r) => r.quoteNumber
@@ -239,7 +239,7 @@ export function ProductDetailBody({
               {product.isActive ? (
                 <Badge variant="secondary">Active — available to quote</Badge>
               ) : (
-                <Badge variant="outline">Inactive — hidden from quotes</Badge>
+                <Badge variant="outline">Inactive — hidden from quotations</Badge>
               )}
             </div>
           </CardContent>
@@ -346,7 +346,7 @@ export function ProductDetailBody({
           items={[
             {
               kind: "quotation",
-              label: "Used in quotes",
+              label: "Used in quotations",
               count: usage.length,
               onSelect: () => setTab("usage"),
             },
@@ -364,7 +364,7 @@ export function ProductDetailBody({
       <DetailTabs value={tab} onValueChange={setTab}>
         <TabsList>
           <CountTab value="usage" count={usage.length}>
-            Used in quotes
+            Used in quotations
           </CountTab>
           <CountTab value="deals" count={deals.length}>
             On opportunities
@@ -378,8 +378,8 @@ export function ProductDetailBody({
             tableId="product-usage"
             server={{total:usage.length,loadPage:loadUsage}}
             searchColumn="quoteNumber"
-            searchPlaceholder="Search quotes…"
-            emptyMessage="This product isn't on any quotes yet."
+            searchPlaceholder="Search quotations…"
+            emptyMessage="This product isn't on any quotations yet."
             pageSize={5}
           />
         </TabsContent>
