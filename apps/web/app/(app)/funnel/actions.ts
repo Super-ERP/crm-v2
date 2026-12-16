@@ -1391,18 +1391,20 @@ export async function listOpportunityProducts(
 
 export async function saveFunnelProductsAction(
   funnelId: string,
-  rows: FunnelProductInput[]
+  rows: FunnelProductInput[],
+  opts?: { autoUnlock?: boolean }
 ): Promise<ActionResult<OpportunityProductRow[]>> {
   return runAction(async () => {
     const saved = await withTenant(PERMISSIONS.OPPORTUNITY_VIEW, (tx, ctx) => {
       if (!ctx.can(PERMISSIONS.OPPORTUNITY_UPDATE) && !ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY)) {
         throw new Error("FORBIDDEN: not permitted to manage Deal Scope")
       }
-      return saveFunnelProducts(tx, ctx, funnelId, rows)
+      return saveFunnelProducts(tx, ctx, funnelId, rows, opts)
     })
     revalidatePath("/funnel")
     revalidatePath(`/funnel/${funnelId}`)
     revalidatePath("/quotations")
+    if (opts?.autoUnlock) revalidatePath("/payment-milestones")
     return saved
   })
 }

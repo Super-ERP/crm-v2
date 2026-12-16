@@ -62,6 +62,17 @@ export async function recomputeFunnelAmountFromDealScope(
   return nextAmount
 }
 
+function effectiveSyncedDiscount(
+  line: { quantity: string; unitPrice: string; discountAmount: string },
+  netAmount: string,
+  taxInclusive: boolean
+): string {
+  if (taxInclusive) return line.discountAmount
+  const grossCents = Math.round(Number(line.quantity) * Number(line.unitPrice) * 100)
+  const netCents = Math.round(Number(netAmount) * 100)
+  return grossCents > netCents ? ((grossCents - netCents) / 100).toFixed(2) : line.discountAmount
+}
+
 /**
  * Mirrors Salesforce's synced-quote behaviour: the primary quotation's Quote Line
  * Items populate the funnel's Opportunity Products with ex-tax proportional net
@@ -92,6 +103,7 @@ export async function syncFunnelProductsFromQuote(
     .select({
       subtotal: quotations.subtotal,
       discountTotal: quotations.discountTotal,
+      taxInclusive: quotations.taxInclusive,
       projectNatureCode: quotations.projectNatureCode,
     })
     .from(quotations)
@@ -196,6 +208,7 @@ export async function syncFunnelProductsFromQuote(
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
+    const netAmount = netAmounts[i]?.billingAmount ?? line.lineTotal
     const values = projectQuoteProduct(
       {
         productId: line.productId,
@@ -203,8 +216,8 @@ export async function syncFunnelProductsFromQuote(
         quantity: line.quantity,
         unitPrice: line.unitPrice,
         lineTotal: line.lineTotal,
-        netTotal: netAmounts[i]?.billingAmount ?? line.lineTotal,
-        discount: line.discountAmount,
+        netTotal: netAmount,
+        discount: effectiveSyncedDiscount(line, netAmount, Boolean(quote?.taxInclusive)),
         accountId: line.accountId,
         quotationId,
         quotationLineItemId: line.id,
@@ -268,6 +281,7 @@ export async function appendQuotationToDealScope(
     .select({
       subtotal: quotations.subtotal,
       discountTotal: quotations.discountTotal,
+      taxInclusive: quotations.taxInclusive,
       projectNatureCode: quotations.projectNatureCode,
       billToAccountId: quotations.billToAccountId,
     })
@@ -347,16 +361,17 @@ export async function appendQuotationToDealScope(
         )
       : lines.map((l) => ({ id: l.id, description: l.description, billingAmount: l.lineTotal }))
 
-    const inserts = lines.map((line, i) =>
-      projectQuoteProduct(
+    const inserts = lines.map((line, i) => {
+      const netAmount = netAmounts[i]?.billingAmount ?? line.lineTotal
+      return projectQuoteProduct(
         {
           productId: line.productId,
           description: line.description,
           quantity: line.quantity,
           unitPrice: line.unitPrice,
           lineTotal: line.lineTotal,
-          netTotal: netAmounts[i]?.billingAmount ?? line.lineTotal,
-          discount: line.discountAmount,
+          netTotal: netAmount,
+          discount: effectiveSyncedDiscount(line, netAmount, Boolean(quote?.taxInclusive)),
           accountId:
             (line.accountId && isAccountInFamily(family, line.accountId) ? line.accountId : null) ??
             billToSubaccountId,
@@ -370,7 +385,7 @@ export async function appendQuotationToDealScope(
         tenantId,
         funnelId
       )
-    )
+    })
     await tx.insert(opportunityProducts).values(inserts)
   }
 
