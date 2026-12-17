@@ -16,6 +16,75 @@ import { TAXONOMY_GRID,TAXONOMY_SUMMARY,TaxonomyEntryFields,entryErrors,type Tax
 type CategoryRow=ProductCategory & {uiKey:number}
 const emptyDraft:TaxonomyEntry={code:'',name:''}
 const dataOnly=(rows:CategoryRow[])=>rows.map(({uiKey:_key,...category})=>category)
+
+export function collectTaxonomyForSave(
+  items: CategoryRow[],
+  newCategory: TaxonomyEntry,
+  drafts: Record<number, TaxonomyEntry>
+): { nextItems: ProductCategory[]; errors: FieldErrors } {
+  let errors: FieldErrors = {}
+  const nextItems: ProductCategory[] = items.map(({ uiKey, ...category }) => {
+    const prefix = `category-${uiKey}`
+    const peerCategories = items.filter((item) => item.uiKey !== uiKey).map((item) => item.code)
+    errors = { ...errors, ...entryErrors(prefix, category, false, peerCategories) }
+    category.subcategories.forEach((item, index) => {
+      errors = {
+        ...errors,
+        ...entryErrors(
+          `${prefix}-sub-${index}`,
+          item,
+          true,
+          category.subcategories.filter((_, i) => i !== index).map((peer) => peer.code)
+        ),
+      }
+    })
+    const draft = drafts[uiKey] ?? emptyDraft
+    if (draft.code.trim() || draft.name.trim()) {
+      const draftErrors = entryErrors(
+        `${prefix}-new`,
+        draft,
+        true,
+        category.subcategories.map((item) => item.code)
+      )
+      errors = { ...errors, ...draftErrors }
+      if (!Object.keys(draftErrors).length) {
+        return {
+          code: category.code.trim().toUpperCase(),
+          name: category.name.trim(),
+          subcategories: [
+            ...category.subcategories,
+            { code: draft.code.trim().toUpperCase(), name: draft.name.trim() },
+          ],
+        }
+      }
+    }
+    return {
+      code: category.code.trim().toUpperCase(),
+      name: category.name.trim(),
+      subcategories: category.subcategories,
+    }
+  })
+
+  if (newCategory.code.trim() || newCategory.name.trim()) {
+    const draftErrors = entryErrors(
+      "new-category",
+      newCategory,
+      false,
+      items.map((item) => item.code)
+    )
+    errors = { ...errors, ...draftErrors }
+    if (!Object.keys(draftErrors).length) {
+      nextItems.push({
+        code: newCategory.code.trim().toUpperCase(),
+        name: newCategory.name.trim(),
+        subcategories: [],
+      })
+    }
+  }
+
+  return { nextItems, errors }
+}
+
 export function ProductCodesCard({productCodes}:{productCodes:ProductCategory[]}) {
   const sequence=React.useRef(productCodes.length)
   const validationFocus=React.useRef<string|null>(null)
@@ -52,18 +121,17 @@ export function ProductCodesCard({productCodes}:{productCodes:ProductCategory[]}
     patch(category.uiKey,{subcategories:[...category.subcategories,{code:draft.code.trim().toUpperCase(),name:draft.name.trim()}]});setDrafts(previous=>({...previous,[category.uiKey]:emptyDraft}))
   }
   function save(){
-    let found:FieldErrors={}
-    for(const category of items){const prefix=`category-${category.uiKey}`;found={...found,...entryErrors(prefix,category,false,items.filter(item=>item.uiKey!==category.uiKey).map(item=>item.code))};category.subcategories.forEach((item,index)=>{found={...found,...entryErrors(`${prefix}-sub-${index}`,item,true,category.subcategories.filter((_,i)=>i!==index).map(peer=>peer.code))}})}
+    const {nextItems,errors:found}=collectTaxonomyForSave(items,newCategory,drafts)
     if(Object.keys(found).length){focusInvalid(found);return}
     startTransition(async()=>{
-      const result=await updateProductCodes(dataOnly(items))
+      const result=await updateProductCodes(nextItems)
       if(!result.ok){showActionError(result);return}
-      setBaseline(result.data);setItems(result.data.map(category=>({...category,uiKey:sequence.current++})));setErrors({});setEditing(false);setActiveKey(null);setSearch('');toast.success('Product categories saved')
+      setBaseline(result.data);setItems(result.data.map(category=>({...category,uiKey:sequence.current++})));setNewCategory(emptyDraft);setDrafts({});setErrors({});setEditing(false);setActiveKey(null);setSearch('');toast.success('Product categories saved')
     })
   }
   return <Card aria-busy={pending}>
     <CardHeader><div className="flex flex-wrap items-start justify-between gap-3"><div className="grid gap-1"><CardTitle><h2>{CRM_TERMS.productCategories}</h2></CardTitle><CardDescription>Manage categories and their subcategories.</CardDescription></div>
-      <div className="flex items-center gap-2">{editing?<><Button variant="outline" disabled={pending} onClick={()=>{if(dirty||hasDraft)setConfirmation({title:'Discard changes?',description:'Your unsaved category changes will be discarded.',action:'Discard changes',apply:reset});else reset()}}>Cancel</Button><Button disabled={pending||!dirty||hasDraft} onClick={save}>{pending?'Saving…':'Save changes'}</Button></>:<Button variant="outline" onClick={()=>setEditing(true)}>Edit</Button>}</div></div>
+      <div className="flex items-center gap-2">{editing?<><Button variant="outline" disabled={pending} onClick={()=>{if(dirty||hasDraft)setConfirmation({title:'Discard changes?',description:'Your unsaved category changes will be discarded.',action:'Discard changes',apply:reset});else reset()}}>Cancel</Button><Button disabled={pending||(!dirty&&!hasDraft)} onClick={save}>{pending?'Saving…':'Save changes'}</Button></>:<Button variant="outline" onClick={()=>setEditing(true)}>Edit</Button>}</div></div>
     </CardHeader>
     <CardContent className="grid gap-4">
       <div className="relative max-w-sm"><Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-muted-foreground" aria-hidden="true"/><Input aria-label="Search product categories" placeholder="Search categories or subcategories…" className="pl-9" value={search} onFocus={()=>setActiveKey(null)} onChange={event=>setSearch(event.target.value)} disabled={pending}/></div>
@@ -77,7 +145,7 @@ export function ProductCodesCard({productCodes}:{productCodes:ProductCategory[]}
           draft={drafts[category.uiKey]??emptyDraft} onDraftChange={value=>setDrafts(previous=>({...previous,[category.uiKey]:value}))} onAddSubcategory={()=>addSubcategory(category)}/>
       </div>)}</fieldset>
       {!matches.length?<p role="status" className="py-6 text-center text-sm text-muted-foreground">{items.length?'No matching categories.':'No product categories yet. Select Edit to add one.'}</p>:null}
-      {editing?<div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground"><span role="status">{hasDraft?'Add or clear the draft before saving.':dirty?'Unsaved changes':'No changes'}</span><span>Codes identify products; rename display names to keep existing links.</span></div>:null}
+      {editing?<div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground"><span role="status">{hasDraft?'Pending entry will be added when you save.':dirty?'Unsaved changes':'No changes'}</span><span>Codes identify products; rename display names to keep existing links.</span></div>:null}
     </CardContent>
     <AlertDialog open={!!confirmation} onOpenChange={open=>{if(!open)setConfirmation(null)}}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{confirmation?.title}</AlertDialogTitle><AlertDialogDescription>{confirmation?.description}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Back</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={()=>{confirmation?.apply();setConfirmation(null)}}>{confirmation?.action}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
   </Card>

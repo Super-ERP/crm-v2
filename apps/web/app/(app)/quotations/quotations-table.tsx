@@ -1,6 +1,6 @@
 "use client"
 
-import { ProjectCodeLink, ProjectCodeSummary } from "@/components/project-code-link"
+import { ProjectCodeLink } from "@/components/project-code-link"
 import Link from "next/link"
 import { RecordReference } from "@/components/record-reference"
 import type { ColumnDef } from "@tanstack/react-table"
@@ -56,7 +56,7 @@ export function QuotationsTable({
       accessorKey: "projectCode",
       header: "Project code",
       enableSorting: false,
-      cell: ({ row }) => <ProjectCodeSummary code={row.original.projectCode} crossDealCode={row.original.crossDealProjectCode} />,
+      cell: ({ row }) => <ProjectCodeLink code={row.original.projectCode} />,
     },
     {
       accessorKey: "crossDealProjectCode",

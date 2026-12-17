@@ -1,6 +1,6 @@
 "use client"
 
-import { ProjectCodeLinks, ProjectCodeSummary } from "@/components/project-code-link"
+import { ProjectCodeLinks } from "@/components/project-code-link"
 import { RecordReference } from "@/components/record-reference"
 import * as React from "react"
 import Link from "next/link"
@@ -52,7 +52,7 @@ export function OpportunitiesTable({ initialPage, filterOptions }: {
         accessorKey: "projectCodes",
         header: "Project code",
         enableSorting: false,
-        cell: ({ row }) => <ProjectCodeSummary codes={row.original.projectCodes} crossDealCodes={row.original.crossDealProjectCodes} />,
+        cell: ({ row }) => <ProjectCodeLinks codes={row.original.projectCodes} />,
       },
       {
         accessorKey: "crossDealProjectCodes",

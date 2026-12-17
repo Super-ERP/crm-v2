@@ -119,6 +119,8 @@ export interface DataTableProps<TData, TValue> {
   sortOptions?: readonly DataTableSortOption[]
   /** Keep quick-filter pills rendered on Row 2 even in List mode. */
   showQuickFilters?: boolean
+  /** Restrict which configured `filters` render as quick-filter pills (defaults to all). */
+  quickFilterIds?: readonly string[]
   /** Render a second view using the same filtered rows and toolbar state. */
   renderRowDetails?: (row: TData) => React.ReactNode
   renderFilteredView?: (rows: TData[], query: ServerTableQuery) => React.ReactNode
@@ -205,6 +207,7 @@ export function DataTable<TData, TValue>({
   toolbar,
   sortOptions,
   showQuickFilters = false,
+  quickFilterIds,
   renderFilteredView,
   renderRowDetails,
   pageSize = 25,
@@ -753,7 +756,7 @@ export function DataTable<TData, TValue>({
         ) : null}
 
         <div className={splitQuickFilterRow ? "order-3 flex w-full min-w-0 flex-wrap items-center gap-2" : "contents"}>
-          {(filters ?? []).filter(filter=>!advancedEnabled||splitQuickFilterRow||!fieldDefinitions.some(field=>field.id===filter.columnId)).map((filter) => {
+          {(filters ?? []).filter(filter=>(!quickFilterIds||quickFilterIds.includes(filter.columnId))&&(!advancedEnabled||splitQuickFilterRow||!fieldDefinitions.some(field=>field.id===filter.columnId))).map((filter) => {
             const col = table.getColumn(filter.columnId)
             if (!col) return null
             return (

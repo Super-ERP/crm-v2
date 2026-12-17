@@ -31,7 +31,8 @@ export function ProductCategoryRow({category,prefix,editing,onChange,onArchive,o
             <Button type="button" variant="ghost" size="icon" className="sm:mt-6" aria-label={`Archive subcategory ${subcategory.name}`} onClick={()=>onArchive(subcategory.name,()=>onChange({subcategories:category.subcategories.filter((_,i)=>i!==index)}))}><Archive className="size-4"/></Button>
           </> : <><span className="font-mono text-xs text-muted-foreground">{subcategory.code}</span><span className="break-words">{subcategory.name}</span></>}
         </div>)}</div> : <p className="text-sm text-muted-foreground">No subcategories.</p>}
-        {editing ? <form noValidate className={`${TAXONOMY_GRID} rounded-md bg-muted/30 p-3`} onSubmit={event=>{event.preventDefault();onAddSubcategory()}}>
+        {editing ? <form noValidate className={`${TAXONOMY_GRID} rounded-md border border-dashed bg-muted/30 p-3`} onSubmit={event=>{event.preventDefault();onAddSubcategory()}}>
+          <p className="text-xs font-medium text-muted-foreground sm:col-span-full">New subcategory</p>
           <TaxonomyEntryFields prefix={`${prefix}-new`} value={draft} subcategory peers={category.subcategories.map(item=>item.code)} errors={errors} onError={onError} onChange={onDraftChange}/>
           <Button type="submit" variant="outline" className="sm:mt-6"><Plus className="size-4"/>Add subcategory</Button>
         </form> : null}
