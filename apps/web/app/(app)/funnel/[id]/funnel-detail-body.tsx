@@ -9,7 +9,8 @@ import { useRecordTab } from "@/hooks/use-record-tab"
 import { useRecordEditor } from "@/hooks/use-record-editor"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { Plus, PencilIcon, CopyPlus } from "lucide-react"
+import { ChevronDown, CopyPlus, PencilIcon, Plus } from "lucide-react"
+import { cn } from "@/lib/utils"
 import { toast } from "sonner"
 import type { ColumnDef } from "@tanstack/react-table"
 
@@ -363,6 +364,16 @@ export function FunnelDetailBody(props: FunnelDetailData) {
 
   const availableTabs = funnelRecordTabs({ milestoneVisible: props.canViewMilestones ?? true, projectsEnabled, financeEnabled, contractEnabled: SHOW_CONTRACT })
   const [tab, setTab] = useRecordTab<string>("activity", availableTabs)
+  const procurementFilledCount = [
+    Boolean(procurementStage),
+    negotiationDone,
+    Boolean(negotiationDate),
+    Boolean(expectedInvoiceMonth || expectedInvoiceYear || milestones.length),
+  ].filter(Boolean).length
+  const [procurementOpen, setProcurementOpen] = React.useState(
+    () => stageKind === "WON" || Number(stageProbability) >= 75 || procurementFilledCount > 0
+  )
+  const showProcurement = procurementOpen || editor.editing
   const revalidate = `/funnel/${funnelId}`
 
   // Recognized Amount = deal value × Recognized % (the tenant's cut). Once a
@@ -957,7 +968,10 @@ export function FunnelDetailBody(props: FunnelDetailData) {
             {/* Salesforce "Opportunity Information" section (SPEC §4). */}
             <h3 className="text-sm font-semibold">Opportunity Information</h3>
             <FieldRow label="End customer">
-              <div className="flex flex-col items-end gap-0.5 text-right">
+              <div
+                className="flex flex-col items-end gap-0.5 text-right"
+                title={editor.editing ? undefined : "End customer is managed on the parent Opportunity"}
+              >
                 {accountName ? (
                   <span className="font-medium">
                     <RecordReference href={`/accounts/${accountId}`} label={accountName} available={canOpenRecord(props.links, "account", accountId)} />
@@ -965,7 +979,9 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                 ) : (
                   "—"
                 )}
-                <span className="text-[11px] text-muted-foreground">Managed on parent Opportunity</span>
+                {editor.editing ? (
+                  <span className="text-[11px] text-muted-foreground">Managed on parent Opportunity</span>
+                ) : null}
               </div>
             </FieldRow>
             <FieldRow label="Parent Opportunity">
@@ -977,7 +993,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                 "—"
               )}
             </FieldRow>
-            <FieldRow label="Salesperson / Funnel owner">
+            <FieldRow label="Salesperson">
               {ownerName ?? "—"}
             </FieldRow>
             <FieldRow label="Contact">
@@ -1039,7 +1055,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
             <h3 className="text-sm font-semibold">Funnel Info</h3>
             <FieldRow label="Project code">{(props.canEdit || props.canEnterProjectCode) && !editor.saving ? <FunnelProjectCodeEditor funnelId={funnelId} code={props.projectCode || props.crmProjectCode}/> : <ProjectCodeLink code={props.projectCode || props.crmProjectCode} />}</FieldRow>
             {props.crossDealProjectCode && props.crossDealProjectCode !== (props.projectCode || props.crmProjectCode) ? <FieldRow label="Cross-deal reference"><ProjectCodeLink code={props.crossDealProjectCode} /></FieldRow> : null}
-            <FieldRow label="Funnel / deal name">
+            <FieldRow label="Deal name">
               {canEdit ? (
                 <InlineValue
                   value={name}
@@ -1276,9 +1292,32 @@ export function FunnelDetailBody(props: FunnelDetailData) {
             <Separator />
 
             {/* Commit (4A) gate fields — the stage-advance checklist points here. */}
-            <h3 id="procurement" className="text-sm font-semibold">
-              Procurement &amp; Commit
-            </h3>
+            <div className="grid gap-3">
+              <button
+                type="button"
+                id="procurement"
+                aria-expanded={showProcurement}
+                onClick={() => setProcurementOpen((open) => !open)}
+                className="flex w-full items-center justify-between gap-2 text-left text-sm font-semibold hover:text-foreground/80"
+              >
+                <span className="flex items-center gap-1.5">
+                  <ChevronDown
+                    className={cn(
+                      "size-4 shrink-0 text-muted-foreground transition-transform",
+                      !showProcurement && "-rotate-90"
+                    )}
+                    aria-hidden
+                  />
+                  Procurement &amp; Commit
+                </span>
+                {!showProcurement ? (
+                  <span className="text-xs font-normal text-muted-foreground">
+                    {procurementFilledCount}/4 filled
+                  </span>
+                ) : null}
+              </button>
+              {showProcurement ? (
+                <>
             <FieldRow label="Procurement Process Stage">
               {canEdit ? (
                 <InlineValue
@@ -1351,6 +1390,9 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                 )}
               </span>}
             </FieldRow>
+                </>
+              ) : null}
+            </div>
 
             {customFieldDefs.length > 0 ? (
               <>

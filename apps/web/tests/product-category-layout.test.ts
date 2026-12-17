@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe,it,expect,vi } from 'vitest'
 vi.mock('@/app/(app)/settings/actions',()=>({updateProductCodes:vi.fn()}))
-import {ProductCodesCard} from '@/app/(app)/settings/taxonomy/product-codes/product-codes-client'
+import { ProductCodesCard, collectTaxonomyForSave } from '@/app/(app)/settings/taxonomy/product-codes/product-codes-client'
 import {TaxonomyEntryFields,entryErrors} from '@/app/(app)/settings/taxonomy/product-codes/taxonomy-editor-fields'
 import {ProductCategoryRow} from '@/app/(app)/settings/taxonomy/product-codes/product-category-row'
 const category={code:'COACH',name:'Coaching',subcategories:[{code:'EXEC',name:'Executive coaching'}]}
@@ -27,8 +27,27 @@ describe('product category settings presentation',()=>{
  })
  it('labels category and subcategory editing fields',()=>{
   const html=renderToStaticMarkup(createElement(ProductCategoryRow,{category,editing:true,onChange:vi.fn(),onArchive:vi.fn(),onRemoveCategory:vi.fn(),onDraftChange:vi.fn(),onAddSubcategory:vi.fn(),prefix:"category-1",draft:{code:"",name:""},peers:[],errors:{},onError:vi.fn()}))
-  for(const label of ['Category code','Category name','Subcategory code','Subcategory name','Archive category','Add subcategory'])expect(html).toContain(label)
+  for(const label of ['Category code','Category name','Subcategory code','Subcategory name','Archive category','Add subcategory','New subcategory'])expect(html).toContain(label)
   expect(html).toContain('aria-label="Archive subcategory Executive coaching"')
   expect((html.match(/aria-required="true"/g)??[]).length).toBe(6)
+ })
+ it('auto-commits valid category and subcategory drafts on save and surfaces inline errors on incomplete drafts',()=>{
+  const valid = collectTaxonomyForSave(
+   [{code:'PS',name:'Professional Service',subcategories:[{code:'CR',name:'Change Request'}],uiKey:0}],
+   {code:'CLOUD',name:'Cloud'},
+   {0:{code:'others_2',name:'Others'}}
+  )
+  expect(valid.errors).toEqual({})
+  expect(valid.nextItems).toEqual([
+   {code:'PS',name:'Professional Service',subcategories:[{code:'CR',name:'Change Request'},{code:'OTHERS_2',name:'Others'}]},
+   {code:'CLOUD',name:'Cloud',subcategories:[]},
+  ])
+
+  const incomplete = collectTaxonomyForSave(
+   [{code:'PS',name:'Professional Service',subcategories:[],uiKey:0}],
+   {code:'',name:''},
+   {0:{code:'OTHERS_2',name:' '}}
+  )
+  expect(incomplete.errors).toEqual({'category-0-new-name':'Name is required.'})
  })
 })

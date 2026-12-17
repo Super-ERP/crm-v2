@@ -1,7 +1,7 @@
 "use client"
 
 import { CRM_TERMS } from "@/lib/crm-terminology"
-import { ProjectCodeLink, ProjectCodeLinks, ProjectCodeSummary } from "@/components/project-code-link"
+import { ProjectCodeLink, ProjectCodeLinks } from "@/components/project-code-link"
 import * as React from "react"
 import { RecordReference } from "@/components/record-reference"
 import { canOpenRecord, type LinkAccess } from "@/lib/record-link-access"
@@ -143,7 +143,7 @@ export function OpportunityDetailBody({
         accessorKey: "projectCode",
         header: "Project code",
         enableSorting: false,
-        cell: ({ row }) => <ProjectCodeSummary code={row.original.projectCode} crossDealCode={row.original.crossDealProjectCode} />,
+        cell: ({ row }) => <ProjectCodeLink code={row.original.projectCode} />,
       },
       {
         accessorKey: "crossDealProjectCode",

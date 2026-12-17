@@ -27,6 +27,7 @@ import {
   CheckIcon,
   BuildingIcon,
   BookOpenIcon,
+  ExternalLinkIcon,
   SlidersHorizontalIcon,
 } from "lucide-react"
 
@@ -59,20 +60,16 @@ import { PERMISSIONS } from "@/lib/permissions"
 import { APPROVALS_NAV_PERMISSIONS } from "@/lib/approvals-nav"
 import type { ModuleId } from "@/lib/module-registry"
 import { cn } from "@/lib/utils"
-import { OBJECT_TILES } from "@/components/object-tile"
 
 type NavItem = {
   title: string
   url: string
   icon: React.ComponentType<{ className?: string }>
-  /** Salesforce-style object tile colour (Tailwind bg-* class). */
-  tile: string
   permission?: string
   anyPermission?: string[]
   superadminOnly?: boolean
   /** Optional runtime module gate, on top of permission. */
   module?: ModuleId
-  external?: boolean
 }
 
 type NavSection = { label: string | null; items: NavItem[] }
@@ -80,57 +77,51 @@ type NavSection = { label: string | null; items: NavItem[] }
 const NAV_SECTIONS: NavSection[] = [
   {
     label: null,
-    items: [{ title: "Dashboard", url: "/dashboard", icon: LayoutDashboardIcon, tile: "bg-blue-500" }],
-  },
-  {
-    label: "CRM",
     items: [
-      { title: "Leads", url: "/leads", icon: TargetIcon, tile: OBJECT_TILES.lead.color, permission: PERMISSIONS.LEAD_VIEW },
-      { title: "Accounts", url: "/accounts", icon: Building2Icon, tile: OBJECT_TILES.account.color, permission: PERMISSIONS.ACCOUNT_VIEW },
-      { title: "Contacts", url: "/persons", icon: UsersIcon, tile: OBJECT_TILES.contact.color, permission: PERMISSIONS.PERSON_VIEW },
+      { title: "Dashboard", url: "/dashboard", icon: LayoutDashboardIcon },
+      { title: "Approvals", url: "/approvals", icon: StampIcon, anyPermission: APPROVALS_NAV_PERMISSIONS },
     ],
   },
   {
     label: "Sales",
     items: [
-      { title: "Opportunities", url: "/opportunities", icon: BriefcaseIcon, tile: OBJECT_TILES.opportunity.color, permission: PERMISSIONS.OPPORTUNITY_VIEW },
-      { title: "Funnel", url: "/funnel", icon: FilterIcon, tile: OBJECT_TILES.funnel.color, permission: PERMISSIONS.OPPORTUNITY_VIEW },
-      { title: "Quotations", url: "/quotations", icon: FileTextIcon, tile: OBJECT_TILES.quotation.color, permission: PERMISSIONS.QUOTATION_VIEW },
-      { title: "Products", url: "/products", icon: PackageIcon, tile: OBJECT_TILES.product.color, permission: PERMISSIONS.PRODUCT_VIEW },
-      { title: "Payment Milestones", url: "/payment-milestones", icon: CreditCardIcon, tile: OBJECT_TILES.milestone.color, permission: PERMISSIONS.PAYMENT_MILESTONE_VIEW },
-      { title: "Project Codes", url: "/project-codes", icon: HashIcon, tile: OBJECT_TILES.projectCode.color, permission: PERMISSIONS.OPPORTUNITY_VIEW },
-      { title: "Projects", url: "/projects", icon: FolderKanbanIcon, tile: OBJECT_TILES.project.color, permission: PERMISSIONS.PROJECT_VIEW, module: "projects" },
-      { title: "Sales Orders", url: "/sales-orders", icon: ReceiptIcon, tile: OBJECT_TILES.salesOrder.color, permission: PERMISSIONS.SALES_ORDER_VIEW, module: "salesOrders" },
-      { title: "Approvals", url: "/approvals", icon: StampIcon, tile: "bg-rose-500", anyPermission: APPROVALS_NAV_PERMISSIONS },
+      { title: "Leads", url: "/leads", icon: TargetIcon, permission: PERMISSIONS.LEAD_VIEW },
+      { title: "Opportunities", url: "/opportunities", icon: BriefcaseIcon, permission: PERMISSIONS.OPPORTUNITY_VIEW },
+      { title: "Funnel", url: "/funnel", icon: FilterIcon, permission: PERMISSIONS.OPPORTUNITY_VIEW },
+      { title: "Quotations", url: "/quotations", icon: FileTextIcon, permission: PERMISSIONS.QUOTATION_VIEW },
+      { title: "Payment Milestones", url: "/payment-milestones", icon: CreditCardIcon, permission: PERMISSIONS.PAYMENT_MILESTONE_VIEW },
     ],
   },
   {
-    // O2C + P2P document chains — an add-on, shown only when the tenant's
-    // finance_module backend flag is on.
-    label: "Finance",
+    label: "Directory",
     items: [
-      { title: "Purchasing", url: "/purchasing", icon: ShoppingCartIcon, tile: "bg-yellow-600", permission: PERMISSIONS.FINANCE_VIEW, module: "finance" },
+      { title: "Accounts", url: "/accounts", icon: Building2Icon, permission: PERMISSIONS.ACCOUNT_VIEW },
+      { title: "Contacts", url: "/persons", icon: UsersIcon, permission: PERMISSIONS.PERSON_VIEW },
+      { title: "Products", url: "/products", icon: PackageIcon, permission: PERMISSIONS.PRODUCT_VIEW },
+      { title: "Project Codes", url: "/project-codes", icon: HashIcon, permission: PERMISSIONS.OPPORTUNITY_VIEW },
+    ],
+  },
+  {
+    label: "Operations",
+    items: [
+      { title: "Projects", url: "/projects", icon: FolderKanbanIcon, permission: PERMISSIONS.PROJECT_VIEW, module: "projects" },
+      { title: "Sales Orders", url: "/sales-orders", icon: ReceiptIcon, permission: PERMISSIONS.SALES_ORDER_VIEW, module: "salesOrders" },
+      { title: "Purchasing", url: "/purchasing", icon: ShoppingCartIcon, permission: PERMISSIONS.FINANCE_VIEW, module: "finance" },
     ],
   },
   {
     label: "Insights",
     items: [
-      { title: "Forecast", url: "/forecast", icon: TrendingUpIcon, tile: "bg-emerald-500", permission: PERMISSIONS.FORECAST_VIEW, module: "forecast" },
-      { title: "Audit", url: "/audit", icon: ScrollTextIcon, tile: "bg-slate-500", permission: PERMISSIONS.AUDIT_VIEW, module: "audit" },
+      { title: "Forecast", url: "/forecast", icon: TrendingUpIcon, permission: PERMISSIONS.FORECAST_VIEW, module: "forecast" },
+      { title: "Audit", url: "/audit", icon: ScrollTextIcon, permission: PERMISSIONS.AUDIT_VIEW, module: "audit" },
     ],
   },
   {
     label: "Admin",
     items: [
-      { title: "Team & roles", url: "/team", icon: ShieldCheckIcon, tile: "bg-cyan-600", permission: PERMISSIONS.TENANT_MANAGE_USERS },
-      { title: "Settings", url: "/settings/general", icon: Settings2Icon, tile: "bg-gray-500", permission: PERMISSIONS.TENANT_SETTINGS },
-      { title: "Platform Admin", url: "/admin", icon: SlidersHorizontalIcon, tile: "bg-indigo-600", superadminOnly: true },
-    ],
-  },
-  {
-    label: "Resources",
-    items: [
-      { title: "Documentation", url: "https://q-app-docs.vercel.app", icon: BookOpenIcon, tile: "bg-blue-600", module: "documentation", external: true },
+      { title: "Team & roles", url: "/team", icon: ShieldCheckIcon, permission: PERMISSIONS.TENANT_MANAGE_USERS },
+      { title: "Settings", url: "/settings/general", icon: Settings2Icon, permission: PERMISSIONS.TENANT_SETTINGS },
+      { title: "Platform Admin", url: "/admin", icon: SlidersHorizontalIcon, superadminOnly: true },
     ],
   },
 ]
@@ -223,9 +214,6 @@ export function AppSidebar({
                   <span className="truncate font-semibold">
                     {activeTenant?.name ?? "Select organization"}
                   </span>
-                  <span className="truncate text-xs text-muted-foreground">
-                    CRM
-                  </span>
                 </div>
                 <ChevronsUpDownIcon className="ml-auto size-4" />
               </DropdownMenuTrigger>
@@ -262,39 +250,29 @@ export function AppSidebar({
 
       <SidebarContent>
         {sections.map((section, idx) => (
-          <SidebarGroup key={section.label ?? `s-${idx}`}>
+          <SidebarGroup key={section.label ?? `s-${idx}`} className="py-1.5">
             {section.label ? (
-              <SidebarGroupLabel>{section.label}</SidebarGroupLabel>
+              <SidebarGroupLabel className="text-[11px] font-medium tracking-wider text-muted-foreground/70 uppercase">
+                {section.label}
+              </SidebarGroupLabel>
             ) : null}
             <SidebarGroupContent>
               <SidebarMenu>
                 {section.items.map((item) => {
-                  const active = !item.external &&
-                    (pathname === item.url || pathname.startsWith(item.url + "/"))
+                  const active = pathname === item.url || pathname.startsWith(item.url + "/")
                   return (
                     <SidebarMenuItem key={item.title}>
                       <SidebarMenuButton
                         isActive={active}
                         tooltip={item.title}
                         render={
-                          item.external ? (
-                            <a href={item.url} target="_blank" rel="noopener noreferrer" />
-                          ) : (
-                            <Link
-                              href={item.url}
-                              aria-current={active ? "page" : undefined}
-                            />
-                          )
+                          <Link
+                            href={item.url}
+                            aria-current={active ? "page" : undefined}
+                          />
                         }
                       >
-                        <span
-                          className={cn(
-                            "flex size-6 shrink-0 items-center justify-center rounded-[5px] text-white",
-                            item.tile
-                          )}
-                        >
-                          <item.icon className="size-3.5" />
-                        </span>
+                        <item.icon className={cn("size-4 shrink-0", active ? "text-foreground" : "text-muted-foreground")} />
                         <span>{item.title}</span>
                       </SidebarMenuButton>
                     </SidebarMenuItem>
@@ -308,6 +286,20 @@ export function AppSidebar({
 
       <SidebarFooter>
         <SidebarMenu>
+          {modules.documentation ? (
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                tooltip="Documentation"
+                render={
+                  <a href="https://q-app-docs.vercel.app" target="_blank" rel="noopener noreferrer" />
+                }
+              >
+                <BookOpenIcon className="size-4 shrink-0 text-muted-foreground" />
+                <span>Documentation</span>
+                <ExternalLinkIcon className="ml-auto size-3.5 text-muted-foreground/70" />
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          ) : null}
           <SidebarMenuItem>
             <DropdownMenu>
               <DropdownMenuTrigger

@@ -25,36 +25,36 @@ export type SettingsNavGroup = {
  */
 export const SETTINGS_NAV: SettingsNavGroup[] = [
   {
-    label: "General",
+    label: "Workspace",
     items: [
-      {
-        label: "Security",
-        href: "/settings/security",
-      },
       {
         label: "General",
         href: "/settings/general",
         permission: PERMISSIONS.TENANT_SETTINGS,
       },
       {
+        label: "Security",
+        href: "/settings/security",
+      },
+      {
         label: "Email",
         href: "/settings/email",
         permission: PERMISSIONS.TENANT_SETTINGS,
       },
-    ],
-  },
-  {
-    label: "Documents",
-    items: [
       {
         label: "Documents",
         href: "/settings/documents",
         permission: PERMISSIONS.TENANT_SETTINGS,
       },
+      {
+        label: "API Keys",
+        href: "/settings/access",
+        permission: PERMISSIONS.TENANT_SETTINGS,
+      },
     ],
   },
   {
-    label: "Billing",
+    label: "Billing & Tax",
     items: [
       {
         label: "Numbering",
@@ -94,16 +94,6 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
       {
         label: "Funnel Stages",
         href: "/settings/taxonomy/funnel-stages",
-        permission: PERMISSIONS.TENANT_SETTINGS,
-      },
-    ],
-  },
-  {
-    label: "Developers",
-    items: [
-      {
-        label: "API Keys",
-        href: "/settings/access",
         permission: PERMISSIONS.TENANT_SETTINGS,
       },
     ],

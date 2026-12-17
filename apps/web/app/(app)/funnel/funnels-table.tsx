@@ -1,7 +1,7 @@
 "use client"
 
 import { DealValue } from "@/components/deal-value"
-import { ProjectCodeLink, ProjectCodeSummary } from "@/components/project-code-link"
+import { ProjectCodeLink } from "@/components/project-code-link"
 import { RecordReference } from "@/components/record-reference"
 import type { ColumnDef } from "@tanstack/react-table"
 
@@ -47,7 +47,7 @@ const columns: ColumnDef<OpportunityListRow>[] = [
   {
     accessorKey: "projectCode",
     header: ({ column }) => <SortableHeader column={column} title="Project code" />,
-    cell: ({ row }) => <ProjectCodeSummary code={row.original.projectCode} crossDealCode={row.original.crossDealProjectCode} />,
+    cell: ({ row }) => <ProjectCodeLink code={row.original.projectCode} />,
   },
   {
     accessorKey: "crossDealProjectCode",
@@ -147,6 +147,11 @@ export function OpportunitiesTable({
       toolbar={toolbar}
       sortOptions={FUNNEL_SORT_OPTIONS}
       showQuickFilters
+      quickFilterIds={
+        renderBoard
+          ? ["accountId", "ownerMemberId", "awardDate", "expectedCloseDate", "status"]
+          : ["accountId", "ownerMemberId", "awardDate", "expectedCloseDate", "stageId", "status"]
+      }
       renderFilteredView={renderBoard}
       tableId="funnel"
       searchColumn="name"

@@ -3,7 +3,7 @@ import { requiresCommitSetup } from "@/lib/commit-stage"
 
 import { RecordReference } from "@/components/record-reference"
 import { DealValue } from "@/components/deal-value"
-import { ProjectCodeSummary } from "@/components/project-code-link"
+import { ProjectCodeLink } from "@/components/project-code-link"
 import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -58,38 +58,45 @@ type Stage = FunnelWithStages["stages"][number]
 
 /** Inner content of an opportunity card — shared by the live card and the
  * drag overlay. */
-function CardBody({ c, sortId }: { c: OpportunityListRow; sortId?: string }) {
-  const primaryDateText = sortId === "awardDate"
-    ? (c.awardDate ? `Awarded ${formatDate(c.awardDate)}` : "No award date")
-    : c.awardDate
-      ? `Awarded ${formatDate(c.awardDate)}`
-      : (c.expectedCloseDate ? `Est. close ${formatDate(c.expectedCloseDate)}` : "No close date")
-  const secondaryDate = sortId === "createdAt"
-    ? (c.createdAt ? `Created ${formatDate(c.createdAt)}` : null)
-    : (c.updatedAt ? `Updated ${formatDate(c.updatedAt)}` : null)
+export function FunnelBoardCardBody({ c, sortId }: { c: OpportunityListRow; sortId?: string }) {
+  const primaryDateText = sortId === "updatedAt"
+    ? (c.updatedAt ? `Updated ${formatDate(c.updatedAt)}` : "No update date")
+    : sortId === "createdAt"
+      ? (c.createdAt ? `Created ${formatDate(c.createdAt)}` : "No created date")
+      : sortId === "awardDate"
+        ? (c.awardDate ? `Awarded ${formatDate(c.awardDate)}` : "No award date")
+        : c.awardDate
+          ? `Awarded ${formatDate(c.awardDate)}`
+          : (c.expectedCloseDate ? `Est. close ${formatDate(c.expectedCloseDate)}` : "No close date")
+  const dateTooltip = [
+    c.awardDate ? `Awarded ${formatDate(c.awardDate)}` : null,
+    c.expectedCloseDate ? `Est. close ${formatDate(c.expectedCloseDate)}` : null,
+    c.updatedAt ? `Updated ${formatDate(c.updatedAt)}` : null,
+  ].filter(Boolean).join(" · ") || undefined
   return (
     <>
       <Link href={`/funnel/${c.id}`} className="block truncate text-sm font-medium hover:underline">{c.name}</Link>
-      {c.projectCode || c.crossDealProjectCode ? <ProjectCodeSummary code={c.projectCode} crossDealCode={c.crossDealProjectCode} /> : null}
+      {c.projectCode ? <ProjectCodeLink code={c.projectCode} className="mt-0.5 block truncate break-normal" /> : null}
       <p className="truncate text-xs text-muted-foreground"><RecordReference href={`/accounts/${c.accountId}`} label={c.accountName} available={c.accountCanView} /></p>
       <div className="mt-2 flex min-w-0 items-center justify-between gap-2">
         <span className="min-w-0 truncate text-sm font-semibold tabular-nums">
           <DealValue row={c} />
         </span>
-        <span className="max-w-[45%] min-w-0 truncate text-right text-xs text-muted-foreground" title={`Salesperson / Funnel owner: ${c.ownerName ?? "Not set"}`}>
-          <span className="block">Salesperson</span>{c.ownerName ?? "Not set"}
+        <span className="max-w-[45%] min-w-0 truncate text-right text-xs text-muted-foreground" title={`Salesperson: ${c.ownerName ?? "Not set"}`}>
+          {c.ownerName ?? "Not set"}
         </span>
       </div>
-      <div className="mt-2 flex min-w-0 items-center justify-between gap-2 border-t border-border/50 pt-1.5 text-[11px] text-muted-foreground tabular-nums">
+      <div className="mt-2 flex min-w-0 items-center border-t border-border/50 pt-1.5 text-[11px] text-muted-foreground tabular-nums" title={dateTooltip}>
         <span className="flex min-w-0 items-center gap-1 truncate">
           <Calendar className="size-3 shrink-0" aria-hidden />
           {primaryDateText}
         </span>
-        {secondaryDate ? <span className="shrink-0">{secondaryDate}</span> : null}
       </div>
     </>
   )
 }
+
+const CardBody = FunnelBoardCardBody
 
 function DraggableCard({
   c,
@@ -177,7 +184,7 @@ function StageColumn({
       </div>
 
       <div className="text-xs text-muted-foreground tabular-nums">
-        <p>Deal value (excl. tax) · all matching deals</p>
+        <p title="Deal value (excl. tax) across all matching deals in this stage">Total (excl. tax)</p>
         {valueTotalsByCurrency.length ? valueTotalsByCurrency.map(bucket => <p key={bucket.currency}>{formatMoney(bucket.total, bucket.currency)}</p>) : <p>—</p>}
       </div>
 
