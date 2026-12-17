@@ -31,4 +31,36 @@ describe("password login policy", () => {
   it("rejects ordinary password accounts", () => {
     expect(canUsePasswordLogin({ ...master, email: "user@example.com" })).toBe(false)
   })
+
+  it("allows @demo.local accounts when deploymentEnv is staging", () => {
+    expect(canUsePasswordLogin({
+      ...master,
+      email: "sales1@demo.local",
+      isSuperadmin: false,
+      deploymentEnv: "staging",
+    })).toBe(true)
+  })
+
+  it("rejects @demo.local accounts when deploymentEnv is production or omitted", () => {
+    expect(canUsePasswordLogin({
+      ...master,
+      email: "sales1@demo.local",
+      isSuperadmin: false,
+      deploymentEnv: "production",
+    })).toBe(false)
+    expect(canUsePasswordLogin({
+      ...master,
+      email: "sales1@demo.local",
+      isSuperadmin: false,
+    })).toBe(false)
+  })
+
+  it("rejects non-@demo.local ordinary accounts even on staging", () => {
+    expect(canUsePasswordLogin({
+      ...master,
+      email: "user@quandatics.com",
+      isSuperadmin: false,
+      deploymentEnv: "staging",
+    })).toBe(false)
+  })
 })
