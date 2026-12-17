@@ -339,6 +339,12 @@ describe("Platform Admin actions & maintenance boundary", () => {
       listDatabaseTables: vi.fn(),
       inspectDatabaseTable: vi.fn(),
       listPlatformAuditLog: vi.fn(),
+      getDatabaseMaintenanceStats: vi.fn(async () => ({ tables: [], unusedIndexes: [] })),
+      runDatabaseMaintenance: vi.fn(async (_actor, input) => ({
+        action: input.action,
+        tableName: input.tableName ?? null,
+        durationMs: 5,
+      })),
     }))
     vi.doMock("@/server/services/platform-backups", () => ({
       BACKUP_FILENAME_RE: /^crm-\d{8}T\d{6}Z\.tar$/,
@@ -348,6 +354,56 @@ describe("Platform Admin actions & maintenance boundary", () => {
       verifyBackupChecksum: vi.fn(),
       deleteBackupArchive: vi.fn(),
       triggerBackupPrune: vi.fn(),
+      inspectBackupArchive: vi.fn(),
+      triggerLiveBackupRestore: vi.fn(async (_actor, input) => ({
+        queued: true,
+        filename: input.filename,
+        mode: input.mode,
+        takeSafetyBackup: input.takeSafetyBackup,
+      })),
+    }))
+    vi.doMock("@/server/services/platform-containers", () => ({
+      getContainersSnapshot: vi.fn(async () => ({
+        configured: true,
+        reachable: true,
+        projectName: "crm-staging",
+        error: null,
+        containers: [],
+      })),
+      getContainerLogTail: vi.fn(async () => []),
+      controlContainer: vi.fn(async (_actor, service, action) => ({
+        service,
+        action,
+        containerId: "cid-1",
+        containerName: `crm-${service}-1`,
+        selfRestartScheduled: service === "web",
+      })),
+    }))
+    vi.doMock("@/server/services/platform-storage", () => ({
+      getStorageSnapshot: vi.fn(async () => ({
+        storageDir: "/data/uploads",
+        diskFreeBytes: 1000,
+        diskTotalBytes: 2000,
+        totalDiskFiles: 0,
+        totalDiskBytes: 0,
+        referencedFiles: 0,
+        referencedBytes: 0,
+        orphanFilesCount: 0,
+        orphanBytes: 0,
+        recentGraceSkippedCount: 0,
+        missingBlobsCount: 0,
+        byOrganization: [],
+        orphans: [],
+        missingBlobs: [],
+        trackedFiles: [],
+        trackedTotalCount: 0,
+      })),
+      deleteOrphanStorageFiles: vi.fn(async () => ({
+        deletedKeys: [],
+        skippedKeys: [],
+        reclaimedBytes: 0,
+      })),
+      pruneMissingAttachmentRows: vi.fn(async () => ({ deletedCount: 0 })),
     }))
 
     const {
@@ -355,6 +411,10 @@ describe("Platform Admin actions & maintenance boundary", () => {
       resetUserTwoFactorAction,
       executeAdminSqlAction,
       triggerBackupNowAction,
+      controlContainerAction,
+      runDatabaseMaintenanceAction,
+      triggerLiveBackupRestoreAction,
+      setPlatformUserPasswordAction,
     } = await import("@/app/(app)/admin/actions")
 
     // Non-superadmin callers (including vendor support, which resolves isSuperadmin=false) must be rejected
@@ -376,6 +436,11 @@ describe("Platform Admin actions & maintenance boundary", () => {
 
     const vendorDenied = await triggerBackupNowAction()
     expect(vendorDenied.ok).toBe(false)
+    const vendorContainerDenied = await controlContainerAction({
+      service: "gotenberg",
+      action: "restart",
+    })
+    expect(vendorContainerDenied.ok).toBe(false)
 
     // True Platform Master can execute remote operations and SQL queries
     harness.getServerContext.mockResolvedValue({
@@ -405,5 +470,39 @@ describe("Platform Admin actions & maintenance boundary", () => {
 
     const backupRes = await triggerBackupNowAction()
     expect(backupRes.ok).toBe(true)
+
+    const containerRes = await controlContainerAction({
+      service: "gotenberg",
+      action: "restart",
+    })
+    expect(containerRes.ok).toBe(true)
+
+    const maintRes = await runDatabaseMaintenanceAction({
+      action: "vacuum_analyze",
+      tableName: "funnels",
+    })
+    expect(maintRes.ok).toBe(true)
+
+    const shortPwRes = await setPlatformUserPasswordAction({
+      targetUserId: "user-2",
+      newPassword: "short",
+    })
+    expect(shortPwRes.ok).toBe(false)
+
+    const badRestoreRes = await triggerLiveBackupRestoreAction({
+      filename: "../bad.tar",
+      mode: "db_only",
+      takeSafetyBackup: true,
+      confirmation: "RESTORE ../bad.tar",
+    })
+    expect(badRestoreRes.ok).toBe(false)
+
+    const restoreRes = await triggerLiveBackupRestoreAction({
+      filename: "crm-20261217T010000Z.tar",
+      mode: "db_only",
+      takeSafetyBackup: true,
+      confirmation: "RESTORE crm-20261217T010000Z.tar",
+    })
+    expect(restoreRes.ok).toBe(true)
   }, 15_000)
 })

@@ -545,7 +545,7 @@ verify_runtime_identity() {
 rollback_runtime() {
   [ "$previous_available" -eq 1 ] || return 1
   use_previous_environment
-  if ! compose up -d --no-deps --force-recreate web backup gateway; then
+  if ! compose up -d --no-deps --force-recreate web backup gateway docker-proxy; then
     restore_target_environment
     return 1
   fi
@@ -1074,7 +1074,7 @@ chmod 0700 "$lock_dir"
 printf '%s\n' "$$" >"$lock_dir/pid"
 chmod 0600 "$lock_dir/pid"
 
-if ! compose pull db migrate web backup gateway; then
+if ! compose pull db migrate web backup gateway docker-proxy; then
   fail "image pull failed; running containers were not changed"
 fi
 
@@ -1101,7 +1101,7 @@ if docker inspect "$legacy_agent" >/dev/null 2>&1; then
   docker rm -f "$legacy_agent" >/dev/null || fail "could not remove retired agent container"
   echo "removed retired agent container $legacy_agent" >&2
 fi
-if ! compose up -d --no-deps web backup gateway; then
+if ! compose up -d --no-deps web backup gateway docker-proxy; then
   abort_with_rollback "runtime service recreation failed"
 fi
 compose exec -T gateway caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1 || true

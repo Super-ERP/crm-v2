@@ -39,10 +39,19 @@ type ComposeConfig = {
     migrate: { environment: Record<string, string> }
     web: {
       environment: Record<string, string>
-      volumes?: Array<string | { type?: string; source?: string; target?: string }>
+      networks?: Record<string, unknown>
+      volumes?: Array<string | { type?: string; source?: string; target?: string; read_only?: boolean }>
+    }
+    backup: {
+      volumes?: Array<string | { type?: string; source?: string; target?: string; read_only?: boolean }>
+    }
+    "docker-proxy": {
+      image: string
+      environment: Record<string, string>
+      networks?: Record<string, unknown>
     }
   }
-  networks: Record<string, unknown>
+  networks: Record<string, { internal?: boolean }>
   volumes: Record<string, unknown>
 }
 
@@ -111,6 +120,31 @@ describe("production Compose configuration", { timeout: 15_000 }, () => {
     )
     expect(webTargets).toContain("appfiles:/data/uploads")
     expect(webTargets).toContain("backups:/backups")
+    expect(config.services.web.environment.DOCKER_PROXY_URL).toBe(
+      "http://docker-proxy:2375"
+    )
+    expect(config.services["docker-proxy"].environment).toMatchObject({
+      CONTAINERS: "1",
+      INFO: "1",
+      PING: "1",
+      POST: "1",
+      ALLOW_START: "1",
+      ALLOW_RESTARTS: "1",
+      ALLOW_STOP: "0",
+      EXEC: "0",
+    })
+    expect(config.networks).toHaveProperty("docker-ops")
+    expect(config.networks["docker-ops"]?.internal).toBe(true)
+    const backupUploadsVol = (config.services.backup.volumes ?? []).find((v) =>
+      typeof v === "string" ? v.startsWith("appfiles:/data/uploads") : v.source === "appfiles" && v.target === "/data/uploads"
+    )
+    expect(backupUploadsVol).toBeTruthy()
+    if (typeof backupUploadsVol === "object" && backupUploadsVol) {
+      expect(backupUploadsVol.read_only).not.toBe(true)
+    }
+    if (typeof backupUploadsVol === "string") {
+      expect(backupUploadsVol).not.toContain(":ro")
+    }
     for (const removed of [
       "DEPLOYMENT_ID",
       "AGENT_WEB_SECRET",

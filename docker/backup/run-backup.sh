@@ -25,9 +25,13 @@ write_status() {
   remote_verified=${6:-false}
   prior_success=""
   prior_restore=""
+  prior_live_restore=""
+  prior_live_artifact=""
   if [ -r "$status_file" ]; then
     prior_success=$(awk -F= '$1 == "LAST_SUCCESS_AT_EPOCH" { print $2 }' "$status_file")
     prior_restore=$(awk -F= '$1 == "LAST_RESTORE_TEST_AT_EPOCH" { print $2 }' "$status_file")
+    prior_live_restore=$(awk -F= '$1 == "LAST_RESTORE_AT_EPOCH" { print $2 }' "$status_file")
+    prior_live_artifact=$(awk -F= '$1 == "LAST_RESTORE_ARTIFACT" { print $2 }' "$status_file")
   fi
   temp_status="$status_file.tmp"
   {
@@ -40,11 +44,28 @@ write_status() {
       printf 'LAST_SUCCESS_AT_EPOCH=%s\n' "$prior_success"
     fi
     [ -z "$prior_restore" ] || printf 'LAST_RESTORE_TEST_AT_EPOCH=%s\n' "$prior_restore"
+    [ -z "$prior_live_restore" ] || printf 'LAST_RESTORE_AT_EPOCH=%s\n' "$prior_live_restore"
+    [ -z "$prior_live_artifact" ] || printf 'LAST_RESTORE_ARTIFACT=%s\n' "$prior_live_artifact"
     printf 'ARTIFACT=%s\n' "$artifact"
     printf 'SHA256=%s\n' "$checksum"
     printf 'FAILURE_REASON=%s\n' "$(sanitize_field "$reason")"
     printf 'REMOTE_VERIFIED=%s\n' "$remote_verified"
   } > "$temp_status"
+  chmod 0660 "$temp_status" 2>/dev/null || true
+  mv -f "$temp_status" "$status_file"
+}
+
+record_live_restore_status() {
+  restore_epoch=$1
+  restore_artifact=$2
+  temp_status="$status_file.tmp"
+  if [ -r "$status_file" ]; then
+    awk -F= '$1 != "LAST_RESTORE_AT_EPOCH" && $1 != "LAST_RESTORE_ARTIFACT" { print }' "$status_file" > "$temp_status"
+  else
+    printf 'STATUS_VERSION=1\n' > "$temp_status"
+  fi
+  printf 'LAST_RESTORE_AT_EPOCH=%s\n' "$(sanitize_field "$restore_epoch")" >> "$temp_status"
+  printf 'LAST_RESTORE_ARTIFACT=%s\n' "$(sanitize_field "$restore_artifact")" >> "$temp_status"
   chmod 0660 "$temp_status" 2>/dev/null || true
   mv -f "$temp_status" "$status_file"
 }
@@ -195,6 +216,105 @@ prune_backups_once() {
   write_operation idle "$epoch" "Pruned $deleted expired file(s) (> ${req_days}d retention)" ""
 }
 
+restore_live_once() {
+  epoch=$(date +%s)
+  requested_name=${1:-}
+  restore_mode=${2:-db_only}
+  take_safety=${3:-true}
+
+  case "$restore_mode" in
+    db_only|db_and_uploads) ;;
+    *)
+      write_operation idle "$epoch" "Live restore aborted: invalid restore mode" "$requested_name"
+      return 1
+      ;;
+  esac
+
+  if ! validate_backup_basename "$requested_name" || [ ! -r "$backup_dir/$requested_name" ] || [ ! -r "$backup_dir/$requested_name.sha256" ]; then
+    write_operation idle "$epoch" "Live restore aborted: archive or SHA-256 file missing" "$requested_name"
+    return 1
+  fi
+
+  if ! (cd "$backup_dir" && sha256sum -c "$requested_name.sha256" >/dev/null 2>&1); then
+    write_operation idle "$epoch" "Live restore aborted: SHA-256 verification failed on $requested_name" "$requested_name"
+    return 1
+  fi
+
+  if [ "$restore_mode" = db_and_uploads ] && [ ! -w /data/uploads ]; then
+    write_operation idle "$epoch" "Live restore aborted: /data/uploads is not writable by backup user" "$requested_name"
+    return 1
+  fi
+
+  if [ "$take_safety" = true ]; then
+    write_operation running_restore "$epoch" "Step 1/3: Taking pre-restore safety snapshot before restoring $requested_name" "$requested_name"
+    if ! ( backup_once ); then
+      write_operation idle "$(date +%s)" "Live restore aborted: pre-restore safety snapshot failed" "$requested_name"
+      return 1
+    fi
+  fi
+
+  restore_work=$(mktemp -d "$work_dir/restore-live.XXXXXX")
+  cleanup_live_restore() {
+    rm -rf "$restore_work"
+  }
+  trap cleanup_live_restore EXIT HUP INT TERM
+
+  write_operation running_restore "$epoch" "Extracting and validating $requested_name" "$requested_name"
+  if ! tar -xf "$backup_dir/$requested_name" -C "$restore_work" || [ ! -s "$restore_work/database.dump" ]; then
+    write_operation idle "$(date +%s)" "Live restore failed: database.dump missing in $requested_name" "$requested_name"
+    trap - EXIT HUP INT TERM
+    cleanup_live_restore
+    return 1
+  fi
+
+  if ! pg_restore --list "$restore_work/database.dump" >/dev/null 2>&1; then
+    write_operation idle "$(date +%s)" "Live restore failed: database.dump is corrupt" "$requested_name"
+    trap - EXIT HUP INT TERM
+    cleanup_live_restore
+    return 1
+  fi
+
+  if [ "$restore_mode" = db_and_uploads ]; then
+    if [ ! -s "$restore_work/uploads.tar.gz" ] || ! tar -tzf "$restore_work/uploads.tar.gz" >/dev/null 2>&1; then
+      write_operation idle "$(date +%s)" "Live restore failed: uploads.tar.gz missing or corrupt" "$requested_name"
+      trap - EXIT HUP INT TERM
+      cleanup_live_restore
+      return 1
+    fi
+  fi
+
+  write_operation running_restore "$epoch" "Restoring PostgreSQL database from $requested_name" "$requested_name"
+  db_with_query=${DATABASE_ADMIN_URL##*/}
+  target_db=${db_with_query%%\?*}
+  base_url=${DATABASE_ADMIN_URL%/*}/postgres
+  printf '%s\n' "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = :'db' AND pid <> pg_backend_pid();" \
+    | psql "$base_url" -v ON_ERROR_STOP=1 -v "db=$target_db" >/dev/null 2>&1 || true
+
+  if ! pg_restore --exit-on-error --clean --if-exists --no-owner -d "$DATABASE_ADMIN_URL" "$restore_work/database.dump"; then
+    write_operation idle "$(date +%s)" "Live PostgreSQL restore failed on $requested_name" "$requested_name"
+    trap - EXIT HUP INT TERM
+    cleanup_live_restore
+    return 1
+  fi
+
+  if [ "$restore_mode" = db_and_uploads ]; then
+    write_operation running_restore "$epoch" "Restoring uploaded files from $requested_name" "$requested_name"
+    find /data/uploads -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+    if ! tar -xzf "$restore_work/uploads.tar.gz" -C /data/uploads; then
+      write_operation idle "$(date +%s)" "Live uploads restore failed on $requested_name" "$requested_name"
+      trap - EXIT HUP INT TERM
+      cleanup_live_restore
+      return 1
+    fi
+  fi
+
+  done_epoch=$(date +%s)
+  record_live_restore_status "$done_epoch" "$requested_name"
+  write_operation idle "$done_epoch" "Live restore completed from $requested_name ($restore_mode)" "$requested_name"
+  trap - EXIT HUP INT TERM
+  cleanup_live_restore
+}
+
 ensure_permissions
 if [ "${1:-}" = "--once" ]; then
   backup_once
@@ -232,6 +352,12 @@ while :; do
     prune_days=$(head -n 1 "$control_dir/trigger-prune" 2>/dev/null | tr -d '\r\n' || true)
     rm -f "$control_dir/trigger-prune"
     prune_backups_once "$prune_days" || true
+  elif [ -e "$control_dir/trigger-restore" ]; then
+    req_filename=$(awk -F= '$1 == "FILENAME" { print $2; exit }' "$control_dir/trigger-restore" 2>/dev/null | tr -d '\r\n' || true)
+    req_mode=$(awk -F= '$1 == "MODE" { print $2; exit }' "$control_dir/trigger-restore" 2>/dev/null | tr -d '\r\n' || true)
+    req_safety=$(awk -F= '$1 == "SAFETY" { print $2; exit }' "$control_dir/trigger-restore" 2>/dev/null | tr -d '\r\n' || true)
+    rm -f "$control_dir/trigger-restore"
+    restore_live_once "$req_filename" "${req_mode:-db_only}" "${req_safety:-true}" || true
   else
     current_epoch=$(date +%s)
     if [ "$current_epoch" -ge "$next_scheduled" ]; then

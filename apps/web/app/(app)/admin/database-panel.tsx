@@ -14,6 +14,7 @@ import {
   ShieldAlertIcon,
   TableIcon,
   TerminalSquareIcon,
+  WrenchIcon,
   XCircleIcon,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -65,6 +66,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { showActionError } from "@/lib/show-action-error"
 import type {
   AdminSqlExecutionResult,
+  DatabaseMaintenanceSnapshot,
   DatabaseOverview,
   DatabaseTableInspectResult,
   DatabaseTableSummary,
@@ -72,9 +74,11 @@ import type {
 import {
   cancelDatabaseQueryAction,
   executeAdminSqlAction,
+  getDatabaseMaintenanceAction,
   getDatabaseOverviewAction,
   inspectDatabaseTableAction,
   listDatabaseTablesAction,
+  runDatabaseMaintenanceAction,
 } from "./actions"
 import { formatAdminDate, formatBytes } from "./format-utils"
 
@@ -182,7 +186,18 @@ function downloadRowsJson(filename: string, rows: Array<Record<string, unknown>>
 }
 
 export function DatabasePanel({ active }: { active: boolean }) {
-  const [subTab, setSubTab] = React.useState<"overview" | "explorer" | "sql">("overview")
+  const [subTab, setSubTab] = React.useState<
+    "overview" | "explorer" | "sql" | "maintenance"
+  >("overview")
+
+  // Maintenance state
+  const [maintenance, setMaintenance] =
+    React.useState<DatabaseMaintenanceSnapshot | null>(null)
+  const [maintenanceLoading, setMaintenanceLoading] = React.useState(false)
+  const [maintenanceBusyKey, setMaintenanceBusyKey] = React.useState<string | null>(
+    null
+  )
+  const [reindexTarget, setReindexTarget] = React.useState<string | null>(null)
 
   // Overview state
   const [overview, setOverview] = React.useState<DatabaseOverview | null>(null)
@@ -318,6 +333,63 @@ export function DatabasePanel({ active }: { active: boolean }) {
     }
   }, [active, subTab, selectedTable, tablePage, tableSearch, sortColumn, sortDir])
 
+  const loadMaintenance = React.useCallback(async () => {
+    setMaintenanceLoading(true)
+    const res = await getDatabaseMaintenanceAction()
+    setMaintenanceLoading(false)
+    if (!res.ok) {
+      showActionError(res)
+      return
+    }
+    setMaintenance(res.data)
+  }, [])
+
+  React.useEffect(() => {
+    if (!active || subTab !== "maintenance") return
+    let cancelled = false
+    void getDatabaseMaintenanceAction().then((res) => {
+      if (cancelled) return
+      if (!res.ok) {
+        showActionError(res)
+        return
+      }
+      setMaintenance(res.data)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [active, subTab])
+
+  async function handleRunMaintenance(
+    action: "vacuum_analyze" | "analyze" | "reindex_table",
+    tableName?: string | null
+  ) {
+    const key = `${action}:${tableName ?? "all"}`
+    setMaintenanceBusyKey(key)
+    const res = await runDatabaseMaintenanceAction({
+      action,
+      tableName: tableName ?? null,
+    })
+    setMaintenanceBusyKey(null)
+    if (action === "reindex_table") setReindexTarget(null)
+    if (!res.ok) {
+      showActionError(res)
+      return
+    }
+    const label =
+      action === "vacuum_analyze"
+        ? "VACUUM (ANALYZE)"
+        : action === "analyze"
+          ? "ANALYZE"
+          : "REINDEX CONCURRENTLY"
+    toast.success(
+      `${label}${res.data.tableName ? ` on ${res.data.tableName}` : " on all tables"} completed in ${res.data.durationMs} ms`
+    )
+    void loadMaintenance()
+    void loadOverview()
+    void loadTables()
+  }
+
   async function handleConfirmCancelQuery() {
     if (cancelPidTarget === null) return
     setCancellingPid(true)
@@ -386,7 +458,12 @@ export function DatabasePanel({ active }: { active: boolean }) {
       <Tabs
         value={subTab}
         onValueChange={(value) => {
-          if (value === "overview" || value === "explorer" || value === "sql") {
+          if (
+            value === "overview" ||
+            value === "explorer" ||
+            value === "sql" ||
+            value === "maintenance"
+          ) {
             setSubTab(value)
           }
         }}
@@ -406,6 +483,10 @@ export function DatabasePanel({ active }: { active: boolean }) {
               <TerminalSquareIcon className="size-4" />
               SQL Console
             </TabsTrigger>
+            <TabsTrigger value="maintenance">
+              <WrenchIcon className="size-4" />
+              Maintenance
+            </TabsTrigger>
           </TabsList>
           <Button
             type="button"
@@ -414,11 +495,18 @@ export function DatabasePanel({ active }: { active: boolean }) {
             onClick={() => {
               void loadOverview()
               void loadTables()
+              if (subTab === "maintenance") {
+                void loadMaintenance()
+              }
             }}
-            disabled={overviewLoading || tablesLoading}
+            disabled={overviewLoading || tablesLoading || maintenanceLoading}
           >
             <RefreshCwIcon
-              className={`size-3.5 ${overviewLoading || tablesLoading ? "animate-spin" : ""}`}
+              className={`size-3.5 ${
+                overviewLoading || tablesLoading || maintenanceLoading
+                  ? "animate-spin"
+                  : ""
+              }`}
             />
             Refresh DB stats
           </Button>
@@ -1140,7 +1228,235 @@ export function DatabasePanel({ active }: { active: boolean }) {
             </CardContent>
           </Card>
         </TabsContent>
+
+        {/* Sub-tab 4: Maintenance & Bloat */}
+        <TabsContent value="maintenance" className="grid gap-6">
+          <Card>
+            <CardHeader>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <CardTitle className="flex items-center gap-2">
+                    <WrenchIcon className="size-4" />
+                    PostgreSQL Maintenance &amp; Bloat
+                  </CardTitle>
+                  <CardDescription>
+                    Inspect dead tuple ratios, reclaim bloat with non-blocking{" "}
+                    <code>VACUUM (ANALYZE)</code>, refresh planner statistics, or
+                    concurrently reindex individual tables.
+                  </CardDescription>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={maintenanceBusyKey !== null}
+                    onClick={() => void handleRunMaintenance("analyze")}
+                  >
+                    {maintenanceBusyKey === "analyze:all"
+                      ? "Running…"
+                      : "Run ANALYZE (All)"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={maintenanceBusyKey !== null}
+                    onClick={() => void handleRunMaintenance("vacuum_analyze")}
+                  >
+                    {maintenanceBusyKey === "vacuum_analyze:all"
+                      ? "Running…"
+                      : "Run VACUUM (ANALYZE) All"}
+                  </Button>
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent>
+              {!maintenance ? (
+                <p className="text-sm text-muted-foreground">
+                  Loading table maintenance statistics…
+                </p>
+              ) : maintenance.tables.length === 0 ? (
+                <EmptyState
+                  icon={DatabaseIcon}
+                  title="No public tables found"
+                  description="No user tables reported by pg_stat_user_tables."
+                />
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Table</TableHead>
+                      <TableHead>Live / Dead Tuples</TableHead>
+                      <TableHead>Dead Ratio</TableHead>
+                      <TableHead>Size (Table / Index)</TableHead>
+                      <TableHead>Seq / Idx Scans</TableHead>
+                      <TableHead>Last Vacuum / Analyze</TableHead>
+                      <TableHead className="text-right">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {maintenance.tables.map((t) => {
+                      const highDead = t.deadRatioPct >= 10 && t.deadTuples > 0
+                      return (
+                        <TableRow key={t.tableName}>
+                          <TableCell className="font-mono text-xs font-medium">
+                            {t.tableName}
+                          </TableCell>
+                          <TableCell className="text-xs tabular-nums">
+                            {t.liveTuples.toLocaleString()} /{" "}
+                            <span
+                              className={
+                                highDead ? "font-semibold text-warning" : ""
+                              }
+                            >
+                              {t.deadTuples.toLocaleString()}
+                            </span>
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant={highDead ? "destructive" : "outline"}>
+                              {t.deadRatioPct.toFixed(1)}%
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-xs tabular-nums">
+                            <div>{formatBytes(t.totalBytes)}</div>
+                            <div className="text-muted-foreground">
+                              {formatBytes(t.tableBytes)} /{" "}
+                              {formatBytes(t.indexBytes)}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground tabular-nums">
+                            {t.seqScans.toLocaleString()} /{" "}
+                            {t.idxScans.toLocaleString()}
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground">
+                            <div>V: {formatAdminDate(t.lastVacuum)}</div>
+                            <div>A: {formatAdminDate(t.lastAnalyze)}</div>
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                disabled={maintenanceBusyKey !== null}
+                                onClick={() =>
+                                  void handleRunMaintenance(
+                                    "vacuum_analyze",
+                                    t.tableName
+                                  )
+                                }
+                              >
+                                {maintenanceBusyKey ===
+                                `vacuum_analyze:${t.tableName}`
+                                  ? "Running…"
+                                  : "Vacuum"}
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                disabled={maintenanceBusyKey !== null}
+                                onClick={() => setReindexTarget(t.tableName)}
+                              >
+                                Reindex
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>
+                Unused Non-Unique Indexes ({maintenance?.unusedIndexes.length ?? 0})
+              </CardTitle>
+              <CardDescription>
+                Secondary indexes in schema <code>public</code> with zero recorded{" "}
+                <code>idx_scan</code> hits since stats reset.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {!maintenance || maintenance.unusedIndexes.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  All secondary indexes are actively scanned.
+                </p>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Index</TableHead>
+                      <TableHead>Table</TableHead>
+                      <TableHead>Index Size</TableHead>
+                      <TableHead className="text-right">Scans</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {maintenance.unusedIndexes.map((idx) => (
+                      <TableRow key={idx.indexName}>
+                        <TableCell className="font-mono text-xs font-medium">
+                          {idx.indexName}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs text-muted-foreground">
+                          {idx.tableName}
+                        </TableCell>
+                        <TableCell className="text-xs tabular-nums">
+                          {formatBytes(idx.indexBytes)}
+                        </TableCell>
+                        <TableCell className="text-right text-xs text-muted-foreground tabular-nums">
+                          {idx.idxScans}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
       </Tabs>
+
+      {/* Reindex Table Confirmation AlertDialog */}
+      <AlertDialog
+        open={reindexTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && maintenanceBusyKey === null) setReindexTarget(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Concurrently reindex <code>{reindexTarget}</code>?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Runs <code>REINDEX TABLE CONCURRENTLY</code> on{" "}
+              <code>public.{reindexTarget}</code> without blocking concurrent reads or
+              writes, rebuilding bloated B-tree indexes.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={maintenanceBusyKey !== null}>
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={maintenanceBusyKey !== null || !reindexTarget}
+              onClick={() =>
+                reindexTarget &&
+                void handleRunMaintenance("reindex_table", reindexTarget)
+              }
+            >
+              {maintenanceBusyKey?.startsWith("reindex_table:")
+                ? "Reindexing…"
+                : "Reindex concurrently"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Cancel active backend query AlertDialog */}
       <AlertDialog
