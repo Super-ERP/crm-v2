@@ -54,7 +54,7 @@ export default async function ApprovalsPage({
   const initialSelectedKey = initialType !== "all" && rawId ? `${initialType}:${rawId}` : null
 
   const [queue, notices] = await Promise.all([
-    listApprovalQueue({ tab, type: initialType, order: "oldest" }),
+    listApprovalQueue({ tab, type: initialType, order: "newest" }),
     tab === "incoming" ? listManagerStageNotices() : [],
   ])
 

@@ -272,7 +272,7 @@ export async function opportunitiesGet(
     .innerJoin(opportunities, eq(funnels.opportunityId, opportunities.id))
     .leftJoin(pipelineStages, eq(funnels.currentStageId, pipelineStages.id))
     .where(and(eq(funnels.opportunityId, id), isNull(funnels.deletedAt), ownerScope(funnels.ownerMemberId, visible)))
-    .orderBy(desc(funnels.createdAt))
+    .orderBy(sql`${funnels.expectedCloseDate} DESC NULLS LAST`, desc(funnels.updatedAt), desc(funnels.createdAt))
 
   const funnelIds = children.map((c) => c.id)
   const funnelName = new Map(children.map((c) => [c.id, c.name]))

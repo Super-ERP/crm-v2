@@ -178,7 +178,7 @@ export async function getDashboardData(): Promise<DashboardData> {
   const approvalQueue = await listApprovalQueue({
     tab: "incoming",
     type: "all",
-    order: "oldest",
+    order: "newest",
   }).catch(() => null)
   const pendingApprovalsCount = approvalQueue
     ? Object.values(approvalQueue.counts).reduce((sum, n) => sum + n, 0)

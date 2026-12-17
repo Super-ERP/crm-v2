@@ -39,7 +39,7 @@ export function FunnelViews({ initialPage, filterOptions, pipelines, canAdvance,
         toolbar={newButton}
         renderBoard={view === "board" ? (_filteredRows, query: ServerTableQuery) => (
           <OpportunitiesBoard
-            key={JSON.stringify({ search: query.search, sorting: query.sorting, filters: query.filters })}
+            key={JSON.stringify({ search: query.search, sorting: query.sorting, filters: query.filters, filterTree: query.filterTree })}
             query={query}
             pipelines={pipelines}
             canAdvance={canAdvance}

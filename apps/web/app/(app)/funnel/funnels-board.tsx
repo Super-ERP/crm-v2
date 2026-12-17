@@ -8,7 +8,7 @@ import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
-import { ChevronLeft, ChevronRight } from "lucide-react"
+import { Calendar, ChevronLeft, ChevronRight } from "lucide-react"
 import { showActionError } from "@/lib/show-action-error"
 import {
   DndContext,
@@ -25,7 +25,7 @@ import {
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { formatMoney, formatPercent } from "@/lib/format"
+import { formatDate, formatMoney, formatPercent } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import type { FunnelWithStages } from "@/lib/lookups"
 import type { ServerTableQuery } from "@/lib/table-pagination"
@@ -55,11 +55,24 @@ function kindAccent(kind: string): string {
   }
 }
 
+const BOARD_SORT_OPTIONS = [
+  { value: "expectedCloseDate:desc", label: "Timeline: Latest Est. close", sort: { id: "expectedCloseDate", desc: true } },
+  { value: "expectedCloseDate:asc", label: "Timeline: Earliest Est. close", sort: { id: "expectedCloseDate", desc: false } },
+  { value: "updatedAt:desc", label: "Timeline: Recently updated", sort: { id: "updatedAt", desc: true } },
+  { value: "createdAt:desc", label: "Timeline: Newest created", sort: { id: "createdAt", desc: true } },
+  { value: "amount:desc", label: "Deal value: Highest first", sort: { id: "amount", desc: true } },
+] as const
+
+type BoardSortValue = (typeof BOARD_SORT_OPTIONS)[number]["value"]
+
 type Stage = FunnelWithStages["stages"][number]
 
 /** Inner content of an opportunity card — shared by the live card and the
  * drag overlay. */
-function CardBody({ c }: { c: OpportunityListRow }) {
+function CardBody({ c, sortMode }: { c: OpportunityListRow; sortMode?: BoardSortValue }) {
+  const secondaryDate = sortMode === "createdAt:desc"
+    ? (c.createdAt ? `Created ${formatDate(c.createdAt)}` : null)
+    : (c.updatedAt ? `Updated ${formatDate(c.updatedAt)}` : null)
   return (
     <>
       <Link href={`/funnel/${c.id}`} className="block truncate text-sm font-medium hover:underline">{c.name}</Link>
@@ -73,6 +86,13 @@ function CardBody({ c }: { c: OpportunityListRow }) {
           <span className="block">Salesperson</span>{c.ownerName ?? "Not set"}
         </span>
       </div>
+      <div className="mt-2 flex min-w-0 items-center justify-between gap-2 border-t border-border/50 pt-1.5 text-[11px] text-muted-foreground tabular-nums">
+        <span className="flex min-w-0 items-center gap-1 truncate">
+          <Calendar className="size-3 shrink-0" aria-hidden />
+          {c.expectedCloseDate ? `Est. close ${formatDate(c.expectedCloseDate)}` : "No close date"}
+        </span>
+        {secondaryDate ? <span className="shrink-0">{secondaryDate}</span> : null}
+      </div>
     </>
   )
 }
@@ -80,9 +100,11 @@ function CardBody({ c }: { c: OpportunityListRow }) {
 function DraggableCard({
   c,
   draggable,
+  sortMode,
 }: {
   c: OpportunityListRow
   draggable: boolean
+  sortMode?: BoardSortValue
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: c.id,
@@ -104,7 +126,7 @@ function DraggableCard({
     >
       <CardContent className="px-3 py-3">
         {/* Separate links avoid nesting the code destination inside the deal link. */}
-        <CardBody c={c} />
+        <CardBody c={c} sortMode={sortMode} />
       </CardContent>
     </Card>
   )
@@ -114,6 +136,7 @@ function StageColumn({
   stage,
   cards,
   draggable,
+  sortMode,
   total,
   valueTotalsByCurrency,
   loading,
@@ -124,6 +147,7 @@ function StageColumn({
   stage: Stage
   cards: OpportunityListRow[]
   draggable: boolean
+  sortMode?: BoardSortValue
   total: number
   valueTotalsByCurrency: Array<{currency: string; total: string}>
   loading: boolean
@@ -169,6 +193,7 @@ function StageColumn({
             key={c.id}
             c={c}
             draggable={draggable}
+            sortMode={sortMode}
           />
         ))}
         {cards.length < total ? (
@@ -212,6 +237,7 @@ export function OpportunitiesBoard({
 
   const [activeId, setActiveId] = React.useState<string | null>(null)
   const [selectedPipelineId, setSelectedPipelineId] = React.useState(() => pipelines.find((pipeline) => pipeline.isDefault)?.id ?? pipelines[0]?.id ?? "")
+  const [boardSort, setBoardSort] = React.useState<BoardSortValue | null>(null)
   type StagePage = { rows: OpportunityListRow[]; total: number; valueTotalsByCurrency: Array<{currency: string; total: string}>; loadingMore?: boolean; error?: boolean }
   const [stagePages, setStagePages] = React.useState<Record<string, StagePage>>({})
   const [reloadKey, setReloadKey] = React.useState(0)
@@ -251,9 +277,23 @@ export function OpportunitiesBoard({
         : [],
     [defaultFunnel]
   )
-  const queryKey = JSON.stringify({ search: query.search, sorting: query.sorting, filters: query.filters })
+  const matchedQuerySort = React.useMemo(() => {
+    if (query.sorting.length !== 1) return null
+    const [first] = query.sorting
+    return BOARD_SORT_OPTIONS.find((option) => option.sort.id === first.id && option.sort.desc === first.desc)?.value ?? null
+  }, [query.sorting])
+  const selectedSortValue: BoardSortValue = boardSort ?? matchedQuerySort ?? "expectedCloseDate:desc"
+  const effectiveSorting = React.useMemo(() => {
+    if (boardSort) {
+      const selected = BOARD_SORT_OPTIONS.find((option) => option.value === boardSort)
+      return selected ? [selected.sort] : []
+    }
+    if (query.sorting.length > 0) return query.sorting
+    return [{ id: "expectedCloseDate", desc: true }]
+  }, [boardSort, query.sorting])
+  const queryKey = JSON.stringify({ search: query.search, sorting: effectiveSorting, filters: query.filters, filterTree: query.filterTree })
   const stageQuery = React.useMemo<ServerTableQuery>(() => ({
-    ...JSON.parse(queryKey) as Pick<ServerTableQuery, "search" | "sorting" | "filters">,
+    ...JSON.parse(queryKey) as Pick<ServerTableQuery, "search" | "sorting" | "filters" | "filterTree">,
     pageIndex: 0, pageSize: 25,
   }), [queryKey])
   const stageIds = stages.map((stage) => stage.id).join(",")
@@ -403,19 +443,40 @@ export function OpportunitiesBoard({
 
   return (
     <>
-      {pipelines.length > 1 ? (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-muted-foreground">Pipeline</span>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        {pipelines.length > 1 ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-muted-foreground">Pipeline</span>
+            <Select
+              value={defaultFunnel.id}
+              onValueChange={(value) => setSelectedPipelineId(value ?? "")}
+              items={pipelines.map((pipeline) => ({ value: pipeline.id, label: pipeline.name }))}
+            >
+              <SelectTrigger className="w-[min(18rem,100%)]"><SelectValue /></SelectTrigger>
+              <SelectContent>{pipelines.map((pipeline) => <SelectItem key={pipeline.id} value={pipeline.id}>{pipeline.name}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
+        ) : <div />}
+        <div className="flex items-center gap-2">
+          <span className="text-muted-foreground">Sort</span>
           <Select
-            value={defaultFunnel.id}
-            onValueChange={(value) => setSelectedPipelineId(value ?? "")}
-            items={pipelines.map((pipeline) => ({ value: pipeline.id, label: pipeline.name }))}
+            value={selectedSortValue}
+            onValueChange={(value) => setBoardSort((value as BoardSortValue) ?? null)}
+            items={BOARD_SORT_OPTIONS.map(({ value, label }) => ({ value, label }))}
           >
-            <SelectTrigger className="w-[min(18rem,100%)]"><SelectValue /></SelectTrigger>
-            <SelectContent>{pipelines.map((pipeline) => <SelectItem key={pipeline.id} value={pipeline.id}>{pipeline.name}</SelectItem>)}</SelectContent>
+            <SelectTrigger aria-label="Sort stage cards" className="w-[min(16rem,100%)]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {BOARD_SORT_OPTIONS.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
           </Select>
         </div>
-      ) : null}
+      </div>
       <DndContext
         id="funnel-board"
         sensors={sensors}
@@ -444,6 +505,7 @@ export function OpportunitiesBoard({
                 stage={stage}
                 cards={byStage.get(stage.id) ?? []}
                 draggable={canAdvance}
+                sortMode={selectedSortValue}
                 total={stagePages[stage.id]?.total ?? 0}
                 valueTotalsByCurrency={stagePages[stage.id]?.valueTotalsByCurrency ?? []}
                 loading={!stagePages[stage.id]}
@@ -473,7 +535,7 @@ export function OpportunitiesBoard({
           {activeCard ? (
             <Card className="w-64 gap-0 border-primary/50 py-0 shadow-lg">
               <CardContent className="px-3 py-3">
-                <CardBody c={activeCard} />
+                <CardBody c={activeCard} sortMode={selectedSortValue} />
               </CardContent>
             </Card>
           ) : null}

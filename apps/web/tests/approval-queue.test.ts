@@ -2,9 +2,12 @@ import { describe,expect,it } from 'vitest'
 import { PgDialect } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 import { approvalQueueSql } from '@/server/services/approval-queue-query'
-import { decodeApprovalCursor,encodeApprovalCursor,mergeApprovalQueue } from '@/lib/approval-queue'
+import { approvalQueueInputSchema, decodeApprovalCursor,encodeApprovalCursor,mergeApprovalQueue } from '@/lib/approval-queue'
 const item=(kind:'stage'|'quotation'|'lead',id:string,time:string)=>({kind,id,queueSortKey:time})
-describe('one oldest-first approval queue',()=>{
+describe('approval queue ordering & pagination',()=>{
+ it('defaults queue input order to newest first',()=>{
+  expect(approvalQueueInputSchema.parse({}).order).toBe('newest')
+ })
  it('merges workflows globally with exact microsecond ordering and stable ID/type ties',()=>{
   const rows=mergeApprovalQueue([item('quotation','b','1000001'),item('stage','a','1000002'),item('lead','a','1000001')],'oldest')
   expect(rows.map(r=>`${r.kind}:${r.id}`)).toEqual(['lead:a','quotation:b','stage:a'])

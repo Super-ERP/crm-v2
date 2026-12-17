@@ -39,7 +39,7 @@ export function ApprovalsClient({
  const [navigating,startNavigation]=React.useTransition()
  const [search,setSearch]=React.useState('')
  const [type,setType]=React.useState<'all'|ApprovalKind>(initialType)
- const [order,setOrder]=React.useState<ApprovalOrder>('oldest')
+ const [order,setOrder]=React.useState<ApprovalOrder>('newest')
  const [trail,setTrail]=React.useState<Array<string|null>>([null])
  const [selectedKey,setSelectedKey]=React.useState<string|null>(linked?.key??null)
  const [mobileReview,setMobileReview]=React.useState(!!linked)
@@ -81,7 +81,7 @@ export function ApprovalsClient({
   <div className={cn('flex flex-wrap items-center gap-2',mobileReview&&'hidden lg:flex')}>
    <div className="relative w-full sm:max-w-xs"><Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" aria-hidden/><Input aria-label="Search approval requests" placeholder="Search requests, customers or requesters…" className="pl-9" value={search} maxLength={200} onChange={event=>{setSearch(event.target.value);resetPage()}}/></div>
    <label className="sr-only" htmlFor="approval-type">Request type</label><select id="approval-type" value={type} onChange={event=>{setType(event.target.value as typeof type);resetPage()}} className="h-9 max-w-full rounded-md border bg-background px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring"><option value="all">All types</option><option value="quotation">Quotations</option><option value="funnel_create">New Funnels</option><option value="stage">Funnel stages</option><option value="void">Earlier funnel voids</option><option value="record_void">Record voids</option><option value="lead">Lead conversions</option></select>
-   <label className="sr-only" htmlFor="approval-order">Request order</label><select id="approval-order" value={order} onChange={event=>{setOrder(event.target.value as ApprovalOrder);resetPage()}} className="ml-auto h-9 max-w-full rounded-md border bg-background px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring"><option value="oldest">Oldest first</option><option value="newest">Newest first</option></select>
+   <label className="sr-only" htmlFor="approval-order">Request order</label><select id="approval-order" value={order} onChange={event=>{setOrder(event.target.value as ApprovalOrder);resetPage()}} className="ml-auto h-9 max-w-full rounded-md border bg-background px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select>
   </div>
   {mobileReview?<Button ref={reviewBackRef} variant="ghost" className="min-h-11 self-start lg:hidden" onClick={backToQueue}><ArrowLeft/>Back to requests</Button>:null}
   {error?<div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-destructive/40 p-3 text-sm"><p>Could not load the current requests. Retry before making a decision.</p><Button variant="outline" onClick={()=>setRetry(value=>value+1)}>Retry</Button></div>:null}
