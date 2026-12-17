@@ -4,7 +4,7 @@ import { enrichTableRows } from "@/server/services/table-controls/dataset-fields
 import { recordFilterRelated, recordSort } from "@/server/services/table-controls/record-filter"
 import { visibleProjectCode, displayedFunnelProjectCode } from "@/server/services/project-code-visibility"
 import { isProjectCodeActive } from "@/lib/project-code-policy"
-import { and, asc, desc, eq, ilike, inArray, isNull, sql } from "drizzle-orm"
+import { and, asc, desc, eq, ilike, inArray, isNull, sql, type SQL } from "drizzle-orm"
 import { alias } from "drizzle-orm/pg-core"
 import { expectedCloseYearFilter } from "@/server/services/funnel-filters"
 import type { RecordListQuery } from "@/lib/record-list-query"
@@ -131,6 +131,8 @@ export type OpportunityListRow = {
   value: string | null
   control: string | null
   customFields: Record<string, string> | null
+  createdAt?: Date
+  updatedAt?: Date
 }
 
 export async function funnelsList(
@@ -162,9 +164,29 @@ export async function funnelsList(
     statuses?.length ? inArray(funnels.status, statuses) : undefined,
     stageId ? eq(funnels.currentStageId, stageId) : undefined
   )
-  const sortColumns = { ...relationshipSortColumns(relatedFields), ...tableFieldColumns, id: funnels.name, accountId: accounts.name, opportunityId: opportunities.name, accountOwnerMemberId: accountOwnerUser.name, stageId: pipelineStages.name, amount: sql`coalesce(${funnels.amount}, ${funnels.estimatedAmount})`, expectedCloseDate: funnels.expectedCloseDate, ownerMemberId: user.name, status: funnels.status }
-  const sortColumn = query?.sort?.id ? sortColumns[query.sort.id as keyof typeof sortColumns] : undefined
-  const ordering = sortColumn ? query?.sort?.desc ? desc(sortColumn) : asc(sortColumn) : desc(funnels.createdAt)
+  const sortColumns = { ...relationshipSortColumns(relatedFields), ...tableFieldColumns, id: funnels.name, accountId: accounts.name, opportunityId: opportunities.name, accountOwnerMemberId: accountOwnerUser.name, stageId: pipelineStages.name, amount: sql`coalesce(${funnels.amount}, ${funnels.estimatedAmount})`, expectedCloseDate: funnels.expectedCloseDate, ownerMemberId: user.name, status: funnels.status, createdAt: funnels.createdAt, updatedAt: funnels.updatedAt }
+  const defaultTimelineOrder: SQL[] = [
+    sql`${funnels.expectedCloseDate} DESC NULLS LAST`,
+    desc(funnels.updatedAt),
+    desc(funnels.createdAt),
+  ]
+  const explicitSorting = query?.sorting?.length ? query.sorting : query?.sort ? [query.sort] : []
+  if (explicitSorting.length > 5) throw new Error("Use at most five sort fields.")
+  const orderExprs: SQL[] = explicitSorting.length
+    ? explicitSorting.map((s) => {
+        if (s.id === "expectedCloseDate") {
+          return s.desc
+            ? sql`${funnels.expectedCloseDate} DESC NULLS LAST`
+            : sql`${funnels.expectedCloseDate} ASC NULLS LAST`
+        }
+        if (s.id === "amount") {
+          return s.desc
+            ? sql`coalesce(${funnels.amount}, ${funnels.estimatedAmount}) DESC NULLS LAST`
+            : sql`coalesce(${funnels.amount}, ${funnels.estimatedAmount}) ASC NULLS LAST`
+        }
+        return recordSort([s], sortColumns, defaultTimelineOrder[0], "funnel")[0]
+      })
+    : defaultTimelineOrder
   const [rows, totalRows] = await Promise.all([
     tx
       .select({
@@ -209,6 +231,8 @@ export async function funnelsList(
         value: opportunities.value,
         control: opportunities.control,
         customFields: funnels.customFields,
+        createdAt: funnels.createdAt,
+        updatedAt: funnels.updatedAt,
       })
       .from(funnels)
       .innerJoin(opportunities, eq(funnels.opportunityId, opportunities.id))
@@ -220,7 +244,7 @@ export async function funnelsList(
       .leftJoin(accountOwnerMember, eq(accounts.ownerMemberId, accountOwnerMember.id))
       .leftJoin(accountOwnerUser, eq(accountOwnerMember.userId, accountOwnerUser.id))
       .where(where)
-      .orderBy(...recordSort(query?.sorting, sortColumns, ordering, "funnel"), desc(funnels.id))
+      .orderBy(...orderExprs, ...(explicitSorting.length ? [desc(funnels.updatedAt)] : []), desc(funnels.id))
       .limit(limit)
       .offset(offset),
     tx
@@ -261,7 +285,7 @@ export async function funnelsFilterOptions(tx: Tx, ctx: ServerContext) {
     funnels: sql<Array<{ value: string; label: string }>>`coalesce(jsonb_agg(distinct jsonb_build_object('value', ${funnels.id}, 'label', ${funnels.name})), '[]'::jsonb)`,
     accountOwners: sql<Array<{ value: string; label: string }>>`coalesce(jsonb_agg(distinct jsonb_build_object('value', ${accounts.ownerMemberId}, 'label', coalesce(${accountOwnerUser.name}, 'Unknown'))) filter (where ${accounts.ownerMemberId} is not null), '[]'::jsonb)`,
     owners: sql<Array<{ value: string; label: string }>>`coalesce(jsonb_agg(distinct jsonb_build_object('value', ${funnels.ownerMemberId}, 'label', coalesce(${user.name}, 'Unknown'))) filter (where ${funnels.ownerMemberId} is not null), '[]'::jsonb)`,
-    stages: sql<Array<{ value: string; label: string }>>`coalesce(jsonb_agg(distinct jsonb_build_object('value', ${pipelineStages.id}, 'label', ${pipelineStages.name})), '[]'::jsonb)`,
+    stages: sql<Array<{ value: string; label: string; sortOrder?: number }>>`coalesce(jsonb_agg(distinct jsonb_build_object('value', ${pipelineStages.id}, 'label', ${pipelineStages.name}, 'sortOrder', ${pipelineStages.sortOrder})), '[]'::jsonb)`,
   }).from(funnels)
     .innerJoin(opportunities, eq(funnels.opportunityId, opportunities.id))
     .innerJoin(accounts, eq(funnels.accountId, accounts.id))
@@ -276,7 +300,11 @@ export async function funnelsFilterOptions(tx: Tx, ctx: ServerContext) {
     expectedCloseYears: (row?.expectedCloseYears ?? []).sort((a, b) => Number(b.value) - Number(a.value)),
     accounts: sort(row?.accounts ?? []), opportunities: sort(row?.opportunities ?? []),
     funnels: sort(row?.funnels ?? []), accountOwners: sort(row?.accountOwners ?? []),
-    owners: sort(row?.owners ?? []), stages: sort(row?.stages ?? []),
+    owners: sort(row?.owners ?? []),
+    stages: (row?.stages ?? [])
+      .slice()
+      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.label.localeCompare(b.label))
+      .map(({ value, label }) => ({ value, label })),
   }
 }
 

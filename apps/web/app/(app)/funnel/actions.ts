@@ -284,6 +284,8 @@ export type OpportunityListRow = {
   value: string | null
   control: string | null
   customFields: Record<string, string> | null
+  createdAt?: Date | string
+  updatedAt?: Date | string
 }
 
 export type OpportunityInput = {
@@ -335,7 +337,7 @@ export type OpportunityInput = {
 // funnels reader) and is imported above; it's still used by the mutation
 // actions below (createOpportunity / updateOpportunity).
 
-const FUNNEL_SORTS = ["id", "accountId", "amount", "expectedCloseDate", "ownerMemberId", "status"]
+const FUNNEL_SORTS = ["id", "accountId", "amount", "expectedCloseDate", "ownerMemberId", "status", "updatedAt", "createdAt"]
 const FUNNEL_FILTERS = ["accountId", "opportunityId", "id", "accountOwnerMemberId", "ownerMemberId", "stageId", "status", "expectedCloseDate"]
 
 export async function listFunnelPage(input: ServerTableQuery): Promise<{ rows: OpportunityListRow[]; total: number }> {

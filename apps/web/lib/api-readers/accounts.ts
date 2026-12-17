@@ -213,7 +213,7 @@ export async function accountsGet(
         ownerScope(funnels.ownerMemberId, visible)
       )
     )
-    .orderBy(asc(pipelineStages.sortOrder), asc(funnels.name))
+    .orderBy(asc(pipelineStages.sortOrder), sql`${funnels.expectedCloseDate} DESC NULLS LAST`, desc(funnels.updatedAt), asc(funnels.name))
 
   // Resolve the account owner (member -> user name).
   const ownerName = account.ownerMemberId

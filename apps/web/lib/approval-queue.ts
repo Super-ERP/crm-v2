@@ -20,7 +20,7 @@ export type ApprovalQueueItem = QueuePosition & (
  {kind:'record_void';row:UniversalVoidRow}|{kind:'funnel_create';row:FunnelCreationApprovalRow}|{kind:'void';row:FunnelVoidApprovalRow}|{kind:'stage';row:ApprovalRow}|{kind:'quotation';row:QuotationApprovalRow}|{kind:'lead';row:LeadConversionApprovalRow}
 )
 export type ApprovalQueuePage = { items:ApprovalQueueItem[]; counts:Record<ApprovalKind,number>; hasNextPage:boolean; nextCursor:string|null; asOf?:string; links?:LinkAccess }
-export const approvalQueueInputSchema=z.object({tab:z.enum(['incoming','mine']).default('incoming'),type:z.enum(['all',...APPROVAL_KINDS]).default('all'),order:z.enum(['oldest','newest']).default('oldest'),search:z.string().trim().max(200).default(''),id:z.string().uuid().optional(),cursor:z.string().max(512).nullable().optional()}).strict()
+export const approvalQueueInputSchema=z.object({tab:z.enum(['incoming','mine']).default('incoming'),type:z.enum(['all',...APPROVAL_KINDS]).default('all'),order:z.enum(['oldest','newest']).default('newest'),search:z.string().trim().max(200).default(''),id:z.string().uuid().optional(),cursor:z.string().max(512).nullable().optional()}).strict()
 export type ApprovalQueueInput=z.input<typeof approvalQueueInputSchema>
 export function encodeApprovalCursor(row:QueuePosition):string {
  return btoa(JSON.stringify({kind:row.kind,id:row.id,queueSortKey:row.queueSortKey}))

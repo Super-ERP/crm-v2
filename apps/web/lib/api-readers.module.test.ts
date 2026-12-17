@@ -18,7 +18,7 @@ import {
   stageApprovalRequests,
 } from "@/db/schema"
 import { createDisabledModuleMap } from "@/lib/module-registry"
-import { accountsList, funnelsGet, funnelsList, leadsGet, leadsList, opportunitiesGet, opportunitiesList, personsGet, personsList, quotationsList, quotationsGet } from "@/lib/api-readers"
+import { accountsList, funnelsFilterOptions, funnelsGet, funnelsList, leadsGet, leadsList, opportunitiesGet, opportunitiesList, personsGet, personsList, quotationsList, quotationsGet } from "@/lib/api-readers"
 import type { QuotationStatus } from "@/lib/quotation-transitions"
 import type { Tx } from "@/db"
 import type { ServerContext } from "@/lib/server-context"
@@ -197,6 +197,51 @@ describe("module-owned nested API readers", () => {
 
     expect(detail?.projects).toEqual([])
     expect((tx.select as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(2)
+  })
+
+  it("orders funnel stage views by timeline by default and keeps undated rows last on explicit close-date sorts", async () => {
+    const dialect = new PgDialect()
+
+    const defaultTx = tableTx([[funnels, [[], [{ count: 0 }]]]])
+    await funnelsList(defaultTx, ctx, { limit: 25, offset: 0, stageId: "stage-1" })
+    const defaultOrder = defaultTx.orderCalls[0]!.map((expr) => dialect.sqlToQuery(expr).sql)
+    expect(defaultOrder[0]).toContain('"funnels"."expected_close_date" DESC NULLS LAST')
+    expect(defaultOrder[1]).toContain('"funnels"."updated_at" desc')
+
+    for (const [descFlag, expectedClause] of [
+      [false, '"funnels"."expected_close_date" ASC NULLS LAST'],
+      [true, '"funnels"."expected_close_date" DESC NULLS LAST'],
+    ] as const) {
+      const sortTx = tableTx([[funnels, [[], [{ count: 0 }]]]])
+      await funnelsList(sortTx, ctx, {
+        limit: 25,
+        offset: 0,
+        query: { search: "", selections: {}, sorting: [{ id: "expectedCloseDate", desc: descFlag }] },
+      })
+      expect(dialect.sqlToQuery(sortTx.orderCalls[0]![0]!).sql).toContain(expectedClause)
+    }
+  })
+
+  it("orders stage filter options by pipeline sequence rather than alphabetically", async () => {
+    const tx = tableTx([[funnels, [[{
+      expectedCloseYears: [],
+      accounts: [],
+      opportunities: [],
+      funnels: [],
+      accountOwners: [],
+      owners: [],
+      stages: [
+        { value: "s3", label: "Zeta", sortOrder: 1 },
+        { value: "s1", label: "Alpha", sortOrder: 3 },
+        { value: "s2", label: "Middle", sortOrder: 2 },
+      ],
+    }]]]])
+    const options = await funnelsFilterOptions(tx, ctx)
+    expect(options.stages).toEqual([
+      { value: "s3", label: "Zeta" },
+      { value: "s2", label: "Middle" },
+      { value: "s1", label: "Alpha" },
+    ])
   })
 
   it("sorts funnel relationship columns by their displayed labels", async () => {
