@@ -144,6 +144,7 @@ async function passwordLoginAllowed(email: string): Promise<boolean> {
     isSuperadmin: candidate.isSuperadmin,
     isBreakGlass: candidate.isBreakGlass,
     twoFactorEnabled: candidate.twoFactorEnabled,
+    deploymentEnv: env.DEPLOYMENT_ENV,
   })
 }
 
