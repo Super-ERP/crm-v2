@@ -28,9 +28,11 @@ class LocalStorage implements StorageService {
     const safe = fileName.replace(/[^\w.\-]+/g, "_").slice(0, 120) || "file"
     const key = `${tenantId}/${randomUUID()}-${safe}`
     const full = this.resolveSafe(key)
-    await fs.mkdir(path.dirname(full), { recursive: true })
+    await fs.mkdir(path.dirname(full), { recursive: true, mode: 0o775 })
+    await fs.chmod(path.dirname(full), 0o2775).catch(() => {})
     const buf = Buffer.from(data)
-    await fs.writeFile(full, buf)
+    await fs.writeFile(full, buf, { mode: 0o664 })
+    await fs.chmod(full, 0o664).catch(() => {})
     return { key, size: buf.byteLength }
   }
 

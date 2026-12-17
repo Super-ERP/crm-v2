@@ -93,6 +93,8 @@ services:
       STORAGE_LOCAL_DIR: /data/uploads
       BACKUP_DIR: /backups
       GOTENBERG_URL: http://gotenberg:3000
+      DOCKER_PROXY_URL: http://docker-proxy:2375
+      COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME must be set}
     volumes:
       - appfiles:/data/uploads
       - backups:/backups
@@ -104,6 +106,7 @@ services:
     networks:
       - frontend
       - backend
+      - docker-ops
     expose:
       - "3000"
     healthcheck:
@@ -136,7 +139,7 @@ services:
       BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-35}
       BACKUP_MAX_AGE_SECONDS: ${BACKUP_MAX_AGE_SECONDS:-93600}
     volumes:
-      - appfiles:/data/uploads:ro
+      - appfiles:/data/uploads
       - backups:/backups
     depends_on:
       db:
@@ -177,9 +180,49 @@ services:
     logging: *default-logging
     restart: unless-stopped
 
+  docker-proxy:
+    image: docker.io/tecnativa/docker-socket-proxy@sha256:9e4b9e7517a6b660f2cc903a19b257b1852d5b3344794e3ea334ff00ae677ac2
+    environment:
+      CONTAINERS: "1"
+      INFO: "1"
+      PING: "1"
+      POST: "1"
+      ALLOW_START: "1"
+      ALLOW_RESTARTS: "1"
+      ALLOW_STOP: "0"
+      EXEC: "0"
+      IMAGES: "0"
+      VOLUMES: "0"
+      NETWORKS: "0"
+      BUILD: "0"
+      COMMIT: "0"
+      CONFIGS: "0"
+      DISTRIBUTION: "0"
+      GRPC: "0"
+      NODES: "0"
+      PLUGINS: "0"
+      SECRETS: "0"
+      SERVICES: "0"
+      SESSION: "0"
+      SWARM: "0"
+      SYSTEM: "0"
+      TASKS: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - docker-ops
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 64m
+    logging: *default-logging
+    restart: unless-stopped
+
 networks:
   frontend:
   backend:
+    internal: true
+  docker-ops:
     internal: true
   egress:
 

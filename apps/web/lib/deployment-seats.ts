@@ -53,7 +53,7 @@ type UsageRow = {
 type InvitationDecisionRow = DecisionRow & { effective_invitation_id: string }
 type MembershipDecisionRow = DecisionRow & { effective_member_id: string }
 
-type SeatActor = { userId: string; memberId: string }
+type SeatActor = { userId: string; memberId: string | null }
 
 function decisionResult(row: DecisionRow | undefined): DeploymentSeatResult {
   if (!row) throw new Error("Deployment seat decision returned no result")

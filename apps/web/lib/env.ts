@@ -56,6 +56,8 @@ export const env = {
   STORAGE_LOCAL_DIR: process.env.STORAGE_LOCAL_DIR ?? "./var/uploads",
   BACKUP_DIR: read("BACKUP_DIR", ""),
   GOTENBERG_URL: read("GOTENBERG_URL", "http://gotenberg:3000"),
+  DOCKER_PROXY_URL: read("DOCKER_PROXY_URL", ""),
+  COMPOSE_PROJECT_NAME: read("COMPOSE_PROJECT_NAME", ""),
 
   NODE_ENV: process.env.NODE_ENV ?? "development",
 }

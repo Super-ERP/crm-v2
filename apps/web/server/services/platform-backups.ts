@@ -6,9 +6,11 @@ import { constants as fsConstants } from "node:fs"
 import * as fs from "node:fs/promises"
 import * as path from "node:path"
 
+import { getDeploymentSettings } from "@/lib/deployment-control"
 import { env } from "@/lib/env"
 import { writePlatformAudit } from "./platform-admin-db"
 import type {
+  BackupArchiveInspection,
   BackupArchiveRow,
   BackupOperationState,
   BackupStatusSnapshot,
@@ -22,6 +24,7 @@ const VALID_OP_STATES = new Set<BackupOperationState>([
   "running_backup",
   "running_restore_test",
   "running_prune",
+  "running_restore",
 ])
 
 function resolveBackupRoot(overrideDir?: string): string | null {
@@ -138,7 +141,12 @@ async function assertNoRunningOperation(backupRoot: string): Promise<void> {
       )
     }
   }
-  for (const trigger of ["trigger-backup", "trigger-restore-test", "trigger-prune"]) {
+  for (const trigger of [
+    "trigger-backup",
+    "trigger-restore-test",
+    "trigger-prune",
+    "trigger-restore",
+  ]) {
     const exists = await fs
       .access(path.join(backupRoot, "control", trigger))
       .then(() => true)
@@ -171,6 +179,8 @@ export async function getBackupStatusSnapshot(
       lastAttemptAt: null,
       lastSuccessAt: null,
       lastRestoreTestAt: null,
+      lastRestoreAt: null,
+      lastRestoreArtifact: null,
       latestArtifact: null,
       latestSha256: null,
       failureReason: null,
@@ -211,6 +221,8 @@ export async function getBackupStatusSnapshot(
       lastAttemptAt: null,
       lastSuccessAt: null,
       lastRestoreTestAt: null,
+      lastRestoreAt: null,
+      lastRestoreArtifact: null,
       latestArtifact: null,
       latestSha256: null,
       failureReason: null,
@@ -299,6 +311,8 @@ export async function getBackupStatusSnapshot(
     lastAttemptAt: epochToIso(statusEnv.LAST_ATTEMPT_AT_EPOCH),
     lastSuccessAt,
     lastRestoreTestAt: epochToIso(statusEnv.LAST_RESTORE_TEST_AT_EPOCH),
+    lastRestoreAt: epochToIso(statusEnv.LAST_RESTORE_AT_EPOCH),
+    lastRestoreArtifact: statusEnv.LAST_RESTORE_ARTIFACT || null,
     latestArtifact: latestArtifactBasename,
     latestSha256: statusEnv.SHA256 || null,
     failureReason: statusEnv.FAILURE_REASON || null,
@@ -483,5 +497,198 @@ export async function resolveBackupDownloadPath(
     filename: safe.filename,
     fullPath: safe.archivePath,
     sizeBytes: stat.size,
+  }
+}
+
+async function computeFileSha256(filePath: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const hash = createHash("sha256")
+    const stream = createReadStream(filePath)
+    stream.on("data", (chunk) => hash.update(chunk))
+    stream.on("error", reject)
+    stream.on("end", () => resolve(hash.digest("hex")))
+  })
+}
+
+function parseTarHeaderString(buf: Buffer, start: number, len: number): string {
+  const slice = buf.subarray(start, start + len)
+  const nul = slice.indexOf(0)
+  return slice.subarray(0, nul >= 0 ? nul : slice.length).toString("utf8")
+}
+
+function parseTarHeaderSize(buf: Buffer, start: number, len: number): number {
+  const first = buf[start] ?? 0
+  // GNU base-256 size encoding when high bit is set
+  if ((first & 0x80) !== 0) {
+    let size = BigInt(first & 0x7f)
+    for (let i = 1; i < len; i++) {
+      size = (size << BigInt(8)) | BigInt(buf[start + i] ?? 0)
+    }
+    return Number(size)
+  }
+  const raw = parseTarHeaderString(buf, start, len).trim()
+  if (!raw) return 0
+  const parsed = Number.parseInt(raw, 8)
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0
+}
+
+export async function readTarEntries(
+  archivePath: string
+): Promise<Array<{ name: string; sizeBytes: number }>> {
+  const handle = await fs.open(archivePath, "r")
+  try {
+    const header = Buffer.alloc(512)
+    let offset = 0
+    const entries: Array<{ name: string; sizeBytes: number }> = []
+    let nextLongName: string | null = null
+
+    for (let i = 0; i < 200; i++) {
+      const { bytesRead } = await handle.read(header, 0, 512, offset)
+      if (bytesRead < 512) break
+      if (header.every((b) => b === 0)) break
+
+      const rawName = parseTarHeaderString(header, 0, 100)
+      const prefix = parseTarHeaderString(header, 345, 155)
+      const sizeBytes = parseTarHeaderSize(header, 124, 12)
+      const typeFlag = String.fromCharCode(header[156] ?? 0)
+      offset += 512
+
+      if (typeFlag === "L" && sizeBytes > 0 && sizeBytes <= 4096) {
+        const longBuf = Buffer.alloc(sizeBytes)
+        await handle.read(longBuf, 0, sizeBytes, offset)
+        nextLongName = parseTarHeaderString(longBuf, 0, sizeBytes)
+      } else {
+        const resolvedName =
+          nextLongName ?? (prefix ? `${prefix}/${rawName}` : rawName)
+        nextLongName = null
+        if (typeFlag !== "5" && resolvedName) {
+          entries.push({ name: resolvedName, sizeBytes })
+        }
+      }
+
+      const paddedData = Math.ceil(sizeBytes / 512) * 512
+      offset += paddedData
+    }
+
+    return entries
+  } finally {
+    await handle.close()
+  }
+}
+
+export async function inspectBackupArchive(
+  rawFilename: string,
+  options?: { overrideDir?: string; serviceMode?: string }
+): Promise<BackupArchiveInspection> {
+  const backupRoot = requireBackupRoot(options?.overrideDir)
+  const safe = resolveSafeArchivePaths(backupRoot, rawFilename)
+  const stat = await fs.stat(safe.archivePath).catch(() => null)
+  if (!stat?.isFile()) {
+    throw new Error(`Backup archive "${safe.filename}" was not found.`)
+  }
+
+  const [expectedSha, actualSha, entries, deploymentSettings] = await Promise.all([
+    readExpectedSha256(safe.sha256Path),
+    computeFileSha256(safe.archivePath),
+    readTarEntries(safe.archivePath),
+    options?.serviceMode !== undefined
+      ? Promise.resolve(null)
+      : getDeploymentSettings().catch(() => null),
+  ])
+
+  const entryNames = new Set(entries.map((e) => e.name.replace(/^\.\//, "")))
+
+  return {
+    filename: safe.filename,
+    sizeBytes: stat.size,
+    sha256Expected: expectedSha,
+    sha256Actual: actualSha,
+    sha256Matched: expectedSha !== null && expectedSha === actualSha,
+    entries,
+    hasDatabaseDump: entryNames.has("database.dump"),
+    hasUploadsTar: entryNames.has("uploads.tar.gz"),
+    serviceMode: options?.serviceMode ?? deploymentSettings?.serviceMode ?? "active",
+  }
+}
+
+export async function triggerLiveBackupRestore(
+  actorUserId: string,
+  input: {
+    filename: string
+    mode: "db_only" | "db_and_uploads"
+    takeSafetyBackup: boolean
+    confirmation: string
+  },
+  options?: { overrideDir?: string; serviceMode?: string }
+): Promise<{
+  queued: true
+  filename: string
+  mode: "db_only" | "db_and_uploads"
+  takeSafetyBackup: boolean
+}> {
+  const backupRoot = requireBackupRoot(options?.overrideDir)
+  const safe = resolveSafeArchivePaths(backupRoot, input.filename)
+  const expectedPhrase = `RESTORE ${safe.filename}`
+  if (input.confirmation.trim() !== expectedPhrase) {
+    throw new Error(`Type "${expectedPhrase}" to confirm a live restore.`)
+  }
+
+  const currentMode =
+    options?.serviceMode ??
+    (await getDeploymentSettings().catch(() => null))?.serviceMode ??
+    "active"
+  if (currentMode !== "maintenance") {
+    throw new Error(
+      "Switch Service Mode to Maintenance before running a live restore so active user writes do not conflict."
+    )
+  }
+
+  await assertNoRunningOperation(backupRoot)
+  const inspection = await inspectBackupArchive(safe.filename, {
+    overrideDir: backupRoot,
+    serviceMode: currentMode,
+  })
+  if (!inspection.sha256Matched) {
+    throw new Error(
+      `SHA-256 verification failed for ${safe.filename}. Refusing to restore an unverified archive.`
+    )
+  }
+  if (!inspection.hasDatabaseDump) {
+    throw new Error(
+      `Archive ${safe.filename} does not contain database.dump.`
+    )
+  }
+  if (input.mode === "db_and_uploads" && !inspection.hasUploadsTar) {
+    throw new Error(
+      `Archive ${safe.filename} does not contain uploads.tar.gz.`
+    )
+  }
+
+  const payload = [
+    `FILENAME=${safe.filename}`,
+    `MODE=${input.mode}`,
+    `SAFETY=${input.takeSafetyBackup ? "true" : "false"}`,
+    "",
+  ].join("\n")
+
+  await writeControlTrigger(backupRoot, "trigger-restore", payload)
+  await writePlatformAudit({
+    actorUserId,
+    action: "platform_admin.backup_live_restore",
+    entityType: "backup",
+    entityId: safe.filename,
+    outcome: "success",
+    metadata: {
+      mode: input.mode,
+      takeSafetyBackup: input.takeSafetyBackup,
+      sha256: inspection.sha256Actual,
+    },
+  })
+
+  return {
+    queued: true,
+    filename: safe.filename,
+    mode: input.mode,
+    takeSafetyBackup: input.takeSafetyBackup,
   }
 }

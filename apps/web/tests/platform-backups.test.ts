@@ -12,12 +12,46 @@ import {
   assertValidBackupFilename,
   deleteBackupArchive,
   getBackupStatusSnapshot,
+  inspectBackupArchive,
+  readTarEntries,
   resolveBackupDownloadPath,
   triggerBackupNow,
   triggerBackupPrune,
+  triggerLiveBackupRestore,
   triggerRestoreTest,
   verifyBackupChecksum,
 } from "@/server/services/platform-backups"
+
+function createMockTarArchive(entries: Array<{ name: string; body: string }>): Buffer {
+  const blocks: Buffer[] = []
+  for (const entry of entries) {
+    const content = Buffer.from(entry.body, "utf8")
+    const header = Buffer.alloc(512, 0)
+    header.write(entry.name, 0, Math.min(entry.name.length, 100), "utf8")
+    header.write("0000644\0", 100, 8, "utf8")
+    header.write("0000000\0", 108, 8, "utf8")
+    header.write("0000000\0", 116, 8, "utf8")
+    header.write(`${content.length.toString(8).padStart(11, "0")}\0`, 124, 12, "utf8")
+    header.write("00000000000\0", 136, 12, "utf8")
+    header.write("        ", 148, 8, "utf8")
+    header[156] = "0".charCodeAt(0)
+    header.write("ustar\0", 257, 6, "utf8")
+    header.write("00", 263, 2, "utf8")
+    let sum = 0
+    for (let i = 0; i < 512; i++) sum += header[i]!
+    header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, 8, "utf8")
+    blocks.push(header)
+
+    if (content.length > 0) {
+      const paddedLen = Math.ceil(content.length / 512) * 512
+      const dataBlock = Buffer.alloc(paddedLen, 0)
+      content.copy(dataBlock)
+      blocks.push(dataBlock)
+    }
+  }
+  blocks.push(Buffer.alloc(1024, 0))
+  return Buffer.concat(blocks)
+}
 
 describe("platform-backups service", () => {
   let tempRoot: string
@@ -122,5 +156,84 @@ describe("platform-backups service", () => {
       tempRoot
     )
     expect(deleted.deleted).toBe(fileB)
+  })
+
+  it("inspects tar archive contents and gates live restore behind Maintenance Mode + confirmation", async () => {
+    const filename = "crm-20261217T010000Z.tar"
+    const tarBytes = createMockTarArchive([
+      { name: "database.dump", body: "pg-custom-dump-bytes" },
+      { name: "uploads.tar.gz", body: "gzip-uploads-bytes" },
+    ])
+    const sha = createHash("sha256").update(tarBytes).digest("hex")
+    await fs.writeFile(path.join(tempRoot, "plaintext", filename), tarBytes)
+    await fs.writeFile(
+      path.join(tempRoot, "plaintext", `${filename}.sha256`),
+      `${sha}  ${filename}\n`
+    )
+
+    const entries = await readTarEntries(path.join(tempRoot, "plaintext", filename))
+    expect(entries).toEqual([
+      { name: "database.dump", sizeBytes: "pg-custom-dump-bytes".length },
+      { name: "uploads.tar.gz", sizeBytes: "gzip-uploads-bytes".length },
+    ])
+
+    const inspection = await inspectBackupArchive(filename, {
+      overrideDir: tempRoot,
+      serviceMode: "maintenance",
+    })
+    expect(inspection.sha256Matched).toBe(true)
+    expect(inspection.hasDatabaseDump).toBe(true)
+    expect(inspection.hasUploadsTar).toBe(true)
+
+    await expect(
+      triggerLiveBackupRestore(
+        "master-1",
+        {
+          filename,
+          mode: "db_and_uploads",
+          takeSafetyBackup: true,
+          confirmation: "wrong",
+        },
+        { overrideDir: tempRoot, serviceMode: "maintenance" }
+      )
+    ).rejects.toThrow(new RegExp(`RESTORE ${filename}`))
+
+    await expect(
+      triggerLiveBackupRestore(
+        "master-1",
+        {
+          filename,
+          mode: "db_and_uploads",
+          takeSafetyBackup: true,
+          confirmation: `RESTORE ${filename}`,
+        },
+        { overrideDir: tempRoot, serviceMode: "active" }
+      )
+    ).rejects.toThrow(/Maintenance/)
+
+    const queued = await triggerLiveBackupRestore(
+      "master-1",
+      {
+        filename,
+        mode: "db_and_uploads",
+        takeSafetyBackup: true,
+        confirmation: `RESTORE ${filename}`,
+      },
+      { overrideDir: tempRoot, serviceMode: "maintenance" }
+    )
+    expect(queued).toEqual({
+      queued: true,
+      filename,
+      mode: "db_and_uploads",
+      takeSafetyBackup: true,
+    })
+
+    const triggerPayload = await fs.readFile(
+      path.join(tempRoot, "control", "trigger-restore"),
+      "utf8"
+    )
+    expect(triggerPayload).toContain(`FILENAME=${filename}`)
+    expect(triggerPayload).toContain("MODE=db_and_uploads")
+    expect(triggerPayload).toContain("SAFETY=true")
   })
 })

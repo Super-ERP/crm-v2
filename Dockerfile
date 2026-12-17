@@ -63,7 +63,7 @@ RUN /tmp/strip-runtime-package-managers.sh / --container-root \
 COPY --from=build /app/apps/web/public ./apps/web/public
 COPY --from=build --chown=nextjs:nodejs /app/apps/web/.next/standalone ./
 COPY --from=build --chown=nextjs:nodejs /app/apps/web/.next/static ./apps/web/.next/static
-RUN mkdir -p /data/uploads && chown -R nextjs:nodejs /data
+RUN mkdir -p /data/uploads && chown -R nextjs:backup /data && chmod 2775 /data/uploads
 USER nextjs
 EXPOSE 3000
 ENV PORT=3000 HOSTNAME=0.0.0.0

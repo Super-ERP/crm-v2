@@ -7,6 +7,7 @@ export type BackupOperationState =
   | "running_backup"
   | "running_restore_test"
   | "running_prune"
+  | "running_restore"
 
 export type BackupArchiveRow = {
   filename: string
@@ -26,6 +27,8 @@ export type BackupStatusSnapshot = {
   lastAttemptAt: string | null
   lastSuccessAt: string | null
   lastRestoreTestAt: string | null
+  lastRestoreAt: string | null
+  lastRestoreArtifact: string | null
   latestArtifact: string | null
   latestSha256: string | null
   failureReason: string | null
@@ -183,4 +186,156 @@ export type PlatformRateLimitRow = {
   key: string
   count: number
   lastRequestAt: string
+}
+
+export type BackupArchiveInspection = {
+  filename: string
+  sizeBytes: number
+  sha256Expected: string | null
+  sha256Actual: string
+  sha256Matched: boolean
+  entries: Array<{ name: string; sizeBytes: number }>
+  hasDatabaseDump: boolean
+  hasUploadsTar: boolean
+  serviceMode: string
+}
+
+export type PlatformOrgRoleOption = {
+  id: string
+  name: string
+  isSystem: boolean
+  tierLevel: number
+}
+
+export type PlatformStorageOrgRow = {
+  tenantId: string
+  tenantName: string
+  trackedFiles: number
+  trackedBytes: number
+  missingFiles: number
+}
+
+export type PlatformStorageOrphanRow = {
+  storageKey: string
+  sizeBytes: number
+  modifiedAt: string
+  inGraceWindow: boolean
+}
+
+export type PlatformStorageMissingBlobRow = {
+  attachmentId: string
+  tenantId: string
+  tenantName: string
+  attachableType: string
+  attachableId: string
+  fileName: string
+  storageKey: string
+  byteSize: number
+  createdAt: string
+}
+
+export type PlatformStorageTrackedRow = {
+  source: "attachment" | "tenant_logo"
+  id: string
+  tenantId: string
+  tenantName: string
+  attachableType: string | null
+  fileName: string
+  contentType: string | null
+  storageKey: string
+  dbByteSize: number | null
+  diskByteSize: number | null
+  existsOnDisk: boolean
+  createdAt: string | null
+}
+
+export type PlatformStorageSnapshot = {
+  storageDir: string
+  diskFreeBytes: number | null
+  diskTotalBytes: number | null
+  totalDiskFiles: number
+  totalDiskBytes: number
+  referencedFiles: number
+  referencedBytes: number
+  orphanFilesCount: number
+  orphanBytes: number
+  recentGraceSkippedCount: number
+  missingBlobsCount: number
+  byOrganization: PlatformStorageOrgRow[]
+  orphans: PlatformStorageOrphanRow[]
+  missingBlobs: PlatformStorageMissingBlobRow[]
+  trackedFiles: PlatformStorageTrackedRow[]
+  trackedTotalCount: number
+}
+
+export type DatabaseMaintenanceTableRow = {
+  tableName: string
+  liveTuples: number
+  deadTuples: number
+  deadRatioPct: number
+  totalBytes: number
+  tableBytes: number
+  indexBytes: number
+  seqScans: number
+  idxScans: number
+  lastVacuum: string | null
+  lastAnalyze: string | null
+}
+
+export type DatabaseUnusedIndexRow = {
+  indexName: string
+  tableName: string
+  indexBytes: number
+  idxScans: number
+}
+
+export type DatabaseMaintenanceSnapshot = {
+  tables: DatabaseMaintenanceTableRow[]
+  unusedIndexes: DatabaseUnusedIndexRow[]
+}
+
+export type DatabaseMaintenanceResult = {
+  action: "vacuum_analyze" | "analyze" | "reindex_table"
+  tableName: string | null
+  durationMs: number
+}
+
+export type ContainerServiceName =
+  | "web"
+  | "db"
+  | "gateway"
+  | "gotenberg"
+  | "backup"
+  | "docker-proxy"
+
+export type ContainerInfoRow = {
+  service: ContainerServiceName
+  id: string | null
+  name: string
+  image: string
+  state: string
+  statusText: string
+  healthStatus: string | null
+  startedAt: string | null
+  restartCount: number
+  cpuPercent: number | null
+  memoryUsageBytes: number | null
+  memoryLimitBytes: number | null
+  pids: number | null
+  restartable: boolean
+  critical: boolean
+}
+
+export type ContainerLogLine = {
+  stream: "stdout" | "stderr" | "system"
+  timestamp: string | null
+  message: string
+}
+
+export type ContainersSnapshot = {
+  configured: boolean
+  reachable: boolean
+  projectName: string | null
+  error: string | null
+  containers: ContainerInfoRow[]
 }

@@ -6,12 +6,16 @@ import { env } from "@/lib/env"
 import type {
   AdminSqlExecutionResult,
   DatabaseActiveQueryRow,
+  DatabaseMaintenanceResult,
+  DatabaseMaintenanceSnapshot,
+  DatabaseMaintenanceTableRow,
   DatabaseMigrationRow,
   DatabaseOverview,
   DatabaseTableColumn,
   DatabaseTableIndex,
   DatabaseTableInspectResult,
   DatabaseTableSummary,
+  DatabaseUnusedIndexRow,
   PlatformAuditLogResult,
   PlatformAuditLogRow,
 } from "./platform-admin-types"
@@ -997,5 +1001,181 @@ export async function listPlatformAuditLog(options?: {
   return {
     rows: formatted,
     totalCount: Number(countRows[0]?.cnt ?? 0),
+  }
+}
+
+export async function getDatabaseMaintenanceStats(
+  sqlClient?: AdminSqlClient
+): Promise<DatabaseMaintenanceSnapshot> {
+  const client = sqlClient ?? getPlatformAdminSql()
+  const [tableRows, unusedIndexRows] = await Promise.all([
+    client<{
+      table_name: string
+      live_tuples: string | number
+      dead_tuples: string | number
+      dead_ratio_pct: string | number
+      total_bytes: string | number
+      table_bytes: string | number
+      index_bytes: string | number
+      seq_scans: string | number
+      idx_scans: string | number
+      last_vacuum: Date | null
+      last_analyze: Date | null
+    }[]>`
+      SELECT
+        c.relname AS table_name,
+        GREATEST(COALESCE(s.n_live_tup, c.reltuples::bigint), 0)::bigint AS live_tuples,
+        COALESCE(s.n_dead_tup, 0)::bigint AS dead_tuples,
+        ROUND(
+          (COALESCE(s.n_dead_tup, 0)::numeric * 100.0) /
+          GREATEST(GREATEST(COALESCE(s.n_live_tup, c.reltuples::bigint), 0) + COALESCE(s.n_dead_tup, 0), 1),
+          1
+        )::text AS dead_ratio_pct,
+        pg_total_relation_size(c.oid)::bigint AS total_bytes,
+        pg_table_size(c.oid)::bigint AS table_bytes,
+        pg_indexes_size(c.oid)::bigint AS index_bytes,
+        COALESCE(s.seq_scan, 0)::bigint AS seq_scans,
+        COALESCE(s.idx_scan, 0)::bigint AS idx_scans,
+        COALESCE(s.last_vacuum, s.last_autovacuum) AS last_vacuum,
+        COALESCE(s.last_analyze, s.last_autoanalyze) AS last_analyze
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid
+      WHERE n.nspname = 'public' AND c.relkind = 'r'
+      ORDER BY COALESCE(s.n_dead_tup, 0) DESC, pg_total_relation_size(c.oid) DESC
+    `,
+    client<{
+      index_name: string
+      table_name: string
+      index_bytes: string | number
+      idx_scans: string | number
+    }[]>`
+      SELECT
+        s.indexrelname AS index_name,
+        s.relname AS table_name,
+        pg_relation_size(s.indexrelid)::bigint AS index_bytes,
+        COALESCE(s.idx_scan, 0)::bigint AS idx_scans
+      FROM pg_stat_user_indexes s
+      JOIN pg_index i ON i.indexrelid = s.indexrelid
+      WHERE s.schemaname = 'public'
+        AND NOT i.indisprimary
+        AND NOT i.indisunique
+        AND COALESCE(s.idx_scan, 0) = 0
+      ORDER BY pg_relation_size(s.indexrelid) DESC, s.indexrelname ASC
+      LIMIT 50
+    `,
+  ])
+
+  const tables: DatabaseMaintenanceTableRow[] = Array.from(tableRows).map((row) => ({
+    tableName: row.table_name,
+    liveTuples: Number(row.live_tuples ?? 0),
+    deadTuples: Number(row.dead_tuples ?? 0),
+    deadRatioPct: Number(row.dead_ratio_pct ?? 0),
+    totalBytes: Number(row.total_bytes ?? 0),
+    tableBytes: Number(row.table_bytes ?? 0),
+    indexBytes: Number(row.index_bytes ?? 0),
+    seqScans: Number(row.seq_scans ?? 0),
+    idxScans: Number(row.idx_scans ?? 0),
+    lastVacuum: row.last_vacuum ? new Date(row.last_vacuum).toISOString() : null,
+    lastAnalyze: row.last_analyze ? new Date(row.last_analyze).toISOString() : null,
+  }))
+
+  const unusedIndexes: DatabaseUnusedIndexRow[] = Array.from(unusedIndexRows).map(
+    (row) => ({
+      indexName: row.index_name,
+      tableName: row.table_name,
+      indexBytes: Number(row.index_bytes ?? 0),
+      idxScans: Number(row.idx_scans ?? 0),
+    })
+  )
+
+  return { tables, unusedIndexes }
+}
+
+export async function runDatabaseMaintenance(
+  actorUserId: string,
+  input: {
+    action: "vacuum_analyze" | "analyze" | "reindex_table"
+    tableName?: string | null
+  },
+  options?: { sqlClient?: AdminSqlClient }
+): Promise<DatabaseMaintenanceResult> {
+  const validActions = new Set(["vacuum_analyze", "analyze", "reindex_table"])
+  if (!validActions.has(input.action)) {
+    throw new Error(`Unsupported maintenance action "${input.action}".`)
+  }
+  const cleanTable = input.tableName?.trim() || null
+  if (input.action === "reindex_table" && !cleanTable) {
+    throw new Error("Select a specific table for concurrent reindexing.")
+  }
+  if (cleanTable && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(cleanTable)) {
+    throw new Error(`Invalid table name "${cleanTable}".`)
+  }
+
+  const client = options?.sqlClient ?? getPlatformAdminSql()
+  if (cleanTable) {
+    const [existsRow] = await client<{ tablename: string }[]>`
+      SELECT tablename
+      FROM pg_tables
+      WHERE schemaname = 'public' AND tablename = ${cleanTable}
+      LIMIT 1
+    `
+    if (!existsRow) {
+      throw new Error(`Table "${cleanTable}" does not exist in schema public.`)
+    }
+  }
+
+  const quotedTarget = cleanTable ? `"public".${quoteIdent(cleanTable)}` : ""
+  const sqlCommand =
+    input.action === "vacuum_analyze"
+      ? quotedTarget
+        ? `VACUUM (ANALYZE) ${quotedTarget}`
+        : "VACUUM (ANALYZE)"
+      : input.action === "analyze"
+        ? quotedTarget
+          ? `ANALYZE ${quotedTarget}`
+          : "ANALYZE"
+        : `REINDEX TABLE CONCURRENTLY ${quotedTarget}`
+
+  const startedAt = Date.now()
+  try {
+    // Must execute outside any BEGIN/COMMIT block (VACUUM / REINDEX CONCURRENTLY cannot run inside a transaction).
+    await client.unsafe(sqlCommand)
+    const durationMs = Date.now() - startedAt
+    await writePlatformAudit({
+      actorUserId,
+      action: "platform_admin.db_maintenance",
+      entityType: "database",
+      entityId: cleanTable ?? "all_tables",
+      outcome: "success",
+      metadata: {
+        maintenanceAction: input.action,
+        tableName: cleanTable,
+        durationMs,
+      },
+    })
+    return {
+      action: input.action,
+      tableName: cleanTable,
+      durationMs,
+    }
+  } catch (error) {
+    const durationMs = Date.now() - startedAt
+    const message =
+      error instanceof Error ? error.message : "Database maintenance failed."
+    await writePlatformAudit({
+      actorUserId,
+      action: "platform_admin.db_maintenance",
+      entityType: "database",
+      entityId: cleanTable ?? "all_tables",
+      outcome: "error",
+      metadata: {
+        maintenanceAction: input.action,
+        tableName: cleanTable,
+        durationMs,
+        error: message.slice(0, 400),
+      },
+    })
+    throw new Error(message)
   }
 }

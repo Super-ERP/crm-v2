@@ -18,12 +18,15 @@ import { clearServerLogBuffer } from "@/lib/server-log-buffer"
 import { assertWriteAllowed } from "@/lib/write-access"
 import { sendTestEmail, type OutboxSweepResult } from "@/server/services/mailer"
 import {
+  addPlatformUserToOrg,
   clearRateLimitEntries,
   drainEmailOutboxNow,
   flushNonAdminSessions,
+  invitePlatformUserToOrg,
   listRateLimitEntries,
   listUserSessions,
   loadPlatformAdminSnapshot,
+  removePlatformUserFromOrg,
   resetUserTwoFactor,
   retryAllFailedEmailOutboxes,
   retryPlatformEmailOutbox,
@@ -31,36 +34,61 @@ import {
   revokePlatformInvite,
   revokeSingleSession,
   revokeSingleUserSessions,
+  setPlatformUserMembershipStatus,
+  setPlatformUserPassword,
   toggleDemoWorkspaceStatus,
+  updatePlatformUserMembershipRoles,
+  updatePlatformUserProfile,
   type PlatformAdminSnapshot,
 } from "@/server/services/platform-admin"
 import {
   cancelDatabaseQuery,
   executeAdminSql,
+  getDatabaseMaintenanceStats,
   getDatabaseOverview,
   inspectDatabaseTable,
   listDatabaseTables,
   listPlatformAuditLog,
+  runDatabaseMaintenance,
   writePlatformAudit,
 } from "@/server/services/platform-admin-db"
 import {
   BACKUP_FILENAME_RE,
   deleteBackupArchive,
   getBackupStatusSnapshot,
+  inspectBackupArchive,
   triggerBackupNow,
   triggerBackupPrune,
+  triggerLiveBackupRestore,
   triggerRestoreTest,
   verifyBackupChecksum,
 } from "@/server/services/platform-backups"
+import {
+  controlContainer,
+  getContainerLogTail,
+  getContainersSnapshot,
+} from "@/server/services/platform-containers"
+import {
+  deleteOrphanStorageFiles,
+  getStorageSnapshot,
+  pruneMissingAttachmentRows,
+} from "@/server/services/platform-storage"
 import type {
   AdminSqlExecutionResult,
+  BackupArchiveInspection,
   BackupStatusSnapshot,
   BackupVerifyResult,
+  ContainerLogLine,
+  ContainerServiceName,
+  ContainersSnapshot,
+  DatabaseMaintenanceResult,
+  DatabaseMaintenanceSnapshot,
   DatabaseOverview,
   DatabaseTableInspectResult,
   DatabaseTableSummary,
   PlatformAuditLogResult,
   PlatformRateLimitRow,
+  PlatformStorageSnapshot,
   PlatformUserSessionRow,
 } from "@/server/services/platform-admin-types"
 
@@ -454,5 +482,278 @@ export async function clearServerLogsAction(): Promise<
 > {
   return runAdminAction(async () => {
     return clearServerLogBuffer()
+  })
+}
+
+// ─── Cross-Org User & Membership Administration ─────────────────────────────
+
+const InvitePlatformUserSchema = z.object({
+  email: z.string().trim().email("Enter a valid email address").max(320),
+  organizationId: z.string().min(1),
+  roleId: z.string().uuid(),
+})
+
+export async function invitePlatformUserAction(
+  input: z.infer<typeof InvitePlatformUserSchema>
+): Promise<ActionResult<{ invited: boolean; memberId?: string; invitationId?: string }>> {
+  return runAdminAction(async (ctx) => {
+    const parsed = InvitePlatformUserSchema.parse(input)
+    const res = await invitePlatformUserToOrg(ctx.userId, parsed)
+    safeRevalidateLayout()
+    return res
+  })
+}
+
+const AddPlatformUserToOrgSchema = z.object({
+  userId: z.string().min(1),
+  organizationId: z.string().min(1),
+  roleIds: z.array(z.string().uuid()).min(1, "Select at least one role"),
+})
+
+export async function addPlatformUserToOrgAction(
+  input: z.infer<typeof AddPlatformUserToOrgSchema>
+): Promise<ActionResult<{ memberId: string }>> {
+  return runAdminAction(async (ctx) => {
+    const parsed = AddPlatformUserToOrgSchema.parse(input)
+    const res = await addPlatformUserToOrg(ctx.userId, parsed)
+    safeRevalidateLayout()
+    return res
+  })
+}
+
+const UpdatePlatformUserRolesSchema = z.object({
+  organizationId: z.string().min(1),
+  memberId: z.string().min(1),
+  roleIds: z.array(z.string().uuid()).min(1, "Select at least one role"),
+})
+
+export async function updatePlatformUserRolesAction(
+  input: z.infer<typeof UpdatePlatformUserRolesSchema>
+): Promise<ActionResult<undefined>> {
+  return runAdminAction(async (ctx) => {
+    const parsed = UpdatePlatformUserRolesSchema.parse(input)
+    await updatePlatformUserMembershipRoles(ctx.userId, parsed)
+    safeRevalidateLayout()
+    return undefined
+  })
+}
+
+const SetMembershipStatusSchema = z.object({
+  organizationId: z.string().min(1),
+  memberId: z.string().min(1),
+  status: z.enum(["active", "disabled"]),
+})
+
+export async function setPlatformUserMembershipStatusAction(
+  input: z.infer<typeof SetMembershipStatusSchema>
+): Promise<ActionResult<undefined>> {
+  return runAdminAction(async (ctx) => {
+    const parsed = SetMembershipStatusSchema.parse(input)
+    await setPlatformUserMembershipStatus(ctx.userId, parsed)
+    safeRevalidateLayout()
+    return undefined
+  })
+}
+
+const RemoveMembershipSchema = z.object({
+  organizationId: z.string().min(1),
+  memberId: z.string().min(1),
+})
+
+export async function removePlatformUserFromOrgAction(
+  input: z.infer<typeof RemoveMembershipSchema>
+): Promise<ActionResult<undefined>> {
+  return runAdminAction(async (ctx) => {
+    const parsed = RemoveMembershipSchema.parse(input)
+    await removePlatformUserFromOrg(ctx.userId, parsed)
+    safeRevalidateLayout()
+    return undefined
+  })
+}
+
+const UpdateUserProfileSchema = z.object({
+  targetUserId: z.string().min(1),
+  name: z.string().trim().min(1, "Name is required").max(100),
+  isBreakGlass: z.boolean().optional(),
+})
+
+export async function updatePlatformUserProfileAction(
+  input: z.infer<typeof UpdateUserProfileSchema>
+): Promise<ActionResult<undefined>> {
+  return runAdminAction(async (ctx) => {
+    const parsed = UpdateUserProfileSchema.parse(input)
+    await updatePlatformUserProfile(ctx.userId, parsed)
+    safeRevalidateLayout()
+    return undefined
+  })
+}
+
+const SetUserPasswordSchema = z.object({
+  targetUserId: z.string().min(1),
+  newPassword: z
+    .string()
+    .min(12, "Password must be at least 12 characters.")
+    .max(128, "Password must be at most 128 characters."),
+})
+
+export async function setPlatformUserPasswordAction(
+  input: z.infer<typeof SetUserPasswordSchema>
+): Promise<ActionResult<{ clearedSessions: number }>> {
+  return runAdminAction(async (ctx) => {
+    const parsed = SetUserPasswordSchema.parse(input)
+    return setPlatformUserPassword(ctx.userId, parsed)
+  })
+}
+
+// ─── Uploaded Storage Inspector & Orphan Cleanup ─────────────────────────────
+
+const StorageSnapshotQuerySchema = z
+  .object({
+    search: z.string().max(200).nullable().optional(),
+    tenantId: z.string().max(120).nullable().optional(),
+  })
+  .optional()
+
+export async function getStorageSnapshotAction(
+  input?: z.infer<typeof StorageSnapshotQuerySchema>
+): Promise<ActionResult<PlatformStorageSnapshot>> {
+  return runAdminAction(async () => {
+    const parsed = StorageSnapshotQuerySchema.parse(input)
+    return getStorageSnapshot(parsed)
+  })
+}
+
+export async function deleteOrphanStorageFilesAction(
+  keys: string[]
+): Promise<
+  ActionResult<{
+    deletedKeys: string[]
+    skippedKeys: string[]
+    reclaimedBytes: number
+  }>
+> {
+  return runAdminAction(async (ctx) => {
+    const parsed = z.array(z.string().min(1).max(512)).min(1).max(500).parse(keys)
+    return deleteOrphanStorageFiles(ctx.userId, parsed)
+  })
+}
+
+export async function pruneMissingAttachmentRowsAction(
+  attachmentIds: string[]
+): Promise<ActionResult<{ deletedCount: number }>> {
+  return runAdminAction(async (ctx) => {
+    const parsed = z.array(z.string().uuid()).min(1).max(500).parse(attachmentIds)
+    return pruneMissingAttachmentRows(ctx.userId, parsed)
+  })
+}
+
+// ─── Sibling Containers & Direct Control ─────────────────────────────────────
+
+export async function getContainersSnapshotAction(): Promise<
+  ActionResult<ContainersSnapshot>
+> {
+  return runAdminAction(async () => {
+    return getContainersSnapshot()
+  })
+}
+
+export async function getContainerLogTailAction(
+  service: string,
+  tail = 200
+): Promise<ActionResult<ContainerLogLine[]>> {
+  return runAdminAction(async () => {
+    const validService = z
+      .enum(["web", "db", "gateway", "gotenberg", "backup", "docker-proxy"])
+      .parse(service)
+    const clampedTail = z.number().int().min(10).max(1000).parse(tail)
+    return getContainerLogTail(validService, { tail: clampedTail })
+  })
+}
+
+const ControlContainerSchema = z.object({
+  service: z.enum(["web", "db", "gateway", "gotenberg", "backup", "docker-proxy"]),
+  action: z.enum(["restart", "start"]),
+  confirmation: z.string().max(64).nullable().optional(),
+})
+
+export async function controlContainerAction(
+  input: z.infer<typeof ControlContainerSchema>
+): Promise<
+  ActionResult<{
+    service: ContainerServiceName
+    action: "restart" | "start"
+    containerId: string
+    containerName: string
+    selfRestartScheduled: boolean
+  }>
+> {
+  return runAdminAction(async (ctx) => {
+    const parsed = ControlContainerSchema.parse(input)
+    return controlContainer(
+      ctx.userId,
+      parsed.service,
+      parsed.action,
+      parsed.confirmation
+    )
+  })
+}
+
+// ─── Database Maintenance & Guided Backup Restore ────────────────────────────
+
+export async function getDatabaseMaintenanceAction(): Promise<
+  ActionResult<DatabaseMaintenanceSnapshot>
+> {
+  return runAdminAction(async () => {
+    return getDatabaseMaintenanceStats()
+  })
+}
+
+const RunDbMaintenanceSchema = z.object({
+  action: z.enum(["vacuum_analyze", "analyze", "reindex_table"]),
+  tableName: z
+    .string()
+    .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "Invalid table name")
+    .nullable()
+    .optional(),
+})
+
+export async function runDatabaseMaintenanceAction(
+  input: z.infer<typeof RunDbMaintenanceSchema>
+): Promise<ActionResult<DatabaseMaintenanceResult>> {
+  return runAdminAction(async (ctx) => {
+    const parsed = RunDbMaintenanceSchema.parse(input)
+    return runDatabaseMaintenance(ctx.userId, parsed)
+  })
+}
+
+export async function inspectBackupArchiveAction(
+  filename: string
+): Promise<ActionResult<BackupArchiveInspection>> {
+  return runAdminAction(async () => {
+    const parsed = BackupFilenameSchema.parse(filename)
+    return inspectBackupArchive(parsed)
+  })
+}
+
+const LiveBackupRestoreSchema = z.object({
+  filename: BackupFilenameSchema,
+  mode: z.enum(["db_only", "db_and_uploads"]),
+  takeSafetyBackup: z.boolean(),
+  confirmation: z.string().min(1).max(200),
+})
+
+export async function triggerLiveBackupRestoreAction(
+  input: z.infer<typeof LiveBackupRestoreSchema>
+): Promise<
+  ActionResult<{
+    queued: true
+    filename: string
+    mode: "db_only" | "db_and_uploads"
+    takeSafetyBackup: boolean
+  }>
+> {
+  return runAdminAction(async (ctx) => {
+    const parsed = LiveBackupRestoreSchema.parse(input)
+    return triggerLiveBackupRestore(ctx.userId, parsed)
   })
 }

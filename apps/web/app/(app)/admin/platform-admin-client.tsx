@@ -5,8 +5,10 @@ import { useRouter } from "next/navigation"
 import {
   ActivityIcon,
   BellIcon,
+  BoxIcon,
   Building2Icon,
   DatabaseIcon,
+  FolderOpenIcon,
   HardDriveIcon,
   HistoryIcon,
   MailIcon,
@@ -26,11 +28,13 @@ import type { ServiceMode } from "@/lib/deployment-control"
 import type { PlatformAdminSnapshot } from "@/server/services/platform-admin"
 import { AuditLogPanel } from "./audit-log-panel"
 import { BackupsPanel } from "./backups-panel"
+import { ContainersPanel } from "./containers-panel"
 import { DatabasePanel } from "./database-panel"
 import { LiveLogsPanel } from "./live-logs-panel"
 import { OperatorAlertsPanel } from "./operator-alerts-panel"
 import { OrganizationsPanel } from "./organizations-panel"
 import { ServiceAccessPanel } from "./service-access-panel"
+import { StoragePanel } from "./storage-panel"
 import { SystemEmailPanel } from "./system-email-panel"
 import { UsersAccessPanel } from "./users-access-panel"
 
@@ -43,9 +47,11 @@ const MODE_PRESENTATION: Record<ServiceMode, { label: string; tone: StatusTone }
 const VALID_TABS = new Set([
   "service",
   "alerts",
+  "containers",
   "logs",
   "database",
   "backups",
+  "storage",
   "organizations",
   "users",
   "system",
@@ -232,6 +238,10 @@ export function PlatformAdminClient({
               </Badge>
             ) : null}
           </TabsTrigger>
+          <TabsTrigger value="containers">
+            <BoxIcon className="size-4" />
+            Containers
+          </TabsTrigger>
           <TabsTrigger value="logs">
             <TerminalIcon className="size-4" />
             Live Logs
@@ -249,6 +259,10 @@ export function PlatformAdminClient({
                 !
               </Badge>
             ) : null}
+          </TabsTrigger>
+          <TabsTrigger value="storage">
+            <FolderOpenIcon className="size-4" />
+            Storage
           </TabsTrigger>
           <TabsTrigger value="organizations">
             <Building2Icon className="size-4" />
@@ -293,6 +307,13 @@ export function PlatformAdminClient({
           />
         </TabsContent>
 
+        <TabsContent value="containers">
+          <ContainersPanel
+            active={activeTab === "containers"}
+            onChanged={refreshAll}
+          />
+        </TabsContent>
+
         <TabsContent value="logs">
           <LiveLogsPanel active={activeTab === "logs"} />
         </TabsContent>
@@ -304,6 +325,21 @@ export function PlatformAdminClient({
         <TabsContent value="backups">
           <BackupsPanel
             initialSnapshot={initialSnapshot.backups}
+            serviceMode={initialSnapshot.settings.serviceMode}
+            deploymentSettings={{
+              revision: initialSnapshot.settings.revision,
+              moduleIds: initialSnapshot.settings.moduleIds,
+              seatLimit: initialSnapshot.settings.seatLimit,
+              maintenanceMessage: initialSnapshot.settings.maintenanceMessage,
+            }}
+            onChanged={refreshAll}
+          />
+        </TabsContent>
+
+        <TabsContent value="storage">
+          <StoragePanel
+            active={activeTab === "storage"}
+            organizations={initialSnapshot.organizations}
             onChanged={refreshAll}
           />
         </TabsContent>
@@ -322,6 +358,8 @@ export function PlatformAdminClient({
             users={initialSnapshot.users}
             pendingInvites={initialSnapshot.pendingInvites}
             apiKeys={initialSnapshot.apiKeys}
+            organizations={initialSnapshot.organizations}
+            orgRoles={initialSnapshot.orgRoles}
             currentUserId={currentUserId}
             rateLimitCount={initialSnapshot.system.rateLimitCount}
             onChanged={refreshAll}

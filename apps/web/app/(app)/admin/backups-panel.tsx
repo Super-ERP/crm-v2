@@ -2,6 +2,8 @@
 
 import * as React from "react"
 import {
+  AlertTriangleIcon,
+  ArchiveRestoreIcon,
   CheckCircle2Icon,
   DownloadIcon,
   HardDriveIcon,
@@ -37,16 +39,19 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
+import { ChoiceChip } from "@/components/ui/choice-chip"
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DIALOG_FORM_BODY_CLASS,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Switch } from "@/components/ui/switch"
 import {
   Table,
   TableBody,
@@ -55,16 +60,23 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import type { ServiceMode } from "@/lib/deployment-control"
+import type { ModuleId } from "@/lib/module-registry"
 import { showActionError } from "@/lib/show-action-error"
 import type {
+  BackupArchiveInspection,
   BackupStatusSnapshot,
   BackupVerifyResult,
 } from "@/server/services/platform-admin-types"
 import {
   deleteBackupArchiveAction,
+  flushAllNonAdminSessions,
   getBackupSnapshotAction,
+  inspectBackupArchiveAction,
+  savePlatformSettings,
   triggerBackupNowAction,
   triggerBackupPruneAction,
+  triggerLiveBackupRestoreAction,
   triggerRestoreTestAction,
   verifyBackupChecksumAction,
 } from "./actions"
@@ -83,9 +95,18 @@ const HEALTH_META: Record<
 
 export function BackupsPanel({
   initialSnapshot,
+  serviceMode,
+  deploymentSettings,
   onChanged,
 }: {
   initialSnapshot: BackupStatusSnapshot
+  serviceMode: ServiceMode
+  deploymentSettings: {
+    revision: number
+    moduleIds: readonly ModuleId[]
+    seatLimit: number | null
+    maintenanceMessage: string | null
+  }
   onChanged: () => void
 }) {
   const [polledState, setPolledState] = React.useState<{
@@ -108,6 +129,22 @@ export function BackupsPanel({
   const [confirmDeleteLast, setConfirmDeleteLast] = React.useState(false)
   const [pruneOpen, setPruneOpen] = React.useState(false)
   const [retentionDaysInput, setRetentionDaysInput] = React.useState("35")
+
+  // Guided live restore wizard
+  const [liveRestoreTarget, setLiveRestoreTarget] = React.useState<string | null>(
+    null
+  )
+  const [restoreInspection, setRestoreInspection] =
+    React.useState<BackupArchiveInspection | null>(null)
+  const [restoreInspectLoading, setRestoreInspectLoading] = React.useState(false)
+  const [restoreInspectError, setRestoreInspectError] = React.useState<string | null>(
+    null
+  )
+  const [restoreMode, setRestoreMode] = React.useState<"db_only" | "db_and_uploads">(
+    "db_only"
+  )
+  const [restoreSafetyBackup, setRestoreSafetyBackup] = React.useState(true)
+  const [restoreConfirmInput, setRestoreConfirmInput] = React.useState("")
 
   const reload = React.useCallback(
     async (silent = false) => {
@@ -220,6 +257,74 @@ export function BackupsPanel({
     onChanged()
   }
 
+  async function openLiveRestoreWizard(filename: string) {
+    setLiveRestoreTarget(filename)
+    setRestoreInspection(null)
+    setRestoreInspectError(null)
+    setRestoreInspectLoading(true)
+    setRestoreMode("db_only")
+    setRestoreSafetyBackup(true)
+    setRestoreConfirmInput("")
+    const res = await inspectBackupArchiveAction(filename)
+    setRestoreInspectLoading(false)
+    if (!res.ok) {
+      setRestoreInspectError(res.error)
+      return
+    }
+    setRestoreInspection(res.data)
+  }
+
+  async function handleEnableMaintenanceForRestore() {
+    setBusyKey("enter_maintenance")
+    const settingsRes = await savePlatformSettings({
+      expectedRevision: deploymentSettings.revision,
+      serviceMode: "maintenance",
+      moduleIds: [...deploymentSettings.moduleIds],
+      seatLimit: deploymentSettings.seatLimit,
+      maintenanceMessage:
+        deploymentSettings.maintenanceMessage ||
+        "Scheduled backup restore in progress.",
+    })
+    if (!settingsRes.ok) {
+      setBusyKey(null)
+      showActionError(settingsRes)
+      return
+    }
+    const flushRes = await flushAllNonAdminSessions()
+    setBusyKey(null)
+    if (!flushRes.ok) {
+      toast.warning(
+        `Maintenance Mode enabled, but session flush returned: ${flushRes.error}`
+      )
+    } else {
+      toast.success(
+        `Maintenance Mode enabled (${flushRes.data.deletedCount} non-admin session(s) signed out)`
+      )
+    }
+    onChanged()
+  }
+
+  async function handleSubmitLiveRestore(e: React.FormEvent) {
+    e.preventDefault()
+    if (!liveRestoreTarget) return
+    setBusyKey("live_restore")
+    const res = await triggerLiveBackupRestoreAction({
+      filename: liveRestoreTarget,
+      mode: restoreMode,
+      takeSafetyBackup: restoreSafetyBackup,
+      confirmation: restoreConfirmInput.trim(),
+    })
+    setBusyKey(null)
+    if (!res.ok) {
+      showActionError(res)
+      return
+    }
+    toast.success(`Live restore queued for ${res.data.filename}`)
+    setLiveRestoreTarget(null)
+    void reload(true)
+    onChanged()
+  }
+
   const healthMeta = HEALTH_META[snapshot.health]
   const controlsDisabled =
     !snapshot.mounted || !snapshot.writable || isOperationRunning || busyKey !== null
@@ -313,7 +418,11 @@ export function BackupsPanel({
               <span className="flex items-center gap-2">
                 <RefreshCwIcon className="size-3.5 animate-spin" />
                 <span>
-                  <strong>Operation in progress:</strong>{" "}
+                  <strong>
+                    {snapshot.operation.state === "running_restore"
+                      ? "Restoring backup:"
+                      : "Operation in progress:"}
+                  </strong>{" "}
                   {snapshot.operation.message ?? snapshot.operation.state}
                   {snapshot.operation.target ? ` (${snapshot.operation.target})` : ""}
                 </span>
@@ -328,7 +437,7 @@ export function BackupsPanel({
             </p>
           ) : null}
 
-          <div className="grid gap-3 rounded-lg bg-muted/40 p-3 text-xs sm:grid-cols-2 lg:grid-cols-5">
+          <div className="grid gap-3 rounded-lg bg-muted/40 p-3 text-xs sm:grid-cols-2 lg:grid-cols-6">
             <div>
               <span className="text-muted-foreground">Last Success</span>
               <p className="mt-0.5 text-sm font-medium">
@@ -340,6 +449,17 @@ export function BackupsPanel({
               <p className="mt-0.5 text-sm font-medium">
                 {formatAdminDate(snapshot.lastRestoreTestAt)}
               </p>
+            </div>
+            <div>
+              <span className="text-muted-foreground">Last Live Restore</span>
+              <p className="mt-0.5 text-sm font-medium">
+                {formatAdminDate(snapshot.lastRestoreAt)}
+              </p>
+              {snapshot.lastRestoreArtifact ? (
+                <p className="truncate font-mono text-[11px] text-muted-foreground">
+                  {snapshot.lastRestoreArtifact}
+                </p>
+              ) : null}
             </div>
             <div>
               <span className="text-muted-foreground">Offsite Sync</span>
@@ -454,6 +574,16 @@ export function BackupsPanel({
                           >
                             <RotateCcwIcon className="size-3.5" />
                             Restore test
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={controlsDisabled}
+                            onClick={() => void openLiveRestoreWizard(archive.filename)}
+                          >
+                            <ArchiveRestoreIcon className="size-3.5" />
+                            Restore
                           </Button>
                           <Button
                             variant="ghost"
@@ -606,6 +736,204 @@ export function BackupsPanel({
               </Button>
               <Button type="submit" disabled={busyKey === "prune"}>
                 {busyKey === "prune" ? "Queuing…" : "Prune archives"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Guided Live Backup Restore Wizard */}
+      <Dialog
+        open={liveRestoreTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && busyKey !== "live_restore" && busyKey !== "enter_maintenance") {
+            setLiveRestoreTarget(null)
+          }
+        }}
+      >
+        <DialogContent size="wide">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <ArchiveRestoreIcon className="size-4 text-destructive" />
+              Guided Live Backup Restore
+            </DialogTitle>
+            <DialogDescription>
+              Replaces the live PostgreSQL database (and optionally uploaded attachments)
+              from <code>{liveRestoreTarget}</code>.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form
+            onSubmit={(e) => void handleSubmitLiveRestore(e)}
+            className={DIALOG_FORM_BODY_CLASS}
+          >
+            {serviceMode !== "maintenance" ? (
+              <StatusCallout tone="warning" className="grid gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    <strong>Maintenance Mode required:</strong> Service Mode is currently{" "}
+                    <code>{serviceMode}</code>. Switch to Maintenance Mode and flush
+                    non-admin sessions before restoring so active writes cannot race with{" "}
+                    <code>pg_restore</code>.
+                  </span>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    disabled={busyKey !== null}
+                    onClick={() => void handleEnableMaintenanceForRestore()}
+                  >
+                    {busyKey === "enter_maintenance"
+                      ? "Switching…"
+                      : "Enable Maintenance Mode & Flush Non-Admin Sessions"}
+                  </Button>
+                </div>
+              </StatusCallout>
+            ) : (
+              <StatusCallout tone="success">
+                Maintenance Mode is active — user traffic is blocked for safe restore.
+              </StatusCallout>
+            )}
+
+            {restoreInspectLoading ? (
+              <p className="text-xs text-muted-foreground">
+                Inspecting archive contents &amp; verifying SHA-256…
+              </p>
+            ) : restoreInspectError ? (
+              <StatusCallout tone="danger">{restoreInspectError}</StatusCallout>
+            ) : restoreInspection ? (
+              <div className="grid gap-3 rounded-lg border p-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium">Archive Verification</span>
+                    <StatusBadge
+                      status={restoreInspection.sha256Matched ? "active" : "rejected"}
+                      label={
+                        restoreInspection.sha256Matched
+                          ? "SHA-256 verified"
+                          : "SHA-256 mismatch"
+                      }
+                    />
+                    <Badge
+                      variant={
+                        restoreInspection.hasDatabaseDump ? "secondary" : "destructive"
+                      }
+                    >
+                      {restoreInspection.hasDatabaseDump
+                        ? "database.dump present"
+                        : "database.dump missing"}
+                    </Badge>
+                    <Badge
+                      variant={restoreInspection.hasUploadsTar ? "secondary" : "outline"}
+                    >
+                      {restoreInspection.hasUploadsTar
+                        ? "uploads.tar.gz present"
+                        : "No uploads tarball"}
+                    </Badge>
+                  </div>
+                  <span className="text-muted-foreground tabular-nums">
+                    {formatBytes(restoreInspection.sizeBytes)}
+                  </span>
+                </div>
+                {restoreInspection.entries.length > 0 ? (
+                  <div className="grid gap-1 rounded bg-muted/40 p-2 font-mono text-[11px]">
+                    {restoreInspection.entries.map((entry) => (
+                      <div
+                        key={entry.name}
+                        className="flex items-center justify-between gap-2"
+                      >
+                        <span className="truncate">{entry.name}</span>
+                        <span className="shrink-0 text-muted-foreground tabular-nums">
+                          {formatBytes(entry.sizeBytes)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className="grid gap-2">
+              <Label className="text-xs font-medium">Restore Scope</Label>
+              <div className="flex flex-wrap gap-2">
+                <ChoiceChip
+                  selected={restoreMode === "db_only"}
+                  onClick={() => setRestoreMode("db_only")}
+                >
+                  Database only
+                </ChoiceChip>
+                <ChoiceChip
+                  selected={restoreMode === "db_and_uploads"}
+                  disabled={!restoreInspection?.hasUploadsTar}
+                  onClick={() => setRestoreMode("db_and_uploads")}
+                >
+                  Database + Uploaded Files
+                </ChoiceChip>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                {restoreMode === "db_and_uploads"
+                  ? "Restores PostgreSQL and replaces /data/uploads contents from uploads.tar.gz."
+                  : "Restores PostgreSQL schema & data while keeping current files in /data/uploads intact."}
+              </p>
+            </div>
+
+            <div className="flex items-center justify-between rounded-md border px-3 py-2">
+              <div>
+                <p className="text-xs font-medium">
+                  Take pre-restore safety backup first
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  Recommended: captures current state into backups before overwriting.
+                </p>
+              </div>
+              <Switch
+                checked={restoreSafetyBackup}
+                onCheckedChange={setRestoreSafetyBackup}
+                aria-label="Take pre-restore safety backup first"
+              />
+            </div>
+
+            <div className="grid gap-1.5">
+              <Label htmlFor="live-restore-confirm" className="text-xs">
+                <span className="flex items-center gap-1.5">
+                  <AlertTriangleIcon className="size-3.5 text-destructive" />
+                  Type <code>RESTORE {liveRestoreTarget}</code> to confirm live overwrite
+                </span>
+              </Label>
+              <Input
+                id="live-restore-confirm"
+                value={restoreConfirmInput}
+                onChange={(e) => setRestoreConfirmInput(e.target.value)}
+                placeholder={`RESTORE ${liveRestoreTarget ?? ""}`}
+                disabled={busyKey === "live_restore"}
+                className="font-mono text-xs"
+              />
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busyKey === "live_restore"}
+                onClick={() => setLiveRestoreTarget(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant="destructive"
+                disabled={
+                  busyKey === "live_restore" ||
+                  serviceMode !== "maintenance" ||
+                  !restoreInspection?.sha256Matched ||
+                  !restoreInspection?.hasDatabaseDump ||
+                  (restoreMode === "db_and_uploads" && !restoreInspection.hasUploadsTar) ||
+                  restoreConfirmInput.trim() !== `RESTORE ${liveRestoreTarget ?? ""}`
+                }
+              >
+                {busyKey === "live_restore"
+                  ? "Queuing restore…"
+                  : "Queue Live Restore"}
               </Button>
             </DialogFooter>
           </form>
