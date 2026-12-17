@@ -7,7 +7,7 @@ import { FIELD_TYPES } from "./field-types"
 import type { FilterOperator, TableFieldDefinition, TableFieldType } from "./types"
 export const TABLE_CATALOG = catalog
 const REQUIRED_IDENTIFIERS:Record<string,string>={'account-quotations':'quoteNumber','opp-quotations':'quoteNumber','funnel-quotes':'quoteNumber','opp-products':'description','product-usage':'quoteNumber','product-deals':'opportunityName','so-milestones':'title','so-finance-docs':'number','funnel-costs':'supplierName','settings-funnel-stages':'name'}
-const FIELD_LABELS:Record<string,string>={...PRODUCT_FIELD_LABELS,accountId:'Account',accountOwnerMemberId:'Account owner',opportunityId:'Opportunity',funnelId:'Funnel',ownerName:'Owner',primary:'Primary',totalEstimatedFunnelAmount:'Estimated funnel amount',recordCode:'Code',crmProjectCode:'CRM code',crossDealProjectCode:'Cross-deal reference',crossDealProjectCodes:'Cross-deal references',relationship:'Relationship',from:'From',amountBase:'Amount in base currency'}
+const FIELD_LABELS:Record<string,string>={...PRODUCT_FIELD_LABELS,accountId:'Account',accountOwnerMemberId:'Account owner',ownerMemberId:'Salesperson',awardDate:'Award date',opportunityId:'Opportunity',funnelId:'Funnel',ownerName:'Owner',primary:'Primary',totalEstimatedFunnelAmount:'Estimated funnel amount',recordCode:'Code',crmProjectCode:'CRM code',crossDealProjectCode:'Cross-deal reference',crossDealProjectCodes:'Cross-deal references',relationship:'Relationship',from:'From',amountBase:'Amount in base currency'}
 /** Use the same labels in headers, column selection, filters and saved views. */
 const TABLE_FIELD_LABELS: Record<string, Record<string, string>> = {
   products: { name: "Product name", uom: "Unit of measure", isActive: "Active" },

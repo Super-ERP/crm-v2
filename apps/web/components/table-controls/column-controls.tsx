@@ -52,7 +52,7 @@ export function ColumnControls<T>({
     <Dialog>
       <DialogTrigger
         render={
-          <Button variant="outline" size="sm">
+          <Button variant="outline">
             <SlidersHorizontal className="size-4" />
             Columns
           </Button>

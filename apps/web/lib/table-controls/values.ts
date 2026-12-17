@@ -9,7 +9,7 @@ export function optionalTableValue(row:unknown,id:string):unknown {
 /** Readable values for exports; relationship IDs are never presented as names. */
 export function displayTableValue(row:unknown,field:TableFieldDefinition,value:unknown,listKey?:string):unknown {
   const data=row as Record<string,unknown>
-  const related:Record<string,string>={accountId:'accountName',opportunityId:'opportunityName',funnelId:'funnelName',accountOwnerMemberId:'accountOwnerName'}
+  const related:Record<string,string>={accountId:'accountName',opportunityId:'opportunityName',funnelId:'funnelName',accountOwnerMemberId:'accountOwnerName',ownerMemberId:'ownerName'}
   if(related[field.id])return data[related[field.id]]??tableScalar(value)
   if(listKey==='funnel'&&field.id==='id')return data.name??value
   if(field.optional)return optionalTableValue(row,field.id)

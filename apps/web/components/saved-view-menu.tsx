@@ -198,7 +198,7 @@ export function SavedViewMenu({
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger
           render={
-            <Button variant="outline" size="sm" aria-label="Saved views">
+            <Button variant="outline" aria-label="Saved views">
               <Bookmark className="size-4" />
               <span className="hidden sm:inline">Views</span>
             </Button>

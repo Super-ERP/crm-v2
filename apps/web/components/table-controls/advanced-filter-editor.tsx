@@ -1,6 +1,7 @@
 "use client"
 import * as React from 'react'
 import { ListFilter, Plus, X, ArrowUp, ArrowDown, ArrowUpDown, ChevronDown } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTitle, PopoverDescription, PopoverTrigger } from '@/components/ui/popover'
@@ -68,8 +69,9 @@ export function AdvancedFilterEditor({fields,value,onApply,timezone,fieldId,titl
   onApply(validateFilterTree(coerce(draft),fields));setOpen(false)
  }catch(e){setError(e instanceof Error?e.message:'Check the filter values.')}}
  const active=fieldId?filterHasField(value,fieldId):value.children.length>0
+ const isToolbar=!fieldId&&!title
  return <Popover open={open} onOpenChange={next=>{if(next){const field=available.find(field=>field.id===fieldId);setDraft(field?prepareColumnFilter(value,field,crypto.randomUUID()):value);setError('')}setOpen(next)}}>
-  <PopoverTrigger render={<Button variant="ghost" size="sm" aria-label={fieldId?`Sort and filter ${title}`:title?`Edit filter: ${title}`:'Edit filters'} className={cn(fieldId?'-ml-2 min-h-9 max-w-full justify-start px-2':'min-h-9 min-w-0 max-w-full shrink',active&&'text-primary')}><span className="min-w-0 truncate">{title??'Filters'}</span>{active?<ListFilter className="size-3.5 shrink-0"/>:sorting==='asc'?<ArrowUp className="size-3.5 shrink-0"/>:sorting==='desc'?<ArrowDown className="size-3.5 shrink-0"/>:onSort?<ArrowUpDown className="size-3.5 shrink-0 text-muted-foreground"/>:<ChevronDown className="size-3.5 shrink-0"/>}</Button>}/>
+  <PopoverTrigger render={isToolbar?<Button variant="outline" aria-label="Edit filters" className={cn('min-w-0 max-w-full shrink',active&&'border-primary/40 text-primary')}><ListFilter className="size-4 shrink-0"/><span>Filters</span>{value.children.length>0?<Badge variant="secondary" className="ml-0.5 rounded px-1.5 text-xs">{value.children.length}</Badge>:null}</Button>:<Button variant="ghost" size="sm" aria-label={fieldId?`Sort and filter ${title}`:title?`Edit filter: ${title}`:'Edit filters'} className={cn(fieldId?'-ml-2 min-h-9 max-w-full justify-start px-2':'min-h-9 min-w-0 max-w-full shrink',active&&'text-primary')}><span className="min-w-0 truncate">{title??'Filters'}</span>{active?<ListFilter className="size-3.5 shrink-0"/>:sorting==='asc'?<ArrowUp className="size-3.5 shrink-0"/>:sorting==='desc'?<ArrowDown className="size-3.5 shrink-0"/>:onSort?<ArrowUpDown className="size-3.5 shrink-0 text-muted-foreground"/>:<ChevronDown className="size-3.5 shrink-0"/>}</Button>}/>
   <PopoverContent align="start" className="w-[min(42rem,calc(100vw-2rem))] max-h-[min(42rem,80dvh)] gap-4 overflow-y-auto p-4">
    <div><PopoverTitle>{title?`${title} · Sort and filter`:'Filters'}</PopoverTitle><PopoverDescription>Match all conditions, or match any. Dates use {timezone}.</PopoverDescription></div>
    {onSort?<div className="flex flex-wrap gap-2 border-b pb-3"><Button size="sm" variant={sorting==='asc'?'secondary':'ghost'} onClick={()=>onSort('asc')}><ArrowUp/>Ascending</Button><Button size="sm" variant={sorting==='desc'?'secondary':'ghost'} onClick={()=>onSort('desc')}><ArrowDown/>Descending</Button>{sorting?<Button size="sm" variant="ghost" onClick={()=>onSort(false)}>Clear sort</Button>:null}</div>:null}
