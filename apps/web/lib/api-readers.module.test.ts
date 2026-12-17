@@ -199,32 +199,50 @@ describe("module-owned nested API readers", () => {
     expect((tx.select as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(2)
   })
 
-  it("orders funnel stage views by timeline by default and keeps undated rows last on explicit close-date sorts", async () => {
+  it("orders funnel stage views by award/close timeline by default, keeps nulls last on explicit sorts, and broadens search", async () => {
     const dialect = new PgDialect()
 
     const defaultTx = tableTx([[funnels, [[], [{ count: 0 }]]]])
     await funnelsList(defaultTx, ctx, { limit: 25, offset: 0, stageId: "stage-1" })
     const defaultOrder = defaultTx.orderCalls[0]!.map((expr) => dialect.sqlToQuery(expr).sql)
-    expect(defaultOrder[0]).toContain('"funnels"."expected_close_date" DESC NULLS LAST')
+    expect(defaultOrder[0]).toContain('coalesce("funnels"."award_date", "funnels"."expected_close_date", "funnels"."actual_close_date") DESC NULLS LAST')
     expect(defaultOrder[1]).toContain('"funnels"."updated_at" desc')
 
-    for (const [descFlag, expectedClause] of [
-      [false, '"funnels"."expected_close_date" ASC NULLS LAST'],
-      [true, '"funnels"."expected_close_date" DESC NULLS LAST'],
+    for (const [field, descFlag, expectedClause] of [
+      ["awardDate", false, '"funnels"."award_date" ASC NULLS LAST'],
+      ["awardDate", true, '"funnels"."award_date" DESC NULLS LAST'],
+      ["expectedCloseDate", false, '"funnels"."expected_close_date" ASC NULLS LAST'],
+      ["expectedCloseDate", true, '"funnels"."expected_close_date" DESC NULLS LAST'],
+      ["projectCode", false, "ASC NULLS LAST"],
+      ["projectCode", true, "DESC NULLS LAST"],
     ] as const) {
       const sortTx = tableTx([[funnels, [[], [{ count: 0 }]]]])
       await funnelsList(sortTx, ctx, {
         limit: 25,
         offset: 0,
-        query: { search: "", selections: {}, sorting: [{ id: "expectedCloseDate", desc: descFlag }] },
+        query: { search: "", selections: {}, sorting: [{ id: field, desc: descFlag }] },
       })
       expect(dialect.sqlToQuery(sortTx.orderCalls[0]![0]!).sql).toContain(expectedClause)
     }
+
+    const searchTx = tableTx([[funnels, [[], [{ count: 0 }]]]])
+    await funnelsList(searchTx, ctx, {
+      limit: 25,
+      offset: 0,
+      query: { search: "QMOPP-2026", selections: {} },
+    })
+    const whereSql = dialect.sqlToQuery(searchTx.whereCalls[0]!.condition as SQL).sql
+    expect(whereSql).toContain('"funnels"."name"')
+    expect(whereSql).toContain('"accounts"."name"')
+    expect(whereSql).toContain('"opportunities"."code"')
+    expect(whereSql).toContain('"funnels"."purchase_order_number"')
+    expect(whereSql).toContain('"user"."name"')
   })
 
-  it("orders stage filter options by pipeline sequence rather than alphabetically", async () => {
+  it("orders stage filter options by pipeline sequence and returns award years descending", async () => {
     const tx = tableTx([[funnels, [[{
-      expectedCloseYears: [],
+      expectedCloseYears: [{ value: "2025", label: "2025" }, { value: "2026", label: "2026" }],
+      awardYears: [{ value: "2024", label: "2024" }, { value: "2026", label: "2026" }],
       accounts: [],
       opportunities: [],
       funnels: [],
@@ -237,6 +255,14 @@ describe("module-owned nested API readers", () => {
       ],
     }]]]])
     const options = await funnelsFilterOptions(tx, ctx)
+    expect(options.expectedCloseYears).toEqual([
+      { value: "2026", label: "2026" },
+      { value: "2025", label: "2025" },
+    ])
+    expect(options.awardYears).toEqual([
+      { value: "2026", label: "2026" },
+      { value: "2024", label: "2024" },
+    ])
     expect(options.stages).toEqual([
       { value: "s3", label: "Zeta" },
       { value: "s2", label: "Middle" },

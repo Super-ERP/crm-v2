@@ -93,6 +93,12 @@ import {
   TableRow,
 } from "@/components/ui/table"
 
+export type DataTableSortOption = {
+  value: string
+  label: string
+  sort: { id: string; desc: boolean } | null
+}
+
 export interface DataTableProps<TData, TValue> {
   columns: ColumnDef<TData, TValue>[]
   data: TData[]
@@ -106,7 +112,13 @@ export interface DataTableProps<TData, TValue> {
   emptyIcon?: LucideIcon
   /** Optional call-to-action (e.g. a create button) for the empty state. */
   emptyAction?: React.ReactNode
+  /** Optional leading toolbar controls (e.g. Board | List switcher) placed before search. */
+  leading?: React.ReactNode
   toolbar?: React.ReactNode
+  /** Preset sort choices surfaced in the unified Row 1 toolbar and synced with table sorting. */
+  sortOptions?: readonly DataTableSortOption[]
+  /** Keep quick-filter pills rendered on Row 2 even in List mode. */
+  showQuickFilters?: boolean
   /** Render a second view using the same filtered rows and toolbar state. */
   renderRowDetails?: (row: TData) => React.ReactNode
   renderFilteredView?: (rows: TData[], query: ServerTableQuery) => React.ReactNode
@@ -189,7 +201,10 @@ export function DataTable<TData, TValue>({
   emptyDescription,
   emptyIcon,
   emptyAction,
+  leading,
   toolbar,
+  sortOptions,
+  showQuickFilters = false,
   renderFilteredView,
   renderRowDetails,
   pageSize = 25,
@@ -669,9 +684,45 @@ export function DataTable<TData, TValue>({
     setPagination({ pageIndex: 0, pageSize })
   }, [pageSize,fieldDefinitions])
 
+  const splitQuickFilterRow = Boolean(renderFilteredView || showQuickFilters)
+  const resolvedSortSelect = React.useMemo(() => {
+    if (!sortOptions?.length) return null
+    const matched = sorting.length === 0
+      ? sortOptions.find((option) => option.sort === null)
+      : sorting.length === 1
+        ? sortOptions.find(
+            (option) =>
+              option.sort !== null &&
+              option.sort.id === sorting[0]!.id &&
+              option.sort.desc === sorting[0]!.desc
+          )
+        : undefined
+    if (matched) {
+      return {
+        value: matched.value,
+        items: sortOptions.map(({ value, label }) => ({ value, label })),
+      }
+    }
+    const customLabel = sorting.length === 1
+      ? `${fieldDefinitions.find((field) => field.id === sorting[0]!.id)?.label ?? sorting[0]!.id} (${sorting[0]!.desc ? "Z–A" : "A–Z"})`
+      : `Sorted (${sorting.length} cols)`
+    return {
+      value: "__custom__",
+      items: [
+        ...sortOptions.map(({ value, label }) => ({ value, label })),
+        { value: "__custom__", label: customLabel },
+      ],
+    }
+  }, [sortOptions, sorting, fieldDefinitions])
+
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
+        {leading ? (
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {leading}
+          </div>
+        ) : null}
         {showSearch ? (
           <div className="relative w-full max-w-xs">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -701,8 +752,8 @@ export function DataTable<TData, TValue>({
           </div>
         ) : null}
 
-        <div className={renderFilteredView ? "order-3 flex w-full min-w-0 flex-wrap items-center gap-2" : "contents"}>
-          {(filters ?? []).filter(filter=>!advancedEnabled||!!renderFilteredView||!fieldDefinitions.some(field=>field.id===filter.columnId)).map((filter) => {
+        <div className={splitQuickFilterRow ? "order-3 flex w-full min-w-0 flex-wrap items-center gap-2" : "contents"}>
+          {(filters ?? []).filter(filter=>!advancedEnabled||splitQuickFilterRow||!fieldDefinitions.some(field=>field.id===filter.columnId)).map((filter) => {
             const col = table.getColumn(filter.columnId)
             if (!col) return null
             return (
@@ -731,9 +782,32 @@ export function DataTable<TData, TValue>({
           ) : null}
         </div>
 
-        <div className={cn("flex w-full min-w-0 flex-wrap items-center gap-2 sm:ml-auto sm:w-auto sm:justify-end", renderFilteredView && "order-2")}>
-          {advancedEnabled&&renderFilteredView?<AdvancedFilterEditor fields={filterFields} value={effectiveFilters.tree} timezone={businessTimezone} onApply={tree=>{setColumnFilters(current=>current.filter(filter=>!fieldDefinitions.some(field=>field.id===filter.id)));setFilterTree(tree);setFilterError('');setPagination(current=>({...current,pageIndex:0}))}}/>:null}
-          {toolbar ? <React.Fragment>{toolbar}</React.Fragment> : null}
+        <div className={cn("flex w-full min-w-0 flex-wrap items-center gap-2 sm:ml-auto sm:w-auto sm:justify-end", splitQuickFilterRow && "order-2")}>
+          {advancedEnabled?<AdvancedFilterEditor fields={filterFields} value={effectiveFilters.tree} timezone={businessTimezone} onApply={tree=>{setColumnFilters(current=>current.filter(filter=>!fieldDefinitions.some(field=>field.id===filter.id)));setFilterTree(tree);setFilterError('');setPagination(current=>({...current,pageIndex:0}))}}/>:null}
+          {resolvedSortSelect && sortOptions?.length ? (
+            <Select
+              value={resolvedSortSelect.value}
+              onValueChange={(value) => {
+                const chosen = sortOptions.find((option) => option.value === value)
+                if (!chosen) return
+                setSorting(chosen.sort ? [chosen.sort] : [])
+                setPagination((current) => ({ ...current, pageIndex: 0 }))
+              }}
+              items={resolvedSortSelect.items}
+            >
+              <SelectTrigger aria-label="Sort records" className="max-w-[14rem]">
+                <ArrowUpDown className="size-3.5 shrink-0 text-muted-foreground" />
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                {resolvedSortSelect.items.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : null}
           {tableId && savedViews && preferencesReady ? (
             <SavedViewMenu
               key={`${preferenceIdentity}:${tableId}`}
@@ -745,8 +819,11 @@ export function DataTable<TData, TValue>({
               onReset={resetToBaseView}
             />
           ) : null}
-          <ColumnControls table={table} onReset={resetColumnLayout} labels={Object.fromEntries(fieldDefinitions.map(field=>[field.id,field.label]))} />
-          <Button variant="outline" size="sm" onClick={()=>void exportMatchingRows()} disabled={exporting || !!filterError || !!effectiveFilters.error} title="Export all matching rows with the current filters and visible columns"><Download className="size-4" />{exporting ? "Exporting…" : "Export"}</Button>
+          {!renderFilteredView ? (
+            <ColumnControls table={table} onReset={resetColumnLayout} labels={Object.fromEntries(fieldDefinitions.map(field=>[field.id,field.label]))} />
+          ) : null}
+          <Button variant="outline" onClick={()=>void exportMatchingRows()} disabled={exporting || !!filterError || !!effectiveFilters.error} title="Export all matching rows with the current filters and visible columns"><Download className="size-4" />{exporting ? "Exporting…" : "Export"}</Button>
+          {toolbar ? <React.Fragment>{toolbar}</React.Fragment> : null}
         </div>
       </div>
 

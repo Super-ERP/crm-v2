@@ -4,7 +4,7 @@ import { enrichTableRows } from "@/server/services/table-controls/dataset-fields
 import { recordFilterRelated, recordSort } from "@/server/services/table-controls/record-filter"
 import { visibleProjectCode, displayedFunnelProjectCode } from "@/server/services/project-code-visibility"
 import { isProjectCodeActive } from "@/lib/project-code-policy"
-import { and, asc, desc, eq, ilike, inArray, isNull, sql, type SQL } from "drizzle-orm"
+import { and, asc, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm"
 import { alias } from "drizzle-orm/pg-core"
 import { expectedCloseYearFilter } from "@/server/services/funnel-filters"
 import type { RecordListQuery } from "@/lib/record-list-query"
@@ -111,7 +111,9 @@ export type OpportunityListRow = {
   parties: PartyRow[]
   currency: string
   status: string
+  awardDate: string | null
   expectedCloseDate: string | null
+  actualCloseDate: string | null
   ownerMemberId: string
   ownerName: string | null
   stageId: string
@@ -144,16 +146,52 @@ export async function funnelsList(
   const accountOwnerMember = alias(member, "funnel_account_owner_member")
   const accountOwnerUser = alias(user, "funnel_account_owner_user")
   const visible = await visibleMemberIds(tx, ctx)
+  const displayedCode = displayedFunnelProjectCode(visible)
+  const crossDealCode = visibleProjectCode(funnels.crossDealProjectCode)
   const search = query?.search ? `%${query.search.replace(/[\\%_]/g, "\\$&")}%` : null
   const validStatuses = ["open", "won", "lost", "on_hold"] as const
   const statuses = query?.selections.status?.filter((value): value is (typeof validStatuses)[number] => validStatuses.includes(value as (typeof validStatuses)[number]))
   const relatedFields = await relatedQueryRegistry(tx, ctx, "funnel", query?.filterTree, query?.sorting)
-  const tableFieldColumns = { id: funnels.name, accountId: funnels.accountId, projectCode: displayedFunnelProjectCode(visible), crossDealProjectCode: visibleProjectCode(funnels.crossDealProjectCode), opportunityId: funnels.opportunityId, accountOwnerMemberId: accounts.ownerMemberId, amount: sql`coalesce(${funnels.amount},${funnels.estimatedAmount})`, expectedCloseDate: funnels.expectedCloseDate, stageId: funnels.currentStageId, status: funnels.status }
+  const tableFieldColumns = {
+    id: funnels.name,
+    accountId: funnels.accountId,
+    projectCode: displayedCode,
+    crossDealProjectCode: crossDealCode,
+    opportunityId: funnels.opportunityId,
+    accountOwnerMemberId: accounts.ownerMemberId,
+    ownerMemberId: funnels.ownerMemberId,
+    amount: sql`coalesce(${funnels.amount},${funnels.estimatedAmount})`,
+    awardDate: funnels.awardDate,
+    expectedCloseDate: funnels.expectedCloseDate,
+    stageId: funnels.currentStageId,
+    status: funnels.status,
+  }
   const where = and(
-    recordFilterRelated("funnel", query?.filterTree, tableFieldColumns, relatedFields, { currency: funnels.currency, dateOnly: ['expectedCloseDate'], relationNames: { accountId: accounts.name, opportunityId: opportunities.name, accountOwnerMemberId: accountOwnerUser.name } }),
+    recordFilterRelated("funnel", query?.filterTree, tableFieldColumns, relatedFields, {
+      currency: funnels.currency,
+      dateOnly: ["expectedCloseDate", "awardDate"],
+      relationNames: {
+        accountId: accounts.name,
+        opportunityId: opportunities.name,
+        accountOwnerMemberId: accountOwnerUser.name,
+        ownerMemberId: user.name,
+      },
+    }),
     isNull(funnels.deletedAt), ownerScope(funnels.ownerMemberId, visible),
     isNull(opportunities.deletedAt),
-    search ? ilike(funnels.name, search) : undefined,
+    search
+      ? or(
+          ilike(funnels.name, search),
+          ilike(accounts.name, search),
+          ilike(opportunities.name, search),
+          ilike(opportunities.code, search),
+          ilike(sql`coalesce(${displayedCode}, '')`, search),
+          ilike(sql`coalesce(${crossDealCode}, '')`, search),
+          ilike(funnels.purchaseOrderNumber, search),
+          ilike(user.name, search),
+          ilike(accountOwnerUser.name, search)
+        )
+      : undefined,
     query?.selections.accountId?.length ? inArray(funnels.accountId, query.selections.accountId) : undefined,
     query?.selections.opportunityId?.length ? inArray(funnels.opportunityId, query.selections.opportunityId) : undefined,
     query?.selections.id?.length ? inArray(funnels.id, query.selections.id) : undefined,
@@ -161,12 +199,30 @@ export async function funnelsList(
     query?.selections.ownerMemberId?.length ? inArray(funnels.ownerMemberId, query.selections.ownerMemberId) : undefined,
     query?.selections.stageId?.length ? inArray(funnels.currentStageId, query.selections.stageId) : undefined,
     expectedCloseYearFilter(funnels.expectedCloseDate, query?.selections.expectedCloseDate),
+    expectedCloseYearFilter(funnels.awardDate, query?.selections.awardDate),
     statuses?.length ? inArray(funnels.status, statuses) : undefined,
     stageId ? eq(funnels.currentStageId, stageId) : undefined
   )
-  const sortColumns = { ...relationshipSortColumns(relatedFields), ...tableFieldColumns, id: funnels.name, accountId: accounts.name, opportunityId: opportunities.name, accountOwnerMemberId: accountOwnerUser.name, stageId: pipelineStages.name, amount: sql`coalesce(${funnels.amount}, ${funnels.estimatedAmount})`, expectedCloseDate: funnels.expectedCloseDate, ownerMemberId: user.name, status: funnels.status, createdAt: funnels.createdAt, updatedAt: funnels.updatedAt }
+  const sortColumns = {
+    ...relationshipSortColumns(relatedFields),
+    ...tableFieldColumns,
+    id: funnels.name,
+    accountId: accounts.name,
+    projectCode: displayedCode,
+    opportunityId: opportunities.name,
+    accountOwnerMemberId: accountOwnerUser.name,
+    stageId: pipelineStages.name,
+    amount: sql`coalesce(${funnels.amount}, ${funnels.estimatedAmount})`,
+    awardDate: funnels.awardDate,
+    expectedCloseDate: funnels.expectedCloseDate,
+    ownerMemberId: user.name,
+    status: funnels.status,
+    createdAt: funnels.createdAt,
+    updatedAt: funnels.updatedAt,
+  }
+  const effectiveTimelineDate = sql`coalesce(${funnels.awardDate}, ${funnels.expectedCloseDate}, ${funnels.actualCloseDate})`
   const defaultTimelineOrder: SQL[] = [
-    sql`${funnels.expectedCloseDate} DESC NULLS LAST`,
+    sql`${effectiveTimelineDate} DESC NULLS LAST`,
     desc(funnels.updatedAt),
     desc(funnels.createdAt),
   ]
@@ -174,10 +230,20 @@ export async function funnelsList(
   if (explicitSorting.length > 5) throw new Error("Use at most five sort fields.")
   const orderExprs: SQL[] = explicitSorting.length
     ? explicitSorting.map((s) => {
+        if (s.id === "awardDate") {
+          return s.desc
+            ? sql`${funnels.awardDate} DESC NULLS LAST`
+            : sql`${funnels.awardDate} ASC NULLS LAST`
+        }
         if (s.id === "expectedCloseDate") {
           return s.desc
             ? sql`${funnels.expectedCloseDate} DESC NULLS LAST`
             : sql`${funnels.expectedCloseDate} ASC NULLS LAST`
+        }
+        if (s.id === "projectCode") {
+          return s.desc
+            ? sql`${displayedCode} DESC NULLS LAST`
+            : sql`${displayedCode} ASC NULLS LAST`
         }
         if (s.id === "amount") {
           return s.desc
@@ -193,8 +259,8 @@ export async function funnelsList(
         id: funnels.id,
         opportunityId: funnels.opportunityId,
         name: funnels.name,
-        projectCode: displayedFunnelProjectCode(visible),
-        crossDealProjectCode: visibleProjectCode(funnels.crossDealProjectCode),
+        projectCode: displayedCode,
+        crossDealProjectCode: crossDealCode,
         accountId: funnels.accountId,
         accountName: accounts.name,
         accountCanView: sql<boolean>`${ctx.can(PERMISSIONS.ACCOUNT_VIEW)} and ${accounts.deletedAt} is null and (${accountReadScope(visible) ?? sql`true`})`,
@@ -211,7 +277,9 @@ export async function funnelsList(
         isIntercompany: funnels.isIntercompany,
         currency: funnels.currency,
         status: funnels.status,
+        awardDate: funnels.awardDate,
         expectedCloseDate: funnels.expectedCloseDate,
+        actualCloseDate: funnels.actualCloseDate,
         ownerMemberId: funnels.ownerMemberId,
         ownerName: user.name,
         stageId: pipelineStages.id,
@@ -280,6 +348,7 @@ export async function funnelsFilterOptions(tx: Tx, ctx: ServerContext) {
   const accountOwnerUser = alias(user, "funnel_filter_account_owner_user")
   const [row] = await tx.select({
     expectedCloseYears: sql<Array<{ value: string; label: string }>>`coalesce(jsonb_agg(distinct jsonb_build_object('value', extract(year from ${funnels.expectedCloseDate})::int::text, 'label', extract(year from ${funnels.expectedCloseDate})::int::text)) filter (where ${funnels.expectedCloseDate} is not null), '[]'::jsonb)`,
+    awardYears: sql<Array<{ value: string; label: string }>>`coalesce(jsonb_agg(distinct jsonb_build_object('value', extract(year from ${funnels.awardDate})::int::text, 'label', extract(year from ${funnels.awardDate})::int::text)) filter (where ${funnels.awardDate} is not null), '[]'::jsonb)`,
     accounts: sql<Array<{ value: string; label: string }>>`coalesce(jsonb_agg(distinct jsonb_build_object('value', ${accounts.id}, 'label', ${accounts.name})), '[]'::jsonb)`,
     opportunities: sql<Array<{ value: string; label: string }>>`coalesce(jsonb_agg(distinct jsonb_build_object('value', ${opportunities.id}, 'label', concat_ws(' — ', nullif(${opportunities.code}, ''), ${opportunities.name}))), '[]'::jsonb)`,
     funnels: sql<Array<{ value: string; label: string }>>`coalesce(jsonb_agg(distinct jsonb_build_object('value', ${funnels.id}, 'label', ${funnels.name})), '[]'::jsonb)`,
@@ -298,6 +367,7 @@ export async function funnelsFilterOptions(tx: Tx, ctx: ServerContext) {
   const sort = (options: Array<{ value: string; label: string }>) => options.sort((a, b) => a.label.localeCompare(b.label))
   return {
     expectedCloseYears: (row?.expectedCloseYears ?? []).sort((a, b) => Number(b.value) - Number(a.value)),
+    awardYears: (row?.awardYears ?? []).sort((a, b) => Number(b.value) - Number(a.value)),
     accounts: sort(row?.accounts ?? []), opportunities: sort(row?.opportunities ?? []),
     funnels: sort(row?.funnels ?? []), accountOwners: sort(row?.accountOwners ?? []),
     owners: sort(row?.owners ?? []),

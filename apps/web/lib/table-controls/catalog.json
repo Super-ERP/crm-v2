@@ -242,7 +242,9 @@
       "crossDealProjectCode",
       "opportunityId",
       "accountOwnerMemberId",
+      "ownerMemberId",
       "amount",
+      "awardDate",
       "expectedCloseDate",
       "stageId",
       "status"

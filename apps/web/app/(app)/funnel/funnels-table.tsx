@@ -5,12 +5,25 @@ import { ProjectCodeLink, ProjectCodeSummary } from "@/components/project-code-l
 import { RecordReference } from "@/components/record-reference"
 import type { ColumnDef } from "@tanstack/react-table"
 
-import { DataTable, SortableHeader, linkCell } from "@/components/data-table"
+import { DataTable, SortableHeader, linkCell, type DataTableSortOption } from "@/components/data-table"
 import { StatusBadge, statusLabel } from "@/components/status-badge"
 import { formatDate } from "@/lib/format"
 import { StageBadge } from "./stage-badge"
 import { listFunnelPage, type OpportunityListRow } from "./actions"
 import type { ServerTableQuery } from "@/lib/table-pagination"
+
+export const FUNNEL_SORT_OPTIONS: readonly DataTableSortOption[] = [
+  { value: "default", label: "Timeline: Latest", sort: null },
+  { value: "awardDate:desc", label: "Award date: Latest", sort: { id: "awardDate", desc: true } },
+  { value: "awardDate:asc", label: "Award date: Earliest", sort: { id: "awardDate", desc: false } },
+  { value: "expectedCloseDate:desc", label: "Est. close: Latest", sort: { id: "expectedCloseDate", desc: true } },
+  { value: "expectedCloseDate:asc", label: "Est. close: Earliest", sort: { id: "expectedCloseDate", desc: false } },
+  { value: "projectCode:desc", label: "Project code: Z–A", sort: { id: "projectCode", desc: true } },
+  { value: "projectCode:asc", label: "Project code: A–Z", sort: { id: "projectCode", desc: false } },
+  { value: "amount:desc", label: "Deal value: Highest", sort: { id: "amount", desc: true } },
+  { value: "updatedAt:desc", label: "Recently updated", sort: { id: "updatedAt", desc: true } },
+  { value: "createdAt:desc", label: "Newest created", sort: { id: "createdAt", desc: true } },
+]
 
 const columns: ColumnDef<OpportunityListRow>[] = [
   {
@@ -33,8 +46,7 @@ const columns: ColumnDef<OpportunityListRow>[] = [
   },
   {
     accessorKey: "projectCode",
-    header: "Project code",
-    enableSorting: false,
+    header: ({ column }) => <SortableHeader column={column} title="Project code" />,
     cell: ({ row }) => <ProjectCodeSummary code={row.original.projectCode} crossDealCode={row.original.crossDealProjectCode} />,
   },
   {
@@ -56,6 +68,12 @@ const columns: ColumnDef<OpportunityListRow>[] = [
     cell: ({ row }) => row.original.accountOwnerName ?? "—",
   },
   {
+    id: "ownerMemberId",
+    accessorFn: (row) => row.ownerMemberId ? { id: row.ownerMemberId, label: row.ownerName ?? "Unknown" } : null,
+    header: ({ column }) => <SortableHeader column={column} title="Salesperson" />,
+    cell: ({ row }) => row.original.ownerName ?? "—",
+  },
+  {
     id: "amount",
     accessorFn: (row) => row.amount ?? row.estimatedAmount,
     header: ({ column }) => (
@@ -65,6 +83,13 @@ const columns: ColumnDef<OpportunityListRow>[] = [
     sortingFn: (a, b) =>
       Number(a.original.amount ?? a.original.estimatedAmount ?? 0) -
       Number(b.original.amount ?? b.original.estimatedAmount ?? 0),
+  },
+  {
+    accessorKey: "awardDate",
+    header: ({ column }) => (
+      <SortableHeader column={column} title="Award date" />
+    ),
+    cell: ({ row }) => formatDate(row.original.awardDate),
   },
   {
     accessorKey: "expectedCloseDate",
@@ -96,16 +121,19 @@ const columns: ColumnDef<OpportunityListRow>[] = [
 export function OpportunitiesTable({
   initialPage,
   filterOptions,
+  leading,
   toolbar,
   renderBoard,
 }: {
   initialPage: { rows: OpportunityListRow[]; total: number }
   filterOptions: {
     expectedCloseYears: Array<{ value: string; label: string }>;
+    awardYears: Array<{ value: string; label: string }>;
     accounts: Array<{ value: string; label: string }>; opportunities: Array<{ value: string; label: string }>;
     funnels: Array<{ value: string; label: string }>; accountOwners: Array<{ value: string; label: string }>;
     owners: Array<{ value: string; label: string }>; stages: Array<{ value: string; label: string }>;
   }
+  leading?: React.ReactNode
   toolbar?: React.ReactNode
   renderBoard?: (rows: OpportunityListRow[], query: ServerTableQuery) => React.ReactNode
 }) {
@@ -115,15 +143,20 @@ export function OpportunitiesTable({
       data={initialPage.rows}
       server={{ total: initialPage.total, loadPage: listFunnelPage }}
       emptyMessage="No deals yet."
+      leading={leading}
       toolbar={toolbar}
+      sortOptions={FUNNEL_SORT_OPTIONS}
+      showQuickFilters
       renderFilteredView={renderBoard}
       tableId="funnel"
       searchColumn="name"
-      searchPlaceholder="Search funnels…"
+      searchPlaceholder="Search deals, project codes, customers…"
       filters={[
         { type: "relation", columnId: "accountId", title: "End customer", options: filterOptions.accounts },
         { type: "relation", columnId: "opportunityId", title: "Parent Opportunity", options: filterOptions.opportunities },
-        { type: "enum", columnId: "expectedCloseDate", title: "Expected close year", options: filterOptions.expectedCloseYears },
+        { type: "enum", columnId: "awardDate", title: "Award year", options: filterOptions.awardYears },
+        { type: "enum", columnId: "expectedCloseDate", title: "Est. close year", options: filterOptions.expectedCloseYears },
+        { type: "relation", columnId: "ownerMemberId", title: "Salesperson", options: filterOptions.owners },
         { type: "relation", columnId: "accountOwnerMemberId", title: "Account owner", options: filterOptions.accountOwners },
         { type: "relation", columnId: "stageId", title: "Stage", options: filterOptions.stages },
         { type: "enum", columnId: "status", title: "Status", options: ["open", "won", "lost", "on_hold"].map((value) => ({ value, label: statusLabel(value) })) },

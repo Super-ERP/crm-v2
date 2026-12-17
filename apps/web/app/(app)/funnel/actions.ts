@@ -264,7 +264,9 @@ export type OpportunityListRow = {
   parties: PartyRow[]
   currency: string
   status: string
+  awardDate: string | null
   expectedCloseDate: string | null
+  actualCloseDate: string | null
   ownerMemberId: string
   ownerName: string | null
   stageId: string
@@ -337,8 +339,8 @@ export type OpportunityInput = {
 // funnels reader) and is imported above; it's still used by the mutation
 // actions below (createOpportunity / updateOpportunity).
 
-const FUNNEL_SORTS = ["id", "accountId", "amount", "expectedCloseDate", "ownerMemberId", "status", "updatedAt", "createdAt"]
-const FUNNEL_FILTERS = ["accountId", "opportunityId", "id", "accountOwnerMemberId", "ownerMemberId", "stageId", "status", "expectedCloseDate"]
+const FUNNEL_SORTS = ["id", "accountId", "projectCode", "amount", "awardDate", "expectedCloseDate", "ownerMemberId", "status", "updatedAt", "createdAt"]
+const FUNNEL_FILTERS = ["accountId", "opportunityId", "id", "accountOwnerMemberId", "ownerMemberId", "stageId", "status", "expectedCloseDate", "awardDate"]
 
 export async function listFunnelPage(input: ServerTableQuery): Promise<{ rows: OpportunityListRow[]; total: number }> {
   return withTenant(PERMISSIONS.OPPORTUNITY_VIEW, (tx, ctx) => funnelsList(tx, ctx,
