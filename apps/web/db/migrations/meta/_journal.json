@@ -911,6 +911,13 @@
 			"when": 1795219250000,
 			"tag": "0129_fix_reseller_attribution_rbac_and_funnel_months",
 			"breakpoints": true
+		},
+		{
+			"idx": 130,
+			"version": "7",
+			"when": 1795219260000,
+			"tag": "0130_rep_quotation_accept",
+			"breakpoints": true
 		}
 	]
 }
