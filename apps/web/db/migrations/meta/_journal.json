@@ -918,6 +918,13 @@
 			"when": 1795219260000,
 			"tag": "0130_rep_quotation_accept",
 			"breakpoints": true
+		},
+		{
+			"idx": 131,
+			"version": "7",
+			"when": 1795219270000,
+			"tag": "0131_rep_quotation_send",
+			"breakpoints": true
 		}
 	]
 }

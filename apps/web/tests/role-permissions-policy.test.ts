@@ -30,6 +30,7 @@ describe("role-permissions-policy", () => {
   it("resolves default permissions for built-in system roles", () => {
     const repDefaults = getDefaultPermissionsForSystemRole("Rep")
     expect(repDefaults).not.toBeNull()
+    expect(repDefaults).toContain(PERMISSIONS.QUOTATION_SEND)
     expect(repDefaults).toContain(PERMISSIONS.QUOTATION_ACCEPT)
 
     const adminDefaults = getDefaultPermissionsForSystemRole("Admin")
