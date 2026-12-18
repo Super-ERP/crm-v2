@@ -969,7 +969,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
             <h3 className="text-sm font-semibold">Opportunity Information</h3>
             <FieldRow label="End customer">
               <div
-                className="flex flex-col items-end gap-0.5 text-right"
+                className="flex flex-col items-start gap-0.5 text-left"
                 title={editor.editing ? undefined : "End customer is managed on the parent Opportunity"}
               >
                 {accountName ? (
