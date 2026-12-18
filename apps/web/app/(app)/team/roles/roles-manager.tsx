@@ -3,7 +3,7 @@
 import * as React from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
-import { Plus, ShieldCheck, Users, Trash2, Pencil } from "lucide-react"
+import { Plus, ShieldCheck, Users, Trash2, Pencil, RotateCcw } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -34,11 +34,13 @@ import { showActionError } from "@/lib/show-action-error"
 import type { PermissionGroup } from "@/lib/permissions"
 import {
   setRolePermissions,
+  resetSystemRolePermissions,
   createRole,
   updateRole,
   deleteRole,
   type RoleWithPermissions,
 } from "../actions"
+import { canEditRolePermissions, isLockedOwnerRole } from "@/lib/role-permissions-policy"
 
 // Group the permission catalog into tabbed areas.
 const AREAS: { id: string; label: string; groups: string[] }[] = [
@@ -77,10 +79,12 @@ export function RolesManager({
   roles,
   initialRoleId,
   permissionGroups,
+  canEditSystemRoles = false,
 }: {
   roles: RoleWithPermissions[]
   initialRoleId?: string
   permissionGroups: PermissionGroup[]
+  canEditSystemRoles?: boolean
 }) {
   const router = useRouter()
   const [selectedId, setSelectedId] = React.useState(
@@ -99,6 +103,7 @@ export function RolesManager({
   )
   const [area, setArea] = React.useState(visibleAreas[0]?.id ?? "crm")
   const [saving, setSaving] = React.useState(false)
+  const [resetting, setResetting] = React.useState(false)
   const [createOpen, setCreateOpen] = React.useState(false)
   const [editOpen, setEditOpen] = React.useState(false)
   const [confirmDelete, setConfirmDelete] = React.useState(false)
@@ -147,7 +152,25 @@ export function RolesManager({
     router.refresh()
   }
 
+  async function onResetDefaults() {
+    if (!selected) return
+    setResetting(true)
+    const res = await resetSystemRolePermissions(selected.id)
+    setResetting(false)
+    if (!res.ok) return showActionError(res)
+    setChecked(new Set(res.data))
+    toast.success(`${selected.name} permissions reset to defaults`)
+    router.refresh()
+  }
+
   if (!selected) return null
+
+  const isOwnerRole = isLockedOwnerRole(selected)
+  const canEditSelected = canEditRolePermissions(selected, {
+    isSuperadmin: canEditSystemRoles,
+    isOwner: canEditSystemRoles,
+  })
+  const readOnly = !canEditSelected
 
   return (
     <div className="grid gap-4 lg:grid-cols-[17rem_1fr]">
@@ -229,17 +252,36 @@ export function RolesManager({
               <Trash2 className="size-3.5" />
               Delete
             </Button>
-            {selected.isSystem ? null : (
-              <Button onClick={onSave} disabled={!dirty || saving}>
+            {selected.isSystem && !isOwnerRole && canEditSystemRoles ? (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={saving || resetting}
+                onClick={onResetDefaults}
+              >
+                <RotateCcw className="size-3.5" />
+                {resetting ? "Resetting…" : "Reset to defaults"}
+              </Button>
+            ) : null}
+            {readOnly ? null : (
+              <Button onClick={onSave} disabled={!dirty || saving || resetting}>
                 {saving ? "Saving…" : dirty ? "Save changes" : "Saved"}
               </Button>
             )}
           </div>
         </CardHeader>
         <CardContent>
-          {selected.isSystem ? (
+          {isOwnerRole ? (
             <p className="mb-3 text-sm text-muted-foreground">
-              System roles are read-only. Create a custom role to change permissions.
+              The Owner role always holds full permissions and can&apos;t be edited.
+            </p>
+          ) : selected.isSystem && !canEditSystemRoles ? (
+            <p className="mb-3 text-sm text-muted-foreground">
+              Only Owner or Platform Admin can edit system roles&apos; permissions. Create a custom role to customize permissions.
+            </p>
+          ) : selected.isSystem ? (
+            <p className="mb-3 text-sm text-muted-foreground">
+              Built-in system role — Owner and Platform Admin can customize its permissions or reset them to defaults.
             </p>
           ) : null}
           <Tabs value={area} onValueChange={setArea}>
@@ -261,9 +303,9 @@ export function RolesManager({
                     <div key={group.group} className="rounded-lg border p-4">
                       <div className="mb-3 flex items-center justify-between">
                         <span className="text-sm font-semibold">{group.group}</span>
-                        <label className={cn("flex items-center gap-2 text-xs text-muted-foreground", selected.isSystem ? "cursor-not-allowed" : "cursor-pointer")}>
+                        <label className={cn("flex items-center gap-2 text-xs text-muted-foreground", readOnly ? "cursor-not-allowed" : "cursor-pointer")}>
                           <Checkbox
-                            disabled={selected.isSystem}
+                            disabled={readOnly || saving || resetting}
                             checked={allOn}
                             indeterminate={!allOn && someOn}
                             onCheckedChange={(v) => toggleGroup(keys, v)}
@@ -275,10 +317,10 @@ export function RolesManager({
                         {group.items.map((item) => (
                           <label
                             key={item.key}
-                            className={cn("flex items-center gap-2 rounded-md px-1 py-1 text-sm", selected.isSystem ? "cursor-not-allowed" : "cursor-pointer hover:bg-muted/50")}
+                            className={cn("flex items-center gap-2 rounded-md px-1 py-1 text-sm", readOnly ? "cursor-not-allowed" : "cursor-pointer hover:bg-muted/50")}
                           >
                             <Checkbox
-                              disabled={selected.isSystem}
+                              disabled={readOnly || saving || resetting}
                               checked={checked.has(item.key)}
                               onCheckedChange={(v) => toggle(item.key, v)}
                             />

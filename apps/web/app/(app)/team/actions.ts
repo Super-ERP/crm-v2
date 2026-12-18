@@ -9,6 +9,11 @@ import { writeAudit } from "@/server/audit"
 import { managerApproverQuery } from "@/server/services/approval-routing"
 import { PERMISSIONS, permLabel } from "@/lib/permissions"
 import {
+  canEditRolePermissions,
+  getDefaultPermissionsForSystemRole,
+  isLockedOwnerRole,
+} from "@/lib/role-permissions-policy"
+import {
   getEntitledModuleMap,
   requireEntitledModule,
 } from "@/lib/modules.server"
@@ -51,6 +56,35 @@ async function isLastOwner(tx: Tx, memberId: string): Promise<boolean> {
       )
   `)
   return owners.length === 1 && owners[0].memberId === memberId
+}
+
+/** True if `ctx.memberId` holds the built-in system "Owner" role in the current tenant. */
+async function isTenantOwner(tx: Tx, ctx: Pick<ServerContext, "memberId" | "tenantId">): Promise<boolean> {
+  if (!ctx.memberId) return false
+  const [hit] = await tx.execute<{ hit: number }>(sql`
+    SELECT 1 AS hit
+    FROM membership_profiles mp
+    JOIN roles r ON lower(trim(r.name)) = 'owner' AND r.is_system = true AND r.tenant_id = mp.tenant_id
+    WHERE mp.member_id = ${ctx.memberId}
+      AND mp.tenant_id = ${ctx.tenantId}
+      AND mp.status = 'active'
+      AND (
+        EXISTS (SELECT 1 FROM member_roles mr WHERE mr.member_id = mp.member_id AND mr.role_id = r.id)
+        OR (
+          mp.role_id = r.id
+          AND NOT EXISTS (SELECT 1 FROM member_roles mr WHERE mr.member_id = mp.member_id)
+        )
+      )
+    LIMIT 1
+  `)
+  return Boolean(hit)
+}
+
+/** Whether the current actor (Platform Admin or tenant Owner) may edit built-in system role permissions. */
+export async function canEditSystemRoles(): Promise<boolean> {
+  const ctx = await requireContext()
+  if (ctx.isSuperadmin) return true
+  return runInTenant(ctx.tenantId, (tx) => isTenantOwner(tx, ctx))
 }
 
 /**
@@ -318,9 +352,15 @@ export async function setRolePermissions(
         .limit(1)
       if (!role) throw new Error("Role not found.")
 
-      // System roles are immutable templates.
+      if (isLockedOwnerRole(role)) {
+        throw new Error("The Owner role always holds full permissions and can't be edited.")
+      }
+
       if (role.isSystem) {
-        throw new Error("System roles' permissions can't be edited.")
+        const isOwner = ctx.isSuperadmin ? true : await isTenantOwner(tx, ctx)
+        if (!canEditRolePermissions(role, { isSuperadmin: ctx.isSuperadmin, isOwner })) {
+          throw new Error("Only Owner or Platform Admin can edit system roles' permissions.")
+        }
       }
 
       if (!ctx.isSuperadmin) {
@@ -399,6 +439,72 @@ export async function setRolePermissions(
     })
 
     revalidatePath("/team")
+    revalidatePath("/team/roles")
+  })
+}
+
+/** Reset a built-in system role (except Owner) back to its default template permissions. */
+export async function resetSystemRolePermissions(
+  roleId: string
+): Promise<ActionResult<string[]>> {
+  return runAction(async () => {
+    await requireEntitledModule("advancedRoles")
+    const ctx = await requireContext()
+    assertCan(ctx, PERMISSIONS.TENANT_MANAGE_ROLES)
+
+    const defaultKeys = await runInTenant(ctx.tenantId, async (tx) => {
+      const [role] = await tx
+        .select()
+        .from(roles)
+        .where(and(eq(roles.id, roleId), eq(roles.tenantId, ctx.tenantId)))
+        .limit(1)
+      if (!role) throw new Error("Role not found.")
+      if (!role.isSystem) throw new Error("Only built-in system roles can be reset to defaults.")
+      if (isLockedOwnerRole(role)) {
+        throw new Error("The Owner role always holds full permissions and can't be edited.")
+      }
+
+      const isOwner = ctx.isSuperadmin ? true : await isTenantOwner(tx, ctx)
+      if (!canEditRolePermissions(role, { isSuperadmin: ctx.isSuperadmin, isOwner })) {
+        throw new Error("Only Owner or Platform Admin can reset system roles' permissions.")
+      }
+
+      const defaults = getDefaultPermissionsForSystemRole(role.name)
+      if (!defaults) {
+        throw new Error(`No default permission template found for "${role.name}".`)
+      }
+
+      const permRows = defaults.length
+        ? await tx
+            .select({ id: permissions.id, key: permissions.key })
+            .from(permissions)
+            .where(inArray(permissions.key, defaults))
+        : []
+
+      await tx.delete(rolePermissions).where(eq(rolePermissions.roleId, roleId))
+      if (permRows.length) {
+        await tx.insert(rolePermissions).values(
+          permRows.map((p) => ({
+            tenantId: ctx.tenantId,
+            roleId,
+            permissionId: p.id,
+          }))
+        )
+      }
+
+      const applied = permRows.map((p) => p.key)
+      await writeAudit(tx, ctx, {
+        action: "role.permissions_reset",
+        entityType: "role",
+        entityId: roleId,
+        after: { permissions: applied },
+      })
+      return applied
+    })
+
+    revalidatePath("/team")
+    revalidatePath("/team/roles")
+    return defaultKeys
   })
 }
 

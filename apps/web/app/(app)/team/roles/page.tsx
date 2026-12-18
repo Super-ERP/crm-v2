@@ -1,6 +1,6 @@
 import { SiteHeader } from "@/components/site-header"
 import { PageBody } from "@/components/page-header"
-import { listRolesWithPermissions } from "../actions"
+import { canEditSystemRoles, listRolesWithPermissions } from "../actions"
 import { RolesManager } from "./roles-manager"
 import { requireEntitledRoute } from "@/lib/module-guard"
 import { getEntitledModuleMap } from "@/lib/modules.server"
@@ -12,10 +12,11 @@ export default async function RolesPage({
   searchParams: Promise<{ role?: string }>
 }) {
   await requireEntitledRoute("advancedRoles")
-  const [{ role: initialRoleId }, roles, modules] = await Promise.all([
+  const [{ role: initialRoleId }, roles, modules, allowSystemRoleEdit] = await Promise.all([
     searchParams,
     listRolesWithPermissions(),
     getEntitledModuleMap(),
+    canEditSystemRoles(),
   ])
   return (
     <>
@@ -28,6 +29,7 @@ export default async function RolesPage({
           roles={roles}
           initialRoleId={initialRoleId}
           permissionGroups={getPermissionGroups(modules)}
+          canEditSystemRoles={allowSystemRoleEdit}
         />
       </PageBody>
     </>
