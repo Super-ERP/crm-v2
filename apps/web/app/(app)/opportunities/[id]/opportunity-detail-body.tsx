@@ -49,10 +49,13 @@ import { dealValue } from "@/lib/deal-value"
 import { formatMoney } from "@/lib/format"
 import { formatOpportunityEstimatedTotals } from "@/lib/opportunity-currency"
 import {
+  listOpportunityFunnelPage,
+  listOpportunityQuotationPage,
   updateOpportunityContainer,
   type OpportunityContainerDetail,
   type OpportunityContainerUpdateInput,
 } from "../actions"
+import type { ServerTableQuery } from "@/lib/table-pagination"
 
 type FunnelRow = OpportunityContainerDetail["funnels"][number]
 type QuoteRow = OpportunityContainerDetail["quotations"][number]
@@ -278,6 +281,17 @@ export function OpportunityDetailBody({
     [links]
   )
 
+  const initialFunnels = React.useMemo(() => detail.funnels.slice(0, 25), [detail.funnels])
+  const initialQuotations = React.useMemo(() => detail.quotations.slice(0, 25), [detail.quotations])
+  const loadFunnelPage = React.useCallback(
+    (query: ServerTableQuery) => listOpportunityFunnelPage(o.id, query),
+    [o.id]
+  )
+  const loadQuotationPage = React.useCallback(
+    (query: ServerTableQuery) => listOpportunityQuotationPage(o.id, query),
+    [o.id]
+  )
+
   return (
     <fieldset key={editor.session} disabled={editor.saving} className="grid min-w-0 gap-4 lg:grid-cols-3 lg:items-start" onInputCapture={editor.markDirty}>
       {/* Left column — opportunity highlights */}
@@ -425,7 +439,9 @@ export function OpportunityDetailBody({
               <TabsContent value="funnels" className="mt-4">
                 <DataTable
                   columns={funnelColumns}
-                  data={detail.funnels}
+                  data={initialFunnels}
+                  server={{ total: detail.funnels.length, loadPage: loadFunnelPage }}
+                  pageSize={25}
                   tableId="opp-funnels"
                   searchColumn="name"
                   searchPlaceholder="Search funnels…"
@@ -447,7 +463,9 @@ export function OpportunityDetailBody({
               <TabsContent value="quotations" className="mt-4">
                 <DataTable
                   columns={quoteColumns}
-                  data={detail.quotations}
+                  data={initialQuotations}
+                  server={{ total: detail.quotations.length, loadPage: loadQuotationPage }}
+                  pageSize={25}
                   tableId="opp-quotations"
                   searchColumn="quoteNumber"
                   searchPlaceholder="Search quotations…"

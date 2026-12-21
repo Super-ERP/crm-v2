@@ -83,7 +83,7 @@ export default async function OpportunityDetailPage({
   ] = await Promise.all([
     requireContext(),
     listAccountOptions(),
-    listPersonsWithAccount(),
+    listPersonsWithAccount(opp.accountId),
     listFunnelsWithStages(),
     listProjectNatures(),
     listCustomFunnelFields(),

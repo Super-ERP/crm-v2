@@ -18,7 +18,6 @@ import { getEntitledModuleMap } from "@/lib/modules.server"
 import {
   listIndustries,
   listCountries,
-  listAccountOptions,
   listMembers,
   listFunnelsWithStages,
   listCurrencies,
@@ -91,20 +90,26 @@ export default async function AccountDetailPage({
   const canCreateFunnel = ctx.can(PERMISSIONS.OPPORTUNITY_CREATE) && !isPureResellerAccount(account)
   let newFunnelButton: React.ReactNode
   if (canCreateFunnel) {
-    const [accounts, persons, members, funnelDefs] =
+    const [persons, members, funnelDefs] =
       await Promise.all([
-        listAccountOptions(),
-        listPersonsWithAccount(),
+        listPersonsWithAccount(id),
         listMembers(),
         listFunnelsWithStages(),
       ])
-    const parentAccountOption = parent ? accounts.find((a) => a.id === parent.id) : undefined
-    const presetAccountId =
-      parentAccountOption && !isPureResellerAccount(parentAccountOption) ? parentAccountOption.id : account.id
+    const accountOptions = [
+      {
+        id: account.id,
+        name: account.name,
+        currency: account.currency,
+        ownerMemberId: account.ownerMemberId,
+        accountType: account.accountType,
+        isCustomer: account.isCustomer,
+      },
+    ]
     newFunnelButton = (
       <OpportunityForm
-        presetAccountId={presetAccountId}
-        accounts={accounts}
+        presetAccountId={account.id}
+        accounts={accountOptions}
         persons={persons}
         members={members}
         pipelines={funnelDefs}

@@ -52,6 +52,9 @@ import type { MemberOption, Option, CountryOption } from "@/lib/lookups"
 import { StageBadge } from "@/app/(app)/funnel/stage-badge"
 import { AccountContacts } from "./account-contacts"
 import {
+  listAccountFunnelPage,
+  listAccountOpportunityPage,
+  listAccountQuotationPage,
   updateAccount,
   type AccountFunnelItem,
   type AccountInput,
@@ -61,6 +64,7 @@ import {
   type BillingAddress,
   type PersonRow,
 } from "../actions"
+import type { ServerTableQuery } from "@/lib/table-pagination"
 
 // Status pills render via the app-wide <StatusBadge> tone map.
 
@@ -235,22 +239,24 @@ export function AccountDetailBody(props: AccountDetailData) {
       },
       {
         accessorKey: "funnelCount",
-        header: "Funnels",
+        header: rightHeader("Funnels"),
         cell: ({ row }) => (
-          <Link href={`/opportunities/${row.original.id}`} aria-label={`${row.original.name}: ${row.original.funnelCount} funnels`}>
-            <Badge variant="secondary" className="tabular-nums">
-              {row.original.funnelCount}
-            </Badge>
-          </Link>
+          <div className="text-right">
+            <Link href={`/opportunities/${row.original.id}`} aria-label={`${row.original.name}: ${row.original.funnelCount} funnels`}>
+              <Badge variant="secondary" className="tabular-nums">
+                {row.original.funnelCount}
+              </Badge>
+            </Link>
+          </div>
         ),
       },
       {
         accessorKey: "totalEstimatedFunnelAmount",
         header: rightHeader("Deal value total (excl. tax)"),
         cell: ({ row }) => (
-          <span className="tabular-nums">
+          <div className="text-right tabular-nums whitespace-nowrap">
             {formatOpportunityEstimatedTotals(row.original.estimatedTotalsByCurrency, row.original.currency)}
-          </span>
+          </div>
         ),
       },
     ],
@@ -478,6 +484,22 @@ export function AccountDetailBody(props: AccountDetailData) {
     )
   }
 
+  const initialOpportunities = React.useMemo(() => opportunities.slice(0, 25), [opportunities])
+  const initialPipelines = React.useMemo(() => pipelines.slice(0, 25), [pipelines])
+  const initialQuotations = React.useMemo(() => quotations.slice(0, 25), [quotations])
+  const loadOpportunityPage = React.useCallback(
+    (query: ServerTableQuery) => listAccountOpportunityPage(accountId, query),
+    [accountId]
+  )
+  const loadFunnelPage = React.useCallback(
+    (query: ServerTableQuery) => listAccountFunnelPage(accountId, query),
+    [accountId]
+  )
+  const loadQuotationPage = React.useCallback(
+    (query: ServerTableQuery) => listAccountQuotationPage(accountId, query),
+    [accountId]
+  )
+
   return (
     <fieldset aria-label="Account details" disabled={detailsBusy} className="grid min-w-0 gap-4 lg:grid-cols-3 lg:items-start" onInputCapture={editor.markDirty}>
       {/* Left column — account highlights + related quick links */}
@@ -551,25 +573,27 @@ export function AccountDetailBody(props: AccountDetailData) {
         <TabsContent value="opportunities" className="mt-4">
           <DataTable
             columns={opportunityColumns}
-            data={opportunities}
+            data={initialOpportunities}
+            server={{ total: opportunities.length, loadPage: loadOpportunityPage }}
             tableId="account-opportunities"
             searchColumn="name"
             searchPlaceholder="Search opportunities…"
             emptyMessage="No opportunities for this account yet."
             emptyDescription="An opportunity is created automatically when you add a funnel or convert a lead."
-            pageSize={5}
+            pageSize={25}
           />
         </TabsContent>
 
         <TabsContent value="pipelines" className="mt-4">
           <DataTable
             columns={funnelColumns}
-            data={pipelines}
+            data={initialPipelines}
+            server={{ total: pipelines.length, loadPage: loadFunnelPage }}
             tableId="account-pipelines"
             searchColumn="name"
             searchPlaceholder="Search funnels…"
             emptyMessage="No funnels for this account yet."
-            pageSize={5}
+            pageSize={25}
             toolbar={newFunnelButton}
           />
         </TabsContent>
@@ -599,7 +623,8 @@ export function AccountDetailBody(props: AccountDetailData) {
         <TabsContent value="quotations" className="mt-4">
           <DataTable
             columns={quotationColumns}
-            data={quotations}
+            data={initialQuotations}
+            server={{ total: quotations.length, loadPage: loadQuotationPage }}
             tableId="account-quotations"
             searchColumn="quoteNumber"
             searchPlaceholder="Search quotations…"
@@ -619,7 +644,7 @@ export function AccountDetailBody(props: AccountDetailData) {
                 />
               ) : undefined
             }
-            pageSize={5}
+            pageSize={25}
           />
         </TabsContent>
 

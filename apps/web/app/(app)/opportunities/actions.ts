@@ -3,15 +3,18 @@
 import { getTableFields } from "@/lib/table-controls/registry"
 
 import { revalidatePath } from "next/cache"
-import { and, eq, isNull } from "drizzle-orm"
+import { and, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm"
 import { withTenant } from "@/lib/actions"
+import { visibleMemberIds, ownerScope, ownsOrManages } from "@/lib/access-scope"
 import { getAccountFamily, type AccountFamilyMember } from "@/server/services/account-family"
+import { displayedFunnelProjectCode, visibleProjectCode } from "@/server/services/project-code-visibility"
+import { recordFilter, recordSort } from "@/server/services/table-controls/record-filter"
 import { PERMISSIONS } from "@/lib/permissions"
 import { runAction, type ActionResult } from "@/lib/action-result"
 import { opportunitiesList, opportunitiesGet, opportunitiesFilterOptions } from "@/lib/api-readers"
 import { normalizeRecordListQuery } from "@/lib/record-list-query"
 import type { ServerTableQuery } from "@/lib/table-pagination"
-import { opportunities } from "@/db/schema"
+import { funnels, opportunities, pipelineStages, quotations, quotationStatus } from "@/db/schema"
 import { updateOpportunityContainerInTransaction, type OpportunityContainerUpdateInput } from "@/server/services/update-opportunity-container"
 import {
   getOpportunityReassignImpact,
@@ -103,6 +106,222 @@ export async function getOpportunity(
   id: string
 ): Promise<OpportunityContainerDetail | null> {
   return withTenant(PERMISSIONS.OPPORTUNITY_VIEW, (tx, ctx) => opportunitiesGet(tx, ctx, id))
+}
+
+export type OpportunityFunnelItem = OpportunityContainerDetail["funnels"][number]
+export type OpportunityQuotationItem = OpportunityContainerDetail["quotations"][number]
+export type OpportunityFunnelPageResult = { rows: OpportunityFunnelItem[]; total: number }
+export type OpportunityQuotationPageResult = { rows: OpportunityQuotationItem[]; total: number }
+
+const VALID_FUNNEL_STATUSES = ["open", "won", "lost", "on_hold"] as const
+const VALID_QUOTATION_STATUSES = quotationStatus.enumValues
+
+function escapeLike(value: string): string {
+  return `%${value.replace(/[\\%_]/g, "\\$&")}%`
+}
+
+/** Server-paginated Funnels belonging to an Opportunity container. */
+export async function listOpportunityFunnelPage(
+  opportunityId: string,
+  query: ServerTableQuery
+): Promise<OpportunityFunnelPageResult> {
+  return withTenant(PERMISSIONS.OPPORTUNITY_VIEW, async (tx, ctx) => {
+    const visible = await visibleMemberIds(tx, ctx)
+    const [opp] = await tx
+      .select({ id: opportunities.id, ownerMemberId: opportunities.ownerMemberId })
+      .from(opportunities)
+      .where(and(eq(opportunities.id, opportunityId), isNull(opportunities.deletedAt)))
+      .limit(1)
+    if (!opp || !ownsOrManages(visible, opp.ownerMemberId)) {
+      return { rows: [], total: 0 }
+    }
+    const displayedCode = displayedFunnelProjectCode(visible)
+    const crossDealCode = visibleProjectCode(funnels.crossDealProjectCode)
+    const amountExpr = sql`coalesce(${funnels.amount}, ${funnels.estimatedAmount})`
+    const tableFieldColumns = {
+      name: funnels.name,
+      projectCode: displayedCode,
+      crossDealProjectCode: crossDealCode,
+      stageName: pipelineStages.name,
+      estimatedAmount: amountExpr,
+    }
+    const { limit, offset, query: normalized } = normalizeRecordListQuery(
+      query,
+      ["name", "projectCode", "crossDealProjectCode", "stageName", "estimatedAmount", "status", "updatedAt", "createdAt"],
+      ["status"],
+      getTableFields("opp-funnels", Object.keys(tableFieldColumns))
+    )
+    const pattern = normalized.search ? escapeLike(normalized.search) : null
+    const statuses = normalized.selections.status?.filter(
+      (v): v is (typeof VALID_FUNNEL_STATUSES)[number] =>
+        (VALID_FUNNEL_STATUSES as readonly string[]).includes(v)
+    )
+    const where = and(
+      recordFilter("opp-funnels", normalized.filterTree, tableFieldColumns, {
+        currency: funnels.currency,
+      }),
+      eq(funnels.opportunityId, opportunityId),
+      isNull(funnels.deletedAt),
+      ownerScope(funnels.ownerMemberId, visible),
+      pattern
+        ? or(
+            ilike(funnels.name, pattern),
+            ilike(pipelineStages.name, pattern),
+            ilike(sql`coalesce(${displayedCode}, '')`, pattern),
+            ilike(sql`coalesce(${crossDealCode}, '')`, pattern)
+          )
+        : undefined,
+      statuses?.length ? inArray(funnels.status, statuses) : undefined
+    )
+    const sortColumns = {
+      ...tableFieldColumns,
+      status: funnels.status,
+      updatedAt: funnels.updatedAt,
+      createdAt: funnels.createdAt,
+    }
+    const defaultOrder: SQL[] = [
+      sql`${funnels.expectedCloseDate} DESC NULLS LAST`,
+      desc(funnels.updatedAt),
+      desc(funnels.createdAt),
+    ]
+    const explicitSorting = normalized.sorting ?? []
+    const orderExprs: SQL[] = explicitSorting.length
+      ? explicitSorting.map((s) =>
+          s.id === "estimatedAmount"
+            ? s.desc
+              ? sql`${amountExpr} DESC NULLS LAST`
+              : sql`${amountExpr} ASC NULLS LAST`
+            : s.id === "projectCode"
+              ? s.desc
+                ? sql`${displayedCode} DESC NULLS LAST`
+                : sql`${displayedCode} ASC NULLS LAST`
+              : s.id === "crossDealProjectCode"
+                ? s.desc
+                  ? sql`${crossDealCode} DESC NULLS LAST`
+                  : sql`${crossDealCode} ASC NULLS LAST`
+                : recordSort([s], sortColumns, defaultOrder[0], "opp-funnels")[0]
+        )
+      : defaultOrder
+
+    const [rows, totalRows] = await Promise.all([
+      tx
+        .select({
+          id: funnels.id,
+          name: funnels.name,
+          ownerMemberId: funnels.ownerMemberId,
+          projectCode: displayedCode,
+          crossDealProjectCode: crossDealCode,
+          stageName: pipelineStages.name,
+          stageKind: pipelineStages.kind,
+          status: funnels.status,
+          amount: funnels.amount,
+          estimatedAmount: funnels.estimatedAmount,
+          currency: funnels.currency,
+        })
+        .from(funnels)
+        .innerJoin(opportunities, eq(funnels.opportunityId, opportunities.id))
+        .leftJoin(pipelineStages, eq(funnels.currentStageId, pipelineStages.id))
+        .where(where)
+        .orderBy(...orderExprs, desc(funnels.id))
+        .limit(limit)
+        .offset(offset),
+      tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(funnels)
+        .innerJoin(opportunities, eq(funnels.opportunityId, opportunities.id))
+        .leftJoin(pipelineStages, eq(funnels.currentStageId, pipelineStages.id))
+        .where(where),
+    ])
+    return {
+      rows,
+      total: Number(totalRows[0]?.count ?? 0),
+    }
+  })
+}
+
+/** Server-paginated Quotations rolled up from an Opportunity's visible funnels. */
+export async function listOpportunityQuotationPage(
+  opportunityId: string,
+  query: ServerTableQuery
+): Promise<OpportunityQuotationPageResult> {
+  return withTenant(PERMISSIONS.OPPORTUNITY_VIEW, async (tx, ctx) => {
+    const visible = await visibleMemberIds(tx, ctx)
+    const [opp] = await tx
+      .select({ id: opportunities.id, ownerMemberId: opportunities.ownerMemberId })
+      .from(opportunities)
+      .where(and(eq(opportunities.id, opportunityId), isNull(opportunities.deletedAt)))
+      .limit(1)
+    if (!opp || !ownsOrManages(visible, opp.ownerMemberId)) {
+      return { rows: [], total: 0 }
+    }
+    const netValueSql = sql<string>`${quotations.subtotal} - ${quotations.discountTotal}`
+    const tableFieldColumns = {
+      quoteNumber: quotations.quoteNumber,
+      funnelName: funnels.name,
+      status: quotations.status,
+      subtotal: netValueSql,
+      total: quotations.total,
+    }
+    const { limit, offset, query: normalized } = normalizeRecordListQuery(
+      query,
+      ["quoteNumber", "funnelName", "status", "subtotal", "total", "createdAt"],
+      ["status"],
+      getTableFields("opp-quotations", Object.keys(tableFieldColumns))
+    )
+    const pattern = normalized.search ? escapeLike(normalized.search) : null
+    const statuses = normalized.selections.status?.filter(
+      (v): v is (typeof VALID_QUOTATION_STATUSES)[number] =>
+        (VALID_QUOTATION_STATUSES as readonly string[]).includes(v)
+    )
+    const where = and(
+      recordFilter("opp-quotations", normalized.filterTree, tableFieldColumns, {
+        currency: quotations.currency,
+      }),
+      eq(funnels.opportunityId, opportunityId),
+      isNull(funnels.deletedAt),
+      isNull(quotations.deletedAt),
+      ownerScope(funnels.ownerMemberId, visible),
+      pattern
+        ? or(ilike(quotations.quoteNumber, pattern), ilike(funnels.name, pattern))
+        : undefined,
+      statuses?.length ? inArray(quotations.status, statuses) : undefined
+    )
+    const sortColumns = { ...tableFieldColumns, createdAt: quotations.createdAt }
+    const orderExprs = recordSort(
+      normalized.sorting,
+      sortColumns,
+      desc(quotations.createdAt),
+      "opp-quotations"
+    )
+    const [rows, totalRows] = await Promise.all([
+      tx
+        .select({
+          id: quotations.id,
+          quoteNumber: quotations.quoteNumber,
+          status: quotations.status,
+          netValue: netValueSql,
+          total: quotations.total,
+          currency: quotations.currency,
+          funnelId: quotations.funnelId,
+          funnelName: funnels.name,
+        })
+        .from(quotations)
+        .innerJoin(funnels, eq(quotations.funnelId, funnels.id))
+        .where(where)
+        .orderBy(...orderExprs, desc(quotations.id))
+        .limit(limit)
+        .offset(offset),
+      tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(quotations)
+        .innerJoin(funnels, eq(quotations.funnelId, funnels.id))
+        .where(where),
+    ])
+    return {
+      rows,
+      total: Number(totalRows[0]?.count ?? 0),
+    }
+  })
 }
 
 export type { OpportunityContainerUpdateInput } from "@/server/services/update-opportunity-container"

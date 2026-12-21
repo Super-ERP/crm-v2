@@ -108,46 +108,46 @@ export function QuotationsTable({
     {
       accessorKey: "lineItemCount",
       header: ({ column }) => (
-        <SortableHeader column={column} title="Line items" />
+        <SortableHeader column={column} title="Line items" align="right" />
       ),
       cell: ({ row }) => (
-        <span className="tabular-nums">{row.original.lineItemCount}</span>
+        <div className="text-right tabular-nums whitespace-nowrap">{row.original.lineItemCount}</div>
       ),
     },
     {
       id: "subtotal",
       accessorFn: (row) => (Number(row.subtotal) - Number(row.discountTotal ?? 0)).toFixed(2),
       header: ({ column }) => (
-        <SortableHeader column={column} title="Net total (excl. tax)" />
+        <SortableHeader column={column} title="Net total (excl. tax)" align="right" />
       ),
       cell: ({ row }) => {
         const netExTax =
           Number(row.original.subtotal) - Number(row.original.discountTotal ?? 0)
         return (
-          <span className="tabular-nums">
+          <div className="text-right tabular-nums whitespace-nowrap">
             {formatMoney(netExTax, row.original.currency)}
-          </span>
+          </div>
         )
       },
     },
     {
       accessorKey: "taxTotal",
-      header: ({ column }) => <SortableHeader column={column} title="Tax" />,
+      header: ({ column }) => <SortableHeader column={column} title="Tax" align="right" />,
       cell: ({ row }) => (
-        <span className="tabular-nums">
+        <div className="text-right tabular-nums whitespace-nowrap">
           {formatMoney(row.original.taxTotal, row.original.currency)}
-        </span>
+        </div>
       ),
     },
     {
       accessorKey: "total",
       header: ({ column }) => (
-        <SortableHeader column={column} title="Total (incl. tax)" />
+        <SortableHeader column={column} title="Total (incl. tax)" align="right" />
       ),
       cell: ({ row }) => (
-        <span className="tabular-nums">
+        <div className="text-right tabular-nums whitespace-nowrap">
           {formatMoney(row.original.total, row.original.currency)}
-        </span>
+        </div>
       ),
     },
     {

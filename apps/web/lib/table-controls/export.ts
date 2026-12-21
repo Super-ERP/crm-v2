@@ -28,27 +28,64 @@ export function tableCsv<T>(rows:readonly T[],columns:readonly ExportColumn<T>[]
   const {headers,values}=exportMatrix(rows,columns,timezone)
   return '\uFEFF'+[headers.map(value=>cell(value)).join(','),...values.map(row=>row.map(({value,numeric})=>cell(value,numeric)).join(','))].join('\r\n')
 }
-/** Reuse the panel loader, including parent scope, auth, filters and order. Fail closed on partial results. */
-export async function collectTableExport<T>(query:ServerTableQuery,loadPage:(query:ServerTableQuery)=>Promise<{rows:T[];total:number}>):Promise<T[]> {
-  const rows:T[]=[]
-  let total:number|undefined
-  const identities=new Set<string>()
-  for(let pageIndex=0;;pageIndex++){
-    const page=await loadPage({...query,pageIndex,pageSize:100})
-    if(!Number.isSafeInteger(page.total)||page.total<0)throw new Error('The export returned an invalid record count.')
-    if(total===undefined){total=page.total;if(total>MAX_TABLE_EXPORT_ROWS)throw new Error(`This export exceeds ${MAX_TABLE_EXPORT_ROWS.toLocaleString()} rows. Add filters and try again.`)}
-    if(total!==page.total)throw new Error('Records changed during export. Please try again.')
-    if(rows.length+page.rows.length>total)throw new Error('Records changed during export. Please try again.')
-    for(const row of page.rows){
-      const record=row as {id?:unknown;quotationId?:unknown;code?:unknown}
-      const id=record.id??record.quotationId??record.code
-      if(typeof id==='string'){
-        if(identities.has(id))throw new Error('Records changed during export. Please try again.')
-        identities.add(id)
-      }
+const TABLE_EXPORT_PAGE_SIZE=100
+function appendExportPage<T>(page:{rows:T[];total:number},expectedTotal:number,rows:T[],identities:Set<string>):void {
+  if(!Number.isSafeInteger(page.total)||page.total<0)throw new Error('The export returned an invalid record count.')
+  if(page.total!==expectedTotal)throw new Error('Records changed during export. Please try again.')
+  if(rows.length+page.rows.length>expectedTotal)throw new Error('Records changed during export. Please try again.')
+  for(const row of page.rows){
+    const record=row as {id?:unknown;quotationId?:unknown;code?:unknown}
+    const id=record.id??record.quotationId??record.code
+    if(typeof id==='string'){
+      if(identities.has(id))throw new Error('Records changed during export. Please try again.')
+      identities.add(id)
     }
-    rows.push(...page.rows)
-    if(rows.length===total)return rows
-    if(!page.rows.length)throw new Error('The export stopped before all matching rows were loaded. Please try again.')
   }
+  rows.push(...page.rows)
+}
+/** Reuse the panel loader, including parent scope, auth, filters and order. Fail closed on partial results. */
+export async function collectTableExport<T>(
+  query:ServerTableQuery,
+  loadPage:(query:ServerTableQuery)=>Promise<{rows:T[];total:number}>,
+  options?:{onProgress?:(loaded:number,total:number)=>void;concurrency?:number}
+):Promise<T[]> {
+  const rows:T[]=[]
+  const identities=new Set<string>()
+  const firstPage=await loadPage({...query,pageIndex:0,pageSize:TABLE_EXPORT_PAGE_SIZE})
+  if(!Number.isSafeInteger(firstPage.total)||firstPage.total<0)throw new Error('The export returned an invalid record count.')
+  const total=firstPage.total
+  if(total>MAX_TABLE_EXPORT_ROWS)throw new Error(`This export exceeds ${MAX_TABLE_EXPORT_ROWS.toLocaleString()} rows. Add filters and try again.`)
+  appendExportPage(firstPage,total,rows,identities)
+  options?.onProgress?.(rows.length,total)
+  if(rows.length===total)return rows
+  if(!firstPage.rows.length)throw new Error('The export stopped before all matching rows were loaded. Please try again.')
+
+  const pageCount=Math.ceil(total/TABLE_EXPORT_PAGE_SIZE)
+  const requestedConcurrency=options?.concurrency??4
+  const concurrency=Number.isFinite(requestedConcurrency)?Math.max(1,Math.min(Math.trunc(requestedConcurrency),8)):4
+  for(let start=1;start<pageCount;start+=concurrency){
+    const end=Math.min(start+concurrency,pageCount)
+    const batch=await Promise.all(
+      Array.from({length:end-start},(_,offset)=>loadPage({...query,pageIndex:start+offset,pageSize:TABLE_EXPORT_PAGE_SIZE}))
+    )
+    for(const page of batch){
+      appendExportPage(page,total,rows,identities)
+      if(!page.rows.length)throw new Error('The export stopped before all matching rows were loaded. Please try again.')
+    }
+    options?.onProgress?.(rows.length,total)
+  }
+
+  // Handle short first pages when total <= pageSize (preserves fail-closed checks on subsequent pages).
+  if(pageCount===1){
+    for(let pageIndex=1;rows.length<total;pageIndex++){
+      const page=await loadPage({...query,pageIndex,pageSize:TABLE_EXPORT_PAGE_SIZE})
+      appendExportPage(page,total,rows,identities)
+      options?.onProgress?.(rows.length,total)
+      if(rows.length===total)return rows
+      if(!page.rows.length)throw new Error('The export stopped before all matching rows were loaded. Please try again.')
+    }
+  }
+
+  if(rows.length!==total)throw new Error('The export stopped before all matching rows were loaded. Please try again.')
+  return rows
 }

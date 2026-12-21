@@ -1,5 +1,5 @@
 import "server-only"
-import { and, eq, isNull, asc, ne, sql } from "drizzle-orm"
+import { and, eq, ilike, isNull, asc, ne, or, sql } from "drizzle-orm"
 import { db, runInTenant } from "@/db"
 import {
   member,
@@ -39,6 +39,64 @@ export async function listMembers(): Promise<MemberOption[]> {
     .from(member)
     .innerJoin(user, eq(member.userId, user.id))
     .where(eq(member.organizationId, ctx.tenantId))
+}
+
+export function clampLookupLimit(
+  limit: number | undefined,
+  fallback = 50,
+  max = 200
+): number {
+  const safeMax = Number.isFinite(max) ? Math.max(1, Math.floor(max)) : 200
+  const safeFallback = Number.isFinite(fallback)
+    ? Math.min(Math.max(1, Math.floor(fallback)), safeMax)
+    : Math.min(50, safeMax)
+  if (limit === undefined || !Number.isFinite(limit)) return safeFallback
+  const rounded = Math.floor(limit)
+  if (rounded < 1) return safeFallback
+  return Math.min(rounded, safeMax)
+}
+
+export function normalizeLookupSearch(search?: string): string {
+  return typeof search === "string" ? search.trim().slice(0, 100) : ""
+}
+
+function escapeLookupPattern(search?: string): string | null {
+  const term = normalizeLookupSearch(search)
+  return term ? `%${term.replace(/[\\%_]/g, "\\$&")}%` : null
+}
+
+/** Bounded, searchable account options scoped by tenant RLS and read access. */
+export async function searchAccountOptions(
+  search?: string,
+  limit = 50
+): Promise<Option[]> {
+  const ctx = await requireContext()
+  const pattern = escapeLookupPattern(search)
+  const boundedLimit = clampLookupLimit(limit)
+  return runInTenant(ctx.tenantId, async (tx) => {
+    const visible = await visibleMemberIds(tx, ctx)
+    return tx
+      .select({
+        id: accounts.id,
+        name: accounts.name,
+        currency: accounts.currency,
+        ownerMemberId: accounts.ownerMemberId,
+        accountType: accounts.accountType,
+        isCustomer: accounts.isCustomer,
+      })
+      .from(accounts)
+      .where(
+        and(
+          isNull(accounts.deletedAt),
+          accountReadScope(visible),
+          pattern
+            ? or(ilike(accounts.name, pattern), ilike(accounts.code, pattern))
+            : undefined
+        )
+      )
+      .orderBy(asc(accounts.name))
+      .limit(boundedLimit)
+  })
 }
 
 export async function listAccountOptions(): Promise<Option[]> {
@@ -279,6 +337,43 @@ export type ProductOption = {
   standardPrice: string
   currency: string
   uom: string | null
+}
+
+/** Bounded, searchable active product options scoped by tenant RLS. */
+export async function searchProductOptions(
+  search?: string,
+  limit = 50
+): Promise<ProductOption[]> {
+  const ctx = await requireContext()
+  const pattern = escapeLookupPattern(search)
+  const boundedLimit = clampLookupLimit(limit)
+  return runInTenant(ctx.tenantId, (tx) =>
+    tx
+      .select({
+        id: products.id,
+        name: products.name,
+        description: products.description,
+        standardPrice: products.standardPrice,
+        currency: products.currency,
+        uom: products.uom,
+      })
+      .from(products)
+      .where(
+        and(
+          eq(products.tenantId, ctx.tenantId),
+          eq(products.isActive, true),
+          isNull(products.deletedAt),
+          pattern
+            ? or(
+                ilike(products.name, pattern),
+                ilike(products.description, pattern)
+              )
+            : undefined
+        )
+      )
+      .orderBy(asc(products.name))
+      .limit(boundedLimit)
+  )
 }
 
 /**

@@ -39,6 +39,8 @@ import {
   ArrowUpDown,
   ChevronLeft,
   ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   Download,
   ListFilter,
   Search,
@@ -229,6 +231,10 @@ export function DataTable<TData, TValue>({
     const metadata=JSON.parse(definitionSignature) as {ids:string[];currencies:Record<string,string>}
     return tableId && tableExists(tableId) ? getAvailableTableFields(tableId,metadata.ids).map(field=>({...field,currency:metadata.currencies[field.id]})) : []
   },[tableId,definitionSignature])
+  const numericFieldIds = React.useMemo(
+    () => new Set(fieldDefinitions.filter((field) => field.type === "money" || field.type === "number").map((field) => field.id)),
+    [fieldDefinitions]
+  )
   const preferenceIdentity=useTablePreferenceIdentity()
   const currentFields=React.useRef(fieldDefinitions)
   React.useEffect(()=>{currentFields.current=fieldDefinitions},[fieldDefinitions])
@@ -363,6 +369,10 @@ export function DataTable<TData, TValue>({
   const [pagination, setPagination] = React.useState<PaginationState>(
     initial.pagination
   )
+  const [jumpValue, setJumpValue] = React.useState(String(initial.pagination.pageIndex + 1))
+  React.useEffect(() => {
+    setJumpValue(String(pagination.pageIndex + 1))
+  }, [pagination.pageIndex])
   const [serverRows, setServerRows] = React.useState(data)
   const [serverTotal, setServerTotal] = React.useState(server?.total ?? data.length)
   const [serverLoading, setServerLoading] = React.useState(false)
@@ -410,8 +420,13 @@ export function DataTable<TData, TValue>({
     setRefreshKey((key) => key + 1)
   }, [data, serverInitialTotal])
 
+  const skipInitialServerLoad = React.useRef(!hasInitialUrlState && !relationRequested)
   React.useEffect(() => {
     if (!serverLoadPage || filterError || effectiveFilters.error) return
+    if (skipInitialServerLoad.current) {
+      skipInitialServerLoad.current = false
+      return
+    }
     let cancelled = false
     const timer = window.setTimeout(() => {
       setServerLoading(true)
@@ -595,11 +610,13 @@ export function DataTable<TData, TValue>({
     return ()=>clearTimeout(timer)
   },[tableId,preferenceIdentity,preferencesReady,columnVisibility,columnOrder,columnSizing,columnPinning])
   const [exporting,setExporting]=React.useState(false)
+  const [exportProgress,setExportProgress]=React.useState<{loaded:number;total:number}|null>(null)
   const exportScope=React.useRef<string|null>(preferenceIdentity)
   React.useEffect(()=>{exportScope.current=preferenceIdentity;return ()=>{exportScope.current=null}},[preferenceIdentity])
   async function exportMatchingRows(){
     if(exporting)return
     setExporting(true)
+    setExportProgress(null)
     try {
       if(!clientRelationsReady||clientRelationError)throw new Error(clientRelationError||'Related fields are still loading. Please try again.')
       if(filterError||effectiveFilters.error)throw new Error('Fix or clear invalid filters before exporting.')
@@ -609,7 +626,7 @@ export function DataTable<TData, TValue>({
       const exportColumns=table.getVisibleLeafColumns().map(column=>({column,field:filterFields.find(field=>field.id===column.id)})).filter(item=>item.field&&item.field.type!=='action')
       const checkScope=()=>{if(exportScope.current!==preferenceIdentity)throw new Error('The active workspace changed. Please export again in the selected workspace.')}
       checkScope()
-      const rows=server?await collectTableExport(query,async query=>{checkScope();const page=await server.loadPage(query);checkScope();return tableId&&relationRequested?{...page,rows:await enrichRelatedRows(tableId,page.rows,projectionFields,effectiveFilters.tree)}:page}):table.getPrePaginationRowModel().rows.map(row=>row.original)
+      const rows=server?await collectTableExport(query,async query=>{checkScope();const page=await server.loadPage(query);checkScope();return tableId&&relationRequested?{...page,rows:await enrichRelatedRows(tableId,page.rows,projectionFields,effectiveFilters.tree)}:page},{onProgress:(loaded,total)=>setExportProgress({loaded,total})}):table.getPrePaginationRowModel().rows.map(row=>row.original)
       checkScope()
       const mappedColumns=exportColumns.map(({column,field})=>({field:field!,currency:(row:TData)=>String((row as Record<string,unknown>).currency??''),value:(row:TData)=>{
         const configured=column.columnDef as {accessorFn?:(row:TData,index:number)=>unknown;accessorKey?:string}
@@ -622,7 +639,7 @@ export function DataTable<TData, TValue>({
       const url=URL.createObjectURL(new Blob([content],{type:mime}))
       const link=document.createElement('a');link.href=url;link.download=`${tableId??'records'}-${new Date().toISOString().slice(0,10)}.csv`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
       toast.success(`Exported ${rows.length} matching records`)
-    }catch(error){toast.error(error instanceof Error?error.message:'Export failed. Please try again.')}finally{setExporting(false)}
+    }catch(error){toast.error(error instanceof Error?error.message:'Export failed. Please try again.')}finally{setExporting(false);setExportProgress(null)}
   }
   function resetColumnLayout(){layoutChanged.current=true;applyLayout(normalizeTableLayout({},fieldDefinitions))}
   function columnStyle(column:Column<TData,unknown>):React.CSSProperties {
@@ -717,6 +734,38 @@ export function DataTable<TData, TValue>({
       ],
     }
   }, [sortOptions, sorting, fieldDefinitions])
+
+  const rows = table.getRowModel().rows
+  const currentPageIndex = table.getState().pagination.pageIndex
+  const currentPageSize = table.getState().pagination.pageSize
+  const currentPage = currentPageIndex + 1
+  const pageCount = table.getPageCount() || 1
+  const totalCount = server
+    ? serverTotal
+    : hasActiveFilters
+    ? table.getFilteredRowModel().rows.length
+    : data.length
+  const rangeStart = totalCount > 0 ? Math.min(totalCount, currentPageIndex * currentPageSize + 1) : 0
+  const rangeEnd = totalCount > 0 ? Math.min(totalCount, (currentPageIndex + 1) * currentPageSize) : 0
+  const rangeLabel = totalCount > 0
+    ? `Showing ${rangeStart.toLocaleString()}–${rangeEnd.toLocaleString()} of ${totalCount.toLocaleString()}`
+    : server || hasActiveFilters
+    ? "0 matching rows"
+    : "0 rows"
+
+  function commitJumpPage() {
+    const trimmed = jumpValue.trim()
+    const parsed = Number.parseInt(trimmed, 10)
+    if (!trimmed || !Number.isFinite(parsed)) {
+      setJumpValue(String(currentPage))
+      return
+    }
+    const clamped = Math.max(1, Math.min(pageCount, parsed))
+    setJumpValue(String(clamped))
+    if (clamped - 1 !== currentPageIndex) {
+      table.setPageIndex(clamped - 1)
+    }
+  }
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -825,7 +874,7 @@ export function DataTable<TData, TValue>({
           {!renderFilteredView ? (
             <ColumnControls table={table} onReset={resetColumnLayout} labels={Object.fromEntries(fieldDefinitions.map(field=>[field.id,field.label]))} />
           ) : null}
-          <Button variant="outline" onClick={()=>void exportMatchingRows()} disabled={exporting || !!filterError || !!effectiveFilters.error} title="Export all matching rows with the current filters and visible columns"><Download className="size-4" />{exporting ? "Exporting…" : "Export"}</Button>
+          <Button variant="outline" onClick={()=>void exportMatchingRows()} disabled={exporting || !!filterError || !!effectiveFilters.error} title="Export all matching rows with the current filters and visible columns"><Download className="size-4" />{exporting ? (exportProgress ? `Exporting ${exportProgress.loaded.toLocaleString()} / ${exportProgress.total.toLocaleString()}…` : "Exporting…") : "Export"}</Button>
           {toolbar ? <React.Fragment>{toolbar}</React.Fragment> : null}
         </div>
       </div>
@@ -852,12 +901,16 @@ export function DataTable<TData, TValue>({
           <TableHeader>
             {table.getHeaderGroups().map((headerGroup) => (
               <TableRow key={headerGroup.id}>
-                {[...headerGroup.headers].sort((a,b)=>{const rank=(c:Column<TData,unknown>)=>c.getIsPinned()==='left'?0:c.getIsPinned()==='right'?2:1;return rank(a.column)-rank(b.column)}).map((header) => (
-                  <TableHead title={fieldDefinitions.find(field => field.id === header.column.id)?.description} aria-sort={header.column.getIsSorted() === "asc" ? "ascending" : header.column.getIsSorted() === "desc" ? "descending" : header.column.getCanSort() ? "none" : undefined} aria-label={header.column.getIsSorted() ? `${fieldDefinitions.find(field => field.id === header.column.id)?.label ?? header.column.id}, sort priority ${header.column.getSortIndex() + 1}` : undefined} key={header.id} style={columnStyle(header.column)} className="relative">
+                {[...headerGroup.headers].sort((a,b)=>{const rank=(c:Column<TData,unknown>)=>c.getIsPinned()==='left'?0:c.getIsPinned()==='right'?2:1;return rank(a.column)-rank(b.column)}).map((header) => {
+                  const field = fieldDefinitions.find((item) => item.id === header.column.id)
+                  const isNumeric = numericFieldIds.has(header.column.id)
+                  return (
+                  <TableHead title={field?.description} aria-sort={header.column.getIsSorted() === "asc" ? "ascending" : header.column.getIsSorted() === "desc" ? "descending" : header.column.getCanSort() ? "none" : undefined} aria-label={header.column.getIsSorted() ? `${field?.label ?? header.column.id}, sort priority ${header.column.getSortIndex() + 1}` : undefined} key={header.id} style={columnStyle(header.column)} className={cn("relative", isNumeric && "text-right")}>
                     {header.isPlaceholder
                       ? null
                       : advancedEnabled && filterFields.find(field=>field.id===header.column.id)?.operators.length ? <AdvancedFilterEditor
                         fields={filterFields} value={effectiveFilters.tree} fieldId={header.column.id}
+                        align={isNumeric ? "right" : "left"}
                         title={typeof header.column.columnDef.header==='string'?header.column.columnDef.header:filterFields.find(field=>field.id===header.column.id)!.label}
                         timezone={businessTimezone} sorting={header.column.getIsSorted()}
                         onSort={header.column.getCanSort()?direction=>{if(direction===false)header.column.clearSorting();else header.column.toggleSorting(direction==='desc')}:undefined}
@@ -865,21 +918,25 @@ export function DataTable<TData, TValue>({
                       /> : flexRender(header.column.columnDef.header, header.getContext())}
                     <div role="separator" aria-orientation="vertical" aria-label={`Resize ${header.column.id}`} tabIndex={0} onMouseDown={header.getResizeHandler()} onTouchStart={header.getResizeHandler()} onDoubleClick={()=>header.column.resetSize()} onKeyDown={event=>{if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();layoutChanged.current=true;setColumnSizing(current=>({...current,[header.column.id]:Math.max(48,Math.min(800,header.column.getSize()+(event.key==='ArrowRight'?8:-8)))}))}}} className="absolute right-0 top-0 h-full w-1 cursor-col-resize touch-none bg-border opacity-0 hover:opacity-100 focus:opacity-100" />
                   </TableHead>
-                ))}
+                  )
+                })}
               </TableRow>
             ))}
           </TableHeader>
-          <TableBody>
-            {serverLoading ? (
+          <TableBody className={cn(serverLoading && rows.length > 0 && "opacity-60 pointer-events-none transition-opacity")}>
+            {serverLoading && rows.length === 0 ? (
               <TableRow><TableCell colSpan={columns.length} className="py-8 text-center text-muted-foreground">Loading records…</TableCell></TableRow>
-            ) : table.getRowModel().rows.length ? (
-              table.getRowModel().rows.map((row) => (
+            ) : rows.length ? (
+              rows.map((row) => (
                 <React.Fragment key={row.id}><TableRow data-state={row.getIsSelected() && "selected"}>
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id} style={columnStyle(cell.column)} title={typeof cell.getValue() === "string" ? cell.getValue() as string : undefined}>
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                    </TableCell>
-                  ))}
+                  {row.getVisibleCells().map((cell) => {
+                    const isNumeric = numericFieldIds.has(cell.column.id)
+                    return (
+                      <TableCell key={cell.id} style={columnStyle(cell.column)} className={cn(isNumeric && "text-right tabular-nums whitespace-nowrap")} title={typeof cell.getValue() === "string" ? cell.getValue() as string : undefined}>
+                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                      </TableCell>
+                    )
+                  })}
                 </TableRow>
                 {renderRowDetails ? (() => { const details = renderRowDetails(row.original); return details ? <TableRow><TableCell colSpan={row.getVisibleCells().length} className="bg-muted/20">{details}</TableCell></TableRow> : null })() : null}
                 </React.Fragment>
@@ -901,17 +958,16 @@ export function DataTable<TData, TValue>({
       </div>}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <span className="text-sm text-muted-foreground">
-          {server
-            ? `${serverTotal} matching row(s)`
-            : hasActiveFilters
-            ? `${table.getFilteredRowModel().rows.length} of ${data.length} row(s)`
-            : `${data.length} row(s)`}
+        <span className="flex items-center gap-2 text-sm text-muted-foreground tabular-nums">
+          <span>{rangeLabel}</span>
+          {serverLoading ? (
+            <span role="status" className="text-xs text-muted-foreground">Updating…</span>
+          ) : null}
         </span>
         {!renderFilteredView ? <div className="flex flex-wrap items-center gap-2">
           <span className="hidden text-sm text-muted-foreground sm:inline">Per page</span>
           <Select
-            value={String(table.getState().pagination.pageSize)}
+            value={String(currentPageSize)}
             onValueChange={(v) => table.setPageSize(Number(v))}
           >
             <SelectTrigger aria-label="Rows per page" className="h-8 w-[4.5rem]">
@@ -927,6 +983,16 @@ export function DataTable<TData, TValue>({
           </Select>
           <Button
             variant="outline"
+            size="icon-sm"
+            aria-label="First page"
+            title="First page"
+            onClick={() => table.setPageIndex(0)}
+            disabled={!table.getCanPreviousPage()}
+          >
+            <ChevronsLeft className="size-4" />
+          </Button>
+          <Button
+            variant="outline"
             size="sm"
             onClick={() => table.previousPage()}
             disabled={!table.getCanPreviousPage()}
@@ -934,10 +1000,29 @@ export function DataTable<TData, TValue>({
             <ChevronLeft className="size-4" />
             Prev
           </Button>
-          <span className="text-sm text-muted-foreground">
-            Page {table.getState().pagination.pageIndex + 1} of{" "}
-            {table.getPageCount() || 1}
+          <span className="text-sm text-muted-foreground tabular-nums">
+            Page {currentPage.toLocaleString()} of {pageCount.toLocaleString()}
           </span>
+          {pageCount > 5 ? (
+            <Input
+              type="number"
+              min={1}
+              max={pageCount}
+              inputMode="numeric"
+              aria-label="Jump to page"
+              title="Jump to page"
+              value={jumpValue}
+              onChange={(event) => setJumpValue(event.target.value)}
+              onBlur={commitJumpPage}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault()
+                  commitJumpPage()
+                }
+              }}
+              className="h-8 w-16 text-center tabular-nums"
+            />
+          ) : null}
           <Button
             variant="outline"
             size="sm"
@@ -946,6 +1031,16 @@ export function DataTable<TData, TValue>({
           >
             Next
             <ChevronRight className="size-4" />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon-sm"
+            aria-label="Last page"
+            title="Last page"
+            onClick={() => table.setPageIndex(pageCount - 1)}
+            disabled={!table.getCanNextPage()}
+          >
+            <ChevronsRight className="size-4" />
           </Button>
         </div> : null}
       </div>
@@ -1001,20 +1096,34 @@ function OperatorSelect({
   options: readonly string[]
   onChange: (value: string) => void
 }) {
+  const items = options.map((option) => ({
+    value: option,
+    label: option.replace(/-/g, " "),
+  }))
   return (
-    <select
-      onKeyDown={keepFilterInputFocus}
-      aria-label="Filter operator"
+    <Select
       value={value}
-      onChange={(event) => onChange(event.target.value)}
-      className="h-8 rounded-lg border border-input bg-transparent px-2 text-sm"
+      onValueChange={(next) => {
+        if (next != null) onChange(next)
+      }}
+      items={items}
     >
-      {options.map((option) => (
-        <option key={option} value={option}>
-          {option.replace(/-/g, " ")}
-        </option>
-      ))}
-    </select>
+      <SelectTrigger
+        width="full"
+        aria-label="Filter operator"
+        className="h-8 w-full text-sm"
+        onKeyDown={keepFilterInputFocus}
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent align="start">
+        {items.map((option) => (
+          <SelectItem key={option.value} value={option.value}>
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   )
 }
 
@@ -1374,6 +1483,7 @@ export function SortableHeader({
   column,
   title,
   className,
+  align = "left",
 }: {
   column: {
     getIsSorted: () => false | "asc" | "desc"
@@ -1381,6 +1491,7 @@ export function SortableHeader({
   }
   title: string
   className?: string
+  align?: "left" | "right"
 }) {
   const sorted = column.getIsSorted()
   return (
@@ -1388,7 +1499,8 @@ export function SortableHeader({
       variant="ghost"
       size="sm"
       className={cn(
-        "-ml-2 h-7 max-w-full min-w-0 data-[state=open]:bg-accent",
+        "h-7 max-w-full min-w-0 data-[state=open]:bg-accent",
+        align === "right" ? "ml-auto -mr-2 justify-end" : "-ml-2",
         sorted && "text-foreground",
         className
       )}

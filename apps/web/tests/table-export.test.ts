@@ -29,4 +29,60 @@ describe('complete table exports',()=>{
   const field=getTableFields('payment-milestones',['amount'])[0]
   expect(tableCsv([{amount:'-12.50'}],[{field,value:row=>row.amount,currency:()=> 'MYR'}],'UTC')).toContain('"-12.50","MYR"')
  })
+ it('fetches multi-batch exports concurrently in ascending order and reports progress',async()=>{
+  const progress:Array<[number,number]>=[]
+  const completed:number[]=[]
+  let inFlight=0
+  let maxInFlight=0
+  const rows=await collectTableExport(
+   query,
+   async q=>{
+    inFlight++
+    maxInFlight=Math.max(maxInFlight,inFlight)
+    const yields=q.pageIndex>=1&&q.pageIndex<=4?4-q.pageIndex:0
+    for(let i=0;i<yields;i++)await Promise.resolve()
+    completed.push(q.pageIndex)
+    inFlight--
+    const length=q.pageIndex===6?50:100
+    return {
+     rows:Array.from({length},(_,i)=>({id:`row-${q.pageIndex*100+i}`,index:q.pageIndex*100+i})),
+     total:650,
+    }
+   },
+   {onProgress:(loaded,total)=>progress.push([loaded,total])}
+  )
+  expect(rows).toHaveLength(650)
+  expect(rows.map(row=>row.index)).toEqual(Array.from({length:650},(_,i)=>i))
+  expect(maxInFlight).toBe(4)
+  expect(completed.slice(0,5)).toEqual([0,4,3,2,1])
+  expect(progress).toEqual([[100,650],[500,650],[650,650]])
+ })
+ it('rejects changing totals, empty pages, and duplicate identities in parallel batches',async()=>{
+  await expect(collectTableExport(query,async q=>({rows:Array.from({length:q.pageIndex===6?50:100},(_,i)=>({id:`${q.pageIndex}-${i}`})),total:q.pageIndex===3?651:650}))).rejects.toThrow('Records changed')
+  await expect(collectTableExport(query,async q=>({rows:q.pageIndex===2?[]:Array.from({length:100},(_,i)=>({id:`${q.pageIndex}-${i}`})),total:250}))).rejects.toThrow('before all matching')
+  await expect(collectTableExport(query,async q=>({rows:Array.from({length:q.pageIndex===2?50:100},(_,i)=>({id:q.pageIndex===1&&i===0?'0-0':`${q.pageIndex}-${i}`})),total:250}))).rejects.toThrow('Records changed')
+ })
+ it('clamps concurrency to 1..8 and reports progress for single-page exports',async()=>{
+  const progress:Array<[number,number]>=[]
+  let inFlight=0
+  let maxInFlight=0
+  const rows=await collectTableExport(
+   query,
+   async q=>{
+    inFlight++
+    maxInFlight=Math.max(maxInFlight,inFlight)
+    await Promise.resolve()
+    inFlight--
+    return {rows:Array.from({length:100},(_,i)=>({id:`${q.pageIndex}-${i}`})),total:1000}
+   },
+   {concurrency:99,onProgress:(loaded,total)=>progress.push([loaded,total])}
+  )
+  expect(rows).toHaveLength(1000)
+  expect(maxInFlight).toBe(8)
+  expect(progress).toEqual([[100,1000],[900,1000],[1000,1000]])
+
+  const singleProgress:Array<[number,number]>=[]
+  expect(await collectTableExport(query,async()=>({rows:[],total:0}),{concurrency:0,onProgress:(loaded,total)=>singleProgress.push([loaded,total])})).toEqual([])
+  expect(singleProgress).toEqual([[0,0]])
+ })
 })
