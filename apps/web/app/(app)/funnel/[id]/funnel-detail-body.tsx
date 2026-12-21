@@ -9,7 +9,7 @@ import { useRecordTab } from "@/hooks/use-record-tab"
 import { useRecordEditor } from "@/hooks/use-record-editor"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { ChevronDown, CopyPlus, PencilIcon, Plus } from "lucide-react"
+import { CheckCircle2, ChevronDown, CircleAlert, CopyPlus, PencilIcon, Plus } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { toast } from "sonner"
 import type { ColumnDef } from "@tanstack/react-table"
@@ -298,7 +298,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     expectedInvoiceMonth,
     expectedInvoiceYear,
     createdAt,
-    stageName,
+    stageName: _stageName,
     stageKind,
     stageProbability,
     quotations,
@@ -379,7 +379,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     Boolean(expectedInvoiceMonth || expectedInvoiceYear || milestones.length),
   ].filter(Boolean).length
   const [procurementOpen, setProcurementOpen] = React.useState(
-    () => stageKind === "WON" || Number(stageProbability) >= 75 || procurementFilledCount > 0
+    () => stageKind === "WON" || Number(stageProbability) >= 75
   )
   const showProcurement = procurementOpen || editor.editing
   const revalidate = `/funnel/${funnelId}`
@@ -535,16 +535,44 @@ export function FunnelDetailBody(props: FunnelDetailData) {
 
   const milestoneValueCeiling = props.milestoneValueCeiling
 
-  const [viewStage, setViewStage] = React.useState({
+  const [inspectedStage, setInspectedStage] = React.useState<{
+    sourceStageId: string
+    stageId: string | null
+  }>({
     sourceStageId: currentStageId,
-    stageId: currentStageId,
+    stageId: null,
   })
-  const viewStageId =
-    viewStage.sourceStageId === currentStageId
-      ? viewStage.stageId
-      : currentStageId
-  const selectedStage = stages.find((stage) => stage.id === viewStageId)
-  const stageRequirements = requirementsFromKeys(selectedStage?.requiredFields, gate)
+  const [quickFillOpen, setQuickFillOpen] = React.useState(false)
+  const tabsRef = React.useRef<HTMLDivElement>(null)
+
+  const currentStageObj = stages.find((s) => s.id === currentStageId)
+  const nextStage = React.useMemo(() => {
+    if (stageKind !== "OPEN" || !currentStageObj) return null
+    const sorted = [...stages].sort((a, b) => a.sortOrder - b.sortOrder)
+    return (
+      sorted.find(
+        (s) =>
+          s.sortOrder > currentStageObj.sortOrder &&
+          (s.kind === "OPEN" || s.kind === "WON")
+      ) ?? null
+    )
+  }, [stages, currentStageObj, stageKind])
+
+  const inspectedStageId =
+    inspectedStage.sourceStageId === currentStageId ? inspectedStage.stageId : null
+  const isInspectingOther = inspectedStageId !== null
+  const activeReadinessStage = isInspectingOther
+    ? stages.find((s) => s.id === inspectedStageId) ?? null
+    : nextStage
+  const stageRequirements = requirementsFromKeys(
+    activeReadinessStage?.requiredFields,
+    gate
+  )
+  const missingRequirements = stageRequirements.filter((req) => !req.ok)
+  const missingFieldRequirements = missingRequirements.filter(
+    (req) => req.key !== "quote"
+  )
+  const metCount = stageRequirements.length - missingRequirements.length
   const customFieldByKey = new Map(customFieldDefs.map((field) => [field.key, field]))
   const powerSponsor = persons.find(
     (person) => person.id === container?.powerSponsorContactId
@@ -1125,7 +1153,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               </FieldRow>
             ) : null}
 
-            {/* Value breakdown: estimated (forecast) vs quoted/BOM. */}
+            {/* Forecast estimate (BOM total is shown in the top KPI strip). */}
             <FieldRow label="Estimated value (excl. tax)">
               {canEdit ? (
                 <InlineValue
@@ -1141,15 +1169,6 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                 <span className="font-semibold tabular-nums">
                   {estimatedAmount ? formatMoney(estimatedAmount, currency) : "—"}
                 </span>
-              )}
-            </FieldRow>
-            <FieldRow label="BOM total (excl. tax)">
-              {quotedAmount ? (
-                <span className="tabular-nums">
-                  {formatMoney(quotedAmount, currency)}
-                </span>
-              ) : (
-                <span className="text-muted-foreground">No BOM yet</span>
               )}
             </FieldRow>
             {financeEnabled ? (
@@ -1458,35 +1477,131 @@ export function FunnelDetailBody(props: FunnelDetailData) {
 
       {/* Right column — stage path + tabbed workspace */}
       <div className="grid gap-4 lg:col-span-2">
-        <Card>
-          <CardContent key={editor.session} onChangeCapture={editor.markDirty} className="grid gap-4 pt-6">
+        <Card className="py-0">
+          <CardContent key={editor.session} onChangeCapture={editor.markDirty} className="grid gap-3.5 py-4">
             <StagePath
               currentStageId={currentStageId}
               stages={stages}
-              onStageSelect={(stageId) =>
-                setViewStage({ sourceStageId: currentStageId, stageId })
-              }
+              onStageSelect={(stageId) => {
+                setInspectedStage({
+                  sourceStageId: currentStageId,
+                  stageId: stageId === nextStage?.id ? null : stageId,
+                })
+                setQuickFillOpen(false)
+              }}
             />
-            <details open={editor.editing || viewStageId !== currentStageId} className="group border-t pt-3">
-            <summary className="cursor-pointer rounded-sm text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">Stage requirements · {selectedStage?.name ?? stageName} <span className="ml-1 font-normal text-muted-foreground">({stageRequirements.filter(req=>req.ok).length}/{stageRequirements.length} complete)</span></summary>
-            <div className="mt-4 grid gap-3">
-            {stageRequirements.length > 0 ? (
-              <div className="grid gap-3">
-                {stageRequirements.map((requirement) => (
-                  <React.Fragment key={requirement.key}>
-                    {stageField(requirement.key, requirement.label)}
-                  </React.Fragment>
-                ))}
+            {activeReadinessStage && (stageRequirements.length > 0 || isInspectingOther) ? (
+              <div className="grid gap-3 border-t pt-3" data-stage-readiness>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="font-medium text-foreground">
+                      {isInspectingOther
+                        ? `Stage criteria · ${activeReadinessStage.name}`
+                        : `Next: ${activeReadinessStage.name}`}
+                    </span>
+                    {stageRequirements.length > 0 ? (
+                      missingRequirements.length === 0 ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success">
+                          <CheckCircle2 className="size-3" />
+                          {isInspectingOther ? "All met" : "Ready to advance"}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground tabular-nums">
+                          {metCount}/{stageRequirements.length} ready
+                        </span>
+                      )
+                    ) : (
+                      <span className="text-muted-foreground">No criteria configured</span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {missingFieldRequirements.length > 0 && canEdit ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2.5 text-xs"
+                        onClick={() => setQuickFillOpen((open) => !open)}
+                      >
+                        {quickFillOpen
+                          ? "Hide missing fields"
+                          : `Complete missing (${missingFieldRequirements.length})`}
+                      </Button>
+                    ) : null}
+                    {isInspectingOther ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2 text-xs text-muted-foreground"
+                        onClick={() => {
+                          setInspectedStage({ sourceStageId: currentStageId, stageId: null })
+                          setQuickFillOpen(false)
+                        }}
+                      >
+                        {nextStage ? "Back to next stage" : "Close"}
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+
+                {stageRequirements.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {stageRequirements.map((req) =>
+                      req.ok ? (
+                        <span
+                          key={req.key}
+                          className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-2 py-1 text-xs text-muted-foreground"
+                        >
+                          <CheckCircle2 className="size-3.5 shrink-0 text-success" />
+                          {req.label}
+                        </span>
+                      ) : (
+                        <button
+                          key={req.key}
+                          type="button"
+                          onClick={() => {
+                            if (req.key === "quote") {
+                              setTab("quotations")
+                              tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+                            } else if (req.key === "expectedInvoice" && milestones.length > 0) {
+                              setTab("milestones")
+                              tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+                            } else {
+                              setQuickFillOpen(true)
+                            }
+                          }}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-warning/40 bg-warning/10 px-2 py-1 text-xs font-medium text-warning transition-colors hover:bg-warning/20"
+                          title={
+                            req.key === "quote"
+                              ? "Jump to Quotations tab"
+                              : "Click to complete this field"
+                          }
+                        >
+                          <CircleAlert className="size-3.5 shrink-0" />
+                          {req.label}
+                        </button>
+                      )
+                    )}
+                  </div>
+                ) : null}
+
+                {(quickFillOpen || editor.editing) && stageRequirements.length > 0 ? (
+                  <div className="grid gap-3 rounded-lg border bg-muted/20 p-3">
+                    {(editor.editing ? stageRequirements : missingFieldRequirements).map((requirement) => (
+                      <React.Fragment key={requirement.key}>
+                        {stageField(requirement.key, requirement.label)}
+                      </React.Fragment>
+                    ))}
+                  </div>
+                ) : null}
               </div>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                No fields configured for this stage.
-              </p>
-            )}
-            </div></details>
+            ) : null}
           </CardContent>
         </Card>
 
+        <div ref={tabsRef}>
         <TabsCard value={tab} onValueChange={setTab}>
               <TabsList>
                 <CountTab value="products" count={products.length}>
@@ -1667,6 +1782,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                 />
               </TabsContent>
         </TabsCard>
+        </div>
       </div>
     </fieldset>
   </>

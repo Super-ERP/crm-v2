@@ -8,6 +8,13 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { formatAccounting } from "@/lib/format"
 import { conciseProductLabel } from "@/lib/billing-schedule"
 import { RecordReference } from "@/components/record-reference"
@@ -101,6 +108,7 @@ export function FunnelProductsPanel({
   catalogProducts,
   projectNatures = [],
   accountFamily = [],
+  initialEditing = false,
   onSave,
 }: {
   funnelId: string
@@ -114,13 +122,15 @@ export function FunnelProductsPanel({
   catalogProducts: ProductOption[]
   projectNatures?: ProjectNatureOption[]
   accountFamily?: { id: string; name: string; label?: string }[]
+  /** Optional initial edit mode (e.g. when launched from a missing BOM readiness chip). */
+  initialEditing?: boolean
   onSave: (
     funnelId: string,
     rows: FunnelProductInput[]
   ) => Promise<ActionResult<SaveFunnelProductsResult>>
 }) {
   const router = useRouter()
-  const [editing, setEditing] = React.useState(false)
+  const [editing, setEditing] = React.useState(initialEditing && canEdit)
   const [saving, setSaving] = React.useState(false)
   const [savedRows, setSavedRows] = React.useState<FunnelProductRow[]>(initialRows)
   const [prevInitial, setPrevInitial] = React.useState<FunnelProductRow[]>(initialRows)
@@ -148,6 +158,10 @@ export function FunnelProductsPanel({
     0
   )
   const draftDiscountCents = draft.reduce((sum, r) => sum + toCents(r.discount), 0)
+  const draftSubtotalCents = draft.reduce(
+    (sum, r) => sum + Math.max(0, Math.round(Number(r.quantity || 0) * Number(r.unitPrice || 0) * 100)),
+    0
+  )
 
   function addRow() {
     setDraft((prev) => [
@@ -171,12 +185,8 @@ export function FunnelProductsPanel({
     setDraft((prev) =>
       prev.map((row, idx) => {
         if (idx !== index) return row
-        const next = { ...row, ...patch }
-        if (
-          !("totalPrice" in patch) &&
-          !next.manualTotal &&
-          ("quantity" in patch || "unitPrice" in patch || "discount" in patch)
-        ) {
+        const next = { ...row, ...patch, manualTotal: false }
+        if ("quantity" in patch || "unitPrice" in patch || "discount" in patch) {
           next.totalPrice = computeRowNet(next.quantity, next.unitPrice, next.discount)
         }
         return next
@@ -203,7 +213,8 @@ export function FunnelProductsPanel({
           description,
           uom,
           unitPrice,
-          totalPrice: row.manualTotal ? row.totalPrice : nextTotal,
+          totalPrice: nextTotal,
+          manualTotal: false,
         }
       })
     )
@@ -314,159 +325,264 @@ export function FunnelProductsPanel({
           No products in this BOM yet. Add products here to build quotations.
         </p>
       ) : editing ? (
-        <div className="overflow-x-auto rounded-lg border">
-          <table className="w-full border-collapse text-xs">
-            <thead>
-              <tr className="border-b bg-muted/40 text-left text-muted-foreground">
-                <th className="p-2 font-medium">Catalog Product</th>
-                <th className="p-2 font-medium">Description</th>
-                {hasSubaccounts ? <th className="p-2 font-medium">Subaccount</th> : null}
-                {projectNatures.length > 0 ? <th className="p-2 font-medium">Nature</th> : null}
-                <th className="w-16 p-2 font-medium">UOM</th>
-                <th className="w-20 p-2 text-right font-medium">Qty</th>
-                <th className="w-24 p-2 text-right font-medium">{unitPriceLabel}</th>
-                <th className="w-24 p-2 text-right font-medium">Discount</th>
-                <th className="w-28 p-2 text-right font-medium">Net {currency} (excl. tax)</th>
-                <th className="w-10 p-2" />
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {draft.map((row, idx) => (
-                <tr key={row.localKey} className="align-top">
-                  <td className="p-1.5">
-                    <select
-                      aria-label={`Product ${idx + 1}`}
-                      className="h-8 w-36 rounded border bg-background px-2 text-xs"
-                      value={row.productId}
-                      onChange={(e) => selectProduct(idx, e.target.value)}
+        <div className="grid gap-2.5" data-bom-editor="stacked">
+          {draft.map((row, idx) => {
+            const liveNetCents = toCents(row.totalPrice)
+            return (
+              <div
+                key={row.localKey}
+                className="grid gap-2.5 rounded-lg border bg-card/40 p-3"
+              >
+                {/* Row 1: Product selector + Description + live Net + Delete */}
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(10rem,13rem)_1fr_auto] sm:items-end">
+                  <div className="grid gap-1">
+                    <label
+                      htmlFor={`bom-product-${row.localKey}`}
+                      className="text-[11px] font-medium text-muted-foreground"
                     >
-                      <option value="">Custom item</option>
-                      {catalogProducts.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="p-1.5">
+                      Catalog product
+                    </label>
+                    <Select
+                      value={row.productId || "__none__"}
+                      onValueChange={(next) =>
+                        selectProduct(idx, !next || next === "__none__" ? "" : next)
+                      }
+                    >
+                      <SelectTrigger
+                        id={`bom-product-${row.localKey}`}
+                        aria-label={`Product ${idx + 1}`}
+                        className="h-8 w-full text-xs"
+                      >
+                        <SelectValue placeholder="Custom item" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__none__">Custom item</SelectItem>
+                        {catalogProducts.map((p) => (
+                          <SelectItem key={p.id} value={p.id}>
+                            {p.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="grid gap-1">
+                    <label
+                      htmlFor={`bom-desc-${row.localKey}`}
+                      className="text-[11px] font-medium text-muted-foreground"
+                    >
+                      Description
+                    </label>
                     <Input
-                      className="h-8 min-w-40 text-xs"
+                      id={`bom-desc-${row.localKey}`}
+                      className="h-8 text-xs"
                       value={row.description}
                       onChange={(e) => updateRow(idx, { description: e.target.value })}
-                      placeholder="Description"
+                      placeholder="Item description"
                     />
-                  </td>
-                  {hasSubaccounts ? (
-                    <td className="p-1.5">
-                      <select
-                        aria-label={`Subaccount ${idx + 1}`}
-                        className="h-8 w-32 rounded border bg-background px-2 text-xs"
-                        value={row.accountId}
-                        onChange={(e) => updateRow(idx, { accountId: e.target.value })}
+                  </div>
+
+                  <div className="flex items-end justify-between gap-2 sm:justify-end">
+                    <div className="grid gap-0.5 text-right">
+                      <span className="text-[11px] text-muted-foreground">
+                        Net ({currency})
+                      </span>
+                      <span
+                        className="flex h-8 items-center justify-end text-sm font-semibold tabular-nums"
+                        data-bom-row-net={idx}
                       >
-                        <option value="">Default</option>
-                        {accountFamily.map((acc) => (
-                          <option key={acc.id} value={acc.id}>
-                            {acc.label ?? acc.name}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                  ) : null}
-                  {projectNatures.length > 0 ? (
-                    <td className="p-1.5">
-                      <select
-                        aria-label={`Project nature ${idx + 1}`}
-                        className="h-8 w-28 rounded border bg-background px-2 text-xs"
-                        value={row.projectNatureCode}
-                        onChange={(e) => updateRow(idx, { projectNatureCode: e.target.value })}
-                      >
-                        <option value="">Inherit</option>
-                        {projectNatures.map((n) => (
-                          <option key={n.code} value={n.code}>
-                            {n.name}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                  ) : null}
-                  <td className="p-1.5">
-                    <Input
-                      className="h-8 w-16 text-xs"
-                      value={row.uom}
-                      onChange={(e) => updateRow(idx, { uom: e.target.value })}
-                      placeholder="Unit"
-                    />
-                  </td>
-                  <td className="p-1.5">
-                    <Input
-                      type="number"
-                      step="0.001"
-                      min="0.001"
-                      className="h-8 w-20 text-right text-xs tabular-nums"
-                      value={row.quantity}
-                      onChange={(e) => updateRow(idx, { quantity: e.target.value, manualTotal: false })}
-                    />
-                  </td>
-                  <td className="p-1.5">
-                    <Input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      className="h-8 w-24 text-right text-xs tabular-nums"
-                      value={row.unitPrice}
-                      onChange={(e) => updateRow(idx, { unitPrice: e.target.value, manualTotal: false })}
-                    />
-                  </td>
-                  <td className="p-1.5">
-                    <Input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      className="h-8 w-24 text-right text-xs tabular-nums"
-                      value={row.discount}
-                      onChange={(e) => updateRow(idx, { discount: e.target.value, manualTotal: false })}
-                    />
-                  </td>
-                  <td className="p-1.5">
-                    <Input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      className="h-8 w-28 text-right text-xs tabular-nums"
-                      value={row.totalPrice}
-                      onChange={(e) => updateRow(idx, { totalPrice: e.target.value, manualTotal: true })}
-                    />
-                  </td>
-                  <td className="p-1.5 text-center">
+                        {formatAccounting(liveNetCents)}
+                      </span>
+                    </div>
                     <Button
                       type="button"
                       size="icon-sm"
                       variant="ghost"
+                      className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive"
                       aria-label={`Remove product ${idx + 1}`}
                       onClick={() => setDraft((prev) => prev.filter((_, i) => i !== idx))}
                     >
-                      <Trash2 className="size-3.5 text-muted-foreground" />
+                      <Trash2 className="size-3.5" />
                     </Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr className="border-t bg-muted/20 font-medium">
-                <td colSpan={5 + (hasSubaccounts ? 1 : 0) + (projectNatures.length > 0 ? 1 : 0)} className="px-2 py-2">
-                  Total ({currency})
-                </td>
-                <td className="px-2 py-2 text-right whitespace-nowrap tabular-nums text-muted-foreground">
-                  {draftDiscountCents > 0 ? formatAccounting(-draftDiscountCents) : "—"}
-                </td>
-                <td className="px-2 py-2 text-right whitespace-nowrap tabular-nums">
+                  </div>
+                </div>
+
+                {/* Row 2: Qty, Unit price, Discount, UOM + optional Subaccount & Nature */}
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
+                  <div className="grid gap-1">
+                    <label
+                      htmlFor={`bom-qty-${row.localKey}`}
+                      className="text-[11px] text-muted-foreground"
+                    >
+                      Qty
+                    </label>
+                    <Input
+                      id={`bom-qty-${row.localKey}`}
+                      type="number"
+                      step="0.001"
+                      min="0.001"
+                      className="h-8 text-right text-xs tabular-nums"
+                      value={row.quantity}
+                      onChange={(e) => updateRow(idx, { quantity: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="grid gap-1">
+                    <label
+                      htmlFor={`bom-price-${row.localKey}`}
+                      className="text-[11px] text-muted-foreground"
+                    >
+                      {unitPriceLabel}
+                    </label>
+                    <Input
+                      id={`bom-price-${row.localKey}`}
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      className="h-8 text-right text-xs tabular-nums"
+                      value={row.unitPrice}
+                      onChange={(e) => updateRow(idx, { unitPrice: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="grid gap-1">
+                    <label
+                      htmlFor={`bom-disc-${row.localKey}`}
+                      className="text-[11px] text-muted-foreground"
+                    >
+                      Discount
+                    </label>
+                    <Input
+                      id={`bom-disc-${row.localKey}`}
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      className="h-8 text-right text-xs tabular-nums"
+                      value={row.discount}
+                      onChange={(e) => updateRow(idx, { discount: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="grid gap-1">
+                    <label
+                      htmlFor={`bom-uom-${row.localKey}`}
+                      className="text-[11px] text-muted-foreground"
+                    >
+                      UOM
+                    </label>
+                    <Input
+                      id={`bom-uom-${row.localKey}`}
+                      className="h-8 text-xs"
+                      value={row.uom}
+                      onChange={(e) => updateRow(idx, { uom: e.target.value })}
+                      placeholder="Unit"
+                    />
+                  </div>
+
+                  {hasSubaccounts ? (
+                    <div className="grid gap-1">
+                      <label
+                        htmlFor={`bom-sub-${row.localKey}`}
+                        className="text-[11px] text-muted-foreground"
+                      >
+                        Subaccount
+                      </label>
+                      <Select
+                        value={row.accountId || "__none__"}
+                        onValueChange={(next) =>
+                          updateRow(idx, { accountId: !next || next === "__none__" ? "" : next })
+                        }
+                      >
+                        <SelectTrigger
+                          id={`bom-sub-${row.localKey}`}
+                          aria-label={`Subaccount ${idx + 1}`}
+                          className="h-8 w-full text-xs"
+                        >
+                          <SelectValue placeholder="Default" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__none__">Default</SelectItem>
+                          {accountFamily.map((acc) => (
+                            <SelectItem key={acc.id} value={acc.id}>
+                              {acc.label ?? acc.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ) : null}
+
+                  {projectNatures.length > 0 ? (
+                    <div className="grid gap-1">
+                      <label
+                        htmlFor={`bom-nature-${row.localKey}`}
+                        className="text-[11px] text-muted-foreground"
+                      >
+                        Nature
+                      </label>
+                      <Select
+                        value={row.projectNatureCode || "__none__"}
+                        onValueChange={(next) =>
+                          updateRow(idx, {
+                            projectNatureCode: !next || next === "__none__" ? "" : next,
+                          })
+                        }
+                      >
+                        <SelectTrigger
+                          id={`bom-nature-${row.localKey}`}
+                          aria-label={`Project nature ${idx + 1}`}
+                          className="h-8 w-full text-xs"
+                        >
+                          <SelectValue placeholder="Inherit" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__none__">Inherit</SelectItem>
+                          {projectNatures.map((n) => (
+                            <SelectItem key={n.code} value={n.code}>
+                              {n.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            )
+          })}
+
+          {/* Live summary bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3.5 py-2.5 text-sm">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2 text-xs"
+              onClick={addRow}
+              disabled={saving}
+            >
+              <Plus className="size-3.5" />
+              Add another product
+            </Button>
+            <div className="flex flex-wrap items-center gap-4 tabular-nums">
+              {draftDiscountCents > 0 ? (
+                <>
+                  <span className="text-xs text-muted-foreground">
+                    Subtotal {formatAccounting(draftSubtotalCents)}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    Discount {formatAccounting(-draftDiscountCents)}
+                  </span>
+                </>
+              ) : null}
+              <span className="font-semibold">
+                Total ({currency}){" "}
+                <span className="ml-1 border-b-3 border-double border-foreground/60 pb-0.5">
                   {formatAccounting(totalCents)}
-                </td>
-                <td />
-              </tr>
-            </tfoot>
-          </table>
+                </span>
+              </span>
+            </div>
+          </div>
         </div>
       ) : (
         <div className="overflow-x-auto rounded-lg border">

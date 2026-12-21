@@ -138,4 +138,26 @@ describe("FunnelProductsPanel direct UX", () => {
     expect(html).toContain("Q-0635-ADD1")
     expect(html).toContain(">Q-0635<")
   })
+
+  it("renders stacked zero-scroll card editor with live auto-calculated net when editing", () => {
+    const html = renderPanel(
+      [
+        makeRow({
+          id: "p1",
+          description: "Managed SecOps",
+          quantity: "2.000",
+          unitPrice: "500.00",
+          discount: "50.00",
+          totalPrice: "950.00",
+        }),
+      ],
+      { initialEditing: true }
+    )
+    expect(html).toContain('data-bom-editor="stacked"')
+    expect(html).toContain('data-bom-row-net="0"')
+    expect(html).toContain("950.00")
+    expect(html).toContain("Total (MYR)")
+    expect(html).not.toContain("<table")
+    expect(html).not.toContain("<select")
+  })
 })

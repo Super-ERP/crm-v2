@@ -12,6 +12,7 @@ import type { Tx, ServerContext } from "@/lib/actions"
 import { getEntitledModuleMap } from "@/lib/modules.server"
 import { PERMISSIONS } from "@/lib/permissions"
 import { visibleMemberIds, ownerScope, accountReadScope, ownsOrManages } from "@/lib/access-scope"
+import { findManagerApprover } from "@/server/services/approval-routing"
 import {
   accounts,
   persons,
@@ -392,7 +393,14 @@ export type OpportunityDetail = {
   funnelStagesList: (typeof pipelineStages.$inferSelect)[]
   quoteNumber: string | null
   amountFromQuote: boolean
-  pendingApproval: { id: string; targetStageName: string; requesterMemberId: string } | null
+  pendingApproval: {
+    id: string
+    targetStageName: string
+    requesterMemberId: string
+    requesterName: string | null
+    reason: string
+    canDecide: boolean
+  } | null
   quotations: {
     id: string
     quoteNumber: string
@@ -555,8 +563,14 @@ export async function funnelsGet(
       id: stageApprovalRequests.id,
       targetStageId: stageApprovalRequests.targetStageId,
       requesterMemberId: stageApprovalRequests.requesterMemberId,
+      approverMemberId: stageApprovalRequests.approverMemberId,
+      reason: stageApprovalRequests.reason,
+      wonQuotationId: stageApprovalRequests.wonQuotationId,
+      requesterName: user.name,
     })
     .from(stageApprovalRequests)
+    .leftJoin(member, eq(member.id, stageApprovalRequests.requesterMemberId))
+    .leftJoin(user, eq(user.id, member.userId))
     .where(
       and(
         eq(stageApprovalRequests.funnelId, id),
@@ -564,11 +578,40 @@ export async function funnelsGet(
       )
     )
     .limit(1)
+  let canDecidePending = false
+  if (pending && ctx.memberId !== pending.requesterMemberId) {
+    if (ctx.isSuperadmin) {
+      canDecidePending = true
+    } else if (ctx.memberId && ctx.can(PERMISSIONS.STAGE_ADVANCE_APPROVE)) {
+      let liveApprover = await findManagerApprover(
+        tx,
+        pending.requesterMemberId,
+        PERMISSIONS.STAGE_ADVANCE_APPROVE
+      )
+      if (!liveApprover && pending.approverMemberId === ctx.memberId) {
+        liveApprover = pending.approverMemberId
+      }
+      if (!liveApprover && opp.ownerMemberId && opp.ownerMemberId !== pending.requesterMemberId) {
+        const ownerManager = await findManagerApprover(
+          tx,
+          opp.ownerMemberId,
+          PERMISSIONS.STAGE_ADVANCE_APPROVE
+        )
+        liveApprover =
+          (ownerManager && ownerManager !== pending.requesterMemberId ? ownerManager : null) ??
+          (opp.ownerMemberId === ctx.memberId ? opp.ownerMemberId : null)
+      }
+      canDecidePending = liveApprover === ctx.memberId
+    }
+  }
   const pendingApproval = pending
     ? {
         id: pending.id,
         targetStageName: stageNameById.get(pending.targetStageId) ?? "—",
         requesterMemberId: pending.requesterMemberId,
+        requesterName: pending.requesterName ?? null,
+        reason: pending.reason,
+        canDecide: canDecidePending,
       }
     : null
 

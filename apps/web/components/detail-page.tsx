@@ -93,9 +93,22 @@ export function TabsCard({
   children: React.ReactNode
 }) {
   return (
-    <Card>
-      <CardContent className="min-h-[26rem] pt-6">
-        <Tabs value={value} onValueChange={onValueChange}>
+    <Card className="gap-0 py-0">
+      <CardContent className="min-h-[26rem] p-0">
+        <Tabs
+          value={value}
+          onValueChange={onValueChange}
+          className={cn(
+            "gap-0",
+            // Flush underline tab header along the top edge of every record card
+            "[&>[data-slot=tabs-list]]:w-full [&>[data-slot=tabs-list]]:gap-1 [&>[data-slot=tabs-list]]:rounded-none [&>[data-slot=tabs-list]]:border-b [&>[data-slot=tabs-list]]:bg-transparent [&>[data-slot=tabs-list]]:px-4 [&>[data-slot=tabs-list]]:py-0",
+            "[&>[data-slot=tabs-list]_[data-slot=tabs-trigger]]:h-auto [&>[data-slot=tabs-list]_[data-slot=tabs-trigger]]:rounded-none [&>[data-slot=tabs-list]_[data-slot=tabs-trigger]]:border-0 [&>[data-slot=tabs-list]_[data-slot=tabs-trigger]]:border-b-2 [&>[data-slot=tabs-list]_[data-slot=tabs-trigger]]:border-transparent [&>[data-slot=tabs-list]_[data-slot=tabs-trigger]]:bg-transparent [&>[data-slot=tabs-list]_[data-slot=tabs-trigger]]:px-3 [&>[data-slot=tabs-list]_[data-slot=tabs-trigger]]:py-3 [&>[data-slot=tabs-list]_[data-slot=tabs-trigger]]:shadow-none",
+            "[&>[data-slot=tabs-list]_[data-slot=tabs-trigger][data-active]]:border-primary [&>[data-slot=tabs-list]_[data-slot=tabs-trigger][data-active]]:bg-transparent [&>[data-slot=tabs-list]_[data-slot=tabs-trigger][data-active]]:text-foreground [&>[data-slot=tabs-list]_[data-slot=tabs-trigger][data-active]]:shadow-none",
+            "dark:[&>[data-slot=tabs-list]_[data-slot=tabs-trigger][data-active]]:border-primary dark:[&>[data-slot=tabs-list]_[data-slot=tabs-trigger][data-active]]:bg-transparent",
+            // Consistent panel padding directly below the tab underline (overrides legacy mt-4)
+            "[&>[data-slot=tabs-content]]:mt-0 [&>[data-slot=tabs-content]]:p-4 sm:[&>[data-slot=tabs-content]]:p-5"
+          )}
+        >
           {children}
         </Tabs>
       </CardContent>
@@ -126,7 +139,10 @@ export function CountTab({
     <TabsTrigger value={value}>
       {children}
       {count != null ? (
-        <Badge variant="secondary" className="ml-1.5">
+        <Badge
+          variant="secondary"
+          className="ml-1.5 h-5 min-w-5 rounded-full px-1.5 text-[11px] tabular-nums"
+        >
           {count}
         </Badge>
       ) : null}
