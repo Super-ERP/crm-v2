@@ -21,7 +21,6 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
 
 import { saveBillingSchedule, assertBillingScheduleForFunnel } from "@/server/services/billing-schedule"
 import { revertMilestoneInvoiced, saveFunnelBillingScheduleAction, updateFunnelMilestone } from "@/app/(app)/payment-milestones/actions"
-import { setPrimaryQuotation } from "@/app/(app)/quotations/actions"
 
 const url = process.env.TEST_DATABASE_ADMIN_URL
 
@@ -78,9 +77,9 @@ describe.skipIf(!url)("JIE-22 flexible milestones, per-row lock & 3-way equality
     await pg`INSERT INTO funnels(id, tenant_id, opportunity_id, name, account_id, pipeline_id, current_stage_id, owner_member_id, currency, status) VALUES
       (${funnelId}, ${tenant}, ${oppId}, 'Flex Funnel', ${parentId}, ${pipelineId}, ${stage4aId}, 'rep', 'MYR', 'open'),
       (${otherFunnelId}, ${tenant}, ${oppId}, 'Other Funnel', ${parentId}, ${pipelineId}, ${stage4aId}, 'rep', 'MYR', 'open')`
-    await pg`INSERT INTO quotations(id, tenant_id, funnel_id, quote_number, series_key, version, is_primary, status, currency, subtotal, discount_total, total)
-      VALUES (${quoteId}, ${tenant}, ${funnelId}, 'Q-FLEX-1', 'SFLEX', 1, true, 'approved', 'MYR', 1000, 0, 1000)`
-    await pg`UPDATE funnels SET primary_quotation_id = ${quoteId}, amount = 1000 WHERE id = ${funnelId}`
+    await pg`INSERT INTO quotations(id, tenant_id, funnel_id, quote_number, series_key, version, status, currency, subtotal, discount_total, total)
+      VALUES (${quoteId}, ${tenant}, ${funnelId}, 'Q-FLEX-1', 'SFLEX', 1, 'approved', 'MYR', 1000, 0, 1000)`
+    await pg`UPDATE funnels SET amount = 1000 WHERE id = ${funnelId}`
 
     await pg`INSERT INTO opportunity_products(id, tenant_id, funnel_id, account_id, description, quantity, unit_price, discount, total_price, sort_order) VALUES
       (${prodAId}, ${tenant}, ${funnelId}, ${subAId}, 'License', 1, 600, 0, 600, 0),
@@ -115,7 +114,7 @@ describe.skipIf(!url)("JIE-22 flexible milestones, per-row lock & 3-way equality
           ],
         })
       )
-    ).rejects.toThrow("BOM total must equal")
+    ).rejects.toThrow("exceeds BOM total")
 
     // Fix product B to 400 -> products sum = 1000 === quote net
     await pg`UPDATE opportunity_products SET total_price = 400, unit_price = 400 WHERE id = ${prodBId}`
@@ -223,7 +222,7 @@ describe.skipIf(!url)("JIE-22 flexible milestones, per-row lock & 3-way equality
     expect(fFinal.amount).toBe("1000.00")
     expect(await pg`SELECT count(*)::int AS n FROM opportunity_products WHERE funnel_id = ${funnelId}`).toMatchObject([{ n: 2 }])
 
-    // 6. revertMilestoneInvoiced + Primary switch stale quotationLineItemId clearing
+    // 6. revertMilestoneInvoiced
     await db.transaction(async (tx) => {
       runtime.tx = tx as unknown as Tx
       runtime.ctx = { ...ctx, can: (k: string) => k !== "finance.reverse" }
@@ -237,32 +236,6 @@ describe.skipIf(!url)("JIE-22 flexible milestones, per-row lock & 3-way equality
       expect(reverted.ok).toBe(true)
     })
     expect((await pg`SELECT status::text FROM payment_milestones WHERE id = ${m1.id}`)[0].status).toBe("pending_invoicing")
-
-    // Tie m1 to a line item on quote 1, then switch Primary to quote 2 and confirm stale quotation_line_item_id is cleared
-    const line1Id = randomUUID()
-    const quote2Id = randomUUID()
-    const line2Id = randomUUID()
-    await pg`INSERT INTO quotation_line_items(id, tenant_id, quotation_id, description, unit_price, quantity, line_subtotal, line_total, sort_order)
-      VALUES (${line1Id}, ${tenant}, ${quoteId}, 'Line 1', 1000, 1, 1000, 1000, 0)`
-    await pg`UPDATE payment_milestones SET quotation_line_item_id = ${line1Id} WHERE id = ${m1.id}`
-    await pg`INSERT INTO quotations(id, tenant_id, funnel_id, quote_number, status, is_primary, subtotal, discount_total, tax_total, total, currency)
-      VALUES (${quote2Id}, ${tenant}, ${funnelId}, 'Q-FLEX-2', 'sent', false, 1000, 0, 0, 1000, 'MYR')`
-    await pg`INSERT INTO quotation_line_items(id, tenant_id, quotation_id, description, unit_price, quantity, line_subtotal, line_total, sort_order)
-      VALUES (${line2Id}, ${tenant}, ${quote2Id}, 'Line 2', 1000, 1, 1000, 1000, 0)`
-
-    await db.transaction(async (tx) => {
-      runtime.tx = tx as unknown as Tx
-      runtime.ctx = ctx
-      const switched = await setPrimaryQuotation(quote2Id)
-      expect(switched.ok).toBe(true)
-      const saveAfterSwitch = await saveFunnelBillingScheduleAction(funnelId, [
-        { id: m1.id, title: m1.title, amount: "300.00", opportunityProductId: null, accountId: subAId, expectedInvoiceMonth: "February", expectedInvoiceYear: 2028 },
-        { id: m2.id, title: "Delivery (40%)", amount: "700.00", opportunityProductId: null, accountId: parentId, expectedInvoiceMonth: "April", expectedInvoiceYear: 2027 },
-      ])
-      expect(saveAfterSwitch.ok).toBe(true)
-    })
-    expect((await pg`SELECT quotation_id, quotation_line_item_id FROM payment_milestones WHERE id = ${m1.id}`)[0])
-      .toMatchObject({ quotation_id: quote2Id, quotation_line_item_id: null })
   })
 
   it("allows saving a payment plan when a legacy invoiced RM 0.00 milestone is locked (KWAP pattern)", async () => {
@@ -275,9 +248,9 @@ describe.skipIf(!url)("JIE-22 flexible milestones, per-row lock & 3-way equality
 
     await pg`INSERT INTO funnels(id, tenant_id, opportunity_id, name, account_id, pipeline_id, current_stage_id, owner_member_id, currency, status)
       VALUES (${kwapFunnelId}, ${tenant}, ${oppId}, 'KWAP Legacy Funnel', ${parentId}, ${pipelineId}, ${stage4aId}, 'rep', 'MYR', 'won')`
-    await pg`INSERT INTO quotations(id, tenant_id, funnel_id, quote_number, series_key, version, is_primary, status, realisation_kind, currency, subtotal, discount_total, total)
-      VALUES (${kwapQuoteId}, ${tenant}, ${kwapFunnelId}, 'Q-KWAP-1', 'SKWAP', 1, true, 'won', 'full', 'MYR', 1694480, 0, 1694480)`
-    await pg`UPDATE funnels SET primary_quotation_id = ${kwapQuoteId}, amount = 1694480 WHERE id = ${kwapFunnelId}`
+    await pg`INSERT INTO quotations(id, tenant_id, funnel_id, quote_number, series_key, version, status, realisation_kind, currency, subtotal, discount_total, total)
+      VALUES (${kwapQuoteId}, ${tenant}, ${kwapFunnelId}, 'Q-KWAP-1', 'SKWAP', 1, 'won', 'full', 'MYR', 1694480, 0, 1694480)`
+    await pg`UPDATE funnels SET amount = 1694480 WHERE id = ${kwapFunnelId}`
     await pg`INSERT INTO opportunity_products(tenant_id, funnel_id, account_id, description, quantity, unit_price, discount, total_price, sort_order)
       VALUES (${tenant}, ${kwapFunnelId}, ${parentId}, 'Talend Renewal', 1, 1694480, 0, 1694480, 0)`
     await pg`INSERT INTO payment_milestones(id, tenant_id, funnel_id, quotation_id, title, amount, status, invoice_number, expected_invoice_month, expected_invoice_year, sort_order) VALUES

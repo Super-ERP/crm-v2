@@ -15,7 +15,6 @@ import { organization } from "@/db/schema"
 import { withBusinessMutation } from "@/lib/mutation-context"
 import { summarizeMilestonesByProduct } from "@/lib/billing-schedule"
 import { buildSalesforceIndex, chooseSourceQuotation, linkMilestone, type LinkTier } from "@/lib/product-link-backfill"
-import { syncFunnelProductsFromQuote } from "@/server/services/quote-sync"
 
 const args = process.argv.slice(2)
 const flag = (name: string) => {
@@ -42,30 +41,22 @@ const notes: FunnelNote[] = []
 const money = (cents: number) => (cents / 100).toFixed(2)
 
 async function rebuildTenant(tx: Tx, tenant: string, sfIndex: Map<string, string[]>) {
-  const funnels = await tx.execute<{ id: string; name: string; status: string; primary_quotation_id: string | null; deal_scope_mode: string | null }>(sql`
-    select f.id, f.name, f.status::text as status, f.primary_quotation_id, coalesce(to_jsonb(f) ->> 'deal_scope_mode', 'synced') as deal_scope_mode
+  const funnels = await tx.execute<{ id: string; name: string; status: string }>(sql`
+    select f.id, f.name, f.status::text as status
     from funnels f
     where f.tenant_id = ${tenant} and f.deleted_at is null
       and not exists (select 1 from record_void_requests r where r.tenant_id = f.tenant_id and r.entity_type = 'funnel' and r.entity_id = f.id and r.status = 'approved')
     order by f.created_at`)
 
   for (const funnel of funnels) {
-    if (funnel.deal_scope_mode === "independent") {
-      notes.push({
-        tenant,
-        funnel: funnel.id,
-        funnelName: funnel.name,
-        note: "independent-deal-scope",
-        detail: "deal_scope_mode = independent; existing Deal Scope rows preserved",
-      })
-      continue
-    }
-    const quotes = await tx.execute<{ id: string; status: string; is_primary: boolean; net: string }>(sql`
-      select id, status::text as status, is_primary, (coalesce(subtotal,0) - coalesce(discount_total,0))::text as net
-      from quotations where tenant_id = ${tenant} and funnel_id = ${funnel.id} and deleted_at is null`)
+    const quotes = await tx.execute<{ id: string; status: string; net: string }>(sql`
+      select id, status::text as status, (coalesce(subtotal,0) - coalesce(discount_total,0))::text as net
+      from quotations
+      where tenant_id = ${tenant} and funnel_id = ${funnel.id} and deleted_at is null
+      order by case status when 'won' then 0 when 'approved' then 1 else 2 end, created_at desc, id desc`)
     const source = chooseSourceQuotation(
-      { status: funnel.status, primaryQuotationId: funnel.primary_quotation_id },
-      quotes.map(q => ({ id: q.id, status: q.status, isPrimary: q.is_primary }))
+      { status: funnel.status },
+      quotes.map(q => ({ id: q.id, status: q.status }))
     )
     const milestones = await tx.execute<{ id: string; title: string; amount: string; status: string; quotation_line_item_id: string | null; opportunity_product_id: string | null }>(sql`
       select m.id, m.title, m.amount::text as amount, m.status::text as status, m.quotation_line_item_id, m.opportunity_product_id
@@ -79,11 +70,7 @@ async function rebuildTenant(tx: Tx, tenant: string, sfIndex: Map<string, string
       for (const m of milestones) review.push({ tenant, funnel: funnel.id, funnelName: funnel.name, milestone: m.id, title: m.title, amount: m.amount, status: m.status, reason: "no source quotation" })
       continue
     }
-    if (source.note) notes.push({ tenant, funnel: funnel.id, funnelName: funnel.name, note: source.note, detail: `source ${source.quotationId}, primary ${funnel.primary_quotation_id}` })
-
-    await tx.transaction(async sp => {
-      await syncFunnelProductsFromQuote(sp, tenant, funnel.id, source.quotationId!)
-    })
+    if (source.note) notes.push({ tenant, funnel: funnel.id, funnelName: funnel.name, note: source.note, detail: `source ${source.quotationId}` })
 
     const products = await tx.execute<{ id: string; description: string | null; total_price: string | null; quotation_line_item_id: string | null }>(sql`
       select id, description, total_price::text as total_price, quotation_line_item_id

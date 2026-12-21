@@ -178,7 +178,7 @@ integration('universal void with actual migrations and PostgreSQL lifecycle guar
   await pg`insert into accounts(id,tenant_id,name,owner_member_id) values (${freshAccount},${tenant},'Fresh Account','sales')`
   await pg`insert into opportunities(id,tenant_id,account_id,owner_member_id,opportunity_year,opportunity_number,code,name) values (${freshOpp},${tenant},${freshAccount},'sales',2026,2,'OPP-26-2','Fresh Pursuit')`
   await pg`insert into funnels(id,tenant_id,opportunity_id,name,account_id,pipeline_id,current_stage_id,owner_member_id,status,estimated_amount) values (${invoicedFunnel},${tenant},${freshOpp},'Invoiced funnel',${freshAccount},${pipeline},${stage},'sales','open',100)`
-  await pg`insert into quotations(id,tenant_id,funnel_id,quote_number,status) values (${wonQuote},${tenant},${invoicedFunnel},'Q-WON-1','won'),(${pendingQuote},${tenant},${invoicedFunnel},'Q-PEN-1','sent')`
+  await pg`insert into quotations(id,tenant_id,funnel_id,quote_number,status) values (${wonQuote},${tenant},${invoicedFunnel},'Q-WON-1','won'),(${pendingQuote},${tenant},${invoicedFunnel},'Q-PEN-1','approved')`
   await pg`insert into payment_milestones(id,tenant_id,funnel_id,quotation_id,title,amount,status) values (${invMilestone},${tenant},${invoicedFunnel},${pendingQuote},'Inv Row',100,'invoiced')`
   const wonImpact=await work(tx=>getRecordVoidImpact(tx,rep,{type:'quotation',id:wonQuote}))
   expect(wonImpact.blockers.some(b=>b.message.includes('Undo Won'))).toBe(true)

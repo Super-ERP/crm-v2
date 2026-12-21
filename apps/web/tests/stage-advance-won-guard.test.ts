@@ -47,7 +47,7 @@ function setup(funnelRow: unknown, stageKind: string, quotation: unknown) {
   )
 }
 
-const funnel = { ownerMemberId: "m1", primaryQuotationId: "q1" }
+const funnel = { ownerMemberId: "m1" }
 const input = { funnelId: "f1", targetStageId: "s1" }
 
 describe("advanceStageAction Closed Won guard", () => {
@@ -57,29 +57,22 @@ describe("advanceStageAction Closed Won guard", () => {
     mocks.requestStageAdvance.mockResolvedValue({ moved: true })
   })
 
-  it.each(["draft", "sent"])("refuses a plain move to Closed Won past a %s Primary quotation", async (status) => {
-    setup(funnel, "WON", { quoteNumber: "QM-1", status })
+  it("refuses a plain move to Closed Won when a live approved quotation exists", async () => {
+    setup(funnel, "WON", { quoteNumber: "QM-1" })
     const res = await advanceStageAction(input)
     expect(res).toEqual({ ok: false, error: "Use Mark as Won on QM-1 to close this Funnel." })
     expect(mocks.requestStageAdvance).not.toHaveBeenCalled()
   })
 
-  it("allows the move when the Primary quotation is already Won", async () => {
-    setup(funnel, "WON", { quoteNumber: "QM-1", status: "won" })
+  it("allows the move when no eligible approved quotation exists", async () => {
+    setup(funnel, "WON", null)
     const res = await advanceStageAction(input)
     expect(res.ok).toBe(true)
     expect(mocks.requestStageAdvance).toHaveBeenCalledTimes(1)
   })
 
-  it("allows the move when the Funnel has no Primary quotation", async () => {
-    setup({ ...funnel, primaryQuotationId: null }, "WON", null)
-    const res = await advanceStageAction(input)
-    expect(res.ok).toBe(true)
-    expect(mocks.requestStageAdvance).toHaveBeenCalledTimes(1)
-  })
-
-  it("allows a non-Won target with a Sent Primary quotation", async () => {
-    setup(funnel, "OPEN", { quoteNumber: "QM-1", status: "sent" })
+  it("allows a non-Won target even with an approved quotation", async () => {
+    setup(funnel, "OPEN", { quoteNumber: "QM-1" })
     const res = await advanceStageAction(input)
     expect(res.ok).toBe(true)
     expect(mocks.requestStageAdvance).toHaveBeenCalledTimes(1)

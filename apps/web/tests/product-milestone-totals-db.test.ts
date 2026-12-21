@@ -41,7 +41,7 @@ describe.skipIf(!url)("optional milestone product links in PostgreSQL", () => {
     can: () => true,
   } as unknown as ServerContext
 
-  /** Funnel at 4a with an approved RM 110,000 Primary and products Training 10,000 + PS 100,000. */
+  /** Funnel at 4a with an approved RM 110,000 quotation and products Training 10,000 + PS 100,000. */
   async function deal(products: { description: string; total: string }[] = [
     { description: "Training", total: "10000" },
     { description: "PS", total: "100000" },
@@ -51,9 +51,9 @@ describe.skipIf(!url)("optional milestone product links in PostgreSQL", () => {
     const net = products.reduce((sum, p) => sum + Number(p.total), 0)
     await pg`INSERT INTO funnels(id, tenant_id, opportunity_id, name, account_id, pipeline_id, current_stage_id, owner_member_id, currency, status)
       VALUES (${funnelId}, ${tenant}, ${oppId}, 'Deal', ${accountId}, ${pipelineId}, ${stageId}, 'rep', 'MYR', 'open')`
-    await pg`INSERT INTO quotations(id, tenant_id, funnel_id, quote_number, series_key, version, is_primary, status, currency, subtotal, discount_total, total)
-      VALUES (${quoteId}, ${tenant}, ${funnelId}, ${"Q-" + funnelId.slice(0, 8)}, ${"S" + funnelId.slice(0, 8)}, 1, true, 'approved', 'MYR', ${net}, 0, ${net})`
-    await pg`UPDATE funnels SET primary_quotation_id = ${quoteId}, amount = ${net} WHERE id = ${funnelId}`
+    await pg`INSERT INTO quotations(id, tenant_id, funnel_id, quote_number, series_key, version, status, currency, subtotal, discount_total, total)
+      VALUES (${quoteId}, ${tenant}, ${funnelId}, ${"Q-" + funnelId.slice(0, 8)}, ${"S" + funnelId.slice(0, 8)}, 1, 'approved', 'MYR', ${net}, 0, ${net})`
+    await pg`UPDATE funnels SET amount = ${net} WHERE id = ${funnelId}`
     const ids: string[] = []
     for (const [index, p] of products.entries()) {
       const id = randomUUID()

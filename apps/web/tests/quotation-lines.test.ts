@@ -5,7 +5,7 @@ import type { Tx } from "@/db"
 
 function makeTx({ lockedAmount = "100.00" } = {}) {
   const selectResults: unknown[] = [
-    [{ id: "line-1", quotationId: "q1", tenantId: "t1" }],
+    [{ id: "line-1", quotationId: "q1", tenantId: "t1", opportunityProductId: "bom-1" }],
     [{ id: "ms-1", status: "invoiced", amount: lockedAmount, quotationLineItemId: "line-1", hasFinanceHistory: true }],
   ]
   const tx = {
@@ -26,7 +26,11 @@ function makeTx({ lockedAmount = "100.00" } = {}) {
 }
 
 const lineInput = [{
-  lineId: "line-1",
+  opportunityProductId: "bom-1",
+  accountId: null,
+  productId: null,
+  projectNatureCode: null,
+  uom: null,
   description: "Edited remarks without reducing net",
   quantity: "1",
   unitPrice: "90.00",

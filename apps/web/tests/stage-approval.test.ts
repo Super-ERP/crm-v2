@@ -58,6 +58,7 @@ function makeTx(selectResults: unknown[][], updateResults: unknown[][] = []) {
   const updates = [...updateResults]
   const updateCalls: Array<{ table: unknown; values: unknown }> = []
   const tx = {
+    execute: vi.fn(async () => []),
     select: vi.fn(() => query(selects.shift() ?? [])),
     update: vi.fn((table: unknown) => {
       const q = query(updates.shift() ?? [])
@@ -92,7 +93,6 @@ const baseFunnel = {
   expectedCloseDate: null,
   primaryPersonId: null,
   projectNatures: [],
-  primaryQuotationId: null,
   customFields: {},
   procurementStage: null,
   negotiationDone: false,

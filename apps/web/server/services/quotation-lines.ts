@@ -1,28 +1,52 @@
-import 'server-only'
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
-import type { Tx } from '@/db'
-import { quotationLineItems, paymentMilestones } from '@/db/schema'
-import type { LineInput } from '@/app/(app)/quotations/actions'
-import type { computeQuotation } from './quotation-math'
+import "server-only"
+import { and, eq, inArray, isNull, sql } from "drizzle-orm"
+import type { Tx } from "@/db"
+import { quotationLineItems, paymentMilestones } from "@/db/schema"
+import type { computeQuotation } from "./quotation-math"
 
-/** Keep line identities stable so billing sources survive ordinary draft saves. */
+export type AuthoritativeBomLine = {
+  opportunityProductId: string | null
+  accountId: string | null
+  productId: string | null
+  projectNatureCode: string | null
+  uom: string | null
+  description: string
+  quantity: string
+  unitPrice: string
+  discountAmount: string
+}
+
+/**
+ * Replace/sync quotation line items from authoritative Funnel BOM rows while
+ * preserving existing row identities (by `opportunityProductId`) so billing
+ * links survive saves cleanly.
+ */
 export async function updateQuotationLines(
   tx: Tx,
   tenantId: string,
   quotationId: string,
-  lines: LineInput[],
+  lines: AuthoritativeBomLine[],
   totals: ReturnType<typeof computeQuotation>,
   taxSettingId: string | null,
-  opts?: { isPrimary?: boolean; dealScopeMode?: string | null; funnelId?: string; previousNetCents?: number }
+  opts?: { previousNetCents?: number }
 ) {
   const stored = await tx
     .select()
     .from(quotationLineItems)
     .where(and(eq(quotationLineItems.quotationId, quotationId), eq(quotationLineItems.tenantId, tenantId)))
-  const ids = lines.flatMap((line) => (line.lineId ? [line.lineId] : []))
-  if (new Set(ids).size !== ids.length || ids.some((id) => !stored.some((line) => line.id === id))) {
-    throw new Error('Quotation item is invalid. Reload the quotation and try again.')
+
+  const storedByBomId = new Map<string, (typeof stored)[number]>()
+  for (const row of stored) {
+    if (row.opportunityProductId && !storedByBomId.has(row.opportunityProductId)) {
+      storedByBomId.set(row.opportunityProductId, row)
+    }
   }
+  const matchedIds = new Set<string>()
+  const planned = lines.map((line) => {
+    const match = line.opportunityProductId ? storedByBomId.get(line.opportunityProductId) : undefined
+    if (match) matchedIds.add(match.id)
+    return { line, existingId: match?.id }
+  })
 
   const schedule = await tx
     .select({
@@ -41,51 +65,29 @@ export async function updateQuotationLines(
       )
     )
 
-  const removed = stored.filter((line) => !ids.includes(line.id)).map((line) => line.id)
-  const lockedRows = schedule.filter((row) => row.status === 'invoiced' || Boolean(row.hasFinanceHistory))
+  const removed = stored.filter((line) => !matchedIds.has(line.id)).map((line) => line.id)
+  const lockedRows = schedule.filter((row) => row.status === "invoiced" || Boolean(row.hasFinanceHistory))
 
   if (lockedRows.some((row) => row.quotationLineItemId && removed.includes(row.quotationLineItemId))) {
-    throw new Error('A quotation item is used by an invoiced or finance-locked milestone and cannot be removed.')
+    throw new Error("A quotation item is used by an invoiced or finance-locked milestone and cannot be removed.")
   }
 
   const netCents = Math.round((totals.subtotal - totals.discountTotal) * 100)
   const lockedSumCents = lockedRows.reduce((sum, row) => sum + Math.round(Number(row.amount) * 100), 0)
   const decreased = opts?.previousNetCents === undefined || netCents < opts.previousNetCents
   if (lockedSumCents > netCents && decreased) {
-    throw new Error('Quoted amount excluding tax cannot be less than already invoiced or finance-locked milestones.')
+    throw new Error("Quoted amount excluding tax cannot be less than already invoiced or finance-locked milestones.")
   }
 
-  // Clear stale line-item FKs on unlocked milestones when removing an uninvoiced quotation item (Decision 2 Option A+).
   if (removed.length > 0 && schedule.length > 0) {
     const unlockedIdsToClear = schedule
-      .filter((row) => row.status !== 'invoiced' && !row.hasFinanceHistory && row.quotationLineItemId && removed.includes(row.quotationLineItemId))
+      .filter((row) => row.status !== "invoiced" && !row.hasFinanceHistory && row.quotationLineItemId && removed.includes(row.quotationLineItemId))
       .map((row) => row.id)
     if (unlockedIdsToClear.length > 0) {
       await tx
         .update(paymentMilestones)
         .set({ quotationLineItemId: null, updatedAt: new Date() })
         .where(and(eq(paymentMilestones.tenantId, tenantId), inArray(paymentMilestones.id, unlockedIdsToClear)))
-    }
-  }
-
-  // Decision 2 Option A+: if Primary synced quotation has 1 unlocked milestone on the Funnel (0 locked), keep it synced on price edits.
-  if (
-    opts?.isPrimary &&
-    opts?.dealScopeMode !== 'independent' &&
-    schedule.length === 1 &&
-    lockedRows.length === 0 &&
-    netCents > 0
-  ) {
-    const totalFunnelMilestones = opts.funnelId
-      ? await tx.execute<{ n: number }>(
-          sql`select count(*)::int as n from payment_milestones where funnel_id = ${opts.funnelId} and tenant_id = ${tenantId} and deleted_at is null`
-        )
-      : [{ n: 1 }]
-    if ((totalFunnelMilestones[0]?.n ?? 1) === 1) {
-      await tx
-        .update(paymentMilestones)
-        .set({ amount: (netCents / 100).toFixed(2), updatedAt: new Date() })
-        .where(and(eq(paymentMilestones.id, schedule[0].id), eq(paymentMilestones.tenantId, tenantId)))
     }
   }
 
@@ -96,34 +98,36 @@ export async function updateQuotationLines(
   }
 
   const result: string[] = []
-  for (const [i, line] of lines.entries()) {
+  for (const [i, entry] of planned.entries()) {
+    const { line, existingId } = entry
     const values = {
+      opportunityProductId: line.opportunityProductId,
       accountId: line.accountId?.trim() || null,
       productId: line.productId?.trim() || null,
       projectNatureCode: line.projectNatureCode?.trim() || null,
       uom: line.uom?.trim() || null,
       description: line.description,
-      quantity: line.quantity || '0',
-      unitPrice: line.unitPrice || '0',
-      discountAmount: line.discountAmount || '0',
+      quantity: line.quantity || "0",
+      unitPrice: line.unitPrice || "0",
+      discountAmount: line.discountAmount || "0",
       taxSettingId,
       lineSubtotal: totals.lines[i].lineSubtotal.toFixed(2),
       lineTax: totals.lines[i].lineTax.toFixed(2),
       lineTotal: totals.lines[i].lineTotal.toFixed(2),
       sortOrder: i,
     }
-    if (line.lineId) {
+    if (existingId) {
       await tx
         .update(quotationLineItems)
         .set(values)
         .where(
           and(
-            eq(quotationLineItems.id, line.lineId),
+            eq(quotationLineItems.id, existingId),
             eq(quotationLineItems.quotationId, quotationId),
             eq(quotationLineItems.tenantId, tenantId)
           )
         )
-      result.push(line.lineId)
+      result.push(existingId)
     } else {
       const [created] = await tx
         .insert(quotationLineItems)

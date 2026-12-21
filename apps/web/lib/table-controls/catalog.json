@@ -595,7 +595,6 @@
       "taxTotal",
       "total",
       "status",
-      "primary",
       "validUntil"
     ],
     "adapters": {

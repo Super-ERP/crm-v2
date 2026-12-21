@@ -42,14 +42,11 @@ vi.mock("@/server/services/mailer", () => ({ scheduleOutboxDrain: vi.fn() }))
 
 import {
   createQuotation,
-  updateQuotation,
   submitQuotationForApproval,
   approveQuotation,
   returnApprovedQuotationToDraft,
-  sendQuotation,
-  setPrimaryQuotation,
 } from "@/app/(app)/quotations/actions"
-import { saveFunnelProducts, setFunnelDealScopeMode } from "@/server/services/funnel-products"
+import { saveFunnelProducts } from "@/server/services/funnel-products"
 import { saveBillingSchedule } from "@/server/services/billing-schedule"
 import { markQuotationWon, undoQuotationWon, type StoredFile } from "@/server/services/quotation-won"
 import { requestStageAdvance, decideApproval } from "@/server/services/stage"
@@ -165,11 +162,11 @@ describe.skipIf(!url)("Realised Quotations, BOM & Cycle 1 Fixes E2E (PostgreSQL)
     return { oppId, funnelId }
   }
 
-  async function buildSentQuotation(
+  async function buildApprovedQuotation(
     ctx: ServerContext,
     funnelId: string,
-    lines: Array<{ description: string; unitPrice: string; quantity?: string; accountId?: string | null }>,
-    opts?: { primary?: boolean; billToAccountId?: string | null; attentionContactId?: string | null; taxSettingId?: string | null }
+    bomIds: string[],
+    opts?: { billToAccountId?: string | null; attentionContactId?: string | null; taxSettingId?: string | null }
   ) {
     runtime.ctx = ctx
     const created = await createQuotation({
@@ -179,13 +176,7 @@ describe.skipIf(!url)("Realised Quotations, BOM & Cycle 1 Fixes E2E (PostgreSQL)
       notes: null,
       billToAccountId: opts?.billToAccountId ?? masterAcc,
       attentionContactId: opts?.attentionContactId ?? masterContact,
-      lines: lines.map((l) => ({
-        accountId: l.accountId ?? null,
-        description: l.description,
-        quantity: l.quantity ?? "1",
-        unitPrice: l.unitPrice,
-        discountAmount: "0",
-      })),
+      opportunityProductIds: bomIds,
     })
     if (!created.ok) throw new Error(created.error)
 
@@ -197,14 +188,42 @@ describe.skipIf(!url)("Realised Quotations, BOM & Cycle 1 Fixes E2E (PostgreSQL)
       const app = await approveQuotation(created.data.id)
       if (!app.ok) throw new Error(app.error)
     }
-    const sent = await sendQuotation(created.data.id)
-    if (!sent.ok) throw new Error(sent.error)
-    if (opts?.primary) {
-      const prim = await setPrimaryQuotation(created.data.id)
-      if (!prim.ok) throw new Error(prim.error)
-    }
     runtime.ctx = prevCtx
     return created.data.id
+  }
+
+  async function seedBom(
+    funnelId: string,
+    lines: Array<{ description: string; unitPrice: string; quantity?: string; accountId?: string | null }>
+  ) {
+    const existing = await pg<{
+      id: string
+      account_id: string | null
+      description: string
+      quantity: string
+      unit_price: string
+      discount: string
+    }[]>`SELECT id, account_id, description, quantity::text, unit_price::text, discount::text FROM opportunity_products WHERE funnel_id = ${funnelId} ORDER BY sort_order`
+    const saved = await inTx((tx) =>
+      saveFunnelProducts(tx, saCtx, funnelId, [
+        ...existing.map((e) => ({
+          id: e.id,
+          accountId: e.account_id,
+          description: e.description,
+          quantity: e.quantity,
+          unitPrice: e.unit_price,
+          discount: e.discount,
+        })),
+        ...lines.map((l) => ({
+          accountId: l.accountId ?? null,
+          description: l.description,
+          quantity: l.quantity ?? "1",
+          unitPrice: l.unitPrice,
+          discount: "0",
+        })),
+      ])
+    )
+    return saved.rows.slice(existing.length).map((r) => r.id)
   }
 
   const inTx = <T>(work: (tx: Tx) => Promise<T>): Promise<T> =>
@@ -335,17 +354,13 @@ describe.skipIf(!url)("Realised Quotations, BOM & Cycle 1 Fixes E2E (PostgreSQL)
 
   afterAll(() => dbHandle?.cleanup())
 
-  it("E2E 1: Normal 1-PO deal keeps synced BOM, Full realisation, and Undo reopens at 4a", async () => {
+  it("E2E 1: Normal 1-PO deal keeps BOM total, Full realisation, and Undo reopens at 4a", async () => {
     const { funnelId } = await createFreshDeal({ stageId: s4aId, estimatedAmount: "10000.00" })
-    const q1 = await buildSentQuotation(
-      repACtx,
-      funnelId,
-      [
-        { description: "License", unitPrice: "6000.00" },
-        { description: "Services", unitPrice: "4000.00" },
-      ],
-      { primary: true }
-    )
+    const bomIds = await seedBom(funnelId, [
+      { description: "License", unitPrice: "6000.00" },
+      { description: "Services", unitPrice: "4000.00" },
+    ])
+    const q1 = await buildApprovedQuotation(repACtx, funnelId, bomIds)
 
     await inTx((tx) =>
       saveBillingSchedule(tx, {
@@ -377,33 +392,29 @@ describe.skipIf(!url)("Realised Quotations, BOM & Cycle 1 Fixes E2E (PostgreSQL)
 
     const [qRow] = await pg`SELECT status::text, realisation_kind FROM quotations WHERE id = ${q1}`
     expect(qRow).toEqual({ status: "won", realisation_kind: "full" })
-    const [fRow] = await pg`SELECT status::text, amount::text, deal_scope_mode FROM funnels WHERE id = ${funnelId}`
-    expect(fRow).toEqual({ status: "won", amount: "10000.00", deal_scope_mode: "synced" })
+    const [fRow] = await pg`SELECT status::text, amount::text FROM funnels WHERE id = ${funnelId}`
+    expect(fRow).toEqual({ status: "won", amount: "10000.00" })
 
     const undone = await inTx((tx) =>
       undoQuotationWon(tx, saCtx, { quotationId: q1, reason: "Customer amended PO" })
     )
-    expect(undone).toMatchObject({ status: "sent", funnelReopened: true })
+    expect(undone).toMatchObject({ status: "approved", funnelReopened: true })
     const [qAfter] = await pg`SELECT status::text, realisation_kind FROM quotations WHERE id = ${q1}`
-    expect(qAfter).toEqual({ status: "sent", realisation_kind: null })
+    expect(qAfter).toEqual({ status: "approved", realisation_kind: null })
     const [fAfter] = await pg`SELECT status::text, current_stage_id FROM funnels WHERE id = ${funnelId}`
     expect(fAfter).toEqual({ status: "open", current_stage_id: s4aId })
   })
 
-  it("E2E 2: 5-Subsidiary progressive rollout keeps baseline Primary + RM 500k BOM and supports multi-Realised + staged Undo", async () => {
+  it("E2E 2: 5-Subsidiary progressive rollout keeps RM 500k BOM and supports multi-Realised + staged Undo", async () => {
     const { funnelId } = await createFreshDeal({ stageId: s4aId, estimatedAmount: "500000.00" })
-    const masterQ = await buildSentQuotation(
-      repACtx,
-      funnelId,
-      [
-        { description: "Sub 1 Bundle", unitPrice: "100000.00", accountId: sub1Acc },
-        { description: "Sub 2 Bundle", unitPrice: "100000.00", accountId: sub2Acc },
-        { description: "Sub 3 Bundle", unitPrice: "100000.00", accountId: sub3Acc },
-        { description: "Sub 4 Bundle", unitPrice: "100000.00", accountId: sub4Acc },
-        { description: "Sub 5 Bundle", unitPrice: "100000.00", accountId: sub5Acc },
-      ],
-      { primary: true }
-    )
+    const bomIds = await seedBom(funnelId, [
+      { description: "Sub 1 Bundle", unitPrice: "100000.00", accountId: sub1Acc },
+      { description: "Sub 2 Bundle", unitPrice: "100000.00", accountId: sub2Acc },
+      { description: "Sub 3 Bundle", unitPrice: "100000.00", accountId: sub3Acc },
+      { description: "Sub 4 Bundle", unitPrice: "100000.00", accountId: sub4Acc },
+      { description: "Sub 5 Bundle", unitPrice: "100000.00", accountId: sub5Acc },
+    ])
+    const masterQ = await buildApprovedQuotation(repACtx, funnelId, bomIds)
 
     await inTx((tx) =>
       saveBillingSchedule(tx, {
@@ -419,12 +430,10 @@ describe.skipIf(!url)("Realised Quotations, BOM & Cycle 1 Fixes E2E (PostgreSQL)
       })
     )
 
-    const qSub1 = await buildSentQuotation(
-      repACtx,
-      funnelId,
-      [{ description: "Sub 1 PO", unitPrice: "100000.00", accountId: sub1Acc }],
-      { billToAccountId: sub1Acc, attentionContactId: sub1Contact }
-    )
+    const qSub1 = await buildApprovedQuotation(repACtx, funnelId, [bomIds[0]], {
+      billToAccountId: sub1Acc,
+      attentionContactId: sub1Contact,
+    })
 
     const res1 = await inTx((tx) =>
       markQuotationWon(tx, repACtx, {
@@ -440,14 +449,12 @@ describe.skipIf(!url)("Realised Quotations, BOM & Cycle 1 Fixes E2E (PostgreSQL)
     expect(res1.outcome).toBe("moved")
 
     const [f1] = await pg`
-      SELECT status::text, amount::text, deal_scope_mode, primary_quotation_id
+      SELECT status::text, amount::text
       FROM funnels WHERE id = ${funnelId}
     `
     expect(f1).toEqual({
       status: "won",
       amount: "500000.00",
-      deal_scope_mode: "independent",
-      primary_quotation_id: masterQ,
     })
 
     const mAfterSub1 = await pg`
@@ -457,12 +464,10 @@ describe.skipIf(!url)("Realised Quotations, BOM & Cycle 1 Fixes E2E (PostgreSQL)
     expect(mAfterSub1[0]).toMatchObject({ title: "Sub 1 Go-Live", quotation_id: qSub1 })
     expect(mAfterSub1.slice(1).every((m) => m.quotation_id === masterQ)).toBe(true)
 
-    const qSub2 = await buildSentQuotation(
-      repACtx,
-      funnelId,
-      [{ description: "Sub 2 PO", unitPrice: "100000.00", accountId: sub2Acc }],
-      { billToAccountId: sub2Acc, attentionContactId: sub2Contact }
-    )
+    const qSub2 = await buildApprovedQuotation(repACtx, funnelId, [bomIds[1]], {
+      billToAccountId: sub2Acc,
+      attentionContactId: sub2Contact,
+    })
 
     const res2 = await inTx((tx) =>
       markQuotationWon(tx, repACtx, {
@@ -488,7 +493,7 @@ describe.skipIf(!url)("Realised Quotations, BOM & Cycle 1 Fixes E2E (PostgreSQL)
     const undo2 = await inTx((tx) =>
       undoQuotationWon(tx, saCtx, { quotationId: qSub2, reason: "Sub 2 deferred" })
     )
-    expect(undo2).toMatchObject({ status: "sent", funnelReopened: false })
+    expect(undo2).toMatchObject({ status: "approved", funnelReopened: false })
     expect((await pg`SELECT status::text FROM funnels WHERE id = ${funnelId}`)[0].status).toBe("won")
     expect((await pg`SELECT quotation_id FROM payment_milestones WHERE funnel_id = ${funnelId} AND title = 'Sub 2 Go-Live'`)[0].quotation_id).toBeNull()
 
@@ -496,27 +501,23 @@ describe.skipIf(!url)("Realised Quotations, BOM & Cycle 1 Fixes E2E (PostgreSQL)
     const undo1 = await inTx((tx) =>
       undoQuotationWon(tx, saCtx, { quotationId: qSub1, reason: "Sub 1 cancelled" })
     )
-    expect(undo1).toMatchObject({ status: "sent", funnelReopened: true })
+    expect(undo1).toMatchObject({ status: "approved", funnelReopened: true })
     expect((await pg`SELECT status::text, current_stage_id FROM funnels WHERE id = ${funnelId}`)[0]).toEqual({
       status: "open",
       current_stage_id: s4aId,
     })
   })
 
-  it("E2E 3: 5-Year contract mid-term cut (Unlock BOM) + Addendum + Undo", async () => {
+  it("E2E 3: 5-Year contract mid-term cut + Addendum + Undo", async () => {
     const { funnelId } = await createFreshDeal({ stageId: s4aId, estimatedAmount: "500000.00" })
-    const q5y = await buildSentQuotation(
-      repACtx,
-      funnelId,
-      [
-        { description: "Year 1", unitPrice: "100000.00" },
-        { description: "Year 2", unitPrice: "100000.00" },
-        { description: "Year 3", unitPrice: "100000.00" },
-        { description: "Year 4", unitPrice: "100000.00" },
-        { description: "Year 5", unitPrice: "100000.00" },
-      ],
-      { primary: true }
-    )
+    const bomIds = await seedBom(funnelId, [
+      { description: "Year 1", unitPrice: "100000.00" },
+      { description: "Year 2", unitPrice: "100000.00" },
+      { description: "Year 3", unitPrice: "100000.00" },
+      { description: "Year 4", unitPrice: "100000.00" },
+      { description: "Year 5", unitPrice: "100000.00" },
+    ])
+    const q5y = await buildApprovedQuotation(repACtx, funnelId, bomIds)
 
     const savedSchedule = await inTx((tx) =>
       saveBillingSchedule(tx, {
@@ -550,18 +551,6 @@ describe.skipIf(!url)("Realised Quotations, BOM & Cycle 1 Fixes E2E (PostgreSQL)
       WHERE id IN (${savedSchedule[0].id}, ${savedSchedule[1].id})
     `
 
-    // Synced Closed Won Funnel blocks editing BOM before Unlock.
-    await expect(
-      inTx((tx) =>
-        saveFunnelProducts(tx, saCtx, funnelId, [
-          { description: "Y1", quantity: "1", unitPrice: "100000.00", discount: "0" },
-        ])
-      )
-    ).rejects.toThrow("Unlock BOM first")
-
-    // Unlock BOM -> switch to independent.
-    await inTx((tx) => setFunnelDealScopeMode(tx, saCtx, funnelId, "independent"))
-
     // Reducing BOM below invoiced RM 200k is blocked.
     await expect(
       inTx((tx) =>
@@ -571,9 +560,9 @@ describe.skipIf(!url)("Realised Quotations, BOM & Cycle 1 Fixes E2E (PostgreSQL)
       )
     ).rejects.toThrow("cannot be less than already invoiced milestones")
 
-    // Edit Y3..Y5 down to RM 80k each -> BOM RM 440k.
+    // Edit Y3..Y5 down to RM 80k each -> BOM RM 440k directly.
     const existingRows = await pg`
-      SELECT id, description, quotation_id FROM opportunity_products
+      SELECT id, description FROM opportunity_products
       WHERE funnel_id = ${funnelId} ORDER BY sort_order
     `
     await inTx((tx) =>
@@ -592,7 +581,7 @@ describe.skipIf(!url)("Realised Quotations, BOM & Cycle 1 Fixes E2E (PostgreSQL)
     )
     expect((await pg`SELECT amount::text FROM funnels WHERE id = ${funnelId}`)[0].amount).toBe("440000.00")
 
-    // Update unlocked Y3..Y5 milestones cleanly using saveFunnelBillingScheduleAction in independent mode.
+    // Update unlocked Y3..Y5 milestones cleanly using saveFunnelBillingScheduleAction.
     runtime.ctx = saCtx
     const scheduleRes = await saveFunnelBillingScheduleAction(funnelId, [
       { id: savedSchedule[0].id, title: "Y1 Billing", amount: "100000.00", expectedInvoiceMonth: "January", expectedInvoiceYear: 2027 },
@@ -603,10 +592,29 @@ describe.skipIf(!url)("Realised Quotations, BOM & Cycle 1 Fixes E2E (PostgreSQL)
     ])
     expect(scheduleRes.ok).toBe(true)
 
-    // Realise Addendum RM 30k -> appends BOM + Addendum milestone -> RM 470k total.
-    const qAdd = await buildSentQuotation(repACtx, funnelId, [
-      { description: "Extra Managed Services", unitPrice: "30000.00" },
-    ])
+    // Add RM 30k BOM line (spawns draft automatically) and realise it as Addendum -> RM 470k total.
+    const addendumSaved = await inTx((tx) =>
+      saveFunnelProducts(tx, saCtx, funnelId, [
+        ...existingRows.map((r, i) => ({
+          id: r.id,
+          description: r.description,
+          quantity: "1",
+          unitPrice: i < 2 ? "100000.00" : "80000.00",
+          discount: "0",
+        })),
+        { description: "Extra Managed Services", quantity: "1", unitPrice: "30000.00", discount: "0" },
+      ])
+    )
+    expect(addendumSaved.triggeredQuotations).toHaveLength(1)
+    const qAdd = addendumSaved.triggeredQuotations[0].id
+    runtime.ctx = mgrCtx
+    const subAdd = await submitQuotationForApproval(qAdd)
+    if (!subAdd.ok) throw new Error(subAdd.error)
+    if (subAdd.data.status !== "approved") {
+      const appAdd = await approveQuotation(qAdd)
+      if (!appAdd.ok) throw new Error(appAdd.error)
+    }
+
     await inTx((tx) =>
       markQuotationWon(tx, saCtx, {
         quotationId: qAdd,
@@ -623,133 +631,45 @@ describe.skipIf(!url)("Realised Quotations, BOM & Cycle 1 Fixes E2E (PostgreSQL)
     expect((await pg`SELECT coalesce(sum(total_price),0)::numeric(14,2)::text AS sum FROM opportunity_products WHERE funnel_id=${funnelId}`)[0].sum).toBe("470000.00")
     expect((await pg`SELECT coalesce(sum(amount),0)::numeric(14,2)::text AS sum FROM payment_milestones WHERE funnel_id=${funnelId} AND deleted_at IS NULL`)[0].sum).toBe("470000.00")
 
-    // Undo Addendum -> removes addendum scope & soft-deletes addendum milestone -> back to RM 440k.
+    // Undo Addendum -> soft-deletes addendum milestone while BOM stays RM 470k.
     const undoAdd = await inTx((tx) =>
       undoQuotationWon(tx, saCtx, { quotationId: qAdd, reason: "Addendum superseded" })
     )
     expect(undoAdd.funnelReopened).toBe(false)
-    expect((await pg`SELECT amount::text FROM funnels WHERE id = ${funnelId}`)[0].amount).toBe("440000.00")
-    expect((await pg`SELECT coalesce(sum(total_price),0)::numeric(14,2)::text AS sum FROM opportunity_products WHERE funnel_id=${funnelId}`)[0].sum).toBe("440000.00")
     expect((await pg`SELECT coalesce(sum(amount),0)::numeric(14,2)::text AS sum FROM payment_milestones WHERE funnel_id=${funnelId} AND deleted_at IS NULL`)[0].sum).toBe("440000.00")
   })
 
-  it("E2E 4: Option A+ milestone auto-sync, 2+ warning preservation, Return-to-Draft rules & below-4a deferred seeding", async () => {
+  it("E2E 4: Return-to-Draft rules, BOM-triggered revisions & below-4a deferred seeding", async () => {
     const { funnelId } = await createFreshDeal({ stageId: s4aId, estimatedAmount: "1000.00" })
+    const bomIds = await seedBom(funnelId, [{ description: "Core Suite", unitPrice: "1000.00" }])
+    const qId = await buildApprovedQuotation(repACtx, funnelId, bomIds)
+
+    // Return-to-Draft allowed on Approved quotation on open Funnel.
     runtime.ctx = repACtx
-    const q = await createQuotation({
-      funnelId,
-      taxSettingId: null,
-      validUntil: null,
-      notes: null,
-      billToAccountId: masterAcc,
-      attentionContactId: masterContact,
-      lines: [{ description: "Core Suite", quantity: "1", unitPrice: "1000.00", discountAmount: "0" }],
-    })
-    if (!q.ok) throw new Error(q.error)
-
-    runtime.ctx = mgrCtx
-    const sub1 = await submitQuotationForApproval(q.data.id)
-    expect(sub1.ok).toBe(true)
-    if (sub1.ok && sub1.data.status !== "approved") {
-      expect((await approveQuotation(q.data.id)).ok).toBe(true)
-    }
-    expect((await setPrimaryQuotation(q.data.id)).ok).toBe(true)
-
-    // 1 unlocked milestone: editing Approved Primary quotation (via manageAny / Draft return -> edit) auto-syncs the 1 milestone!
-    const [mSingle] = await pg`
-      INSERT INTO payment_milestones (tenant_id, funnel_id, quotation_id, title, amount, expected_invoice_month, expected_invoice_year, sort_order)
-      VALUES (${tenant}, ${funnelId}, ${q.data.id}, 'Single M1', 1000.00, 'April', 2027, 0)
-      RETURNING id
-    `
-    const [firstLine] = await pg`SELECT id FROM quotation_line_items WHERE quotation_id = ${q.data.id} ORDER BY sort_order LIMIT 1`
-    runtime.ctx = saCtx
-    const cut1 = await updateQuotation(q.data.id, {
-      quoteDate: today,
-      taxSettingId: null,
-      validUntil: null,
-      notes: null,
-      billToAccountId: masterAcc,
-      attentionContactId: masterContact,
-      lines: [{ lineId: firstLine.id, description: "Core Suite Updated", quantity: "1", unitPrice: "1500.00", discountAmount: "0" }],
-    })
-    expect(cut1.ok).toBe(true)
-    expect((await pg`SELECT amount::text FROM payment_milestones WHERE id = ${mSingle.id}`)[0].amount).toBe("1500.00")
-    expect((await pg`SELECT amount::text FROM funnels WHERE id = ${funnelId}`)[0].amount).toBe("1500.00")
-
-    // Split into 2 unlocked milestones (750 + 750) -> price edit to 1200 leaves both untouched (no crash/block).
-    await inTx((tx) =>
-      saveBillingSchedule(tx, {
-        funnelId,
-        quotationId: q.data.id,
-        rows: [
-          { title: "Inst 1", amount: "750.00", expectedInvoiceMonth: "April", expectedInvoiceYear: 2027 },
-          { title: "Inst 2", amount: "750.00", expectedInvoiceMonth: "May", expectedInvoiceYear: 2027 },
-        ],
-      })
-    )
-    const cut2 = await updateQuotation(q.data.id, {
-      quoteDate: today,
-      taxSettingId: null,
-      validUntil: null,
-      notes: null,
-      billToAccountId: masterAcc,
-      attentionContactId: masterContact,
-      lines: [{ description: "Core Suite Cut", quantity: "1", unitPrice: "1200.00", discountAmount: "0" }],
-    })
-    expect(cut2.ok).toBe(true)
-    const afterCut2 = await pg`SELECT amount::text FROM payment_milestones WHERE funnel_id=${funnelId} AND deleted_at IS NULL ORDER BY sort_order`
-    expect(afterCut2.map((r) => r.amount)).toEqual(["750.00", "750.00"])
-
-    // Return-to-Draft allowed on Approved Primary with 0 invoiced milestones.
-    runtime.ctx = repACtx
-    const retOk = await returnApprovedQuotationToDraft(q.data.id)
+    const retOk = await returnApprovedQuotationToDraft(qId)
     expect(retOk.ok).toBe(true)
 
-    // Re-approve, set primary, re-link, mark Inst 1 as invoiced -> cutting below 750 or returning to draft must block!
+    // Re-approve, edit BOM -> old approved stays approved + marked superseded, new Draft created.
     runtime.ctx = mgrCtx
-    const sub2 = await submitQuotationForApproval(q.data.id)
+    const sub2 = await submitQuotationForApproval(qId)
     expect(sub2.ok).toBe(true)
     if (sub2.ok && sub2.data.status !== "approved") {
-      expect((await approveQuotation(q.data.id)).ok).toBe(true)
+      expect((await approveQuotation(qId)).ok).toBe(true)
     }
-    expect((await setPrimaryQuotation(q.data.id)).ok).toBe(true)
-    await inTx((tx) =>
-      saveBillingSchedule(tx, {
-        funnelId,
-        quotationId: q.data.id,
-        rows: [
-          { title: "Inst 1", amount: "600.00", expectedInvoiceMonth: "April", expectedInvoiceYear: 2027 },
-          { title: "Inst 2", amount: "600.00", expectedInvoiceMonth: "May", expectedInvoiceYear: 2027 },
-        ],
-      })
+    const edited = await inTx((tx) =>
+      saveFunnelProducts(tx, saCtx, funnelId, [
+        { id: bomIds[0], description: "Core Suite Updated", quantity: "1", unitPrice: "1500.00", discount: "0" },
+      ])
     )
-    await pg`UPDATE payment_milestones SET status = 'invoiced' WHERE funnel_id = ${funnelId} AND deleted_at IS NULL AND title = 'Inst 1'`
-
-    runtime.ctx = saCtx
-    const cutBlocked = await updateQuotation(q.data.id, {
-      quoteDate: today,
-      taxSettingId: null,
-      validUntil: null,
-      notes: null,
-      billToAccountId: masterAcc,
-      attentionContactId: masterContact,
-      lines: [{ description: "Too Low", quantity: "1", unitPrice: "500.00", discountAmount: "0" }],
-    })
-    expect(cutBlocked.ok).toBe(false)
-    expect(!cutBlocked.ok ? cutBlocked.error : "").toContain("invoiced")
-
-    const retBlocked = await returnApprovedQuotationToDraft(q.data.id)
-    expect(retBlocked.ok).toBe(false)
-    expect(!retBlocked.ok ? retBlocked.error : "").toContain("Invoiced or finance-locked")
+    expect(edited.triggeredQuotations).toHaveLength(1)
+    const [oldQ] = await pg`SELECT status::text, bom_superseded_at FROM quotations WHERE id = ${qId}`
+    expect(oldQ.status).toBe("approved")
+    expect(oldQ.bom_superseded_at).not.toBeNull()
 
     // Below-4a Won request: rejection leaves 0 orphan milestones; approval seeds milestone.
     const { funnelId: fBelow } = await createFreshDeal({ stageId: s3bId, estimatedAmount: "2000.00" })
-    const qBelow = await buildSentQuotation(
-      repACtx,
-      fBelow,
-      [{ description: "Below 4a Package", unitPrice: "2000.00" }],
-      { primary: true }
-    )
+    const belowBom = await seedBom(fBelow, [{ description: "Below 4a Package", unitPrice: "2000.00" }])
+    const qBelow = await buildApprovedQuotation(repACtx, fBelow, belowBom)
 
     const req1 = await inTx((tx) =>
       markQuotationWon(tx, repACtx, {
@@ -786,12 +706,8 @@ describe.skipIf(!url)("Realised Quotations, BOM & Cycle 1 Fixes E2E (PostgreSQL)
 
   it("E2E 5: RM 0.00 / 100%-FOC quotation advances to 4a and closes Realised with 0 payment milestones", async () => {
     const { funnelId } = await createFreshDeal({ stageId: s3bId, projectCode: null, estimatedAmount: null })
-    const qFoc = await buildSentQuotation(
-      repACtx,
-      funnelId,
-      [{ description: "100% FOC Starter Pack", unitPrice: "0.00" }],
-      { primary: true }
-    )
+    const focBom = await seedBom(funnelId, [{ description: "100% FOC Starter Pack", unitPrice: "0.00" }])
+    const qFoc = await buildApprovedQuotation(repACtx, funnelId, focBom)
 
     // Advance 3b -> 4a with 0 payment milestones on a zero-value deal (passes estimate & expectedInvoice stage gates).
     const adv4a = await requestStageAdvance(mgrCtx, {

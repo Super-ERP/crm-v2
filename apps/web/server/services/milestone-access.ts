@@ -23,9 +23,10 @@ export async function milestoneReadScope(tx: Tx, ctx: ServerContext, includeInvo
       and ((${includeInvoicedHistory} and ${paymentMilestones.status} = 'invoiced') or (
         mf.deleted_at is null and mf.status in ('open', 'won')
         and ${paymentMilestones.expectedInvoiceMonth} is not null and ${paymentMilestones.expectedInvoiceYear} is not null
-        and exists(select 1 from quotations prepared where prepared.id = mf.primary_quotation_id
+        and exists(select 1 from quotations prepared where prepared.funnel_id = mf.id
           and prepared.id = ${paymentMilestones.quotationId} and prepared.tenant_id = mf.tenant_id
-          and prepared.deleted_at is null and prepared.status in ('approved', 'sent', 'won'))
+          and prepared.deleted_at is null and prepared.status in ('approved', 'won')
+          and prepared.bom_superseded_at is null)
       ) or (
         mf.deleted_at is null and (
           (mf.status = 'won' and ms.kind = 'WON') or

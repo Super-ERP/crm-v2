@@ -41,8 +41,8 @@ export type WonRequestPayload = {
 /** Shown when a quotation with a pending Won request is edited or changes status. */
 export const PENDING_WON_LOCK_MESSAGE = "This quotation is Won — waiting for approval. Ask your manager to decide, or cancel the request first."
 
-/** Statuses Mark as Won may start from (draft, approved and expired are Sales Admin only). */
-export const WON_STARTABLE_STATUSES: readonly QuotationStatus[] = ["draft", "approved", "sent", "expired"]
+/** Statuses Mark as Won may start from (draft and expired are Sales Admin only). */
+export const WON_STARTABLE_STATUSES: readonly QuotationStatus[] = ["draft", "approved", "expired"]
 
 /** Validate a user-entered acceptance date (YYYY-MM-DD). Returns an error or null. */
 export function acceptanceDateError(date: string, today: string, quoteDate: string | null): string | null {
@@ -62,26 +62,25 @@ export function backfillAcceptanceDate(closeDate: string | null, quoteDate: stri
   return date
 }
 
-export type BackfillAction = "accept" | "switch_primary" | "skip"
+export type BackfillAction = "accept" | "skip"
 
 export function classifyBackfill(input: {
-  primaryStatus: QuotationStatus | null
-  acceptedOtherId: string | null
+  hasWonQuotation: boolean
+  candidateStatus: QuotationStatus | null
 }): { action: BackfillAction; reason: string } {
-  if (input.primaryStatus === "won") return { action: "skip", reason: "Already Won" }
-  if (input.acceptedOtherId) return { action: "switch_primary", reason: "A Won quotation exists; make it primary" }
-  if (!input.primaryStatus) return { action: "skip", reason: "No primary quotation — review first" }
-  if (input.primaryStatus === "sent" || input.primaryStatus === "approved" || input.primaryStatus === "expired") return { action: "accept", reason: "Mark as Won" }
-  if (input.primaryStatus === "draft") return { action: "skip", reason: "Draft — review first" }
-  if (input.primaryStatus === "pending_approval") return { action: "skip", reason: "Waiting for approval — review first" }
-  return { action: "skip", reason: `Primary quotation is ${input.primaryStatus} — review first` }
+  if (input.hasWonQuotation) return { action: "skip", reason: "Already Won" }
+  if (!input.candidateStatus) return { action: "skip", reason: "No quotation — review first" }
+  if (input.candidateStatus === "approved" || input.candidateStatus === "expired") return { action: "accept", reason: "Mark as Won" }
+  if (input.candidateStatus === "draft") return { action: "skip", reason: "Draft — review first" }
+  if (input.candidateStatus === "pending_approval") return { action: "skip", reason: "Waiting for approval — review first" }
+  return { action: "skip", reason: `Quotation is ${input.candidateStatus} — review first` }
 }
 
 export type WonCheckCode =
-  | "deleted" | "status" | "pending_approval" | "funnel_closed" | "currency_mismatch" | "lapsed" | "no_proof"
+  | "deleted" | "status" | "pending_approval" | "bom_outdated" | "funnel_closed" | "currency_mismatch" | "lapsed" | "no_proof"
   | "other_won" | "existing_realised" | "zero_value" | "funnel_already_won" | "needs_approval" | "nature" | "project_code" | "account_code"
   | "stage_fields" | "relink" | "billing_mismatch" | "seed_milestone" | "replace_pending" | "date"
-  | "becomes_primary" | "funnel_only" | "no_won_stage" | "stage_permission"
+  | "funnel_only" | "no_won_stage" | "stage_permission"
 export type WonCheck = { code: WonCheckCode; level: "blocker" | "warning" | "info"; message: string }
 
 export type WonCheckInput = {
@@ -102,7 +101,10 @@ export type WonCheckInput = {
   realisationKind?: RealisationKind
   /** Net total ex-tax equals RM 0.00 (Decision 3: zero payment milestones needed). */
   zeroValue?: boolean
-  /** Primary quotation currency mismatches the parent Funnel currency. */
+  /** Quotation was replaced by a newer draft after BOM changed. */
+  bomOutdated?: boolean
+  newerQuoteNumber?: string | null
+  /** Quotation currency mismatches the parent Funnel currency. */
   currencyMismatch?: { quoteCurrency: string; funnelCurrency: string } | null
   /** Below 4a and the actor can't move the Funnel directly. */
   needsApproval: boolean
@@ -115,16 +117,11 @@ export type WonCheckInput = {
     count: number
     relinkable: number
     totalMatches: boolean
-    /** The rows are planned against this other quotation and can't follow this one yet (a Won request on a Draft / Expired, non-Primary quotation). */
     plannedAgainst?: string | null
   }
   pendingRequestStageName: string | null
   /** Another quotation's pending Won request on this Funnel, which this Mark as Won replaces. */
   pendingWonQuoteNumber?: string | null
-  /** A Won request makes this quotation the Primary one at request time. */
-  becomesPrimaryQuoteNumber?: string | null
-  /** The Funnel products follow this other (Primary) quotation and don't add up to this one. */
-  productsFollowQuoteNumber?: string | null
   /** The Funnel's pipeline has no Closed Won stage to move to. */
   noWonStage?: boolean
   /** The actor lacks both `stage.advance` and `quotation.manage_any`, one of which moving (or requesting to move) the Funnel needs. */
@@ -137,12 +134,19 @@ export function isFunnelOnlyWon(status: QuotationStatus, funnelStatus: string): 
 }
 
 /** Whether the Mark as Won button should show at all. */
-export function canSeeMarkAsWon(status: QuotationStatus, funnelStatus: string, manageAny: boolean, lapsed: boolean): boolean {
+export function canSeeMarkAsWon(
+  status: QuotationStatus,
+  funnelStatus: string,
+  manageAny: boolean,
+  lapsed: boolean,
+  bomOutdated = false
+): boolean {
+  if (bomOutdated) return false
   if (funnelStatus !== "open" && funnelStatus !== "won") return false
   // Already Won on an open Funnel: Mark as Won again only closes the Funnel.
   if (status === "won") return funnelStatus === "open"
   if (manageAny) return WON_STARTABLE_STATUSES.includes(status)
-  return status === "sent" && !lapsed
+  return status === "approved" && !lapsed
 }
 
 /** Everything the Mark as Won dialog should tell the user, blockers first, then warnings, then info. */
@@ -153,11 +157,20 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
   const funnelOnly = isFunnelOnlyWon(i.status, i.funnelStatus)
 
   if (i.deleted) add("blocker", "deleted", "This quotation has been deleted.")
+  if (i.bomOutdated && !funnelOnly) {
+    add(
+      "blocker",
+      "bom_outdated",
+      i.newerQuoteNumber
+        ? `A newer quotation (${i.newerQuoteNumber}) was created after the BOM was updated. Approve and mark ${i.newerQuoteNumber} as Won instead.`
+        : "This quotation no longer matches the current BOM. Approve an updated quotation first."
+    )
+  }
   if (funnelOnly) { /* no quotation-side checks */ }
   else if (i.status === "won") add("blocker", "status", "This quotation is already Won.")
   else if (i.status === "pending_approval") add("blocker", "pending_approval", "This quotation is waiting for approval. Decide or recall the approval first.")
   else if (i.status === "rejected" || i.status === "void") add("blocker", "status", `A ${i.status} quotation can’t be marked as Won. Create a revision instead.`)
-  else if (!i.manageAny && i.status !== "sent") add("blocker", "status", "Only a sent quotation can be marked as Won. Ask Sales Admin to mark this one.")
+  else if (!i.manageAny && i.status !== "approved") add("blocker", "status", "Only an approved quotation can be marked as Won. Get it approved first or ask Sales Admin.")
   else if (!WON_STARTABLE_STATUSES.includes(i.status)) add("blocker", "status", "This quotation can’t be marked as Won.")
 
   if (i.funnelStatus === "lost" || i.funnelStatus === "on_hold") {
@@ -238,9 +251,6 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
         ? "Plan the baseline payment milestones so they match BOM before closing this open Funnel with an addendum."
         : "The billing schedule total doesn’t match BOM. Adjust the payment milestones so they add up.")
   }
-  if (realisationKind === "full" && i.productsFollowQuoteNumber) {
-    add("blocker", "billing_mismatch", `BOM follows ${i.productsFollowQuoteNumber} and doesn’t add up to this quotation. Adjust BOM first.`)
-  }
 
   if (lapsed && i.manageAny) {
     add("warning", "lapsed", `This quotation’s Valid Until date lapsed on ${i.validUntil}. Marking it as Won will be recorded in the audit log.`)
@@ -251,7 +261,6 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
 
   if (funnelOnly) add("info", "funnel_only", "This quotation is already Realised (Won). Marking it again only moves the Funnel to Closed Won.")
   if (i.funnelStatus === "won") add("info", "funnel_already_won", "The Funnel is already Closed Won; only this quotation is marked Realised.")
-  if (i.becomesPrimaryQuoteNumber) add("info", "becomes_primary", `${i.becomesPrimaryQuoteNumber} becomes the Primary quotation now.`)
   if (i.missingNature) add("info", "nature", "Choose the Project Nature below. It is needed to close the Funnel.")
   if (i.missingProjectCode) add("info", "project_code", "Enter the Project Code below. It is needed to close the Funnel.")
   if (realisationKind === "full" && i.milestones.count > 0 && i.milestones.relinkable > 0 && i.milestones.totalMatches) {
@@ -289,22 +298,18 @@ export function wonSuccessTitle(quoteNumber: string, outcome: "moved" | "approva
 }
 
 /**
- * Where a move to a Closed Won stage must go. A Funnel with a Primary quotation
- * that isn't Won closes through Mark as Won ("mark_won"); a Primary that is
- * already Won, a Funnel with no Primary, or no quotations at all keeps the
- * plain stage move (the billing gate already requires a Primary at 4A/Won).
+ * Where a move to a Closed Won stage must go.
  */
 export function closedWonRoute(input: {
   targetKind: string
-  primaryQuotationStatus: QuotationStatus | null
-  hasQuotations: boolean
-}): "mark_won" | "stage_move" | "already_won" {
+  hasEligibleQuote: boolean
+  hasAnyQuote: boolean
+}): "mark_won" | "no_eligible_quote" | "stage_move" {
   if (input.targetKind !== "WON") return "stage_move"
-  if (input.primaryQuotationStatus === null) return "stage_move"
-  return input.primaryQuotationStatus === "won" ? "already_won" : "mark_won"
+  return input.hasEligibleQuote ? "mark_won" : "no_eligible_quote"
 }
 
-/** Server error when a plain stage move to Closed Won is attempted past a live Primary quotation. */
+/** Server error when a plain stage move to Closed Won is attempted past an approved quotation. */
 export function wonStageMoveBlockedMessage(quoteNumber: string): string {
   return `Use Mark as Won on ${quoteNumber} to close this Funnel.`
 }

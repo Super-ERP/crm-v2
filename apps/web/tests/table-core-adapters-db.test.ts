@@ -40,7 +40,7 @@ const url=process.env.TEST_DATABASE_ADMIN_URL
    await client`insert into pipelines (id,tenant_id,name,is_default) values (${pipeline},'qm','Default',true)`
    await client`insert into pipeline_stages (id,tenant_id,pipeline_id,name,code,kind) values (${stage},'qm',${pipeline},'4A','4a','OPEN')`
    await client`insert into funnels (id,tenant_id,name,opportunity_id,account_id,pipeline_id,current_stage_id,owner_member_id,status,currency,estimated_amount,expected_close_date,project_code) values (${funnel},'qm','Target funnel',${opp},${account},${pipeline},${stage},'rep','open','MYR',100,'2026-12-31','CODE-1')`
-   await client`insert into quotations (id,tenant_id,quote_number,funnel_id,status,currency,total,is_primary) values (${quote},'qm','Target quote',${funnel},'draft','MYR',100,true)`
+   await client`insert into quotations (id,tenant_id,quote_number,funnel_id,status,currency,total) values (${quote},'qm','Target quote',${funnel},'draft','MYR',100)`
    for(let index=0;index<60;index++)await client`insert into leads (id,tenant_id,name,owner_member_id,status) values (${randomUUID()},'qm',${`Lead ${String(index).padStart(2,'0')}`},${index<50?'rep':'hidden'},'new')`
    const tx=drizzle(client) as unknown as Tx;runtime.tx=tx;runtime.ctx=ctx
    const rootTables={leads:schema.leads,accounts:schema.accounts,persons:schema.persons,opportunities:schema.opportunities,funnel:schema.funnels,quotations:schema.quotations,products:schema.products,projects:schema.projects,'payment-milestones':schema.paymentMilestones,'sales-orders':schema.salesOrders,'finance-sale':schema.financeDocs,'finance-purchase':schema.financeDocs}
@@ -54,7 +54,7 @@ const url=process.env.TEST_DATABASE_ADMIN_URL
     ()=>personsList(tx,ctx,{limit:25,offset:0,query:{...query,filterTree:tree('primary',true,'equals')}}),
     ()=>opportunitiesList(tx,ctx,{limit:25,offset:0,query:{...query,filterTree:tree('projectCodes','CODE-1')}}),
     ()=>funnelsList(tx,ctx,{limit:25,offset:0,query:{...query,filterTree:tree('expectedCloseDate',2026,'year')}}),
-    ()=>quotationsList(tx,ctx,{limit:25,offset:0,query:{filterTree:tree('primary',true,'equals')}}),
+    ()=>quotationsList(tx,ctx,{limit:25,offset:0,query:{filterTree:tree('quoteNumber','Target quote')}}),
    ]
    for(const run of cases){const result=await run();expect(result.total).toBe(1);expect(result.rows).toHaveLength(1)}
    await client`update opportunities set total_estimated_funnel_amount=null,currency='EUR',estimated_totals_by_currency='[{"currency":"MYR","total":"100"},{"currency":"USD","total":"200"}]'::jsonb where id=${opp}`

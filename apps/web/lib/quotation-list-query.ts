@@ -11,7 +11,7 @@ const SORT_COLUMNS = new Set([
   "lineItemCount", "subtotal", "taxTotal", "total", "status", "validUntil",
 ])
 const STATUSES = new Set<QuotationStatus>([
-  "draft", "pending_approval", "approved", "sent", "won", "rejected", "expired", "void",
+  "draft", "pending_approval", "approved", "won", "rejected", "expired", "void",
 ])
 
 export function normalizeQuotationListQuery(input: ServerTableQuery) {

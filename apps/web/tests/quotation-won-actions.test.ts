@@ -34,7 +34,6 @@ vi.mock("@/server/services/quotation-won", () => ({
   getWonPreflight: mocks.getWonPreflight,
   markQuotationWon: mocks.markQuotationWon,
   undoQuotationWon: mocks.undoQuotationWon,
-  switchToWonPrimary: vi.fn(),
 }))
 
 import { getWonPreflightAction, markQuotationWonAction, undoQuotationWonAction } from "@/app/(app)/quotations/won-actions"
@@ -132,9 +131,9 @@ describe("Mark as Won actions", () => {
   })
 
   it("undoQuotationWonAction needs the undo right and drains the reopen notifications", async () => {
-    mocks.undoQuotationWon.mockResolvedValue({ funnelId: "funnel-1", status: "sent", funnelReopened: true, outboxIds: ["outbox-3"] })
+    mocks.undoQuotationWon.mockResolvedValue({ funnelId: "funnel-1", status: "approved", funnelReopened: true, outboxIds: ["outbox-3"] })
     const result = await undoQuotationWonAction("quote-1", "Wrong quotation")
-    expect(result).toEqual({ ok: true, data: { status: "sent", funnelReopened: true } })
+    expect(result).toEqual({ ok: true, data: { status: "approved", funnelReopened: true } })
     expect(mocks.withTenant).toHaveBeenCalledWith("quotation.acceptance_undo", expect.any(Function))
     expect(mocks.undoQuotationWon).toHaveBeenCalledWith(tx, ctx, { quotationId: "quote-1", reason: "Wrong quotation" })
     expect(mocks.scheduleOutboxDrain).toHaveBeenCalledWith("tenant-1", ["outbox-3"])

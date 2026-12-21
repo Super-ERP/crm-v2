@@ -8,9 +8,9 @@ import { activeProjectCodeFunnel } from "@/server/services/project-code-visibili
 import {
   listFunnelProducts,
   saveFunnelProducts,
-  setFunnelDealScopeMode,
   type FunnelProductRow,
   type FunnelProductInput,
+  type SaveFunnelProductsResult,
 } from "@/server/services/funnel-products"
 import { getAccountFamily, type AccountFamilyMember } from "@/server/services/account-family"
 import { isPureResellerAccount, PURE_RESELLER_DEAL_ERROR } from "@/lib/account-kind"
@@ -93,7 +93,7 @@ import {
 import { normalizeRecordListQuery } from "@/lib/record-list-query"
 import type { ServerTableQuery } from "@/lib/table-pagination"
 import type { QuotationStatus } from "@/lib/quotation-transitions"
-import { closedWonRoute, wonStageMoveBlockedMessage } from "@/lib/quotation-won"
+import { wonStageMoveBlockedMessage } from "@/lib/quotation-won"
 
 export type PartyInput = {
   partnerEntityId: string
@@ -276,8 +276,6 @@ export type OpportunityListRow = {
   stageSortOrder: number
   pipelineId: string
   pipelineIsDefault: boolean
-  primaryQuotationId: string | null
-  primaryQuotationNumber?: string | null
   projectNatureCode: string | null
   projectNatures: string[] | null
   pain: string | null
@@ -393,7 +391,8 @@ export type OpportunityDetail = {
     total: string
     currency: string
     taxInclusive: boolean
-    isPrimary: boolean
+    bomSupersededAt: Date | null
+    bomSupersededById: string | null
     realisationKind: string | null
     validUntil: string | null
     deletedAt: Date | null
@@ -1069,23 +1068,21 @@ export async function updateOpportunity(
       existing.currency
     )
 
-    // The primary quotation freezes its currency at creation and is never
-    // re-snapshotted, so a divergent opportunity currency would have the same
-    // money reported under two currencies (and re-denominated with no FX in the
-    // forecast/pipeline views). Reject a currency change while a differing,
-    // non-deleted primary quotation exists.
-    if (existing.primaryQuotationId) {
-      const [pq] = await tx
-        .select({ currency: quotations.currency })
-        .from(quotations)
-        .where(
-          and(
-            eq(quotations.id, existing.primaryQuotationId),
-            isNull(quotations.deletedAt)
-          )
+    // Approved and won quotations freeze their currency at creation, so reject
+    // a Funnel currency change while a live approved or won quotation exists.
+    const [lockedQuote] = await tx
+      .select({ currency: quotations.currency })
+      .from(quotations)
+      .where(
+        and(
+          eq(quotations.funnelId, id),
+          inArray(quotations.status, ["approved", "won"]),
+          isNull(quotations.deletedAt)
         )
-        .limit(1)
-      assertCurrencyLock(resolvedCurrency, existing.currency, pq?.currency)
+      )
+      .limit(1)
+    if (lockedQuote) {
+      assertCurrencyLock(resolvedCurrency, existing.currency, lockedQuote.currency)
     }
 
     // Resolve the party list against the effective intercompany flag: a
@@ -1395,40 +1392,21 @@ export async function listOpportunityProducts(
 
 export async function saveFunnelProductsAction(
   funnelId: string,
-  rows: FunnelProductInput[],
-  opts?: { autoUnlock?: boolean }
-): Promise<ActionResult<OpportunityProductRow[]>> {
+  rows: FunnelProductInput[]
+): Promise<ActionResult<SaveFunnelProductsResult>> {
   return runAction(async () => {
     const saved = await withTenant(PERMISSIONS.OPPORTUNITY_VIEW, (tx, ctx) => {
       if (!ctx.can(PERMISSIONS.OPPORTUNITY_UPDATE) && !ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY)) {
         throw new Error("FORBIDDEN: not permitted to manage BOM")
       }
-      return saveFunnelProducts(tx, ctx, funnelId, rows, opts)
+      return saveFunnelProducts(tx, ctx, funnelId, rows)
     })
     revalidatePath("/funnel")
     revalidatePath(`/funnel/${funnelId}`)
     revalidatePath("/quotations")
-    if (opts?.autoUnlock) revalidatePath("/payment-milestones")
-    return saved
-  })
-}
-
-export async function setFunnelDealScopeModeAction(
-  funnelId: string,
-  mode: "synced" | "independent"
-): Promise<ActionResult<{ dealScopeMode: "synced" | "independent" }>> {
-  return runAction(async () => {
-    const updated = await withTenant(PERMISSIONS.OPPORTUNITY_VIEW, (tx, ctx) => {
-      if (!ctx.can(PERMISSIONS.OPPORTUNITY_UPDATE) && !ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY)) {
-        throw new Error("FORBIDDEN: not permitted to manage BOM")
-      }
-      return setFunnelDealScopeMode(tx, ctx, funnelId, mode)
-    })
-    revalidatePath("/funnel")
-    revalidatePath(`/funnel/${funnelId}`)
     revalidatePath("/payment-milestones")
-    revalidatePath("/quotations")
-    return updated
+    revalidatePath("/approvals")
+    return saved
   })
 }
 
@@ -1463,7 +1441,7 @@ export async function advanceStageAction(input: {
   await runInTenant(ctx.tenantId, async (tx) => {
     const manageable = await manageableMemberIds(tx, ctx)
     const [opp] = await tx
-      .select({ ownerMemberId: funnels.ownerMemberId, primaryQuotationId: funnels.primaryQuotationId })
+      .select({ ownerMemberId: funnels.ownerMemberId })
       .from(funnels)
       .where(
         and(
@@ -1475,18 +1453,24 @@ export async function advanceStageAction(input: {
     if (!opp) throw new Error("Funnel not found")
     if (!canManageAllRecords(ctx) && !ownsOrManages(manageable, opp.ownerMemberId))
       throw new Error("FORBIDDEN: not permitted on this Funnel")
-    // JIE-113: closing a Funnel that has a live Primary quotation goes through
-    // Mark as Won (same checks; the quotation and the Funnel move together).
-    if (opp.primaryQuotationId) {
-      const [target] = await tx.select({ kind: pipelineStages.kind }).from(pipelineStages).where(eq(pipelineStages.id, input.targetStageId)).limit(1)
-      if (target?.kind === "WON") {
-        const [primary] = await tx
-          .select({ quoteNumber: quotations.quoteNumber, status: quotations.status })
-          .from(quotations)
-          .where(and(eq(quotations.id, opp.primaryQuotationId), eq(quotations.funnelId, input.funnelId), isNull(quotations.deletedAt)))
-          .limit(1)
-        if (primary && closedWonRoute({ targetKind: "WON", primaryQuotationStatus: primary.status, hasQuotations: true }) === "mark_won")
-          throw new Error(wonStageMoveBlockedMessage(primary.quoteNumber))
+    // Closing a Funnel that has a live, non-superseded Approved quotation goes
+    // through Mark as Won (the quotation and the Funnel move together).
+    const [target] = await tx.select({ kind: pipelineStages.kind }).from(pipelineStages).where(eq(pipelineStages.id, input.targetStageId)).limit(1)
+    if (target?.kind === "WON") {
+      const [eligible] = await tx
+        .select({ quoteNumber: quotations.quoteNumber })
+        .from(quotations)
+        .where(
+          and(
+            eq(quotations.funnelId, input.funnelId),
+            eq(quotations.status, "approved"),
+            isNull(quotations.bomSupersededAt),
+            isNull(quotations.deletedAt)
+          )
+        )
+        .limit(1)
+      if (eligible) {
+        throw new Error(wonStageMoveBlockedMessage(eligible.quoteNumber))
       }
     }
   })

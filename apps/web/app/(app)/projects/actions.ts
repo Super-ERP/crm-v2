@@ -565,12 +565,12 @@ export type QuotationLinkOption = {
   status: string
   total: string
   currency: string
-  isPrimary: boolean
 }
 
-/** Quotations under an opportunity, offered as link targets in the project
- *  edit dialog. A quotation belongs to one opportunity, so the pickable set is
- *  the project's own funnel; RLS already scopes to this tenant. Primary first. */
+/** Quotations under a funnel, offered as link targets in the project
+ *  edit dialog. A quotation belongs to one funnel, so the pickable set is
+ *  the project's own funnel; RLS already scopes to this tenant. Won first,
+ *  then live approved quotes. */
 export async function listQuotationLinkOptions(
   funnelId: string
 ): Promise<QuotationLinkOption[]> {
@@ -582,7 +582,6 @@ export async function listQuotationLinkOptions(
         status: quotations.status,
         total: quotations.total,
         currency: quotations.currency,
-        isPrimary: quotations.isPrimary,
       })
       .from(quotations)
       .where(
@@ -591,7 +590,10 @@ export async function listQuotationLinkOptions(
           isNull(quotations.deletedAt)
         )
       )
-      .orderBy(desc(quotations.isPrimary), asc(quotations.quoteNumber))
+      .orderBy(
+        sql`case when ${quotations.status} = 'won' then 0 when ${quotations.status} = 'approved' and ${quotations.bomSupersededAt} is null then 1 else 2 end`,
+        asc(quotations.quoteNumber)
+      )
   })
 }
 

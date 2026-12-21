@@ -2,7 +2,7 @@
 import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import { withTenant } from '@/lib/actions'
 import { PERMISSIONS } from '@/lib/permissions'
-import { accounts, tenantSettings, funnels, opportunities, paymentMilestones, quotations, quotationLineItems } from '@/db/schema'
+import { accounts, tenantSettings, funnels, opportunities, paymentMilestones, quotations } from '@/db/schema'
 import { assertFunnelCodeAccess, availableProjectCodes, assignFunnelProjectCode, sharedProjectCodeImpact, renameSharedProjectCode } from '@/server/services/project-code-assignment'
 import type { ProjectCodeChoice } from '@/lib/commit-stage'
 import { canEnterProjectCodes } from '@/lib/project-code-permissions'
@@ -15,20 +15,22 @@ import { getEntitledModuleMap } from '@/lib/modules.server'
 import { listProjectNatures } from '@/lib/lookups'
 import type { StageWonQuotation } from './stage-advance-dialog'
 import { getAccountFamily } from '@/server/services/account-family'
-import { quotationItemAllocations, billingRowsFromQuotationItems, milestonePresetRows, type BillingScheduleInput } from '@/lib/billing-schedule'
+import { milestonePresetRows, type BillingScheduleInput } from '@/lib/billing-schedule'
 
 export type StageAdvanceContext = {
   gate: StageGate
   opportunityId?: string
   opportunityName?: string
   wonQuotation: StageWonQuotation | null
+  eligibleWonQuotations: StageWonQuotation[]
+  pendingRevisionQuote: { id: string; quoteNumber: string } | null
 }
 
 /** Loads the live stage entry gate and Won-route quotation context for Kanban stage moves. */
 export async function getStageAdvanceContext(funnelId: string): Promise<StageAdvanceContext> {
   return withTenant(PERMISSIONS.STAGE_ADVANCE, async (tx, ctx) => {
     const opp = await assertFunnelCodeAccess(tx, ctx, funnelId)
-    const [containerRows, settingsRows, milestoneRows, primaryRows, modules, projectNatures] = await Promise.all([
+    const [containerRows, settingsRows, milestoneRows, funnelQuotes, modules, projectNatures] = await Promise.all([
       tx
         .select()
         .from(opportunities)
@@ -46,17 +48,18 @@ export async function getStageAdvanceContext(funnelId: string): Promise<StageAdv
         })
         .from(paymentMilestones)
         .where(and(eq(paymentMilestones.funnelId, funnelId), isNull(paymentMilestones.deletedAt))),
-      ctx.can(PERMISSIONS.QUOTATION_VIEW) && opp.primaryQuotationId
+      ctx.can(PERMISSIONS.QUOTATION_VIEW)
         ? tx
             .select({
               id: quotations.id,
               quoteNumber: quotations.quoteNumber,
               status: quotations.status,
               validUntil: quotations.validUntil,
+              bomSupersededAt: quotations.bomSupersededAt,
             })
             .from(quotations)
-            .where(and(eq(quotations.id, opp.primaryQuotationId), eq(quotations.funnelId, funnelId), isNull(quotations.deletedAt)))
-            .limit(1)
+            .where(and(eq(quotations.funnelId, funnelId), isNull(quotations.deletedAt)))
+            .orderBy(asc(quotations.createdAt))
         : Promise.resolve([]),
       getEntitledModuleMap(),
       listProjectNatures(),
@@ -68,17 +71,18 @@ export async function getStageAdvanceContext(funnelId: string): Promise<StageAdv
       : opp.projectNatureCode
         ? [opp.projectNatureCode]
         : []
-    const isZeroValueDeal =
-      opp.amount != null &&
-      Number(opp.amount) === 0 &&
-      (!!opp.primaryQuotationId || opp.dealScopeMode === "independent")
+    const qualifyingQuotes = funnelQuotes.filter(
+      (q) => (q.status === "approved" || q.status === "won") && q.bomSupersededAt === null
+    )
+    const hasQualifyingQuote = qualifyingQuotes.length > 0
+    const isZeroValueDeal = opp.amount != null && Number(opp.amount) === 0 && hasQualifyingQuote
     const gate = buildStageGate(
       {
         hasEstimate: (opp.estimatedAmount != null && Number(opp.estimatedAmount) > 0) || isZeroValueDeal,
         hasCloseDate: !!opp.expectedCloseDate,
         hasContact: !!opp.primaryPersonId,
         hasNature: projectNatureNames.length > 0,
-        hasQuote: !!opp.primaryQuotationId,
+        hasQuote: hasQualifyingQuote,
         hasVision: !!container?.vision?.trim(),
         hasPain: !!container?.pain?.trim(),
         hasOwnerContact: !!container?.ownerContactId,
@@ -105,24 +109,29 @@ export async function getStageAdvanceContext(funnelId: string): Promise<StageAdv
       (opp.customFields ?? {}) as Record<string, unknown>,
       customFunnelFields
     )
-    const primary = primaryRows[0] ?? null
+    const eligibleWonQuotations: StageWonQuotation[] = qualifyingQuotes
+      .filter((q) => q.status === "approved" || q.status === "won")
+      .map((q) => ({
+        id: q.id,
+        quoteNumber: q.quoteNumber,
+        status: q.status as import("@/lib/quotation-transitions").QuotationStatus,
+        validUntil: q.validUntil,
+        canMarkWon: ctx.can(PERMISSIONS.QUOTATION_ACCEPT),
+        manageAny: ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY),
+        canCreateRevision: ctx.can(PERMISSIONS.QUOTATION_CREATE),
+        canCreateProject: modules.projects && ctx.can(PERMISSIONS.PROJECT_CREATE),
+        projectNatures,
+      }))
+    const pendingRev = !eligibleWonQuotations.length
+      ? funnelQuotes.find((q) => q.status === "draft" || q.status === "pending_approval") ?? null
+      : null
     return {
       gate,
       opportunityId: container?.id,
       opportunityName: container?.name,
-      wonQuotation: primary
-        ? {
-            id: primary.id,
-            quoteNumber: primary.quoteNumber,
-            status: primary.status,
-            validUntil: primary.validUntil,
-            canMarkWon: ctx.can(PERMISSIONS.QUOTATION_ACCEPT),
-            manageAny: ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY),
-            canCreateRevision: ctx.can(PERMISSIONS.QUOTATION_CREATE),
-            canCreateProject: modules.projects && ctx.can(PERMISSIONS.PROJECT_CREATE),
-            projectNatures,
-          }
-        : null,
+      wonQuotation: eligibleWonQuotations[0] ?? null,
+      eligibleWonQuotations,
+      pendingRevisionQuote: pendingRev ? { id: pendingRev.id, quoteNumber: pendingRev.quoteNumber } : null,
     }
   })
 }
@@ -134,48 +143,35 @@ export async function getCommitSetup(funnelId:string) {
   const [parent]=await tx.select({projectCode:opportunities.projectCode}).from(opportunities).where(and(eq(opportunities.id,funnel.opportunityId),isNull(opportunities.deletedAt)))
   const codes=await availableProjectCodes(tx,ctx,funnel.accountId)
   const rows=await tx.select().from(paymentMilestones).where(and(eq(paymentMilestones.funnelId,funnelId),isNull(paymentMilestones.deletedAt))).orderBy(asc(paymentMilestones.sortOrder))
-  const quote=ctx.can(PERMISSIONS.QUOTATION_VIEW) && funnel.primaryQuotationId ? (await tx.select().from(quotations).where(and(eq(quotations.id,funnel.primaryQuotationId),eq(quotations.funnelId,funnelId),isNull(quotations.deletedAt))))[0] : null
+  const quote=ctx.can(PERMISSIONS.QUOTATION_VIEW) ? (await tx.select().from(quotations).where(and(eq(quotations.funnelId,funnelId),isNull(quotations.deletedAt),isNull(quotations.bomSupersededAt))).orderBy(asc(quotations.createdAt))).find((q) => q.status === "approved" || q.status === "won") ?? null : null
   const financialHistory=await tx.execute<{ id: string }>(sql`select m.id from payment_milestones m where m.funnel_id=${funnelId} and m.tenant_id=${ctx.tenantId} and m.deleted_at is null and (m.status='invoiced' or exists(select 1 from finance_docs d where d.milestone_id=m.id and d.tenant_id=m.tenant_id and d.status<>'cancelled'))`)
   const lockedIds = financialHistory.map(row => row.id)
-  const lockedSet = new Set(lockedIds)
   const [funnelProducts, family] = await Promise.all([
     listFunnelProducts(tx, ctx, funnelId),
     getAccountFamily(tx, ctx.tenantId, funnel.accountId),
   ])
-  const lines=quote ? await tx.select({id:quotationLineItems.id,description:quotationLineItems.description,lineSubtotal:quotationLineItems.lineSubtotal}).from(quotationLineItems).where(eq(quotationLineItems.quotationId,quote.id)).orderBy(asc(quotationLineItems.sortOrder)) : []
-  const lineIdSet = new Set(lines.map(l => l.id))
-  const items=quote ? quotationItemAllocations(lines,String(quoteNet(quote))) : []
   const targetNet =
-    funnel.dealScopeMode === "independent" && funnelProducts.length > 0
+    funnelProducts.length > 0
       ? (funnelProducts.reduce((s, p) => s + Math.round(Number(p.totalPrice) * 100), 0) / 100).toFixed(2)
       : quote
         ? String(quoteNet(quote))
         : "0.00"
-  const starterRows =
-    Number(targetNet) <= 0
-      ? []
-      : quote && funnel.dealScopeMode !== "independent"
-        ? items.length
-          ? billingRowsFromQuotationItems(items)
-          : milestonePresetRows(targetNet, "100")
-        : milestonePresetRows(targetNet, "100")
+  const starterRows = Number(targetNet) <= 0 ? [] : milestonePresetRows(targetNet, "100")
   return {
     accountId:funnel.accountId,
     accountName:account?.name,
     missingAccountCode:!account?.code?.trim(),
     funnelName:funnel.name,
-    currency:quote?.currency ?? funnel.currency,
+    currency:funnel.currency,
     code:funnel.projectCode || parent?.projectCode || '',
     codes,
     quote:quote?{id:quote.id,number:quote.quoteNumber,net:quoteNet(quote)}:null,
-    /** What the plan must add up to: Deal Scope when unlocked, otherwise the quotation net. */
+    /** What the plan must add up to: always the BOM total (excl. tax). */
     targetNet,
-    independentScope:funnel.dealScopeMode === "independent",
-    lines:items,
+    lines:[] as { id: string; description: string; allocation: string }[],
     funnelProducts: funnelProducts.map(p => ({ id: p.id, description: p.description, accountId: p.accountId, totalPrice: p.totalPrice })),
     familyAccounts: (family?.allAccounts ?? []).map(m => ({ id: m.id, name: m.name, label: m.code ? `${m.name} (${m.code})` : m.name })),
     lockedIds,
-    /** Only truly invoiced rows; a locked row may just have an open finance document. */
     invoicedIds:rows.filter(row=>row.status==='invoiced').map(row=>row.id),
     rows:[
       ...(ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW) ? rows : []).map(row=>({
@@ -186,11 +182,11 @@ export async function getCommitSetup(funnelId:string) {
         dueDate:row.dueDate,
         expectedInvoiceMonth:row.expectedInvoiceMonth??'',
         expectedInvoiceYear:row.expectedInvoiceYear??0,
-        quotationLineItemId: lockedSet.has(row.id) || (row.quotationLineItemId && lineIdSet.has(row.quotationLineItemId)) ? row.quotationLineItemId : null,
+        quotationLineItemId:row.quotationLineItemId,
         opportunityProductId:row.opportunityProductId,
         accountId:row.accountId,
         status:row.status,
-        locked:lockedSet.has(row.id),
+        locked:lockedIds.includes(row.id),
       })),
       ...(!rows.length && ctx.can(PERMISSIONS.PAYMENT_MILESTONE_MANAGE) ? starterRows : []),
     ] as BillingScheduleInput[],

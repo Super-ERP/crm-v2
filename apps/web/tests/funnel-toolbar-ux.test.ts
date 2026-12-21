@@ -153,8 +153,6 @@ const sampleFunnelCard: OpportunityListRow = {
   stageSortOrder: 5,
   pipelineId: "pipe-1",
   pipelineIsDefault: true,
-  primaryQuotationId: null,
-  primaryQuotationNumber: null,
   projectNatureCode: "NPS",
   projectNatures: ["NPS"],
   pain: null,

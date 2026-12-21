@@ -47,7 +47,6 @@ export function BillingScheduleEditor({
   products = [],
   accounts = [],
   quotations = [],
-  dealScopeMode = "synced",
   lockedIds = [],
   phases,
   targetNet = null,
@@ -67,8 +66,7 @@ export function BillingScheduleEditor({
   lines?: { id: string; description: string; billingAmount?: string }[]
   products?: { id: string; productName?: string | null; description: string; accountId?: string | null; totalPrice: string }[]
   accounts?: { id: string; name: string; label?: string }[]
-  quotations?: { id: string; quoteNumber: string; status: string; isPrimary?: boolean; realisationKind?: string | null }[]
-  dealScopeMode?: "synced" | "independent"
+  quotations?: { id: string; quoteNumber: string; status: string; realisationKind?: string | null }[]
   lockedIds?: string[]
   /** Saved rows' billing phase by id; unsaved rows show Planned. Without it the stored status shows. */
   phases?: Record<string, MilestonePhase>
@@ -103,14 +101,14 @@ export function BillingScheduleEditor({
   const hasProducts = products.length > 0
   const hasAccounts = accounts.length > 1
   const defaultOption = accounts.some(a => a.id === defaultAccountId) ? defaultAccountId! : NONE_OPTION
-  const showQuotations = quotations.length > 0 && (quotations.length > 1 || dealScopeMode === "independent")
+  const showQuotations = quotations.length > 0
   const showQuotationLines = !hasProducts && lines.length > 0
   const showItemColumn = hasProducts || showQuotationLines
   const formatQuotationOption = (qId: string | null | undefined) => {
     if (!qId) return "Planned (unlinked)"
     const found = quotations.find(item => item.id === qId)
     if (!found) return "Linked quotation"
-    const tag = found.status === "won" ? "Realised" : found.isPrimary ? "Primary" : found.status.replace("_", " ")
+    const tag = found.status === "won" ? "Realised" : found.status.replace("_", " ")
     return `${found.quoteNumber} (${tag})`
   }
 

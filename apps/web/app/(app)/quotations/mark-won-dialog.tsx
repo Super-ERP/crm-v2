@@ -53,14 +53,13 @@ export function wonEffects(pre: WonPreflight): string[] {
   ]
   const wonActionLine =
     kind === "partial"
-      ? `Mark ${quote} as Realised (subsidiary / partial), keeping the existing Primary quotation and BOM total.`
+      ? `Mark ${quote} as Realised (subsidiary / partial), keeping the existing BOM total.`
       : kind === "addendum"
         ? `Mark ${quote} as Realised (Addendum) and add its scope to the Funnel total.`
-        : `Mark ${quote} as Won and make it the Primary quotation.`
+        : `Mark ${quote} as Won.`
   if (pre.outcome === "approval") {
     return [
       `Ask your manager to approve moving the Funnel from ${pre.funnel.stageName} to Closed Won.`,
-      ...(has("becomes_primary") ? [`Make ${quote} the Primary quotation now.`] : []),
       ...(funnelOnly ? [] : [`Show ${quote} as “Won — waiting for approval” and lock it from edits until then.`]),
       funnelOnly
         ? "Move the Funnel to Closed Won when approved."
@@ -333,7 +332,7 @@ export function MarkWonDialog({
 
           {preflight && !funnelOnly ? (
             <>
-              {(!preflight.quotation.isPrimary || preflight.otherRealised.length > 0 || preflight.funnel.dealScopeMode === "independent") ? (
+              {(preflight.otherRealised.length > 0 || preflight.funnel.status === "won") ? (
                 <div className="grid gap-2">
                   <Label htmlFor="won-realisation-kind">Realisation type</Label>
                   <Select
@@ -341,10 +340,10 @@ export function MarkWonDialog({
                     onValueChange={(value) => setRealisationKind(value as RealisationKind)}
                     items={[
                       ...(preflight.otherRealised.length === 0
-                        ? [{ value: "full", label: "Full deal — replace Primary and close full Funnel" }]
+                        ? [{ value: "full", label: "Full deal — close full Funnel" }]
                         : []),
-                      { value: "partial", label: "Subsidiary / partial realisation — keep Primary & BOM" },
-                      { value: "addendum", label: "Additional scope (Addendum) — add to BOM" },
+                      { value: "partial", label: "Subsidiary / partial realisation — keep BOM total" },
+                      { value: "addendum", label: "Additional scope (Addendum)" },
                     ]}
                   >
                     <SelectTrigger id="won-realisation-kind" width="full">
@@ -352,10 +351,10 @@ export function MarkWonDialog({
                     </SelectTrigger>
                     <SelectContent>
                       {preflight.otherRealised.length === 0 ? (
-                        <SelectItem value="full">Full deal — replace Primary and close full Funnel</SelectItem>
+                        <SelectItem value="full">Full deal — close full Funnel</SelectItem>
                       ) : null}
-                      <SelectItem value="partial">Subsidiary / partial realisation — keep Primary &amp; BOM</SelectItem>
-                      <SelectItem value="addendum">Additional scope (Addendum) — add to BOM</SelectItem>
+                      <SelectItem value="partial">Subsidiary / partial realisation — keep BOM total</SelectItem>
+                      <SelectItem value="addendum">Additional scope (Addendum)</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>

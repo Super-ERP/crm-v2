@@ -34,7 +34,6 @@ export type PersonOpportunity = {
   name: string
   amount: string | null
   estimatedAmount: string | null
-  primaryQuotationId?: string | null
   currency: string
   status: string
   stageName: string | null

@@ -29,10 +29,6 @@ vi.mock("@/lib/modules.server", () => ({
 vi.mock("@/server/audit", () => ({ writeAudit: vi.fn() }))
 vi.mock("@/server/services/activity", () => ({ logActivity: vi.fn() }))
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
-vi.mock("@/server/services/tenant-currency", () => ({
-  tenantCurrencyForRecord: async (_tx: unknown, _tenant: string, req?: string | null, fallback?: string | null) =>
-    req || fallback || "MYR",
-}))
 vi.mock("@/server/services/approval-routing", async (orig) => ({
   ...(await orig<typeof import("@/server/services/approval-routing")>()),
   findManagerApprover: async () => routeMock.approverMemberId,
@@ -129,8 +125,8 @@ describe.skipIf(!url)("JIE-19 clone funnel under same opportunity in PostgreSQL"
       VALUES (${sourceFunnelId}, ${tenant}, ${oppId}, 'Original Renewal', ${accountId}, ${deletedContactId}, ${pipelineId}, ${stageWonId}, 'rep', '26-QM-ACME-L-001', 5000, 5000, 80, 'Original notes', 2026, true, 'MYR', 'won', 'L', '["L"]', '2026-12-31', '{"cf_region":"APAC"}')`
     await pg`UPDATE persons SET deleted_at = now() WHERE id = ${deletedContactId}`
 
-    await pg`INSERT INTO quotations(id, tenant_id, funnel_id, quote_number, series_key, version, is_primary, status, currency, subtotal, discount_total, total)
-      VALUES (${sourceQuoteId}, ${tenant}, ${sourceFunnelId}, 'Q-CLONE-1', 'SCL', 1, true, 'won', 'MYR', 5000, 0, 5000)`
+    await pg`INSERT INTO quotations(id, tenant_id, funnel_id, quote_number, series_key, version, status, currency, subtotal, discount_total, total)
+      VALUES (${sourceQuoteId}, ${tenant}, ${sourceFunnelId}, 'Q-CLONE-1', 'SCL', 1, 'won', 'MYR', 5000, 0, 5000)`
     await pg`INSERT INTO opportunity_products(tenant_id, funnel_id, description, quantity, unit_price, discount, total_price)
       VALUES (${tenant}, ${sourceFunnelId}, 'License pack', 1, 5000, 0, 5000)`
     await pg`INSERT INTO payment_milestones(tenant_id, funnel_id, quotation_id, title, amount, expected_invoice_month, expected_invoice_year)
@@ -215,7 +211,6 @@ describe.skipIf(!url)("JIE-19 clone funnel under same opportunity in PostgreSQL"
         estimatedAmount: null,
         expectedCloseDate: null,
         projectCode: null,
-        primaryQuotationId: null,
         amount: null,
         status: "open",
       })

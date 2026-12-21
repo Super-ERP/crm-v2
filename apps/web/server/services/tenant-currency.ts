@@ -54,14 +54,14 @@ export function resolveCurrencyOverride(
 export function assertCurrencyLock(
   effectiveCurrency: string,
   currentCurrency: string,
-  primaryQuotationCurrency: string | null | undefined
+  lockedQuotationCurrency: string | null | undefined
 ): void {
   if (
-    primaryQuotationCurrency &&
-    effectiveCurrency.toUpperCase() !== primaryQuotationCurrency.toUpperCase()
+    lockedQuotationCurrency &&
+    effectiveCurrency.toUpperCase() !== lockedQuotationCurrency.toUpperCase()
   ) {
     throw new Error(
-      `Currency is locked while a primary quotation exists. Current ${currentCurrency} cannot change to ${effectiveCurrency}.`
+      `Currency is locked while an approved or won quotation exists. Current ${currentCurrency} cannot change to ${effectiveCurrency}.`
     )
   }
 }

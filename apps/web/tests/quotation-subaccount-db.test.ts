@@ -22,10 +22,6 @@ vi.mock("@/lib/modules.server", () => ({
 vi.mock("@/server/audit", () => ({ writeAudit: vi.fn() }))
 vi.mock("@/server/services/activity", () => ({ logActivity: vi.fn() }))
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
-vi.mock("@/server/services/tenant-currency", () => ({
-  tenantCurrencyForRecord: async (_tx: unknown, _tenant: string, req?: string | null, fallback?: string | null) =>
-    req || fallback || "MYR",
-}))
 vi.mock("@/server/services/approval-routing", async (orig) => ({
   ...await orig<typeof import("@/server/services/approval-routing")>(),
   findManagerApprover: async () => null,
@@ -142,6 +138,12 @@ describe.skipIf(!url)("quotation subaccounts, JIE-18 numbering & family attribut
       )
     ).rejects.toThrow("Assign an Account Code")
 
+    const bomAId = randomUUID()
+    const bomBId = randomUUID()
+    await pg`INSERT INTO opportunity_products(id, tenant_id, funnel_id, account_id, description, quantity, unit_price, discount, total_price, sort_order) VALUES
+      (${bomAId}, ${tenant}, ${funnelId}, ${subAId}, 'Alpha work', 1, 60, 0, 60, 0),
+      (${bomBId}, ${tenant}, ${funnelId}, ${subBId}, 'Beta work', 1, 40, 0, 40, 1)`
+
     // 4. getQuotationFormMeta lists parent + subaccounts in accountFamily & billToAccounts
     await db.transaction(async (tx) => {
       runtime.tx = tx as unknown as Tx
@@ -151,17 +153,17 @@ describe.skipIf(!url)("quotation subaccounts, JIE-18 numbering & family attribut
       expect(meta.accountFamily.map((a) => a.id)).toContain(subBId)
       expect(new Set(meta.billToAccounts.map((b) => b.id)).size).toBe(meta.billToAccounts.length)
 
-      // 5. Rejects cross-family line subaccount
+      // 5. Rejects unknown / cross-funnel BOM item IDs
       const cross = await createQuotation({
         funnelId,
         taxSettingId: null,
         validUntil: null,
         notes: null,
         billToAccountId: subAId,
-        lines: [{ accountId: unrelatedId, description: "Bad", quantity: "1", unitPrice: "100", discountAmount: "0" }],
+        opportunityProductIds: [unrelatedId],
       })
       expect(cross.ok).toBe(false)
-      if (!cross.ok) expect(cross.error).toContain("account family")
+      if (!cross.ok) expect(cross.error).toContain("does not belong to this Funnel")
     })
 
     // 6. Creates quote with subA & subB lines and verifies document, readers, void blockers, and Won customer sync
@@ -177,10 +179,7 @@ describe.skipIf(!url)("quotation subaccounts, JIE-18 numbering & family attribut
         notes: null,
         billToAccountId: subAId,
         attentionContactId: contactSubAId,
-        lines: [
-          { accountId: subAId, description: "Alpha work", quantity: "1", unitPrice: "60", discountAmount: "0" },
-          { accountId: subBId, description: "Beta work", quantity: "1", unitPrice: "40", discountAmount: "0" },
-        ],
+        opportunityProductIds: [bomAId, bomBId],
       })
       expect(created.ok).toBe(true)
       if (!created.ok) throw new Error(created.error)
@@ -213,11 +212,7 @@ describe.skipIf(!url)("quotation subaccounts, JIE-18 numbering & family attribut
         attentionContactId: contactSubAId,
         lines: doc!.lines.map((l) => ({
           lineId: l.id,
-          accountId: l.accountId,
-          description: l.description,
-          quantity: l.quantity,
-          unitPrice: l.unitPrice,
-          discountAmount: l.discountAmount,
+          opportunityProductId: l.opportunityProductId!,
         })),
       })
       expect(upd.ok).toBe(true)
@@ -248,8 +243,8 @@ describe.skipIf(!url)("quotation subaccounts, JIE-18 numbering & family attribut
       })
     })
 
-    // Primary quote + move to Won marks parent + subA + subB as isCustomer = true
-    await pg`UPDATE funnels SET primary_quotation_id = ${qId}, project_code = '26-QM-HQ-L-001', expected_invoice_month = 'December', expected_invoice_year = 2026, award_date = '2026-11-30', purchase_order_number = 'PO-1', amount = 100.00 WHERE id = ${funnelId}`
+    // Won quote + move to Won marks parent + subA + subB as isCustomer = true
+    await pg`UPDATE funnels SET project_code = '26-QM-HQ-L-001', expected_invoice_month = 'December', expected_invoice_year = 2026, award_date = '2026-11-30', purchase_order_number = 'PO-1', amount = 100.00 WHERE id = ${funnelId}`
     await pg`UPDATE quotations SET status = 'won' WHERE id = ${qId}`
 
     await requestStageAdvance(ctx, {

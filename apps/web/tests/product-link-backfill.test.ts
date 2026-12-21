@@ -6,25 +6,20 @@ const QM = "bccf1c74-4f43-460e-ac00-e307062d9bb2"
 
 describe("chooseSourceQuotation", () => {
   it("picks the Won quotation on a Won Funnel", () => {
-    expect(chooseSourceQuotation({ status: "won", primaryQuotationId: "won-q" }, [
-      { id: "old", status: "sent", isPrimary: false }, { id: "won-q", status: "won", isPrimary: true },
+    expect(chooseSourceQuotation({ status: "won" }, [
+      { id: "old", status: "approved" }, { id: "won-q", status: "won" },
     ])).toEqual({ quotationId: "won-q", note: null })
   })
-  it("flags won-not-primary", () => {
-    expect(chooseSourceQuotation({ status: "won", primaryQuotationId: "sent-q" }, [
-      { id: "sent-q", status: "sent", isPrimary: true }, { id: "won-q", status: "won", isPrimary: false },
-    ])).toEqual({ quotationId: "won-q", note: "won-not-primary" })
+  it("falls back to an approved quotation on a Won Funnel when none is Won", () => {
+    expect(chooseSourceQuotation({ status: "won" }, [{ id: "a", status: "approved" }]))
+      .toEqual({ quotationId: "a", note: null })
   })
-  it("falls back to a Draft Primary and flags it, so the Product List still mirrors the Primary", () => {
-    expect(chooseSourceQuotation({ status: "open", primaryQuotationId: "d" }, [{ id: "d", status: "draft", isPrimary: true }]))
-      .toEqual({ quotationId: "d", note: "ineligible-primary" })
-  })
-  it("returns null without any Primary or Won quotation", () => {
-    expect(chooseSourceQuotation({ status: "won", primaryQuotationId: null }, [{ id: "s", status: "sent", isPrimary: false }]))
+  it("returns null without any approved or won quotation", () => {
+    expect(chooseSourceQuotation({ status: "open" }, [{ id: "d", status: "draft" }]))
       .toEqual({ quotationId: null, note: "no-source-quotation" })
   })
-  it("uses an approved Primary on an open Funnel", () => {
-    expect(chooseSourceQuotation({ status: "open", primaryQuotationId: "a" }, [{ id: "a", status: "approved", isPrimary: true }]))
+  it("uses an approved quotation on an open Funnel", () => {
+    expect(chooseSourceQuotation({ status: "open" }, [{ id: "a", status: "approved" }]))
       .toEqual({ quotationId: "a", note: null })
   })
 })

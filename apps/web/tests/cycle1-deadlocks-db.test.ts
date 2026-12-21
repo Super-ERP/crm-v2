@@ -48,15 +48,12 @@ vi.mock("@/server/services/mailer", () => ({ scheduleOutboxDrain: vi.fn() }))
 import { saveBillingSchedule } from "@/server/services/billing-schedule"
 import { milestoneContextForFunnel } from "@/server/services/milestone-status"
 import { milestoneReadScope } from "@/server/services/milestone-access"
-import { setFunnelDealScopeMode } from "@/server/services/funnel-products"
 import {
   decideFunnelCreation,
   listPersonsWithAccount,
   saveFunnelProductsAction,
-  setFunnelDealScopeModeAction,
   updateOpportunity,
 } from "@/app/(app)/funnel/actions"
-import { syncFunnelProductsFromQuote } from "@/server/services/quote-sync"
 import { reassignOpportunityAccount } from "@/server/services/opportunity-account-reassign"
 import { getQuotationFormMeta } from "@/app/(app)/quotations/actions"
 import { listUniversalVoidRequests } from "@/app/(app)/_shared/record-void-actions"
@@ -234,14 +231,17 @@ describe.skipIf(!url)("Cycle 1 deadlock regressions D2–D10 (PostgreSQL)", () =
       VALUES (${oppId}, ${tenant}, ${endUserAId}, 'rep-a', 2026, 801, 'OPP-26-0801', 'D2 Opp', 'L', '["L"]'::jsonb)
     `
     await pg`
-      INSERT INTO funnels (id, tenant_id, opportunity_id, name, account_id, pipeline_id, current_stage_id, owner_member_id, currency, primary_quotation_id, deal_scope_mode, status)
-      VALUES (${funnelId}, ${tenant}, ${oppId}, 'D2 Funnel', ${endUserAId}, ${pipelineId}, ${stageWonId}, 'rep-a', 'MYR', null, 'synced', 'won')
+      INSERT INTO funnels (id, tenant_id, opportunity_id, name, account_id, pipeline_id, current_stage_id, owner_member_id, currency, status)
+      VALUES (${funnelId}, ${tenant}, ${oppId}, 'D2 Funnel', ${endUserAId}, ${pipelineId}, ${stageWonId}, 'rep-a', 'MYR', 'won')
     `
     await pg`
-      INSERT INTO quotations (id, tenant_id, funnel_id, quote_number, series_key, version, is_primary, status, currency, subtotal, discount_total, total)
-      VALUES (${draftQuoteId}, ${tenant}, ${funnelId}, 'QM26-D2-01', 'QM26-D2-01', 1, true, 'draft', 'MYR', 1000.00, 0, 1000.00)
+      INSERT INTO opportunity_products (tenant_id, funnel_id, description, quantity, unit_price, total_price)
+      VALUES (${tenant}, ${funnelId}, 'D2 Core', 1, 1000.00, 1000.00)
     `
-    await pg`UPDATE funnels SET primary_quotation_id = ${draftQuoteId} WHERE id = ${funnelId}`
+    await pg`
+      INSERT INTO quotations (id, tenant_id, funnel_id, quote_number, series_key, version, status, currency, subtotal, discount_total, total)
+      VALUES (${draftQuoteId}, ${tenant}, ${funnelId}, 'QM26-D2-01', 'QM26-D2-01', 1, 'draft', 'MYR', 1000.00, 0, 1000.00)
+    `
     await pg`
       INSERT INTO payment_milestones (id, tenant_id, funnel_id, quotation_id, title, amount, status, expected_invoice_month, expected_invoice_year)
       VALUES
@@ -294,25 +294,25 @@ describe.skipIf(!url)("Cycle 1 deadlock regressions D2–D10 (PostgreSQL)", () =
       )
     ).rejects.toThrow("only allow invoice month and year updates")
 
-    // Changing amounts on an ineligible draft primary still throws.
+    // Changing amounts to exceed BOM total still throws.
     await expect(
       inTx((tx) =>
         saveBillingSchedule(tx, {
           funnelId,
           rows: [
             { id: invoicedMsId, title: "Invoiced 400", amount: "400.00", expectedInvoiceMonth: "March", expectedInvoiceYear: 2027 },
-            { id: pendingMsId, title: "Pending Renamed", amount: "600.00", expectedInvoiceMonth: "April", expectedInvoiceYear: 2027 },
+            { id: pendingMsId, title: "Pending Renamed", amount: "650.00", expectedInvoiceMonth: "April", expectedInvoiceYear: 2027 },
           ],
         })
       )
-    ).rejects.toThrow("approved, sent or Won quotation is required")
+    ).rejects.toThrow("exceeds BOM total excluding tax")
 
     // 0-quote legacy Closed Won funnel: milestoneContextForFunnel & milestoneReadScope still include pending milestones.
     const legacyWonFunnelId = randomUUID()
     const legacyMsId = randomUUID()
     await pg`
-      INSERT INTO funnels (id, tenant_id, opportunity_id, name, account_id, pipeline_id, current_stage_id, owner_member_id, currency, primary_quotation_id, status)
-      VALUES (${legacyWonFunnelId}, ${tenant}, ${oppId}, 'Legacy Won Zero Quote', ${endUserAId}, ${pipelineId}, ${stageWonId}, 'rep-a', 'MYR', null, 'won')
+      INSERT INTO funnels (id, tenant_id, opportunity_id, name, account_id, pipeline_id, current_stage_id, owner_member_id, currency, status)
+      VALUES (${legacyWonFunnelId}, ${tenant}, ${oppId}, 'Legacy Won Zero Quote', ${endUserAId}, ${pipelineId}, ${stageWonId}, 'rep-a', 'MYR', 'won')
     `
     await pg`
       INSERT INTO payment_milestones (id, tenant_id, funnel_id, quotation_id, title, amount, status, expected_invoice_month, expected_invoice_year)
@@ -340,14 +340,13 @@ describe.skipIf(!url)("Cycle 1 deadlock regressions D2–D10 (PostgreSQL)", () =
       VALUES (${oppId}, ${tenant}, ${endUserAId}, 'rep-a', 2026, 805, 'OPP-26-0805', 'UMB T-288 Opp', 'L', '["L"]'::jsonb)
     `
     await pg`
-      INSERT INTO funnels (id, tenant_id, opportunity_id, name, account_id, pipeline_id, current_stage_id, owner_member_id, currency, primary_quotation_id, deal_scope_mode, status)
-      VALUES (${funnelId}, ${tenant}, ${oppId}, 'UMB T-288 Funnel', ${endUserAId}, ${pipelineId}, ${stageWonId}, 'rep-a', 'MYR', null, 'synced', 'won')
+      INSERT INTO funnels (id, tenant_id, opportunity_id, name, account_id, pipeline_id, current_stage_id, owner_member_id, currency, status)
+      VALUES (${funnelId}, ${tenant}, ${oppId}, 'UMB T-288 Funnel', ${endUserAId}, ${pipelineId}, ${stageWonId}, 'rep-a', 'MYR', 'won')
     `
     await pg`
-      INSERT INTO quotations (id, tenant_id, funnel_id, quote_number, series_key, version, is_primary, status, currency, subtotal, discount_total, total)
-      VALUES (${wonQuoteId}, ${tenant}, ${funnelId}, 'QM26-UMB-288', 'QM26-UMB-288', 1, true, 'won', 'MYR', 134000.00, 0, 134000.00)
+      INSERT INTO quotations (id, tenant_id, funnel_id, quote_number, series_key, version, status, currency, subtotal, discount_total, total)
+      VALUES (${wonQuoteId}, ${tenant}, ${funnelId}, 'QM26-UMB-288', 'QM26-UMB-288', 1, 'won', 'MYR', 134000.00, 0, 134000.00)
     `
-    await pg`UPDATE funnels SET primary_quotation_id = ${wonQuoteId} WHERE id = ${funnelId}`
     await pg`
       INSERT INTO opportunity_products (tenant_id, funnel_id, quotation_id, description, quantity, unit_price, total_price)
       VALUES (${tenant}, ${funnelId}, ${wonQuoteId}, 'Analytics & Coaching', 1, 134000.00, 134000.00)
@@ -400,7 +399,7 @@ describe.skipIf(!url)("Cycle 1 deadlock regressions D2–D10 (PostgreSQL)", () =
     expect(rowsAfter[2]).toMatchObject({ title: "Balance milestone", amount: "8495.50", status: "pending_invoicing" })
   })
 
-  it("D3 & D4: lets Sales Admin without OPPORTUNITY_UPDATE manage BOM, rejects syncing to draft primary, and relinks open milestones on sync", async () => {
+  it("D3 & D4: lets Sales Admin without OPPORTUNITY_UPDATE manage BOM and save billing schedules directly", async () => {
     const oppId = randomUUID()
     const funnelId = randomUUID()
     const quoteId = randomUUID()
@@ -411,14 +410,13 @@ describe.skipIf(!url)("Cycle 1 deadlock regressions D2–D10 (PostgreSQL)", () =
       VALUES (${oppId}, ${tenant}, ${endUserAId}, 'rep-a', 2026, 802, 'OPP-26-0802', 'D3/D4 Opp', 'L', '["L"]'::jsonb)
     `
     await pg`
-      INSERT INTO funnels (id, tenant_id, opportunity_id, name, account_id, pipeline_id, current_stage_id, owner_member_id, currency, primary_quotation_id, deal_scope_mode, status)
-      VALUES (${funnelId}, ${tenant}, ${oppId}, 'D3/D4 Funnel', ${endUserAId}, ${pipelineId}, ${stage4aId}, 'rep-a', 'MYR', null, 'independent', 'open')
+      INSERT INTO funnels (id, tenant_id, opportunity_id, name, account_id, pipeline_id, current_stage_id, owner_member_id, currency, status)
+      VALUES (${funnelId}, ${tenant}, ${oppId}, 'D3/D4 Funnel', ${endUserAId}, ${pipelineId}, ${stage4aId}, 'rep-a', 'MYR', 'open')
     `
     await pg`
-      INSERT INTO quotations (id, tenant_id, funnel_id, quote_number, series_key, version, is_primary, status, currency, subtotal, discount_total, total)
-      VALUES (${quoteId}, ${tenant}, ${funnelId}, 'QM26-D34-01', 'QM26-D34-01', 1, true, 'draft', 'MYR', 1200.00, 0, 1200.00)
+      INSERT INTO quotations (id, tenant_id, funnel_id, quote_number, series_key, version, status, currency, subtotal, discount_total, total)
+      VALUES (${quoteId}, ${tenant}, ${funnelId}, 'QM26-D34-01', 'QM26-D34-01', 1, 'approved', 'MYR', 1200.00, 0, 1200.00)
     `
-    await pg`UPDATE funnels SET primary_quotation_id = ${quoteId} WHERE id = ${funnelId}`
     await pg`
       INSERT INTO quotation_line_items (id, tenant_id, quotation_id, description, quantity, unit_price, discount_percent, line_subtotal, line_tax, line_total, sort_order)
       VALUES (${randomUUID()}, ${tenant}, ${quoteId}, 'Cloud License', 1, 1200.00, 0, 1200.00, 0, 1200.00, 0)
@@ -435,38 +433,24 @@ describe.skipIf(!url)("Cycle 1 deadlock regressions D2–D10 (PostgreSQL)", () =
     ])
     expect(savedScope.ok).toBe(true)
 
-    // In synced mode check: draft primary blocks re-sync.
-    const blockedSync = await setFunnelDealScopeModeAction(funnelId, "synced")
-    expect(blockedSync.ok).toBe(false)
-    expect(!blockedSync.ok ? blockedSync.error : "").toContain("approved, sent, or Won")
-
-    // Promote primary quote to sent and saveBillingSchedule with null quotationId in synced mode.
-    await pg`UPDATE quotations SET status = 'sent' WHERE id = ${quoteId}`
-    const okSync = await inTx((tx) => setFunnelDealScopeMode(tx, saCtx, funnelId, "synced"))
-    expect(okSync).toEqual({ dealScopeMode: "synced" })
-
-    const [relinkedMs] = await pg`SELECT quotation_id FROM payment_milestones WHERE id = ${openMsId}`
-    expect(relinkedMs.quotation_id).toBe(quoteId)
-
-    // Clear quotation_id once more to confirm saveBillingSchedule backfills null quotationId in synced mode too.
-    await pg`UPDATE payment_milestones SET quotation_id = null WHERE id = ${openMsId}`
     await inTx((tx) =>
       saveBillingSchedule(tx, {
         funnelId,
+        quotationId: quoteId,
         rows: [
           {
             id: openMsId,
             title: "Unlinked Milestone",
             amount: "1200.00",
-            quotationId: null,
+            quotationId: quoteId,
             expectedInvoiceMonth: "June",
             expectedInvoiceYear: 2027,
           },
         ],
       })
     )
-    const [backfilled] = await pg`SELECT quotation_id FROM payment_milestones WHERE id = ${openMsId}`
-    expect(backfilled.quotation_id).toBe(quoteId)
+    const [linked] = await pg`SELECT quotation_id FROM payment_milestones WHERE id = ${openMsId}`
+    expect(linked.quotation_id).toBe(quoteId)
   })
 
   it("D5: preserves existing.ownerMemberId on updateOpportunity, allows reseller contact reads, and blocks non-owner edits", async () => {
@@ -515,9 +499,9 @@ describe.skipIf(!url)("Cycle 1 deadlock regressions D2–D10 (PostgreSQL)", () =
       INSERT INTO quotations (id, tenant_id, funnel_id, quote_number, series_key, version, status, currency, subtotal, total, bill_to_account_id)
       VALUES
         (${oldBillQuoteId}, ${tenant}, ${funnelId}, 'QM26-D6-01', 'QM26-D6-01', 1, 'draft', 'MYR', 500, 500, ${endUserAId}),
-        (${thirdPartyQuoteId}, ${tenant}, ${funnelId}, 'QM26-D6-02', 'QM26-D6-02', 1, 'sent', 'MYR', 500, 500, ${resellerThirdPartyId}),
+        (${thirdPartyQuoteId}, ${tenant}, ${funnelId}, 'QM26-D6-02', 'QM26-D6-02', 1, 'approved', 'MYR', 500, 500, ${resellerThirdPartyId}),
         (${pendingQuoteId}, ${tenant}, ${funnelId}, 'QM26-D6-03', 'QM26-D6-03', 1, 'pending_approval', 'MYR', 500, 500, ${endUserAId}),
-        (${archivedBillQuoteId}, ${tenant}, ${funnelId}, 'QM26-D6-04', 'QM26-D6-04', 1, 'sent', 'MYR', 500, 500, ${archivedAccId})
+        (${archivedBillQuoteId}, ${tenant}, ${funnelId}, 'QM26-D6-04', 'QM26-D6-04', 1, 'approved', 'MYR', 500, 500, ${archivedAccId})
     `
     await pg`UPDATE accounts SET deleted_at = now() WHERE id = ${archivedAccId}`
 
@@ -611,61 +595,5 @@ describe.skipIf(!url)("Cycle 1 deadlock regressions D2–D10 (PostgreSQL)", () =
       getSalesVoidImpact(tx, adminCtx, { type: "person", id: endUserBContactId })
     )
     expect(impactMultiple.blockers.some((b) => b.code === "primary_contact")).toBe(true)
-  })
-
-  it("Option A UX: records allocated header discounts on quote sync and supports atomic autoUnlock on Closed Won BOM edits", async () => {
-    const oppId = randomUUID()
-    const funnelId = randomUUID()
-    const quoteId = randomUUID()
-
-    await pg`
-      INSERT INTO opportunities (id, tenant_id, account_id, owner_member_id, opportunity_year, opportunity_number, code, name, project_nature_code, project_natures)
-      VALUES (${oppId}, ${tenant}, ${endUserAId}, 'rep-a', 2026, 806, 'OPP-26-0806', 'Option A BOM Opp', 'L', '["L"]'::jsonb)
-    `
-    await pg`
-      INSERT INTO funnels (id, tenant_id, opportunity_id, name, account_id, pipeline_id, current_stage_id, owner_member_id, currency, primary_quotation_id, deal_scope_mode, status, amount)
-      VALUES (${funnelId}, ${tenant}, ${oppId}, 'Option A BOM Funnel', ${endUserAId}, ${pipelineId}, ${stageWonId}, 'rep-a', 'MYR', null, 'synced', 'won', 900.00)
-    `
-    await pg`
-      INSERT INTO quotations (id, tenant_id, funnel_id, quote_number, series_key, version, is_primary, status, currency, subtotal, discount_total, tax_inclusive, total)
-      VALUES (${quoteId}, ${tenant}, ${funnelId}, 'QM26-OPT-A', 'QM26-OPT-A', 1, true, 'won', 'MYR', 1000.00, 100.00, false, 900.00)
-    `
-    await pg`UPDATE funnels SET primary_quotation_id = ${quoteId} WHERE id = ${funnelId}`
-    await pg`
-      INSERT INTO quotation_line_items (id, tenant_id, quotation_id, description, quantity, unit_price, discount_percent, line_subtotal, line_tax, line_total, sort_order)
-      VALUES
-        (${randomUUID()}, ${tenant}, ${quoteId}, 'Core Server', 1, 800.00, 0, 800.00, 0, 720.00, 0),
-        (${randomUUID()}, ${tenant}, ${quoteId}, 'Training', 1, 200.00, 0, 200.00, 0, 180.00, 1)
-    `
-
-    await inTx((tx) => syncFunnelProductsFromQuote(tx, tenant, funnelId, quoteId))
-    const syncedRows = await pg`
-      SELECT id, unit_price::text, discount::text, total_price::text FROM opportunity_products WHERE funnel_id = ${funnelId} ORDER BY sort_order
-    `
-    expect(syncedRows).toHaveLength(2)
-    expect(syncedRows[0]).toMatchObject({ unit_price: "800.00", discount: "80.00", total_price: "720.00" })
-    expect(syncedRows[1]).toMatchObject({ unit_price: "200.00", discount: "20.00", total_price: "180.00" })
-
-    // Without autoUnlock, editing Closed Won synced BOM remains blocked.
-    runtime.ctx = saCtx
-    const blocked = await saveFunnelProductsAction(funnelId, [
-      { id: syncedRows[0].id, description: "Core Server", quantity: "1", unitPrice: "800.00", discount: "80.00", totalPrice: "720.00" },
-      { id: syncedRows[1].id, description: "Extra Service", quantity: "1", unitPrice: "280.00", discount: "0.00", totalPrice: "280.00" },
-    ])
-    expect(blocked.ok).toBe(false)
-
-    // With autoUnlock: true, saving atomically switches to independent mode and updates funnels.amount.
-    const unlockedSave = await saveFunnelProductsAction(
-      funnelId,
-      [
-        { id: syncedRows[0].id, description: "Core Server", quantity: "1", unitPrice: "800.00", discount: "80.00", totalPrice: "720.00" },
-        { id: syncedRows[1].id, description: "Extra Service", quantity: "1", unitPrice: "280.00", discount: "0.00", totalPrice: "280.00" },
-      ],
-      { autoUnlock: true }
-    )
-    expect(unlockedSave.ok).toBe(true)
-
-    const [funnelAfter] = await pg`SELECT deal_scope_mode, amount::text FROM funnels WHERE id = ${funnelId}`
-    expect(funnelAfter).toEqual({ deal_scope_mode: "independent", amount: "1000.00" })
   })
 })

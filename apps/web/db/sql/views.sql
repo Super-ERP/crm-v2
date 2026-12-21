@@ -21,7 +21,7 @@ SELECT
   o.currency,
   o.expected_close_date,
   (date_trunc('month', o.expected_close_date))::date AS forecast_month,
-  -- Pipeline value = Deal Scope / Primary Quotation net, falling back to Estimate.
+  -- Pipeline value = BOM net, falling back to Estimate.
   COALESCE(o.amount, o.estimated_amount, 0)::numeric(14, 2)
                                              AS opportunity_value,
   ROUND(
@@ -32,7 +32,7 @@ SELECT
   o.recognized_percent,
   -- The tenant's OWN expected cut: on an intercompany middle-man deal only
   -- recognized_percent of the value is this entity's revenue (NULL = 100%,
-  -- a fully-owned deal). Same Deal Scope / Estimate basis as weighted_value so
+  -- a fully-owned deal). Same BOM / Estimate basis as weighted_value so
   -- the two columns stay comparable.
   ROUND(
     COALESCE(o.amount, o.estimated_amount, 0)
@@ -69,7 +69,7 @@ SELECT
   fs.kind        AS stage_kind,
   fs.sort_order,
   COUNT(*)                       AS opportunity_count,
-  -- Pipeline value = Deal Scope / Primary Quotation net, falling back to Estimate.
+  -- Pipeline value = BOM net, falling back to Estimate.
   COALESCE(SUM(COALESCE(o.amount, o.estimated_amount)), 0)     AS total_amount,
   COALESCE(SUM(COALESCE(o.amount, o.estimated_amount) * fs.probability / 100.0), 0)::numeric(14, 2)
                                  AS weighted_amount,

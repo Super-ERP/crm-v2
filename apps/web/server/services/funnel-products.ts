@@ -7,16 +7,22 @@ import {
   opportunityProducts,
   paymentMilestones,
   products,
+  quotationLineItems,
   quotations,
+  taxSettings,
+  tenantSettings,
 } from "@/db/schema"
 import type { ServerContext } from "@/lib/server-context"
 import { canManageAllRecords, ownsOrManages } from "@/lib/access-scope"
 import { manageableMemberIds } from "@/lib/write-scope"
 import { PERMISSIONS } from "@/lib/permissions"
+import { businessToday, toDateString } from "@/lib/dates"
+import { isQuotationLapsed } from "@/lib/quotation-role-rules"
 import { getAccountFamily, isAccountInFamily } from "./account-family"
-import { isPrimaryEligibleStatus } from "@/lib/quotation-primary"
-import { recomputeFunnelAmountFromDealScope, syncFunnelProductsFromQuote } from "./quote-sync"
-import { quoteNet } from "./value"
+import { computeQuotation } from "./quotation-math"
+import { updateQuotationLines, type AuthoritativeBomLine } from "./quotation-lines"
+import { nextQuoteNumber } from "./numbering"
+import { syncOpportunityAmount } from "./value"
 import { writeAudit } from "@/server/audit"
 import { logActivity } from "./activity"
 
@@ -52,6 +58,17 @@ export type FunnelProductInput = {
   unitPrice: string
   discount?: string | null
   totalPrice?: string | null
+}
+
+export type TriggeredQuotationRef = {
+  id: string
+  quoteNumber: string
+}
+
+export type SaveFunnelProductsResult = {
+  rows: FunnelProductRow[]
+  bomVersion: number
+  triggeredQuotations: TriggeredQuotationRef[]
 }
 
 function toCents(raw: string | number | null | undefined): bigint {
@@ -94,6 +111,67 @@ function computeLineNetCents(input: FunnelProductInput): bigint {
     return explicitCents
   }
   return computedCents
+}
+
+function sameBomContent(
+  prev: {
+    accountId: string | null
+    productId: string | null
+    projectNatureCode: string | null
+    description: string | null
+    uom: string | null
+    quantity: string
+    unitPrice: string
+    discount: string
+    totalPrice: string | null
+  },
+  next: {
+    accountId: string | null
+    productId: string | null
+    projectNatureCode: string | null
+    description: string
+    uom: string | null
+    quantity: string
+    unitPrice: string
+    discount: string
+    totalPrice: string
+  }
+): boolean {
+  return (
+    (prev.accountId ?? null) === next.accountId &&
+    (prev.productId ?? null) === next.productId &&
+    (prev.projectNatureCode ?? null) === next.projectNatureCode &&
+    (prev.description?.trim() ?? "") === next.description &&
+    (prev.uom?.trim() || null) === next.uom &&
+    Number(prev.quantity).toFixed(3) === next.quantity &&
+    Number(prev.unitPrice).toFixed(2) === next.unitPrice &&
+    Number(prev.discount ?? 0).toFixed(2) === next.discount &&
+    Number(prev.totalPrice ?? 0).toFixed(2) === next.totalPrice
+  )
+}
+
+function toAuthoritativeLine(row: {
+  id: string
+  accountId: string | null
+  productId: string | null
+  projectNatureCode: string | null
+  description: string | null
+  uom: string | null
+  quantity: string
+  unitPrice: string
+  discount: string
+}): AuthoritativeBomLine {
+  return {
+    opportunityProductId: row.id,
+    accountId: row.accountId ?? null,
+    productId: row.productId ?? null,
+    projectNatureCode: row.projectNatureCode ?? null,
+    description: row.description?.trim() || "Untitled item",
+    uom: row.uom ?? null,
+    quantity: row.quantity,
+    unitPrice: row.unitPrice,
+    discountAmount: row.discount ?? "0",
+  }
 }
 
 export async function listFunnelProducts(
@@ -172,17 +250,17 @@ export async function saveFunnelProducts(
   tx: Tx,
   ctx: ServerContext,
   funnelId: string,
-  rows: FunnelProductInput[],
-  opts?: { autoUnlock?: boolean }
-): Promise<FunnelProductRow[]> {
+  rows: FunnelProductInput[]
+): Promise<SaveFunnelProductsResult> {
   const [funnel] = await tx
     .select({
       id: funnels.id,
       tenantId: funnels.tenantId,
       accountId: funnels.accountId,
       ownerMemberId: funnels.ownerMemberId,
-      primaryQuotationId: funnels.primaryQuotationId,
-      dealScopeMode: sql<string>`coalesce(to_jsonb(${funnels}) ->> 'deal_scope_mode', 'synced')`,
+      currency: funnels.currency,
+      projectNatureCode: funnels.projectNatureCode,
+      bomVersion: funnels.bomVersion,
       status: funnels.status,
     })
     .from(funnels)
@@ -208,9 +286,6 @@ export async function saveFunnelProducts(
   }
   if (funnel.status === "lost") {
     throw new Error("Closed Lost Funnels cannot modify BOM.")
-  }
-  if (funnel.status === "won" && funnel.dealScopeMode !== "independent" && !opts?.autoUnlock) {
-    throw new Error("Unlock BOM first before editing line items on a Closed Won Funnel.")
   }
 
   const normalized = rows.map((row, index) => {
@@ -238,13 +313,11 @@ export async function saveFunnelProducts(
     }
   })
 
-  // Validate distinct IDs if retained rows provided
   const submittedIds = normalized.flatMap((r) => (r.id ? [r.id] : []))
   if (new Set(submittedIds).size !== submittedIds.length) {
     throw new Error("Duplicate product row IDs submitted.")
   }
 
-  // Validate subaccounts belong to the funnel's account family
   const accountIds = [
     ...new Set(normalized.flatMap((r) => (r.accountId ? [r.accountId] : []))),
   ]
@@ -257,7 +330,6 @@ export async function saveFunnelProducts(
     }
   }
 
-  // Validate catalog products and resolve productCategory
   const productIds = [
     ...new Set(normalized.flatMap((r) => (r.productId ? [r.productId] : []))),
   ]
@@ -301,57 +373,18 @@ export async function saveFunnelProducts(
     )
   }
 
-  // JIE-24: In synced single-quotation mode, enforce exact net equality against the Primary quotation
-  // unless the caller opted into an atomic unlock to Custom/Independent Deal Scope.
-  let effectiveMode = funnel.dealScopeMode
-  if (effectiveMode !== "independent") {
-    let primaryMismatch = false
-    let targetCents = BigInt(0)
-    if (funnel.primaryQuotationId) {
-      const [primaryQuote] = await tx
-        .select({
-          id: quotations.id,
-          subtotal: quotations.subtotal,
-          discountTotal: quotations.discountTotal,
-        })
-        .from(quotations)
-        .where(
-          and(
-            eq(quotations.tenantId, ctx.tenantId),
-            eq(quotations.id, funnel.primaryQuotationId),
-            isNull(quotations.deletedAt)
-          )
-        )
-        .limit(1)
-        .for("update")
-      if (primaryQuote) {
-        targetCents = toCents(quoteNet(primaryQuote))
-        primaryMismatch = sumCents !== targetCents
-      }
-    }
-    if (opts?.autoUnlock && (funnel.status === "won" || primaryMismatch)) {
-      await tx
-        .update(funnels)
-        .set({ dealScopeMode: "independent", updatedAt: new Date() })
-        .where(eq(funnels.id, funnel.id))
-      await writeAudit(tx, ctx, {
-        action: "funnel.deal_scope_mode_changed",
-        entityType: "opportunity",
-        entityId: funnel.id,
-        before: { dealScopeMode: funnel.dealScopeMode },
-        after: { dealScopeMode: "independent", autoUnlocked: true },
-      })
-      effectiveMode = "independent"
-    } else if (primaryMismatch) {
-      throw new Error(
-        `BOM total (${formatCents(sumCents)}) must equal the primary quotation net amount (${formatCents(targetCents)} excluding tax).`
-      )
-    }
-  }
-
   const existing = await tx
     .select({
       id: opportunityProducts.id,
+      accountId: opportunityProducts.accountId,
+      productId: opportunityProducts.productId,
+      projectNatureCode: opportunityProducts.projectNatureCode,
+      description: opportunityProducts.description,
+      uom: opportunityProducts.uom,
+      quantity: opportunityProducts.quantity,
+      unitPrice: opportunityProducts.unitPrice,
+      discount: opportunityProducts.discount,
+      totalPrice: opportunityProducts.totalPrice,
       quotationId: opportunityProducts.quotationId,
       quotationLineItemId: opportunityProducts.quotationLineItemId,
     })
@@ -365,14 +398,65 @@ export async function saveFunnelProducts(
     .for("update")
 
   const existingMap = new Map(existing.map((e) => [e.id, e]))
+  const prevBomIds = new Set(existing.map((e) => e.id))
   const retainedIds = new Set<string>()
+  const modifiedIds = new Set<string>()
+
   for (const r of normalized) {
     if (r.id && existingMap.has(r.id)) {
       retainedIds.add(r.id)
+      const prev = existingMap.get(r.id)!
+      if (!sameBomContent(prev, r)) {
+        modifiedIds.add(r.id)
+      }
     }
   }
 
   const removedIds = existing.map((e) => e.id).filter((id) => !retainedIds.has(id))
+  const deletedIds = new Set(removedIds)
+  const hasSubstantiveDiff =
+    modifiedIds.size > 0 ||
+    deletedIds.size > 0 ||
+    normalized.some((r) => !r.id || !existingMap.has(r.id))
+
+  // Capture active quotations and their BOM line links BEFORE deleting removed
+  // opportunity_products rows, because opportunity_product_id is ON DELETE SET NULL.
+  const activeQuotes = hasSubstantiveDiff
+    ? await tx
+        .select()
+        .from(quotations)
+        .where(
+          and(
+            eq(quotations.tenantId, ctx.tenantId),
+            eq(quotations.funnelId, funnel.id),
+            isNull(quotations.deletedAt),
+            inArray(quotations.status, ["draft", "pending_approval", "approved", "won"]),
+            isNull(quotations.bomSupersededAt)
+          )
+        )
+        .orderBy(asc(quotations.createdAt), asc(quotations.id))
+        .for("update")
+    : []
+
+  const linesByQuote = new Map<string, string[]>()
+  if (activeQuotes.length > 0) {
+    const quoteIds = activeQuotes.map((q) => q.id)
+    const allQuoteLines = await tx
+      .select({
+        quotationId: quotationLineItems.quotationId,
+        opportunityProductId: quotationLineItems.opportunityProductId,
+      })
+      .from(quotationLineItems)
+      .where(and(eq(quotationLineItems.tenantId, ctx.tenantId), inArray(quotationLineItems.quotationId, quoteIds)))
+
+    for (const l of allQuoteLines) {
+      if (!l.opportunityProductId) continue
+      const list = linesByQuote.get(l.quotationId) ?? []
+      list.push(l.opportunityProductId)
+      linesByQuote.set(l.quotationId, list)
+    }
+  }
+
   if (removedIds.length > 0) {
     await tx
       .delete(opportunityProducts)
@@ -384,11 +468,10 @@ export async function saveFunnelProducts(
       )
   }
 
+  const addedRows: Array<{ id: string; accountId: string | null }> = []
   for (const r of normalized) {
     const productCategory = r.productId ? catalogById.get(r.productId) ?? null : null
     if (r.id && existingMap.has(r.id)) {
-      const prev = existingMap.get(r.id)!
-      const isIndependent = effectiveMode === "independent"
       await tx
         .update(opportunityProducts)
         .set({
@@ -403,16 +486,6 @@ export async function saveFunnelProducts(
           totalPrice: r.totalPrice,
           productCategory,
           sortOrder: r.sortOrder,
-          quotationId: isIndependent
-            ? prev.quotationId
-            : funnel.primaryQuotationId
-              ? (prev.quotationId ?? funnel.primaryQuotationId)
-              : null,
-          quotationLineItemId: isIndependent
-            ? prev.quotationLineItemId
-            : funnel.primaryQuotationId
-              ? prev.quotationLineItemId
-              : null,
           updatedAt: new Date(),
         })
         .where(
@@ -422,43 +495,392 @@ export async function saveFunnelProducts(
           )
         )
     } else {
-      await tx.insert(opportunityProducts).values({
-        tenantId: ctx.tenantId,
-        funnelId: funnel.id,
-        accountId: r.accountId,
-        quotationId: effectiveMode === "independent" ? null : (funnel.primaryQuotationId ?? null),
-        quotationLineItemId: null,
-        productId: r.productId,
-        projectNatureCode: r.projectNatureCode,
-        description: r.description,
-        uom: r.uom,
-        quantity: r.quantity,
-        unitPrice: r.unitPrice,
-        discount: r.discount,
-        totalPrice: r.totalPrice,
-        productCategory,
-        sortOrder: r.sortOrder,
-      })
+      const [inserted] = await tx
+        .insert(opportunityProducts)
+        .values({
+          tenantId: ctx.tenantId,
+          funnelId: funnel.id,
+          accountId: r.accountId,
+          quotationId: null,
+          quotationLineItemId: null,
+          productId: r.productId,
+          projectNatureCode: r.projectNatureCode,
+          description: r.description,
+          uom: r.uom,
+          quantity: r.quantity,
+          unitPrice: r.unitPrice,
+          discount: r.discount,
+          totalPrice: r.totalPrice,
+          productCategory,
+          sortOrder: r.sortOrder,
+        })
+        .returning({ id: opportunityProducts.id, accountId: opportunityProducts.accountId })
+      if (inserted) addedRows.push(inserted)
     }
   }
 
-  if (effectiveMode === "independent") {
-    await recomputeFunnelAmountFromDealScope(tx, ctx.tenantId, funnel.id, ctx)
-    // Decision 2 Option A+: if exactly 1 unlocked milestone exists and 0 are locked, keep it synced automatically.
-    const liveMilestones = await tx
-      .select({ id: paymentMilestones.id, status: paymentMilestones.status })
-      .from(paymentMilestones)
-      .where(and(eq(paymentMilestones.tenantId, ctx.tenantId), eq(paymentMilestones.funnelId, funnel.id), isNull(paymentMilestones.deletedAt)))
-      .for("update")
-    if (liveMilestones.length === 1 && liveMilestones[0].status !== "invoiced" && sumCents > BigInt(0)) {
-      const hasFinance = await tx.execute<{ id: string }>(
-        sql`select 1 as id from finance_docs where milestone_id = ${liveMilestones[0].id} and tenant_id = ${ctx.tenantId} and status <> 'cancelled' limit 1`
-      )
-      if (!hasFinance.length) {
-        await tx
-          .update(paymentMilestones)
-          .set({ amount: formatCents(sumCents), updatedAt: new Date() })
-          .where(and(eq(paymentMilestones.id, liveMilestones[0].id), eq(paymentMilestones.tenantId, ctx.tenantId)))
+  // BOM is always the single source of truth for Funnel value.
+  await syncOpportunityAmount(tx, ctx, funnel.id)
+
+  // Keep a single unlocked milestone in sync when 0 milestones are locked.
+  const liveMilestones = await tx
+    .select({ id: paymentMilestones.id, status: paymentMilestones.status })
+    .from(paymentMilestones)
+    .where(and(eq(paymentMilestones.tenantId, ctx.tenantId), eq(paymentMilestones.funnelId, funnel.id), isNull(paymentMilestones.deletedAt)))
+    .for("update")
+  if (liveMilestones.length === 1 && liveMilestones[0].status !== "invoiced" && sumCents > BigInt(0)) {
+    const hasFinance = await tx.execute<{ id: string }>(
+      sql`select 1 as id from finance_docs where milestone_id = ${liveMilestones[0].id} and tenant_id = ${ctx.tenantId} and status <> 'cancelled' limit 1`
+    )
+    if (!hasFinance.length) {
+      await tx
+        .update(paymentMilestones)
+        .set({ amount: formatCents(sumCents), updatedAt: new Date() })
+        .where(and(eq(paymentMilestones.id, liveMilestones[0].id), eq(paymentMilestones.tenantId, ctx.tenantId)))
+    }
+  }
+
+  let nextBomVersion = funnel.bomVersion
+  const triggeredQuotations: TriggeredQuotationRef[] = []
+
+  if (hasSubstantiveDiff) {
+    nextBomVersion = funnel.bomVersion + 1
+    await tx
+      .update(funnels)
+      .set({ bomVersion: nextBomVersion, updatedAt: new Date() })
+      .where(eq(funnels.id, funnel.id))
+
+    if (activeQuotes.length > 0) {
+      const currentBomRows = await tx
+        .select()
+        .from(opportunityProducts)
+        .where(and(eq(opportunityProducts.tenantId, ctx.tenantId), eq(opportunityProducts.funnelId, funnel.id)))
+        .orderBy(asc(opportunityProducts.sortOrder), asc(opportunityProducts.createdAt))
+      const currentBomById = new Map(currentBomRows.map((row) => [row.id, row]))
+
+      const taxSettingIds = [...new Set(activeQuotes.flatMap((q) => (q.taxSettingId ? [q.taxSettingId] : [])))]
+      const taxRateById = new Map<string, string>()
+      if (taxSettingIds.length > 0) {
+        const taxRows = await tx
+          .select({ id: taxSettings.id, ratePercent: taxSettings.ratePercent })
+          .from(taxSettings)
+          .where(and(eq(taxSettings.tenantId, ctx.tenantId), inArray(taxSettings.id, taxSettingIds)))
+        for (const t of taxRows) taxRateById.set(t.id, t.ratePercent)
+      }
+
+      const absorbedAddedIds = new Set<string>()
+      const today = businessToday()
+
+      for (const q of activeQuotes) {
+        // Never invalidate or modify an already-Won quotation.
+        if (q.status === "won") continue
+
+        const prevLinkedIds = [...new Set(linesByQuote.get(q.id) ?? [])]
+        const isFullBom =
+          prevLinkedIds.length === 0 ||
+          (prevBomIds.size > 0 && [...prevBomIds].every((id) => prevLinkedIds.includes(id)))
+        const matchingAdded = isFullBom
+          ? addedRows
+          : addedRows.filter((r) => Boolean(r.accountId && q.billToAccountId && r.accountId === q.billToAccountId))
+
+        const affected =
+          prevLinkedIds.some((id) => modifiedIds.has(id) || deletedIds.has(id)) ||
+          matchingAdded.length > 0 ||
+          (prevLinkedIds.length === 0 && hasSubstantiveDiff)
+
+        if (!affected) continue
+
+        for (const added of matchingAdded) absorbedAddedIds.add(added.id)
+
+        const selectedIds = new Set<string>()
+        if (isFullBom && prevLinkedIds.length === 0) {
+          for (const row of currentBomRows) selectedIds.add(row.id)
+        } else {
+          for (const id of prevLinkedIds) {
+            if (currentBomById.has(id)) selectedIds.add(id)
+          }
+          for (const added of matchingAdded) {
+            if (currentBomById.has(added.id)) selectedIds.add(added.id)
+          }
+        }
+        const nextLines = currentBomRows
+          .filter((row) => selectedIds.has(row.id))
+          .map(toAuthoritativeLine)
+
+        const ratePercent = q.taxRateSnapshot ?? (q.taxSettingId ? taxRateById.get(q.taxSettingId) ?? "0" : "0")
+        const totals = computeQuotation({
+          lines: nextLines.map((l) => ({
+            quantity: l.quantity,
+            unitPrice: l.unitPrice,
+            discountAmount: l.discountAmount,
+          })),
+          ratePercent,
+          headerDiscount: "0",
+          taxInclusive: q.taxInclusive,
+        })
+
+        if (q.status === "approved") {
+          if (nextLines.length > 0) {
+            const { quoteNumber, version, seriesKey } = await nextQuoteNumber(tx, ctx, funnel.id, {
+              sourceQuoteNumber: q.quoteNumber,
+              sourceSeriesKey: q.seriesKey,
+            })
+            const [created] = await tx
+              .insert(quotations)
+              .values({
+                tenantId: ctx.tenantId,
+                funnelId: funnel.id,
+                revisionOfId: q.id,
+                quoteNumber,
+                seriesKey,
+                version,
+                status: "draft",
+                bomVersion: nextBomVersion,
+                currency: funnel.currency,
+                projectNatureCode: q.projectNatureCode,
+                taxSettingId: q.taxSettingId,
+                taxRateSnapshot: q.taxRateSnapshot,
+                taxInclusive: q.taxInclusive,
+                subtotal: totals.subtotal.toFixed(2),
+                headerDiscount: "0.00",
+                discountTotal: totals.discountTotal.toFixed(2),
+                taxTotal: totals.taxTotal.toFixed(2),
+                total: totals.total.toFixed(2),
+                quoteDate: q.quoteDate ?? toDateString(),
+                validUntil: isQuotationLapsed(q.validUntil, today) ? null : q.validUntil,
+                notes: q.notes,
+                delivery: q.delivery,
+                paymentTerm: q.paymentTerm,
+                billToAccountId: q.billToAccountId,
+                billingSnapshot: q.billingSnapshot,
+                attentionContactId: q.attentionContactId,
+                approverMemberId: null,
+                approvedAt: null,
+                rejectionReason: null,
+                sentAt: null,
+                acceptedAt: null,
+                deletedAt: null,
+              })
+              .returning({ id: quotations.id, quoteNumber: quotations.quoteNumber })
+
+            if (created) {
+              await tx.insert(quotationLineItems).values(
+                nextLines.map((line, i) => ({
+                  tenantId: ctx.tenantId,
+                  quotationId: created.id,
+                  opportunityProductId: line.opportunityProductId,
+                  accountId: line.accountId,
+                  productId: line.productId,
+                  projectNatureCode: line.projectNatureCode,
+                  description: line.description,
+                  uom: line.uom,
+                  quantity: line.quantity,
+                  unitPrice: line.unitPrice,
+                  discountAmount: line.discountAmount,
+                  taxSettingId: q.taxSettingId,
+                  lineSubtotal: totals.lines[i].lineSubtotal.toFixed(2),
+                  lineTax: totals.lines[i].lineTax.toFixed(2),
+                  lineTotal: totals.lines[i].lineTotal.toFixed(2),
+                  sortOrder: i,
+                }))
+              )
+              await tx
+                .update(quotations)
+                .set({
+                  bomSupersededAt: new Date(),
+                  bomSupersededById: created.id,
+                  updatedAt: new Date(),
+                })
+                .where(eq(quotations.id, q.id))
+              triggeredQuotations.push(created)
+              await writeAudit(tx, ctx, {
+                action: "quotation.bom_revision_triggered",
+                entityType: "quotation",
+                entityId: created.id,
+                before: { sourceQuotationId: q.id, sourceQuoteNumber: q.quoteNumber },
+                after: { quoteNumber: created.quoteNumber, status: "draft", bomVersion: nextBomVersion },
+              })
+              await logActivity(tx, ctx, {
+                entityType: "opportunity",
+                entityId: funnel.id,
+                type: "system",
+                subject: `BOM updated — draft quotation ${created.quoteNumber} created for approval`,
+              })
+            }
+          } else {
+            await tx
+              .update(quotations)
+              .set({
+                bomSupersededAt: new Date(),
+                bomSupersededById: null,
+                updatedAt: new Date(),
+              })
+              .where(eq(quotations.id, q.id))
+          }
+        } else if (q.status === "pending_approval") {
+          await updateQuotationLines(tx, ctx.tenantId, q.id, nextLines, totals, q.taxSettingId, {
+            previousNetCents: Math.round((Number(q.subtotal) - Number(q.discountTotal)) * 100),
+          })
+          await tx
+            .update(quotations)
+            .set({
+              status: "draft",
+              bomVersion: nextBomVersion,
+              headerDiscount: "0.00",
+              subtotal: totals.subtotal.toFixed(2),
+              discountTotal: totals.discountTotal.toFixed(2),
+              taxTotal: totals.taxTotal.toFixed(2),
+              total: totals.total.toFixed(2),
+              approverMemberId: null,
+              approvedAt: null,
+              rejectionReason: "Updated after BOM change — please review and resubmit.",
+              updatedAt: new Date(),
+            })
+            .where(eq(quotations.id, q.id))
+          await writeAudit(tx, ctx, {
+            action: "quotation.recalled_on_bom_update",
+            entityType: "quotation",
+            entityId: q.id,
+            before: { status: "pending_approval" },
+            after: { status: "draft", bomVersion: nextBomVersion },
+          })
+        } else if (q.status === "draft") {
+          await updateQuotationLines(tx, ctx.tenantId, q.id, nextLines, totals, q.taxSettingId, {
+            previousNetCents: Math.round((Number(q.subtotal) - Number(q.discountTotal)) * 100),
+          })
+          await tx
+            .update(quotations)
+            .set({
+              bomVersion: nextBomVersion,
+              headerDiscount: "0.00",
+              subtotal: totals.subtotal.toFixed(2),
+              discountTotal: totals.discountTotal.toFixed(2),
+              taxTotal: totals.taxTotal.toFixed(2),
+              total: totals.total.toFixed(2),
+              updatedAt: new Date(),
+            })
+            .where(eq(quotations.id, q.id))
+        }
+      }
+
+      // If new BOM rows were added and NOT absorbed into any triggered/updated Draft
+      // (e.g., post-Won BOM addition or a new subaccount added on a split-quote Funnel),
+      // auto-create one new Draft quotation for those unabsorbed rows.
+      const hasApprovedOrWon = activeQuotes.some((q) => q.status === "approved" || q.status === "won")
+      const unabsorbedRows = hasApprovedOrWon
+        ? addedRows
+            .filter((r) => !absorbedAddedIds.has(r.id) && currentBomById.has(r.id))
+            .map((r) => currentBomById.get(r.id)!)
+        : []
+
+      if (unabsorbedRows.length > 0) {
+        const distinctAccounts = [...new Set(unabsorbedRows.map((r) => r.accountId).filter((v): v is string => Boolean(v)))]
+        const billToAccountId = distinctAccounts.length === 1 && unabsorbedRows.every((r) => r.accountId === distinctAccounts[0])
+          ? distinctAccounts[0]
+          : null
+
+        const [ts] = await tx
+          .select({
+            taxInclusive: tenantSettings.taxInclusive,
+            quoteDefaultNotes: tenantSettings.quoteDefaultNotes,
+            quoteDefaultDelivery: tenantSettings.quoteDefaultDelivery,
+            quoteDefaultPaymentTerm: tenantSettings.quoteDefaultPaymentTerm,
+            quoteValidDays: tenantSettings.quoteValidDays,
+          })
+          .from(tenantSettings)
+          .where(eq(tenantSettings.organizationId, ctx.tenantId))
+          .limit(1)
+        const [defaultTax] = await tx
+          .select({ id: taxSettings.id, ratePercent: taxSettings.ratePercent })
+          .from(taxSettings)
+          .where(and(eq(taxSettings.tenantId, ctx.tenantId), eq(taxSettings.isDefault, true), eq(taxSettings.isActive, true)))
+          .limit(1)
+
+        const newLines = unabsorbedRows.map(toAuthoritativeLine)
+        const totals = computeQuotation({
+          lines: newLines.map((l) => ({
+            quantity: l.quantity,
+            unitPrice: l.unitPrice,
+            discountAmount: l.discountAmount,
+          })),
+          ratePercent: defaultTax?.ratePercent ?? "0",
+          headerDiscount: "0",
+          taxInclusive: ts?.taxInclusive ?? false,
+        })
+        let validUntil: string | null = null
+        if (ts?.quoteValidDays) {
+          const d = new Date()
+          d.setDate(d.getDate() + ts.quoteValidDays)
+          validUntil = toDateString(d)
+        }
+        const { quoteNumber, version, seriesKey } = await nextQuoteNumber(tx, ctx, funnel.id, {
+          newSeries: true,
+          ...(billToAccountId && billToAccountId !== funnel.accountId ? { billToAccountId } : {}),
+        })
+        const [created] = await tx
+          .insert(quotations)
+          .values({
+            tenantId: ctx.tenantId,
+            funnelId: funnel.id,
+            quoteNumber,
+            seriesKey,
+            version,
+            status: "draft",
+            bomVersion: nextBomVersion,
+            currency: funnel.currency,
+            projectNatureCode: funnel.projectNatureCode,
+            taxSettingId: defaultTax?.id ?? null,
+            taxRateSnapshot: defaultTax?.ratePercent ?? null,
+            taxInclusive: ts?.taxInclusive ?? false,
+            subtotal: totals.subtotal.toFixed(2),
+            headerDiscount: "0.00",
+            discountTotal: totals.discountTotal.toFixed(2),
+            taxTotal: totals.taxTotal.toFixed(2),
+            total: totals.total.toFixed(2),
+            quoteDate: toDateString(),
+            validUntil,
+            notes: ts?.quoteDefaultNotes ?? null,
+            delivery: ts?.quoteDefaultDelivery ?? null,
+            paymentTerm: ts?.quoteDefaultPaymentTerm ?? null,
+            billToAccountId,
+          })
+          .returning({ id: quotations.id, quoteNumber: quotations.quoteNumber })
+
+        if (created) {
+          await tx.insert(quotationLineItems).values(
+            newLines.map((line, i) => ({
+              tenantId: ctx.tenantId,
+              quotationId: created.id,
+              opportunityProductId: line.opportunityProductId,
+              accountId: line.accountId,
+              productId: line.productId,
+              projectNatureCode: line.projectNatureCode,
+              description: line.description,
+              uom: line.uom,
+              quantity: line.quantity,
+              unitPrice: line.unitPrice,
+              discountAmount: line.discountAmount,
+              taxSettingId: defaultTax?.id ?? null,
+              lineSubtotal: totals.lines[i].lineSubtotal.toFixed(2),
+              lineTax: totals.lines[i].lineTax.toFixed(2),
+              lineTotal: totals.lines[i].lineTotal.toFixed(2),
+              sortOrder: i,
+            }))
+          )
+          triggeredQuotations.push(created)
+          await writeAudit(tx, ctx, {
+            action: "quotation.bom_revision_triggered",
+            entityType: "quotation",
+            entityId: created.id,
+            after: { quoteNumber: created.quoteNumber, status: "draft", bomVersion: nextBomVersion, reason: "added_bom_items" },
+          })
+          await logActivity(tx, ctx, {
+            entityType: "opportunity",
+            entityId: funnel.id,
+            type: "system",
+            subject: `New BOM items added — draft quotation ${created.quoteNumber} created for approval`,
+          })
+        }
       }
     }
   }
@@ -477,110 +899,14 @@ export async function saveFunnelProducts(
     after: {
       count: normalized.length,
       total: formatCents(sumCents),
-      dealScopeMode: effectiveMode,
+      bomVersion: nextBomVersion,
+      triggeredQuotations: triggeredQuotations.map((q) => q.quoteNumber),
     },
   })
 
-  return listFunnelProducts(tx, ctx, funnel.id)
-}
-
-/** Switch Deal Scope between primary-synced and independent custom/multi-quotation mode. */
-export async function setFunnelDealScopeMode(
-  tx: Tx,
-  ctx: ServerContext,
-  funnelId: string,
-  mode: "synced" | "independent"
-): Promise<{ dealScopeMode: "synced" | "independent" }> {
-  const [funnel] = await tx
-    .select({
-      id: funnels.id,
-      tenantId: funnels.tenantId,
-      ownerMemberId: funnels.ownerMemberId,
-      primaryQuotationId: funnels.primaryQuotationId,
-      dealScopeMode: sql<string>`coalesce(to_jsonb(${funnels}) ->> 'deal_scope_mode', 'synced')`,
-      status: funnels.status,
-    })
-    .from(funnels)
-    .where(and(eq(funnels.id, funnelId), eq(funnels.tenantId, ctx.tenantId), isNull(funnels.deletedAt)))
-    .limit(1)
-    .for("update")
-  if (!funnel) throw new Error("Funnel not found")
-  const manageable = await manageableMemberIds(tx, ctx)
-  const allowed =
-    ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY) ||
-    canManageAllRecords(ctx) ||
-    ownsOrManages(manageable, funnel.ownerMemberId)
-  if (!allowed) throw new Error("FORBIDDEN: not permitted on this Funnel")
-  if (funnel.status === "lost") throw new Error("Closed Lost Funnels cannot change BOM mode.")
-  if (funnel.dealScopeMode === mode) return { dealScopeMode: mode }
-
-  if (mode === "synced") {
-    if (!funnel.primaryQuotationId) {
-      throw new Error("Select a Primary quotation before re-syncing BOM.")
-    }
-    const realisedRows = await tx
-      .select({ id: quotations.id })
-      .from(quotations)
-      .where(and(eq(quotations.tenantId, ctx.tenantId), eq(quotations.funnelId, funnel.id), eq(quotations.status, "won"), isNull(quotations.deletedAt)))
-    if (realisedRows.length > 1) {
-      throw new Error("Multiple Realised quotations exist on this Funnel, so BOM must stay independent.")
-    }
-    const [pq] = await tx
-      .select({
-        status: quotations.status,
-        subtotal: quotations.subtotal,
-        discountTotal: quotations.discountTotal,
-      })
-      .from(quotations)
-      .where(and(eq(quotations.id, funnel.primaryQuotationId), eq(quotations.tenantId, ctx.tenantId), isNull(quotations.deletedAt)))
-      .limit(1)
-    if (!pq) throw new Error("Primary quotation not found.")
-    if (!isPrimaryEligibleStatus(pq.status)) {
-      throw new Error("Primary quotation must be approved, sent, or Won before re-syncing BOM.")
-    }
-    const [lockedAgg] = await tx.execute<{ total: string }>(sql`
-      select coalesce(sum(m.amount), 0)::text as total
-      from payment_milestones m
-      where m.funnel_id = ${funnel.id} and m.tenant_id = ${ctx.tenantId} and m.deleted_at is null
-        and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))
-    `)
-    if (toCents(quoteNet(pq)) < toCents(lockedAgg?.total ?? "0")) {
-      throw new Error("Primary quotation net is below already invoiced milestones, so BOM must stay independent.")
-    }
-    await tx
-      .update(funnels)
-      .set({ dealScopeMode: "synced", updatedAt: new Date() })
-      .where(eq(funnels.id, funnel.id))
-    await syncFunnelProductsFromQuote(tx, ctx.tenantId, funnel.id, funnel.primaryQuotationId, { force: true })
-    await tx.execute(sql`
-      update payment_milestones m
-      set quotation_id = ${funnel.primaryQuotationId},
-          quotation_line_item_id = null,
-          updated_at = now()
-      where m.tenant_id = ${ctx.tenantId}
-        and m.funnel_id = ${funnel.id}
-        and m.deleted_at is null
-        and m.status <> 'invoiced'
-        and not exists(
-          select 1 from finance_docs d
-          where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'
-        )
-        and m.quotation_id is distinct from ${funnel.primaryQuotationId}
-    `)
-    await recomputeFunnelAmountFromDealScope(tx, ctx.tenantId, funnel.id, ctx)
-  } else {
-    await tx
-      .update(funnels)
-      .set({ dealScopeMode: "independent", updatedAt: new Date() })
-      .where(eq(funnels.id, funnel.id))
+  return {
+    rows: await listFunnelProducts(tx, ctx, funnel.id),
+    bomVersion: nextBomVersion,
+    triggeredQuotations,
   }
-
-  await writeAudit(tx, ctx, {
-    action: "funnel.deal_scope_mode_changed",
-    entityType: "opportunity",
-    entityId: funnel.id,
-    before: { dealScopeMode: funnel.dealScopeMode },
-    after: { dealScopeMode: mode },
-  })
-  return { dealScopeMode: mode }
 }

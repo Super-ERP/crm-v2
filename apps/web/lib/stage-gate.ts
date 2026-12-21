@@ -174,7 +174,7 @@ export const REQUIRABLE_FIELDS: Record<
   closeDate: { stateKey: "hasCloseDate", label: "Expected close date" },
   contact: { stateKey: "hasContact", label: "Primary contact" },
   nature: { stateKey: "hasNature", label: "Project nature(s)" },
-  quote: { stateKey: "hasQuote", label: "A quotation" },
+  quote: { stateKey: "hasQuote", label: "An approved quotation" },
   vision: { stateKey: "hasVision", label: "Vision" },
   objective: { stateKey: "hasPain", label: "Pain (Objective)" },
   ownerContact: { stateKey: "hasOwnerContact", label: "Opportunity Owner Contact" },

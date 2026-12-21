@@ -8,7 +8,7 @@ describe('shared table field meaning', () => {
     const [field] = getTableFields('funnel', ['amount'])
     expect(field.label).toBe('Deal value (excl. tax)')
     expect(field.description).toContain('estimate')
-    expect(field.description).toContain('primary quotation')
+    expect(field.description).toContain('BOM net')
     expect(tableCsv([{amount:'100',currency:'USD'}], [{field,value:r=>r.amount,currency:r=>r.currency}], 'Asia/Kuala_Lumpur'))
       .toContain('"Deal value (excl. tax)","Deal value (excl. tax) currency"')
     expect(normalizeTableLayout({visibility:{amount:true},widths:{amount:190}}, [field]).widths.amount).toBe(190)

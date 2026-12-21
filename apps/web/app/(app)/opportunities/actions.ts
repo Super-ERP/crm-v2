@@ -73,7 +73,6 @@ export type OpportunityContainerDetail = {
     status: string
     amount: string | null
     estimatedAmount: string | null
-    primaryQuotationId?: string | null
     currency: string
   }[]
   quotations: {

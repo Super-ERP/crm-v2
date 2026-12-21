@@ -2,11 +2,10 @@ import { describe, expect, it } from "vitest"
 import { canEditQuotationAtStatus, isQuotationLapsed, lapsedQuotationBlocker, returnToDraftBlocker } from "@/lib/quotation-role-rules"
 
 describe("quotation role rules (JIE-114)", () => {
-  it("locks sent quotations for Sales, but Sales Admin and Admin edit draft, approved and sent", () => {
+  it("locks approved quotations for Sales, while Sales Admin and Admin edit draft and approved", () => {
     expect(canEditQuotationAtStatus("draft", false)).toBe(true)
-    expect(canEditQuotationAtStatus("sent", false)).toBe(false)
     expect(canEditQuotationAtStatus("approved", false)).toBe(false)
-    for (const status of ["draft", "approved", "sent"]) expect(canEditQuotationAtStatus(status, true)).toBe(true)
+    for (const status of ["draft", "approved"]) expect(canEditQuotationAtStatus(status, true)).toBe(true)
     for (const status of ["pending_approval", "won", "void", "rejected"]) expect(canEditQuotationAtStatus(status, true)).toBe(false)
   })
   it("treats a quotation as lapsed only after its Valid Until day", () => {
@@ -15,7 +14,7 @@ describe("quotation role rules (JIE-114)", () => {
     expect(isQuotationLapsed(null, "2026-12-02")).toBe(false)
   })
   it("blocks Sales on a lapsed quotation and lets Sales Admin and Admin go ahead", () => {
-    expect(lapsedQuotationBlocker("2026-12-01", "2026-12-02", false, "sent")).toMatch(/can't be sent/)
+    expect(lapsedQuotationBlocker("2026-12-01", "2026-12-02", false, "won")).toMatch(/can't be marked as won/)
     expect(lapsedQuotationBlocker("2026-12-01", "2026-12-02", true, "won")).toBeNull()
     expect(lapsedQuotationBlocker("2026-12-31", "2026-12-02", false, "won")).toBeNull()
   })

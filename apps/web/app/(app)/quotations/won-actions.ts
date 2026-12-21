@@ -12,7 +12,7 @@ import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_LABEL } from "@/lib/attachment-lim
 import { businessToday } from "@/lib/dates"
 import { backfillAcceptanceDate, classifyBackfill, type BackfillAction, type RealisationKind } from "@/lib/quotation-won"
 import type { QuotationStatus } from "@/lib/quotation-transitions"
-import { getWonPreflight, markQuotationWon, switchToWonPrimary, undoQuotationWon, type MarkWonResult, type StoredFile, type WonPreflight } from "@/server/services/quotation-won"
+import { getWonPreflight, markQuotationWon, undoQuotationWon, type MarkWonResult, type StoredFile, type WonPreflight } from "@/server/services/quotation-won"
 import type { ProjectCodeChoice } from "@/lib/commit-stage"
 import { scheduleOutboxDrain } from "@/server/services/mailer"
 
@@ -136,20 +136,35 @@ async function loadBackfillRows(tx: Parameters<Parameters<typeof withTenant>[1]>
   const today = businessToday()
   const rows = await tx.execute<{
     funnel_id: string; funnel_name: string; project_code: string | null; close_date: string | null
-    quotation_id: string | null; quote_number: string | null; quote_status: string | null; quote_date: string | null; accepted_other: string | null
+    quotation_id: string | null; quote_number: string | null; quote_status: string | null; quote_date: string | null
   }>(sql`
     select f.id funnel_id, f.name funnel_name, f.project_code,
       coalesce(f.actual_close_date::text, to_char(f.closed_at at time zone 'Asia/Kuala_Lumpur', 'YYYY-MM-DD')) close_date,
-      q.id quotation_id, q.quote_number, q.status::text quote_status, q.quote_date::text quote_date,
-      (select a.id from quotations a where a.funnel_id = f.id and a.tenant_id = f.tenant_id and a.status = 'won' and a.deleted_at is null and a.id <> coalesce(q.id, '00000000-0000-0000-0000-000000000000'::uuid) limit 1) accepted_other
+      q.id quotation_id, q.quote_number, q.status::text quote_status, q.quote_date::text quote_date
     from funnels f
     join pipeline_stages s on s.id = f.current_stage_id
-    left join quotations q on q.id = f.primary_quotation_id and q.deleted_at is null
+    left join lateral (
+      select cand.id, cand.quote_number, cand.status, cand.quote_date
+      from quotations cand
+      where cand.tenant_id = f.tenant_id
+        and cand.funnel_id = f.id
+        and cand.deleted_at is null
+        and cand.bom_superseded_at is null
+      order by case cand.status when 'approved' then 0 when 'expired' then 1 else 2 end,
+               cand.created_at desc, cand.id desc
+      limit 1
+    ) q on true
     where f.tenant_id = ${tenantId} and f.deleted_at is null and s.kind = 'WON'
-      and coalesce(q.status::text, '') <> 'won'
+      and not exists (
+        select 1 from quotations a
+        where a.tenant_id = f.tenant_id and a.funnel_id = f.id and a.status = 'won' and a.deleted_at is null
+      )
     order by f.name`)
   return rows.map(row => {
-    const verdict = classifyBackfill({ primaryStatus: row.quote_status as QuotationStatus | null, acceptedOtherId: row.accepted_other })
+    const verdict = classifyBackfill({
+      hasWonQuotation: false,
+      candidateStatus: row.quote_status as QuotationStatus | null,
+    })
     return {
       funnelId: row.funnel_id,
       funnelName: row.funnel_name,
@@ -163,7 +178,7 @@ async function loadBackfillRows(tx: Parameters<Parameters<typeof withTenant>[1]>
   })
 }
 
-/** Closed Won Funnels whose primary quotation is not Won, with what the backfill would do. */
+/** Closed Won Funnels with no Won quotation yet, with what the backfill would do. */
 export async function previewAcceptanceBackfill(): Promise<ActionResult<BackfillRow[]>> {
   return runAction(() => withTenant(PERMISSIONS.QUOTATION_ACCEPTANCE_BACKFILL, (tx, ctx) => loadBackfillRows(tx, ctx.tenantId)))
 }
@@ -188,12 +203,6 @@ export async function runAcceptanceBackfill(funnelIds: string[], note: string): 
       for (const id of selected) if (!rows.some(row => row.funnelId === id)) result.skipped.push({ funnelName: id, reason: "No longer needs backfill" })
       for (const row of rows) {
         if (row.action === "skip") { result.skipped.push({ funnelName: row.funnelName, reason: row.reason }); continue }
-        if (row.action === "switch_primary") {
-          const switched = await switchToWonPrimary(tx, ctx, row.funnelId, batchId, note)
-          result.switched++
-          if (switched.needsReplan) result.needsReplan.push(row.funnelName)
-          continue
-        }
         const accepted = await markQuotationWon(tx, ctx, {
           quotationId: row.quotationId!, acceptedOn: row.acceptedOn, note, proof: null,
           noProofReason: note.trim().slice(0, 500), source: "backfill", batchId,

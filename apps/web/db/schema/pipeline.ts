@@ -257,20 +257,14 @@ export const funnels = pgTable(
     ownerMemberId: text("owner_member_id")
       .notNull()
       .references(() => member.id, { onDelete: "restrict" }),
-    // references quotations (defined in quotations.ts) — FK-less to avoid an import cycle
-    primaryQuotationId: uuid("primary_quotation_id"),
-    /**
-     * Controls whether Deal Scope (`opportunity_products`) mirrors the single
-     * Primary quotation (`synced`) or acts as an independent multi-quotation /
-     * revised breakdown (`independent`).
-     */
-    dealScopeMode: text("deal_scope_mode").notNull().default("synced"),
+    /** Incremented whenever substantive BOM (`opportunity_products`) content changes. */
+    bomVersion: integer("bom_version").notNull().default(1),
     /**
      * Default/original quotation series running number for ordinary creation.
      * Duplicates allocate separate series without replacing this value.
      */
     quoteRunningNumber: integer("quote_running_number"),
-    /** QUOTED amount — synced from the primary quotation's net (display/actuals). */
+    /** QUOTED amount — always derived from the Funnel's BOM (`opportunity_products`) total (excl. tax). */
     amount: numeric("amount", { precision: 14, scale: 2 }),
     /**
      * Estimated Funnel Amount — the rep's manual estimate. This is the value that

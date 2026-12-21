@@ -111,33 +111,27 @@ export function StageAdvanceDialog({
   opportunityName,
   skipPpvvc = false,
   wonQuotation,
+  eligibleWonQuotations,
+  pendingRevisionQuote,
 }: {
   funnelId: string
   currentStageId: string
   stages: Stage[]
   trigger?: React.ReactElement
-  /** Controlled open state. When provided, the dialog can be driven externally
-   * (e.g. opened by the funnel board after a gated drag-drop). */
   open?: boolean
   onOpenChange?: (open: boolean) => void
-  /** Pre-select a target stage when the dialog opens (controlled usage). */
   initialTargetStageId?: string
-  /** Resolved per-stage entry gate (preset + custom field completeness). */
   gate?: StageGate
-  /** Tenant custom-field definitions, so required fields can be filled inline. */
   customFieldDefs?: CustomFunnelField[]
-  /** The funnel's current custom-field values (prefill the inputs). */
   customValues?: Record<string, string>
-  /** Parent Opportunity container — preset fields (Vision, Owner Contact, …)
-   * live there, not on this Funnel, so a blocked move needs a way there. */
   opportunityId?: string
   opportunityName?: string
-  /** Authoritative Opportunity PPVVC values, shown inline for gated moves. */
   ppvvc?: PpvvcPatch | null
   canEditPpvvc?: boolean
   skipPpvvc?: boolean
-  /** Primary quotation of this Funnel; Closed Won then goes through Mark as Won. Omitted by the board, where the server refuses the plain move. */
   wonQuotation?: StageWonQuotation | null
+  eligibleWonQuotations?: StageWonQuotation[]
+  pendingRevisionQuote?: { id: string; quoteNumber: string } | null
 }) {
   const router = useRouter()
   const contentRef = React.useRef<HTMLDivElement>(null)
@@ -217,8 +211,30 @@ export function StageAdvanceDialog({
   }, [open, needsContext, funnelId, fetchedContext?.funnelId])
 
   const resolvedGate = gate ?? (fetchedContext?.funnelId === funnelId ? fetchedContext.data.gate : undefined)
+  const resolvedEligibleQuotes = React.useMemo(
+    () =>
+      eligibleWonQuotations !== undefined
+        ? eligibleWonQuotations
+        : wonQuotation !== undefined
+          ? wonQuotation
+            ? [wonQuotation]
+            : []
+          : fetchedContext?.funnelId === funnelId
+            ? fetchedContext.data.eligibleWonQuotations
+            : [],
+    [eligibleWonQuotations, wonQuotation, fetchedContext, funnelId]
+  )
+  const resolvedPendingRevision =
+    pendingRevisionQuote !== undefined
+      ? pendingRevisionQuote
+      : fetchedContext?.funnelId === funnelId
+        ? fetchedContext.data.pendingRevisionQuote
+        : null
+  const [selectedWonQuoteId, setSelectedWonQuoteId] = React.useState("")
   const resolvedWonQuotation =
-    wonQuotation !== undefined ? wonQuotation : (fetchedContext?.funnelId === funnelId ? fetchedContext.data.wonQuotation : null)
+    resolvedEligibleQuotes.find((q) => q.id === selectedWonQuoteId) ??
+    resolvedEligibleQuotes[0] ??
+    null
   const resolvedOpportunityId =
     opportunityId ?? (fetchedContext?.funnelId === funnelId ? fetchedContext.data.opportunityId : undefined)
   const resolvedOpportunityName =
@@ -228,10 +244,11 @@ export function StageAdvanceDialog({
   const targetKind = target?.kind
   const wonRoute = closedWonRoute({
     targetKind: targetKind ?? "",
-    primaryQuotationStatus: resolvedWonQuotation?.status ?? null,
-    hasQuotations: !!resolvedWonQuotation,
+    hasEligibleQuote: resolvedEligibleQuotes.length > 0,
+    hasAnyQuote: resolvedEligibleQuotes.length > 0 || !!resolvedPendingRevision,
   })
   const wonRedirect = wonRoute === "mark_won" && !!resolvedWonQuotation
+  const needsApprovedQuoteForWon = wonRoute === "no_eligible_quote"
   const canMarkWonHere =
     wonRedirect && !!resolvedWonQuotation && resolvedWonQuotation.canMarkWon &&
     canSeeMarkAsWon(resolvedWonQuotation.status, "open", resolvedWonQuotation.manageAny, isQuotationLapsed(resolvedWonQuotation.validUntil, businessToday()))
@@ -314,10 +331,10 @@ export function StageAdvanceDialog({
       if(setup.canManageSchedule) {
         try {
           validateBillingSchedule(planRows, {
-            allowEmpty: (!!setup.quote || setup.independentScope) && Math.round(Number(setup.targetNet) * 100) === 0,
+            allowEmpty: Math.round(Number(setup.targetNet) * 100) === 0,
             lockedZeroIds: new Set(planRows.filter(row => row.id && setup.lockedIds.includes(row.id) && Number(row.amount) === 0).map(row => row.id!)),
           })
-          if((setup.quote || setup.independentScope) && planRows.reduce((sum,row)=>sum+Math.round(Number(row.amount)*100),0)!==Math.round(Number(setup.targetNet)*100)) throw new Error(`Payment milestones must equal the ${setup.independentScope ? "BOM total" : "quotation net amount"} excluding tax.`)
+          if(planRows.reduce((sum,row)=>sum+Math.round(Number(row.amount)*100),0)!==Math.round(Number(setup.targetNet)*100)) throw new Error("Payment milestones must equal the BOM total excluding tax.")
         } catch(error) { setValidationError(error instanceof Error?error.message:'Check the payment plan.'); focusError(); return }
       }
     }
@@ -447,14 +464,57 @@ export function StageAdvanceDialog({
             {wonRedirect && resolvedWonQuotation ? (
               <StatusCallout tone="info" className="p-3">
                 <p className="font-medium">Close this Funnel with Mark as Won</p>
-                <p className="mt-1 text-sm">
+                {resolvedEligibleQuotes.length > 1 ? (
+                  <div className="mt-2 grid gap-1.5 sm:max-w-xs">
+                    <Label htmlFor="won-quote-select" className="text-xs">Quotation</Label>
+                    <Select
+                      value={resolvedWonQuotation.id}
+                      onValueChange={(v) => setSelectedWonQuoteId((v as string) ?? "")}
+                      items={resolvedEligibleQuotes.map((q) => ({ value: q.id, label: q.quoteNumber }))}
+                    >
+                      <SelectTrigger id="won-quote-select" width="full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {resolvedEligibleQuotes.map((q) => (
+                          <SelectItem key={q.id} value={q.id}>
+                            {q.quoteNumber}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : null}
+                <p className="mt-1.5 text-sm">
                   {canMarkWonHere
-                    ? `${resolvedWonQuotation.quoteNumber} is this Funnel’s Primary quotation. Closed Won is done by marking it as Won, which checks the quotation and moves the Funnel together.`
+                    ? `Mark ${resolvedWonQuotation.quoteNumber} as Won to close this Funnel together with its quotation.`
                     : resolvedWonQuotation.canMarkWon
-                      ? `${resolvedWonQuotation.quoteNumber} is this Funnel’s Primary quotation, but it can’t be marked as Won by you right now (it may have passed its Valid Until date or isn’t in a state you can win). Open the quotation, or ask Sales Admin.`
-                      : `${resolvedWonQuotation.quoteNumber} is this Funnel’s Primary quotation. You don’t have permission to mark it as Won, so this Funnel can’t be closed by a plain stage move. Ask your manager or Sales Admin.`}
+                      ? `${resolvedWonQuotation.quoteNumber} can’t be marked as Won by you right now (it may have passed its Valid Until date or isn’t approved yet).`
+                      : `You don’t have permission to mark ${resolvedWonQuotation.quoteNumber} as Won. Ask your manager or Sales Admin.`}
                 </p>
                 <Link href={`/quotations/${resolvedWonQuotation.id}`} className="mt-1 inline-block text-xs font-medium underline">Open {resolvedWonQuotation.quoteNumber} ↗</Link>
+              </StatusCallout>
+            ) : needsApprovedQuoteForWon ? (
+              <StatusCallout tone="info" className="p-3">
+                <p className="font-medium">
+                  {resolvedPendingRevision
+                    ? `Approve ${resolvedPendingRevision.quoteNumber} before marking as Won`
+                    : "Approve a quotation before marking as Won"}
+                </p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {resolvedPendingRevision
+                    ? "This Funnel has an updated quotation waiting for approval."
+                    : "Create and approve a quotation from the Funnel’s BOM first."}
+                </p>
+                {resolvedPendingRevision ? (
+                  <Link href={`/quotations/${resolvedPendingRevision.id}`} className="mt-1.5 inline-block text-xs font-medium underline">
+                    Open {resolvedPendingRevision.quoteNumber} →
+                  </Link>
+                ) : (
+                  <Link href={`/quotations/new?funnelId=${funnelId}`} className="mt-1.5 inline-block text-xs font-medium underline">
+                    New quotation →
+                  </Link>
+                )}
               </StatusCallout>
             ) : null}
 
@@ -467,8 +527,8 @@ export function StageAdvanceDialog({
               <section className="grid min-w-0 gap-3 rounded-lg border p-4" aria-labelledby="commit-plan-title">
                 <div className="flex flex-wrap items-center justify-between gap-2"><h3 id="commit-plan-title" className="text-sm font-semibold">Payment Milestones <span className="text-destructive">*</span></h3>{setup?.quote ? <Link className="link text-sm" href={`/quotations/${setup.quote.id}?tab=milestones`} target="_blank">{setup.quote.number} — open payment plan ↗</Link> : null}</div>
                 {setupError ? <p role="alert" className="text-sm text-destructive">{setupError}</p> : !setup ? <p role="status" className="text-sm text-muted-foreground">Loading payment plan…</p> : <>
-                  {setup.quote || setup.independentScope ? <MilestoneAllocation total={setup.targetNet} scheduled={planRows.reduce((sum,row)=>sum+Math.round(Number(row.amount||0)*100),0)/100} currency={setup.currency} totalLabel={setup.independentScope ? "BOM" : "Quotation net"}/> : <p className="text-sm text-muted-foreground">Select a primary quotation to prepare payment milestones.</p>}
-                  <BillingScheduleEditor currency={setup.currency} disabled={submitting} readOnly={!setup.canManageSchedule} quotationId={setup.quote?.id} lockedIds={setup.lockedIds} targetNet={setup.quote || setup.independentScope ? setup.targetNet : null} products={setup.funnelProducts} accounts={setup.familyAccounts} rows={planRows} phases={Object.fromEntries(setup.invoicedIds.map(id => [id, "invoiced" as const]))} onChange={setBillingSchedule} lines={setup.lines} errors={fieldErrors}/>
+                  <MilestoneAllocation total={setup.targetNet} scheduled={planRows.reduce((sum,row)=>sum+Math.round(Number(row.amount||0)*100),0)/100} currency={setup.currency} totalLabel="BOM"/>
+                  <BillingScheduleEditor currency={setup.currency} disabled={submitting} readOnly={!setup.canManageSchedule} quotationId={setup.quote?.id} lockedIds={setup.lockedIds} targetNet={setup.targetNet} products={setup.funnelProducts} accounts={setup.familyAccounts} rows={planRows} phases={Object.fromEntries(setup.invoicedIds.map(id => [id, "invoiced" as const]))} onChange={setBillingSchedule} lines={setup.lines} errors={fieldErrors}/>
                 </>}
               </section>
             </section> : null}
@@ -575,7 +635,7 @@ export function StageAdvanceDialog({
                     }}
                   />
                 ) : null
-              ) : (
+              ) : needsApprovedQuoteForWon ? null : (
               <Button
                 type="button"
                 onClick={onSubmit}

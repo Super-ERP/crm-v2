@@ -308,7 +308,6 @@ export async function createFunnelMilestone(
           .select({
             ownerMemberId: funnels.ownerMemberId,
             accountId: funnels.accountId,
-            primaryQuotationId: funnels.primaryQuotationId,
             projectCode: opportunities.projectCode,
           })
           .from(funnels)
@@ -681,7 +680,6 @@ export async function splitFunnelMilestones(
       const [funnel] = await tx
         .select({
           ownerMemberId: funnels.ownerMemberId,
-          primaryQuotationId: funnels.primaryQuotationId,
           projectCode: opportunities.projectCode,
         })
         .from(funnels)
@@ -858,7 +856,7 @@ export async function saveFunnelBillingScheduleAction(
   rows: import("@/lib/billing-schedule").BillingScheduleInput[]
 ): Promise<ActionResult<void>> {
   return runAction(async () => {
-    const quotationId = await withTenant(PERMISSIONS.PAYMENT_MILESTONE_MANAGE, async (tx, ctx) => {
+    await withTenant(PERMISSIONS.PAYMENT_MILESTONE_MANAGE, async (tx, ctx) => {
       await lockRecordVoidGraph(tx, ctx.tenantId)
       const [funnel] = await tx
         .select()
@@ -869,21 +867,16 @@ export async function saveFunnelBillingScheduleAction(
       if (!funnel || (!canManageAllRecords(ctx) && !ownsOrManages(visible, funnel.ownerMemberId))) {
         throw new Error("FORBIDDEN: not permitted on this Funnel")
       }
-      if (funnel.dealScopeMode !== "independent" && !funnel.primaryQuotationId) {
-        throw new Error("Select a primary quotation before saving payment milestones.")
-      }
       const { saveBillingSchedule } = await import("@/server/services/billing-schedule")
-      await saveBillingSchedule(tx, { funnelId: funnel.id, quotationId: funnel.primaryQuotationId ?? undefined, rows })
+      await saveBillingSchedule(tx, { funnelId: funnel.id, rows })
       await writeAudit(tx, ctx, {
         action: "milestone.schedule",
         entityType: "opportunity",
         entityId: funnelId,
         after: { rows: rows.length },
       })
-      return funnel.primaryQuotationId
     })
     revalidatePath(`/funnel/${funnelId}`)
-    if (quotationId) revalidatePath(`/quotations/${quotationId}`)
     revalidateMilestoneViews()
   })
 }

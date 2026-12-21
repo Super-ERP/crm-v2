@@ -23,7 +23,7 @@ export type CodeRelatedRecord = { id: string; name: string; role?: string; statu
 type RelatedRecord = CodeRelatedRecord
 type CodeFunnel = {
   id: string; name: string; accountId: string; stageName: string; stageKind: string; status: string
-  amount: string | null; primaryQuotationId: string | null; estimatedAmount: string | null; currency: string; expectedCloseDate: string | null; ownerName: string | null
+  amount: string | null; estimatedAmount: string | null; currency: string; expectedCloseDate: string | null; ownerName: string | null
   opportunityId: string; opportunityName: string; opportunityOwner: string | null
   primary: boolean; crossDeal: boolean; crm: boolean
 }
@@ -118,7 +118,7 @@ export async function getProjectCode(tx: Tx, ctx: ServerContext, code: string, p
   const tableFieldColumns = {name:sql`f.name`,stageName:sql`f.stage_name`,estimatedAmount:dealValue,expectedCloseDate:sql`f.expected_close_date`,status:sql`f.status`,ownerName:sql`(SELECT cu.name FROM member cm JOIN "user" cu ON cu.id=cm.user_id WHERE cm.id=f.owner_member_id AND cm.organization_id=f.tenant_id)`,...(ctx.can(PERMISSIONS.ACCOUNT_VIEW)?{account:sql`(SELECT accounts.name FROM accounts WHERE accounts.id=f.account_id AND accounts.tenant_id=f.tenant_id AND accounts.deleted_at IS NULL AND ${accountReadScope(visible)??sql`true`})`}:{}),opportunity:sql`CASE WHEN ${crmScope} THEN f.opportunity_name END`,relationship:sql`array_remove(ARRAY[CASE WHEN f.project_code=${code} THEN 'primary' END,CASE WHEN f.cross_deal_project_code=${code} THEN 'cross-deal' END,CASE WHEN f.crm_code=${code} AND ${crmScope} THEN 'crm' END],NULL)`}
   const rows = await tx.execute<CodeFunnel & { total: number }>(sql`WITH eligible AS (${codeSource(ctx, visible)})
     SELECT f.id, f.name, (count(*) OVER ())::int AS total, f.account_id AS "accountId", f.stage_name AS "stageName", f.stage_kind AS "stageKind", f.status,
-      f.amount, f.estimated_amount AS "estimatedAmount", f.primary_quotation_id AS "primaryQuotationId", f.currency, f.expected_close_date::text AS "expectedCloseDate",
+      f.amount, f.estimated_amount AS "estimatedAmount", f.currency, f.expected_close_date::text AS "expectedCloseDate",
       (SELECT cu.name FROM member cm JOIN "user" cu ON cu.id = cm.user_id WHERE cm.id = f.owner_member_id AND cm.organization_id = f.tenant_id) AS "ownerName",
       f.opportunity_id AS "opportunityId", f.opportunity_name AS "opportunityName", f.opportunity_owner AS "opportunityOwner",
       coalesce(f.project_code = ${code}, false) AS "primary", coalesce(f.cross_deal_project_code = ${code}, false) AS "crossDeal",

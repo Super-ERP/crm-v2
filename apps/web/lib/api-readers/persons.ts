@@ -66,7 +66,6 @@ export type PersonOpportunity = {
   name: string
   amount: string | null
   estimatedAmount: string | null
-  primaryQuotationId?: string | null
   currency: string
   status: string
   stageName: string | null
@@ -117,7 +116,6 @@ export async function personsGet(
       name: funnels.name,
       amount: funnels.amount,
       estimatedAmount: funnels.estimatedAmount,
-      primaryQuotationId: funnels.primaryQuotationId,
       currency: funnels.currency,
       status: funnels.status,
       stageName: pipelineStages.name,

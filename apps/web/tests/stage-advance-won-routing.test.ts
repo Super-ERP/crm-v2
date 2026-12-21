@@ -2,20 +2,18 @@ import { describe, expect, it } from "vitest"
 import { closedWonRoute, wonStageMoveBlockedMessage } from "@/lib/quotation-won"
 
 describe("closedWonRoute", () => {
-  it("sends Closed Won on a Funnel with a live Primary quotation to Mark as Won", () => {
-    expect(closedWonRoute({ targetKind: "WON", primaryQuotationStatus: "sent", hasQuotations: true })).toBe("mark_won")
-    expect(closedWonRoute({ targetKind: "WON", primaryQuotationStatus: "draft", hasQuotations: true })).toBe("mark_won")
+  it("sends Closed Won on a Funnel with an eligible quotation to Mark as Won", () => {
+    expect(closedWonRoute({ targetKind: "WON", hasEligibleQuote: true, hasAnyQuote: true })).toBe("mark_won")
   })
-  it("allows the plain move when the Primary quotation is already Won", () => {
-    expect(closedWonRoute({ targetKind: "WON", primaryQuotationStatus: "won", hasQuotations: true })).toBe("already_won")
+  it("blocks Closed Won when only ineligible quotations exist", () => {
+    expect(closedWonRoute({ targetKind: "WON", hasEligibleQuote: false, hasAnyQuote: true })).toBe("no_eligible_quote")
   })
-  it("keeps the plain move for Funnels with no quotations or no Primary", () => {
-    expect(closedWonRoute({ targetKind: "WON", primaryQuotationStatus: null, hasQuotations: false })).toBe("stage_move")
-    expect(closedWonRoute({ targetKind: "WON", primaryQuotationStatus: null, hasQuotations: true })).toBe("stage_move")
+  it("blocks Closed Won when a Funnel has no quotations", () => {
+    expect(closedWonRoute({ targetKind: "WON", hasEligibleQuote: false, hasAnyQuote: false })).toBe("no_eligible_quote")
   })
   it("ignores non-Won targets", () => {
-    expect(closedWonRoute({ targetKind: "LOST", primaryQuotationStatus: "sent", hasQuotations: true })).toBe("stage_move")
-    expect(closedWonRoute({ targetKind: "OPEN", primaryQuotationStatus: "sent", hasQuotations: true })).toBe("stage_move")
+    expect(closedWonRoute({ targetKind: "LOST", hasEligibleQuote: true, hasAnyQuote: true })).toBe("stage_move")
+    expect(closedWonRoute({ targetKind: "OPEN", hasEligibleQuote: false, hasAnyQuote: true })).toBe("stage_move")
   })
 })
 

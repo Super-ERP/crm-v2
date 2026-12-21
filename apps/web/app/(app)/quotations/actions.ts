@@ -1,9 +1,7 @@
 "use server"
-import { canEditQuotationAtStatus, isQuotationLapsed, lapsedQuotationBlocker, quotationEditBlockedMessage, returnToDraftBlocker } from "@/lib/quotation-role-rules"
-import { updateQuotationLines } from "@/server/services/quotation-lines"
-import { relinkOpenMilestones, reassignPrimaryAfterRemoval } from "@/server/services/quotation-primary"
-import { assertNoPendingWonRequest, assertNoPendingWonRequestOnFunnel } from "@/server/services/quotation-won"
-import { isPrimaryEligibleStatus } from "@/lib/quotation-primary"
+import { canEditQuotationAtStatus, isQuotationLapsed, quotationEditBlockedMessage, returnToDraftBlocker } from "@/lib/quotation-role-rules"
+import { updateQuotationLines, type AuthoritativeBomLine } from "@/server/services/quotation-lines"
+import { assertNoPendingWonRequest } from "@/server/services/quotation-won"
 
 import { activeProjectCodeFunnel } from "@/server/services/project-code-visibility"
 
@@ -11,7 +9,7 @@ import { findManagerApprover, resolveApprovalRoute } from "@/server/services/app
 
 import { canSelectBillToAccount, resolveQuotationBillingAccount, type QuotationBillingSnapshot } from "@/lib/quotation-billing"
 import { getAccountFamily } from "@/server/services/account-family"
-import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm"
 import { alias } from "drizzle-orm/pg-core"
 import { revalidatePath } from "next/cache"
 import { withTenant, type Tx } from "@/lib/actions"
@@ -46,10 +44,7 @@ import {
 } from "@/db/schema"
 import type { ProductOption } from "@/lib/lookups"
 import { DEFAULT_CURRENCIES } from "@/lib/tenant-defaults"
-import { tenantCurrencyForRecord } from "@/server/services/tenant-currency"
 import { computeQuotation } from "@/server/services/quotation-math"
-import { syncOpportunityAmount } from "@/server/services/value"
-import { syncFunnelProductsFromQuote } from "@/server/services/quote-sync"
 import { nextQuoteNumber } from "@/server/services/numbering"
 import { logActivity } from "@/server/services/activity"
 import { writeAudit } from "@/server/audit"
@@ -73,6 +68,7 @@ import {
 import {
   assertApprovalRejectionReason,
   assertQuotationTransition,
+  type QuotationStatus,
 } from "@/lib/quotation-transitions"
 import { canCreateQuotationRevision } from "@/lib/quotation-revision-policy"
 import { canOpenRecord } from "@/lib/record-link-access"
@@ -109,17 +105,34 @@ export type QuotationAccountFamilyOption = {
 }
 
 export type LineInput = {
+  /** Authoritative source row on the Funnel's BOM (`opportunity_products.id`). */
+  opportunityProductId: string
   lineId?: string
-  /** Optional subaccount/account attribution for this specific line item. */
+  /** Optional fields accepted from legacy callers but ignored in favor of BOM values. */
   accountId?: string | null
   productId?: string | null
-  /** Project-nature code this line bills under (per-nature revenue split). */
   projectNatureCode?: string | null
   uom?: string | null
+  description?: string
+  quantity?: string
+  unitPrice?: string
+  discountAmount?: string
+}
+
+export type QuotationBomItemOption = {
+  id: string
+  accountId: string | null
+  accountName: string | null
+  productId: string | null
+  productName: string | null
+  projectNatureCode: string | null
   description: string
+  uom: string | null
   quantity: string
   unitPrice: string
   discountAmount: string
+  totalPrice: string
+  sortOrder: number
 }
 
 export type QuotationHeaderInput = {
@@ -582,30 +595,13 @@ function deriveAccountFamilyFromRows(
   return result
 }
 
-async function assertLineAccountsBelongToFamily(
-  tx: Tx,
-  tenantId: string,
-  funnelAccountId: string,
-  lines: LineInput[]
-): Promise<void> {
-  const lineAccountIds = [
-    ...new Set(lines.map((l) => l.accountId?.trim()).filter((id): id is string => Boolean(id))),
-  ]
-  if (lineAccountIds.length === 0) return
-  const family = await getAccountFamily(tx, tenantId, funnelAccountId)
-  const allowed = new Set(family?.allAccountIds ?? [funnelAccountId])
-  for (const id of lineAccountIds) {
-    if (!allowed.has(id)) {
-      throw new Error("Line item subaccount must belong to this customer's account family")
-    }
-  }
-}
-
 export async function getQuotationFormMeta(funnelId?: string | null, billToAccountId?: string | null, quotationId?: string | null): Promise<{
   taxOptions: TaxOption[]
   taxInclusive: boolean
   projectNatures: { code: string; name: string }[]
   products: ProductOption[]
+  bomItems: QuotationBomItemOption[]
+  funnelCurrency: string | null
   /** Prefill for "Valid until" (today + tenant quote_valid_days), or null. */
   defaultValidUntil: string | null
   currencies: string[]
@@ -667,10 +663,12 @@ export async function getQuotationFormMeta(funnelId?: string | null, billToAccou
     let billToAccounts: { id: string; name: string }[] = []
     let accountFamily: QuotationAccountFamilyOption[] = []
     let billingAccount: QuotationBillingSnapshot["account"] | null = null
+    let bomItems: QuotationBomItemOption[] = []
+    let funnelCurrency: string | null = null
     if (funnelId) {
       const visible = await visibleMemberIds(tx, ctx)
       const [funnel] = await tx
-        .select({ ownerMemberId: funnels.ownerMemberId, accountId: funnels.accountId })
+        .select({ ownerMemberId: funnels.ownerMemberId, accountId: funnels.accountId, currency: funnels.currency })
         .from(funnels)
         .where(
           and(
@@ -683,6 +681,46 @@ export async function getQuotationFormMeta(funnelId?: string | null, billToAccou
       if (!funnel || (!canAccessAnyQuotation(ctx) && !ownsOrManages(visible, funnel.ownerMemberId))) {
         throw new Error("Funnel not found")
       }
+      funnelCurrency = funnel.currency
+      const rawBom = await tx
+        .select({
+          id: opportunityProducts.id,
+          accountId: opportunityProducts.accountId,
+          accountName: accounts.name,
+          productId: opportunityProducts.productId,
+          productName: products.name,
+          projectNatureCode: opportunityProducts.projectNatureCode,
+          description: opportunityProducts.description,
+          uom: opportunityProducts.uom,
+          quantity: opportunityProducts.quantity,
+          unitPrice: opportunityProducts.unitPrice,
+          discount: opportunityProducts.discount,
+          totalPrice: opportunityProducts.totalPrice,
+          sortOrder: opportunityProducts.sortOrder,
+        })
+        .from(opportunityProducts)
+        .leftJoin(products, eq(opportunityProducts.productId, products.id))
+        .leftJoin(accounts, eq(opportunityProducts.accountId, accounts.id))
+        .where(and(eq(opportunityProducts.tenantId, ctx.tenantId), eq(opportunityProducts.funnelId, funnelId)))
+        .orderBy(asc(opportunityProducts.sortOrder), asc(opportunityProducts.createdAt))
+      bomItems = rawBom.map((r) => {
+        const net = Math.max(0, Math.round((Number(r.quantity) * Number(r.unitPrice) - Number(r.discount ?? 0)) * 100))
+        return {
+          id: r.id,
+          accountId: r.accountId ?? null,
+          accountName: r.accountName ?? null,
+          productId: r.productId ?? null,
+          productName: r.productName ?? null,
+          projectNatureCode: r.projectNatureCode ?? null,
+          description: r.description?.trim() || r.productName || "Untitled item",
+          uom: r.uom ?? null,
+          quantity: r.quantity,
+          unitPrice: r.unitPrice,
+          discountAmount: r.discount ?? "0",
+          totalPrice: r.totalPrice ?? (net / 100).toFixed(2),
+          sortOrder: r.sortOrder,
+        }
+      })
       let existingBillToAccountId: string | null = null
       if (quotationId) {
         const [quote] = await tx.select({ billToAccountId: quotations.billToAccountId })
@@ -782,6 +820,8 @@ export async function getQuotationFormMeta(funnelId?: string | null, billToAccou
       taxInclusive,
       projectNatures: settings?.projectNatures ?? [],
       products: productOptions,
+      bomItems,
+      funnelCurrency,
       defaultValidUntil,
       currencies: settings?.currencies?.length ? settings.currencies : DEFAULT_CURRENCIES,
       billToAccounts,
@@ -823,6 +863,63 @@ async function loadTaxInclusive(
   return settings?.taxInclusive ?? false
 }
 
+async function resolveAuthoritativeBomLines(
+  tx: Tx,
+  tenantId: string,
+  funnelId: string,
+  requestedIds: string[]
+): Promise<AuthoritativeBomLine[]> {
+  const bomRows = await tx
+    .select({
+      id: opportunityProducts.id,
+      accountId: opportunityProducts.accountId,
+      productId: opportunityProducts.productId,
+      projectNatureCode: opportunityProducts.projectNatureCode,
+      uom: opportunityProducts.uom,
+      description: opportunityProducts.description,
+      productName: products.name,
+      quantity: opportunityProducts.quantity,
+      unitPrice: opportunityProducts.unitPrice,
+      discount: opportunityProducts.discount,
+      sortOrder: opportunityProducts.sortOrder,
+    })
+    .from(opportunityProducts)
+    .leftJoin(products, eq(opportunityProducts.productId, products.id))
+    .where(and(eq(opportunityProducts.tenantId, tenantId), eq(opportunityProducts.funnelId, funnelId)))
+    .orderBy(asc(opportunityProducts.sortOrder), asc(opportunityProducts.createdAt))
+
+  if (bomRows.length === 0) {
+    throw new Error("Add items to the Funnel's BOM before creating a quotation.")
+  }
+  const uniqueIds = [...new Set(requestedIds.map((id) => id?.trim()).filter((id): id is string => Boolean(id)))]
+  if (uniqueIds.length === 0) {
+    throw new Error("Select at least one BOM item for this quotation.")
+  }
+  if (uniqueIds.length !== requestedIds.length) {
+    throw new Error("Duplicate BOM items cannot be added to the same quotation.")
+  }
+  const byId = new Map(bomRows.map((row) => [row.id, row]))
+  const selected: AuthoritativeBomLine[] = []
+  for (const id of uniqueIds) {
+    const row = byId.get(id)
+    if (!row) {
+      throw new Error("Selected BOM item does not belong to this Funnel.")
+    }
+    selected.push({
+      opportunityProductId: row.id,
+      accountId: row.accountId ?? null,
+      productId: row.productId ?? null,
+      projectNatureCode: row.projectNatureCode ?? null,
+      uom: row.uom ?? null,
+      description: row.description?.trim() || row.productName || "Untitled item",
+      quantity: row.quantity,
+      unitPrice: row.unitPrice,
+      discountAmount: row.discount ?? "0",
+    })
+  }
+  return selected
+}
+
 export async function createQuotation(input: {
   funnelId: string
   currency?: string | null
@@ -837,7 +934,8 @@ export async function createQuotation(input: {
   headerDiscount?: string | null
   /** Optional override; defaults to the funnel's project nature when omitted. */
   projectNatureCode?: string | null
-  lines: LineInput[]
+  opportunityProductIds?: string[]
+  lines?: LineInput[]
 }): Promise<ActionResult<QuotationRow>> {
   return runAction(async () => {
   const row = await withTenant(PERMISSIONS.QUOTATION_CREATE, async (tx, ctx) => {
@@ -846,7 +944,7 @@ export async function createQuotation(input: {
       .select({
         id: funnels.id,
         currency: funnels.currency,
-        primaryQuotationId: funnels.primaryQuotationId,
+        bomVersion: funnels.bomVersion,
         ownerMemberId: funnels.ownerMemberId,
         projectNatureCode: funnels.projectNatureCode,
         accountId: funnels.accountId,
@@ -854,39 +952,39 @@ export async function createQuotation(input: {
       .from(funnels)
       .where(and(eq(funnels.id, input.funnelId), isNull(funnels.deletedAt)))
       .limit(1)
+      .for("update")
     if (!opp) throw new Error("Funnel not found")
     if (!canAccessAnyQuotation(ctx) && !ownsOrManages(visible, opp.ownerMemberId))
       throw new Error("FORBIDDEN")
-    // Inherit the funnel's project nature as the default when the user didn't
-    // pick one; the quotation keeps it editable from here on.
+
+    const requestedBomIds = input.opportunityProductIds?.length
+      ? input.opportunityProductIds
+      : (input.lines ?? []).map((l) => l.opportunityProductId)
+    const authoritativeLines = await resolveAuthoritativeBomLines(tx, ctx.tenantId, opp.id, requestedBomIds)
+
     const projectNatureCode =
       (input.projectNatureCode?.trim() || null) ?? opp.projectNatureCode ?? null
 
     const ratePercent = await resolveTaxRate(tx, input.taxSettingId)
     const taxInclusive = await loadTaxInclusive(tx, ctx.tenantId)
     assertValidQuotationNumbers({
-      headerDiscount: input.headerDiscount,
-      lines: input.lines,
+      headerDiscount: "0",
+      lines: authoritativeLines,
       ratePercent: ratePercent ?? 0,
       taxInclusive,
     })
     const totals = computeQuotation({
-      lines: input.lines.map((l) => ({
+      lines: authoritativeLines.map((l) => ({
         quantity: l.quantity,
         unitPrice: l.unitPrice,
         discountAmount: l.discountAmount,
       })),
       ratePercent: ratePercent ?? 0,
-      headerDiscount: input.headerDiscount ?? 0,
+      headerDiscount: 0,
       taxInclusive,
     })
 
-    const currency = await tenantCurrencyForRecord(
-      tx,
-      ctx.tenantId,
-      input.currency,
-      opp.currency,
-    )
+    const currency = opp.currency
 
     const billToAccountId = resolveQuotationBillingAccount(opp.accountId, input.billToAccountId)
     await assertBillToAccount(tx, ctx.tenantId, billToAccountId, visible, opp.accountId)
@@ -928,7 +1026,6 @@ export async function createQuotation(input: {
         assertAttentionContactBelongsToAccount(contact.accountId, recipientAccountId, opp.accountId, family?.allAccountIds)
       }
     }
-    await assertLineAccountsBelongToFamily(tx, ctx.tenantId, opp.accountId, input.lines)
 
     const [settings] = await tx
       .select({
@@ -962,12 +1059,13 @@ export async function createQuotation(input: {
         seriesKey,
         version,
         status: "draft",
+        bomVersion: opp.bomVersion,
         currency,
         projectNatureCode,
         taxSettingId: input.taxSettingId,
         taxInclusive,
         subtotal: totals.subtotal.toFixed(2),
-        headerDiscount: (Number(input.headerDiscount ?? 0) || 0).toFixed(2),
+        headerDiscount: "0.00",
         discountTotal: totals.discountTotal.toFixed(2),
         taxTotal: totals.taxTotal.toFixed(2),
         total: totals.total.toFixed(2),
@@ -982,10 +1080,7 @@ export async function createQuotation(input: {
       })
       .returning()
 
-    await insertLines(tx, ctx.tenantId, created.id, input.lines, totals, input.taxSettingId)
-
-    // JIE-25: Draft quotations do not auto-assign as primary; only approved,
-    // sent, or accepted quotations can be selected as primary.
+    await insertLines(tx, ctx.tenantId, created.id, authoritativeLines, totals, input.taxSettingId)
 
     await logActivity(tx, ctx, {
       entityType: "opportunity",
@@ -1024,13 +1119,16 @@ export async function updateQuotation(
       .limit(1)
       .for("update")
     if (!existing) throw new Error("Quotation not found")
+    if (existing.bomSupersededAt != null) {
+      throw new Error("A newer revision already exists for the updated BOM. Edit the latest Draft quotation instead.")
+    }
     const visible = await manageableMemberIds(tx, ctx)
     const [opp] = await tx
       .select({
         ownerMemberId: funnels.ownerMemberId,
         currency: funnels.currency,
         accountId: funnels.accountId,
-        dealScopeMode: sql<string>`coalesce(to_jsonb(${funnels}) ->> 'deal_scope_mode', 'synced')`,
+        bomVersion: funnels.bomVersion,
       })
       .from(funnels)
       .where(eq(funnels.id, existing.funnelId))
@@ -1041,35 +1139,27 @@ export async function updateQuotation(
     const manageAny = ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY)
     if (!canEditQuotationAtStatus(existing.status, manageAny))
       throw new Error(quotationEditBlockedMessage(manageAny))
-    const resolvedCurrency = await tenantCurrencyForRecord(
-      tx,
-      ctx.tenantId,
-      input.currency,
-      existing.currency
-    )
-    if (existing.isPrimary && opp?.currency && resolvedCurrency !== opp.currency) {
-      throw new Error(
-        `Primary quotation currency (${resolvedCurrency}) must match the Funnel currency (${opp.currency}).`
-      )
-    }
+    const resolvedCurrency = opp?.currency ?? existing.currency
+
+    const requestedBomIds = (input.lines ?? []).map((l) => l.opportunityProductId)
+    const authoritativeLines = await resolveAuthoritativeBomLines(tx, ctx.tenantId, existing.funnelId, requestedBomIds)
 
     const ratePercent = await resolveTaxRate(tx, input.taxSettingId)
     const taxInclusive = await loadTaxInclusive(tx, ctx.tenantId)
     assertValidQuotationNumbers({
-      headerDiscount: input.headerDiscount,
-      lines: input.lines,
+      headerDiscount: "0",
+      lines: authoritativeLines,
       ratePercent: ratePercent ?? 0,
       taxInclusive,
     })
-    const headerDiscount = Number(input.headerDiscount ?? 0) || 0
     const totals = computeQuotation({
-      lines: input.lines.map((l) => ({
+      lines: authoritativeLines.map((l) => ({
         quantity: l.quantity,
         unitPrice: l.unitPrice,
         discountAmount: l.discountAmount,
       })),
       ratePercent: ratePercent ?? 0,
-      headerDiscount,
+      headerDiscount: 0,
       taxInclusive,
     })
 
@@ -1092,9 +1182,6 @@ export async function updateQuotation(
         assertAttentionContactBelongsToAccount(contact.accountId, recipientId, opp?.accountId, family?.allAccountIds)
       }
     }
-    if (opp?.accountId) {
-      await assertLineAccountsBelongToFamily(tx, ctx.tenantId, opp.accountId, input.lines)
-    }
     const billingSnapshot = billToAccountId
       ? await loadBillingSnapshot(tx, ctx.tenantId, billToAccountId, attentionContactId, opp?.accountId)
       : existing.billingSnapshot
@@ -1108,10 +1195,11 @@ export async function updateQuotation(
       .update(quotations)
       .set({
         currency: resolvedCurrency,
+        bomVersion: opp?.bomVersion ?? existing.bomVersion,
         taxSettingId: input.taxSettingId,
         projectNatureCode: input.projectNatureCode?.trim() || null,
         subtotal: totals.subtotal.toFixed(2),
-        headerDiscount: headerDiscount.toFixed(2),
+        headerDiscount: "0.00",
         discountTotal: totals.discountTotal.toFixed(2),
         taxTotal: totals.taxTotal.toFixed(2),
         total: totals.total.toFixed(2),
@@ -1123,25 +1211,15 @@ export async function updateQuotation(
         billToAccountId,
         billingSnapshot,
         attentionContactId,
-        // A sent quotation keeps its tax snapshot in step with the edited totals.
-        ...(existing.status === "sent" ? { taxRateSnapshot: ratePercent, taxInclusive } : {}),
+        ...(existing.status === "approved" ? { taxRateSnapshot: ratePercent, taxInclusive } : {}),
         updatedAt: new Date(),
       })
       .where(eq(quotations.id, id))
       .returning()
 
-    const lineIds = await updateQuotationLines(tx, ctx.tenantId, id, input.lines, totals, input.taxSettingId, {
-      isPrimary: existing.isPrimary,
-      dealScopeMode: opp?.dealScopeMode,
-      funnelId: existing.funnelId,
+    const lineIds = await updateQuotationLines(tx, ctx.tenantId, id, authoritativeLines, totals, input.taxSettingId, {
       previousNetCents: Math.round((Number(existing.subtotal ?? 0) - Number(existing.discountTotal ?? 0)) * 100),
     })
-
-    // If this quote is the opportunity's primary, keep amount == its net (synced mode) or Deal Scope sum.
-    if (existing.isPrimary) {
-      await syncFunnelProductsFromQuote(tx, ctx.tenantId, existing.funnelId, id)
-      await syncOpportunityAmount(tx, ctx, existing.funnelId)
-    }
 
     await writeAudit(tx, ctx, {
       action: "quotation.updated",
@@ -1248,6 +1326,10 @@ export async function canDirectlyApproveQuotation(): Promise<boolean> {
  * intentionally does not filter soft-deleted rows: a deleted quotation is
  * still tenant-owned history and may be revised by a user who can see it.
  */
+function asQuotationStatus(status: QuotationRow["status"]): QuotationStatus {
+  return status === "sent" ? "approved" : status
+}
+
 export async function createQuotationRevision(sourceQuotationId: string): Promise<ActionResult<{ id: string; quoteNumber: string; attentionNeedsSelection?: boolean }>> {
   return createQuotationCopy(sourceQuotationId, "revision")
 }
@@ -1281,7 +1363,7 @@ async function createQuotationCopy(
       if (mode === "duplicate" && source.deletedAt) {
         throw new Error("Deleted quotations cannot be duplicated")
       }
-      if (mode === "revision" && !canCreateQuotationRevision(source.status, source.deletedAt)) {
+      if (mode === "revision" && !canCreateQuotationRevision(asQuotationStatus(source.status), source.deletedAt)) {
         throw new Error("Only eligible non-draft quotations can be revised")
       }
       sourceFunnelId = source.funnelId
@@ -1296,7 +1378,7 @@ async function createQuotationCopy(
 
       const destinationFunnelId = mode === "duplicate" ? destination?.funnelId ?? source.funnelId : source.funnelId
       const [funnel] = await tx
-        .select({ accountId: funnels.accountId, ownerMemberId: funnels.ownerMemberId, currency: funnels.currency })
+        .select({ accountId: funnels.accountId, ownerMemberId: funnels.ownerMemberId, currency: funnels.currency, bomVersion: funnels.bomVersion })
         .from(funnels)
         .where(and(eq(funnels.id, destinationFunnelId), eq(funnels.tenantId, ctx.tenantId), isNull(funnels.deletedAt)))
         .limit(1)
@@ -1308,6 +1390,60 @@ async function createQuotationCopy(
         throw new Error("FORBIDDEN: not permitted on destination funnel")
       }
       if (crossFunnel && funnel.currency !== source.currency) throw new Error("Choose a funnel with the same currency as the quotation.")
+
+      const destBomRows = await tx
+        .select({
+          id: opportunityProducts.id,
+          accountId: opportunityProducts.accountId,
+          productId: opportunityProducts.productId,
+          projectNatureCode: opportunityProducts.projectNatureCode,
+          uom: opportunityProducts.uom,
+          description: opportunityProducts.description,
+          productName: products.name,
+          quantity: opportunityProducts.quantity,
+          unitPrice: opportunityProducts.unitPrice,
+          discount: opportunityProducts.discount,
+          sortOrder: opportunityProducts.sortOrder,
+        })
+        .from(opportunityProducts)
+        .leftJoin(products, eq(opportunityProducts.productId, products.id))
+        .where(and(eq(opportunityProducts.tenantId, ctx.tenantId), eq(opportunityProducts.funnelId, destinationFunnelId)))
+        .orderBy(asc(opportunityProducts.sortOrder), asc(opportunityProducts.createdAt))
+      if (destBomRows.length === 0) {
+        throw new Error(
+          crossFunnel
+            ? "Add items to the destination Funnel's BOM before duplicating this quotation."
+            : "Add items to the Funnel's BOM before creating a revision."
+        )
+      }
+      const prevBomIds = new Set(sourceLines.map((l) => l.opportunityProductId).filter((v): v is string => Boolean(v)))
+      const matchedBomRows =
+        !crossFunnel && prevBomIds.size > 0
+          ? destBomRows.filter((r) => prevBomIds.has(r.id))
+          : destBomRows
+      const chosenBomRows = matchedBomRows.length > 0 ? matchedBomRows : destBomRows
+      const authoritativeLines: AuthoritativeBomLine[] = chosenBomRows.map((row) => ({
+        opportunityProductId: row.id,
+        accountId: row.accountId ?? null,
+        productId: row.productId ?? null,
+        projectNatureCode: row.projectNatureCode ?? null,
+        uom: row.uom ?? null,
+        description: row.description?.trim() || row.productName || "Untitled item",
+        quantity: row.quantity,
+        unitPrice: row.unitPrice,
+        discountAmount: row.discount ?? "0",
+      }))
+      const copyRatePercent = source.taxRateSnapshot ?? (await resolveTaxRate(tx, source.taxSettingId)) ?? "0"
+      const copyTotals = computeQuotation({
+        lines: authoritativeLines.map((l) => ({
+          quantity: l.quantity,
+          unitPrice: l.unitPrice,
+          discountAmount: l.discountAmount,
+        })),
+        ratePercent: copyRatePercent,
+        headerDiscount: 0,
+        taxInclusive: source.taxInclusive,
+      })
       const billToAccountId = destination?.billToAccountId === undefined ? source.billToAccountId : destination.billToAccountId
       const recipientAccountId = resolveQuotationBillingAccount(funnel.accountId, billToAccountId)
       if (destination) await assertBillToAccount(tx, ctx.tenantId, recipientAccountId, visible, funnel.accountId)
@@ -1380,20 +1516,19 @@ async function createQuotationCopy(
           quoteNumber,
           seriesKey,
           version,
-          isPrimary: false,
           status: "draft",
-          currency: source.currency,
+          bomVersion: funnel.bomVersion,
+          currency: funnel.currency,
           projectNatureCode: source.projectNatureCode,
           taxSettingId: source.taxSettingId,
           taxRateSnapshot: source.taxRateSnapshot,
           taxInclusive: source.taxInclusive,
-          subtotal: source.subtotal,
-          headerDiscount: source.headerDiscount,
-          discountTotal: source.discountTotal,
-          taxTotal: source.taxTotal,
-          total: source.total,
+          subtotal: copyTotals.subtotal.toFixed(2),
+          headerDiscount: "0.00",
+          discountTotal: copyTotals.discountTotal.toFixed(2),
+          taxTotal: copyTotals.taxTotal.toFixed(2),
+          total: copyTotals.total.toFixed(2),
           quoteDate: mode === "duplicate" ? toDateString() : source.quoteDate,
-          // A lapsed date would let the revision be approved and then refused at Send.
           validUntil: mode === "duplicate" || isQuotationLapsed(source.validUntil, businessToday()) ? null : source.validUntil,
           notes: source.notes,
           delivery: source.delivery,
@@ -1411,31 +1546,7 @@ async function createQuotationCopy(
         .returning({ id: quotations.id, quoteNumber: quotations.quoteNumber })
       if (!created) throw new Error("Quotation revision could not be created")
 
-      if (sourceLines.length > 0) {
-        const destFamily = sourceLines.some((line) => Boolean(line.accountId))
-          ? await getAccountFamily(tx, ctx.tenantId, funnel.accountId)
-          : null
-        const allowedLineAccounts = new Set(destFamily?.allAccountIds ?? [funnel.accountId])
-        await tx.insert(quotationLineItems).values(
-          sourceLines.map((line) => ({
-            tenantId: ctx.tenantId,
-            quotationId: created.id,
-            accountId: line.accountId && allowedLineAccounts.has(line.accountId) ? line.accountId : null,
-            productId: line.productId,
-            projectNatureCode: line.projectNatureCode,
-            description: line.description,
-            uom: line.uom,
-            quantity: line.quantity,
-            unitPrice: line.unitPrice,
-            discountAmount: line.discountAmount,
-            taxSettingId: line.taxSettingId,
-            lineSubtotal: line.lineSubtotal,
-            lineTax: line.lineTax,
-            lineTotal: line.lineTotal,
-            sortOrder: line.sortOrder,
-          }))
-        )
-      }
+      await insertLines(tx, ctx.tenantId, created.id, authoritativeLines, copyTotals, source.taxSettingId)
 
       await writeAudit(tx, ctx, {
         action: mode === "duplicate" ? "quotation.duplicated" : "quotation.revision_created",
@@ -1488,15 +1599,23 @@ export async function submitQuotationForApproval(
       const ownerId = await assertQuotationAccess(tx, ctx, quotation)
       if (!ownerId) throw new Error("Assign an account owner before requesting quotation approval.")
       await assertNoPendingWonRequest(tx, ctx.tenantId, id)
+      const [firstLine] = await tx
+        .select({ id: quotationLineItems.id })
+        .from(quotationLineItems)
+        .where(eq(quotationLineItems.quotationId, id))
+        .limit(1)
+      if (!firstLine) {
+        throw new Error("This quotation has no line items. Add items to the Funnel's BOM and save this quotation before submitting.")
+      }
       // Sales Admin and Admin skip internal approval (JIE-114, decision 5).
       const route = ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY)
         ? { direct: true as const, approverMemberId: null }
         : await resolveApprovalRoute(tx, ctx, PERMISSIONS.QUOTATION_APPROVE)
       const approverId = route.direct ? ctx.memberId : route.approverMemberId
       const status = route.direct ? "approved" : "pending_approval"
-      assertQuotationTransition(quotation.status, "pending_approval")
+      assertQuotationTransition(asQuotationStatus(quotation.status), "pending_approval")
       if (!ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY) && isQuotationLapsed(quotation.validUntil, businessToday())) {
-        throw new Error(`The Valid Until date (${quotation.validUntil}) has passed, so this quotation could not be sent after approval. Set a new Valid Until date first.`)
+        throw new Error(`The Valid Until date (${quotation.validUntil}) has passed, so this quotation could not be marked as Won after approval. Set a new Valid Until date first.`)
       }
 
       await tx
@@ -1583,7 +1702,7 @@ export async function approveQuotation(id: string): Promise<ActionResult<void>> 
     const tenantId = await withTenant(PERMISSIONS.QUOTATION_APPROVE, async (tx, ctx) => {
       const quotation = await getLockedQuotation(tx, id)
       await assertQuotationApprover(tx, ctx, quotation)
-      assertQuotationTransition(quotation.status, "approved")
+      assertQuotationTransition(asQuotationStatus(quotation.status), "approved")
 
       await tx
         .update(quotations)
@@ -1741,6 +1860,9 @@ async function returnQuotationToDraft(
       const quotation = await getLockedQuotation(tx, id)
       await assertQuotationAccess(tx, ctx, quotation)
       await assertNoPendingWonRequest(tx, ctx.tenantId, id)
+      if (quotation.bomSupersededAt != null) {
+        throw new Error("A newer revision already exists for the updated BOM.")
+      }
       if (quotation.status !== expectedStatus) {
         throw new Error(expectedStatus === "pending_approval"
           ? "Only quotations pending approval can be recalled"
@@ -1757,58 +1879,16 @@ async function returnQuotationToDraft(
         if (blocker) throw new Error(blocker)
       }
 
-      if (quotation.isPrimary) {
-        const [lockedMilestone] = await tx.execute<{ id: string }>(sql`
-          select m.id from payment_milestones m
-          where m.tenant_id = ${ctx.tenantId}
-            and m.quotation_id = ${id}
-            and m.deleted_at is null
-            and (
-              m.status = 'invoiced'
-              or exists(
-                select 1 from finance_docs d
-                where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'
-              )
-            )
-          limit 1
-        `)
-        if (lockedMilestone) {
-          throw new Error(
-            "Invoiced or finance-locked payment milestones exist on this quotation, so it cannot be returned to Draft."
-          )
-        }
-      }
-
       await tx
         .update(quotations)
         .set({
           status: "draft",
-          ...(quotation.isPrimary ? { isPrimary: false } : {}),
           approverMemberId: null,
           approvedAt: null,
           rejectionReason: null,
           updatedAt: new Date(),
         })
         .where(eq(quotations.id, id))
-      if (quotation.isPrimary) {
-        await reassignPrimaryAfterRemoval(tx, ctx, quotation.funnelId, id)
-        // Detach any remaining unlocked milestones that pointed at the returned draft if no replacement primary claimed them.
-        await tx.execute(sql`
-          update payment_milestones m
-          set quotation_id = null,
-              quotation_line_item_id = null,
-              updated_at = now()
-          where m.tenant_id = ${ctx.tenantId}
-            and m.funnel_id = ${quotation.funnelId}
-            and m.quotation_id = ${id}
-            and m.deleted_at is null
-            and m.status <> 'invoiced'
-            and not exists (
-              select 1 from finance_docs d
-              where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'
-            )
-        `)
-      }
       await writeAudit(tx, ctx, {
         action: expectedStatus === "pending_approval" ? "quotation.recalled" : "quotation.returned_to_draft",
         entityType: "quotation",
@@ -1827,7 +1907,7 @@ async function insertLines(
   tx: Tx,
   tenantId: string,
   quotationId: string,
-  lines: LineInput[],
+  lines: AuthoritativeBomLine[],
   totals: ReturnType<typeof computeQuotation>,
   taxSettingId: string | null
 ): Promise<void> {
@@ -1836,6 +1916,7 @@ async function insertLines(
     lines.map((l, i) => ({
       tenantId,
       quotationId,
+      opportunityProductId: l.opportunityProductId,
       accountId: l.accountId?.trim() || null,
       productId: l.productId?.trim() || null,
       projectNatureCode: l.projectNatureCode?.trim() || null,
@@ -1853,112 +1934,6 @@ async function insertLines(
   )
 }
 
-export async function sendQuotation(id: string): Promise<ActionResult<void>> {
-  return runAction(async () => {
-  await withTenant(PERMISSIONS.QUOTATION_SEND, async (tx, ctx) => {
-    const [q] = await tx
-      .select()
-      .from(quotations)
-      .where(and(eq(quotations.id, id), isNull(quotations.deletedAt)))
-      .limit(1)
-      .for("update")
-    if (!q) throw new Error("Quotation not found")
-    const visible = await manageableMemberIds(tx, ctx)
-    const [opp] = await tx
-      .select({
-        ownerMemberId: funnels.ownerMemberId,
-        status: funnels.status,
-      })
-      .from(funnels)
-      .where(eq(funnels.id, q.funnelId))
-      .limit(1)
-    if (!canAccessAnyQuotation(ctx) && !ownsOrManages(visible, opp?.ownerMemberId ?? null))
-      throw new Error("FORBIDDEN: not permitted on this quotation")
-    await assertNoPendingWonRequest(tx, ctx.tenantId, id)
-    assertQuotationTransition(q.status, "sent")
-    const sendLapsedBlocker = lapsedQuotationBlocker(q.validUntil, businessToday(), ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY), "sent")
-    if (sendLapsedBlocker) throw new Error(sendLapsedBlocker)
-    // Allow sending on open and Closed Won funnels; block closed lost / on hold.
-    if (opp && opp.status !== "open" && opp.status !== "won")
-      throw new Error(
-        "This funnel is closed lost or on hold, so its quotation can't be sent."
-      )
-
-    // Freeze the document: snapshot the tax rate AND recompute + persist the
-    // totals with that rate, so the sent quote no longer tracks the live tax
-    // option or tenant tax-inclusive flag. The detail view renders the stored
-    // columns for non-draft quotes.
-    const ratePercent = await resolveTaxRate(tx, q.taxSettingId)
-    const taxInclusive = await loadTaxInclusive(tx, ctx.tenantId)
-    const storedLines = await tx
-      .select()
-      .from(quotationLineItems)
-      .where(eq(quotationLineItems.quotationId, id))
-      .orderBy(asc(quotationLineItems.sortOrder))
-    const totals = computeQuotation({
-      lines: storedLines.map((l) => ({
-        quantity: l.quantity,
-        unitPrice: l.unitPrice,
-        discountAmount: l.discountAmount,
-      })),
-      ratePercent: ratePercent ?? 0,
-      headerDiscount: q.headerDiscount,
-      taxInclusive,
-    })
-
-    await tx
-      .update(quotations)
-      .set({
-        status: "sent",
-        sentAt: new Date(),
-        taxRateSnapshot: ratePercent,
-        taxInclusive,
-        subtotal: totals.subtotal.toFixed(2),
-        discountTotal: totals.discountTotal.toFixed(2),
-        taxTotal: totals.taxTotal.toFixed(2),
-        total: totals.total.toFixed(2),
-        updatedAt: new Date(),
-      })
-      .where(eq(quotations.id, id))
-
-    // Re-persist the per-line breakdown so it reconciles to the frozen header.
-    for (let i = 0; i < storedLines.length; i++) {
-      const c = totals.lines[i]
-      await tx
-        .update(quotationLineItems)
-        .set({
-          lineSubtotal: c.lineSubtotal.toFixed(2),
-          lineTax: c.lineTax.toFixed(2),
-          lineTotal: c.lineTotal.toFixed(2),
-        })
-        .where(eq(quotationLineItems.id, storedLines[i].id))
-    }
-
-    // Keep the opportunity amount and funnel products aligned if this is the primary quote.
-    if (q.isPrimary) {
-      await syncOpportunityAmount(tx, ctx, q.funnelId)
-      await syncFunnelProductsFromQuote(tx, ctx.tenantId, q.funnelId, id)
-    }
-
-    await logActivity(tx, ctx, {
-      entityType: "opportunity",
-      entityId: q.funnelId,
-      type: "system",
-      subject: `Quotation ${q.quoteNumber} sent`,
-    })
-    await writeAudit(tx, ctx, {
-      action: "quotation.sent",
-      entityType: "quotation",
-      entityId: id,
-      ...(isQuotationLapsed(q.validUntil, businessToday()) ? { metadata: { lapsed: true, validUntil: q.validUntil } } : {}),
-    })
-  })
-  revalidatePath("/quotations")
-  revalidatePath("/approvals")
-  revalidatePath(`/quotations/${id}`)
-  })
-}
-
 export async function rejectCustomerQuotation(id: string): Promise<ActionResult<void>> {
   return runAction(async () => {
   await withTenant(PERMISSIONS.QUOTATION_ACCEPT, async (tx, ctx) => {
@@ -1969,21 +1944,20 @@ export async function rejectCustomerQuotation(id: string): Promise<ActionResult<
       .limit(1)
       .for("update")
     if (!q) throw new Error("Quotation not found")
+    if (q.bomSupersededAt != null) {
+      throw new Error("A newer revision already exists for the updated BOM.")
+    }
     const visible = await manageableMemberIds(tx, ctx)
     const [opp] = await tx
       .select({
         ownerMemberId: funnels.ownerMemberId,
         status: funnels.status,
-        primaryQuotationId: funnels.primaryQuotationId,
       })
       .from(funnels)
       .where(eq(funnels.id, q.funnelId))
       .limit(1)
     if (!canAccessAnyQuotation(ctx) && !ownsOrManages(visible, opp?.ownerMemberId ?? null))
       throw new Error("FORBIDDEN: not permitted on this quotation")
-    if (opp?.status === "won" && (q.isPrimary || opp.primaryQuotationId === q.id)) {
-      throw new Error("Cannot mark the primary quotation as rejected on a Closed Won Funnel.")
-    }
     await assertNoPendingWonRequest(tx, ctx.tenantId, id)
     const [linkedInvoice] = await tx.execute<{ id: string }>(sql`
       select m.id from payment_milestones m
@@ -1997,14 +1971,11 @@ export async function rejectCustomerQuotation(id: string): Promise<ActionResult<
     if (linkedInvoice) {
       throw new Error("Cannot reject a quotation with invoiced milestones or active finance documents.")
     }
-    assertQuotationTransition(q.status, "rejected")
+    assertQuotationTransition(asQuotationStatus(q.status), "rejected")
     await tx
       .update(quotations)
-      .set({ status: "rejected", isPrimary: false, updatedAt: new Date() })
+      .set({ status: "rejected", updatedAt: new Date() })
       .where(eq(quotations.id, id))
-    // A rejected quote must not keep driving the opportunity value: if it was
-    // the primary, promote another live quote (or clear) and re-sync.
-    await reassignPrimaryAfterRemoval(tx, ctx, q.funnelId, id)
     await writeAudit(tx, ctx, {
       action: "quotation.rejected",
       entityType: "quotation",
@@ -2014,103 +1985,6 @@ export async function rejectCustomerQuotation(id: string): Promise<ActionResult<
   revalidatePath("/quotations")
   revalidatePath("/approvals")
   revalidatePath(`/quotations/${id}`)
-  })
-}
-
-/**
- * After a quote leaves the live set (deleted or rejected), if it was the
- * opportunity's primary, promote another non-deleted, non-terminal quote (most
- * recent first) — or clear the pointer when none remain — then re-sync the
- * opportunity amount from the new primary's net.
- */
-
-/** Result of {@link setPrimaryQuotation}: the prior primary quote id (if any),
- *  so the client can offer an Undo that restores it. */
-export type SetPrimaryResult = { previousPrimaryId: string | null }
-
-export async function setPrimaryQuotation(
-  id: string
-): Promise<ActionResult<SetPrimaryResult>> {
-  return runAction(async () => {
-  const out = await withTenant(PERMISSIONS.QUOTATION_UPDATE, async (tx, ctx) => {
-    const [q] = await tx
-      .select()
-      .from(quotations)
-      .where(and(eq(quotations.id, id), eq(quotations.tenantId, ctx.tenantId), isNull(quotations.deletedAt)))
-      .limit(1)
-    if (!q) throw new Error("Quotation not found")
-    if (!isPrimaryEligibleStatus(q.status)) {
-      throw new Error("Only approved, sent or Won quotations can be set as primary.")
-    }
-    const visible = await manageableMemberIds(tx, ctx)
-    const [opp] = await tx
-      .select({
-        ownerMemberId: funnels.ownerMemberId,
-        primaryQuotationId: funnels.primaryQuotationId,
-        currency: funnels.currency,
-        status: funnels.status,
-        dealScopeMode: sql<string>`coalesce(to_jsonb(${funnels}) ->> 'deal_scope_mode', 'synced')`,
-      })
-      .from(funnels)
-      .where(and(eq(funnels.id, q.funnelId), eq(funnels.tenantId, ctx.tenantId), isNull(funnels.deletedAt)))
-      .limit(1)
-      .for("update")
-    if (!opp) throw new Error("Funnel not found")
-    if (!canAccessAnyQuotation(ctx) && !ownsOrManages(visible, opp?.ownerMemberId ?? null))
-      throw new Error("FORBIDDEN: not permitted on this quotation")
-    if (opp.status === "lost") {
-      throw new Error("Cannot change the primary quotation on a Closed Lost Funnel.")
-    }
-    await assertNoPendingWonRequestOnFunnel(tx, ctx.tenantId, q.funnelId)
-    if (q.currency && opp.currency && q.currency !== opp.currency) {
-      throw new Error(
-        `Quotation currency (${q.currency}) must match the Funnel currency (${opp.currency}) before setting it as primary.`
-      )
-    }
-    const [liveQuote] = await tx.select({ id: quotations.id }).from(quotations)
-      .where(and(eq(quotations.id, id), eq(quotations.tenantId, ctx.tenantId), eq(quotations.funnelId, q.funnelId), isNull(quotations.deletedAt)))
-      .limit(1).for("update")
-    if (!liveQuote) throw new Error("Quotation not found")
-    // Capture the prior primary so the caller can offer an Undo (it changes the
-    // funnel's reported value/forecast, so a reversible affordance matters).
-    const previousPrimaryId =
-      opp?.primaryQuotationId && opp.primaryQuotationId !== id
-        ? opp.primaryQuotationId
-        : null
-    await tx
-      .update(quotations)
-      .set({ isPrimary: false })
-      .where(
-        and(eq(quotations.tenantId, ctx.tenantId), eq(quotations.funnelId, q.funnelId), ne(quotations.id, id))
-      )
-    await tx
-      .update(quotations)
-      .set({ isPrimary: true, updatedAt: new Date() })
-      .where(eq(quotations.id, id))
-    await tx
-      .update(funnels)
-      .set({ primaryQuotationId: id, updatedAt: new Date() })
-      .where(eq(funnels.id, q.funnelId))
-    // Synced quote -> Deal Scope (Salesforce Quote Line Item behavior; no-op in independent mode).
-    await syncFunnelProductsFromQuote(tx, ctx.tenantId, q.funnelId, id)
-    await syncOpportunityAmount(tx, ctx, q.funnelId)
-    if (opp.dealScopeMode !== "independent") {
-      await relinkOpenMilestones(tx, ctx.tenantId, q.funnelId, id)
-    }
-    await writeAudit(tx, ctx, {
-      action: "quotation.set_primary",
-      entityType: "quotation",
-      entityId: id,
-      after: { previousPrimaryId, funnelId: q.funnelId },
-    })
-    return { previousPrimaryId, funnelId: q.funnelId }
-  }, { deadlockRetries: 2 })
-  revalidatePath("/quotations")
-  revalidatePath("/approvals")
-  revalidatePath(`/quotations/${id}`)
-  revalidatePath(`/funnel/${out.funnelId}`)
-  if (out.previousPrimaryId) revalidatePath(`/quotations/${out.previousPrimaryId}`)
-  return { previousPrimaryId: out.previousPrimaryId }
   })
 }
 
@@ -2145,78 +2019,4 @@ async function loadBillingSnapshot(tx: Tx, tenantId: string, accountId: string |
   const [person] = attentionContactId ? await tx.select({ firstName: persons.firstName, lastName: persons.lastName, email: persons.email, phone: persons.phone })
     .from(persons).where(and(eq(persons.id, attentionContactId), eq(persons.tenantId, tenantId), isNull(persons.deletedAt))).limit(1) : []
   return { account: { ...account, address: account.address as QuotationBillingSnapshot["account"]["address"] }, contact: person ? { name: [person.firstName, person.lastName].filter(Boolean).join(" "), email: person.email, phone: person.phone } : null }
-}
-
-export async function getFunnelProductsForQuotationImport(funnelId: string): Promise<
-  ActionResult<
-    {
-      id: string
-      accountId: string | null
-      productId: string | null
-      projectNatureCode: string | null
-      description: string
-      uom: string | null
-      quantity: string
-      unitPrice: string
-      discountAmount: string
-    }[]
-  >
-> {
-  return runAction(async () => {
-    return withTenant(PERMISSIONS.QUOTATION_VIEW, async (tx, ctx) => {
-      if (!ctx.can(PERMISSIONS.QUOTATION_CREATE) && !ctx.can(PERMISSIONS.QUOTATION_UPDATE)) {
-        throw new Error("FORBIDDEN")
-      }
-      const [opp] = await tx
-        .select({ ownerMemberId: funnels.ownerMemberId })
-        .from(funnels)
-        .where(
-          and(
-            eq(funnels.id, funnelId),
-            eq(funnels.tenantId, ctx.tenantId),
-            isNull(funnels.deletedAt)
-          )
-        )
-        .limit(1)
-      if (!opp) throw new Error("Funnel not found")
-      const visible = await visibleMemberIds(tx, ctx)
-      if (!canAccessAnyQuotation(ctx) && !ownsOrManages(visible, opp.ownerMemberId)) {
-        throw new Error("FORBIDDEN")
-      }
-      const rows = await tx
-        .select({
-          id: opportunityProducts.id,
-          accountId: opportunityProducts.accountId,
-          productId: opportunityProducts.productId,
-          projectNatureCode: opportunityProducts.projectNatureCode,
-          description: opportunityProducts.description,
-          productName: products.name,
-          uom: opportunityProducts.uom,
-          quantity: opportunityProducts.quantity,
-          unitPrice: opportunityProducts.unitPrice,
-          discount: opportunityProducts.discount,
-        })
-        .from(opportunityProducts)
-        .leftJoin(products, eq(opportunityProducts.productId, products.id))
-        .where(
-          and(
-            eq(opportunityProducts.tenantId, ctx.tenantId),
-            eq(opportunityProducts.funnelId, funnelId)
-          )
-        )
-        .orderBy(asc(opportunityProducts.sortOrder), asc(opportunityProducts.createdAt))
-
-      return rows.map((r) => ({
-        id: r.id,
-        accountId: r.accountId ?? null,
-        productId: r.productId ?? null,
-        projectNatureCode: r.projectNatureCode ?? null,
-        description: r.description?.trim() || r.productName || "Product item",
-        uom: r.uom ?? null,
-        quantity: r.quantity,
-        unitPrice: r.unitPrice,
-        discountAmount: r.discount ?? "0",
-      }))
-    })
-  })
 }

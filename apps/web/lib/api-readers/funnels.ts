@@ -123,8 +123,6 @@ export type OpportunityListRow = {
   stageSortOrder: number
   pipelineId: string
   pipelineIsDefault: boolean
-  primaryQuotationId: string | null
-  primaryQuotationNumber?: string | null
   projectNatureCode: string | null
   projectNatures: string[] | null
   pain: string | null
@@ -289,8 +287,6 @@ export async function funnelsList(
         stageSortOrder: pipelineStages.sortOrder,
         pipelineId: funnels.pipelineId,
         pipelineIsDefault: pipelines.isDefault,
-        primaryQuotationId: funnels.primaryQuotationId,
-        primaryQuotationNumber: sql<string | null>`(select ${quotations.quoteNumber} from ${quotations} where ${ctx.can(PERMISSIONS.QUOTATION_VIEW)} and ${quotations.id} = ${funnels.primaryQuotationId} and ${quotations.funnelId} = ${funnels.id} and ${quotations.deletedAt} is null limit 1)`,
         projectNatureCode: funnels.projectNatureCode,
         projectNatures: funnels.projectNatures,
         pain: opportunities.pain,
@@ -405,7 +401,9 @@ export type OpportunityDetail = {
     total: string
     currency: string
     taxInclusive: boolean
-    isPrimary: boolean
+    bomVersion: number | null
+    bomSupersededAt: Date | null
+    bomSupersededById: string | null
     realisationKind: string | null
     validUntil: string | null
     deletedAt: Date | null
@@ -499,18 +497,8 @@ export async function funnelsGet(
     .where(eq(pipelineStages.id, opp.currentStageId))
     .limit(1)
 
-  // Resolve the primary quotation's number so the summary can show that the
-  // net deal value derives "from quotation <quoteNumber>".
-  let quoteNumber: string | null = null
-  if (opp.primaryQuotationId && ctx.can(PERMISSIONS.QUOTATION_VIEW)) {
-    const [pq] = await tx
-      .select({ quoteNumber: quotations.quoteNumber })
-      .from(quotations)
-      .where(and(eq(quotations.id, opp.primaryQuotationId), eq(quotations.funnelId, id), isNull(quotations.deletedAt)))
-      .limit(1)
-    quoteNumber = pq?.quoteNumber ?? null
-  }
-  const amountFromQuote = quoteNumber !== null
+  const quoteNumber: string | null = null
+  const amountFromQuote = false
 
   const funnelStagesList = await tx
     .select()
@@ -527,7 +515,9 @@ export async function funnelsGet(
       netValue: sql<string>`${quotations.subtotal} - ${quotations.discountTotal}`,
       currency: quotations.currency,
       taxInclusive: quotations.taxInclusive,
-      isPrimary: quotations.isPrimary,
+      bomVersion: quotations.bomVersion,
+      bomSupersededAt: quotations.bomSupersededAt,
+      bomSupersededById: quotations.bomSupersededById,
       realisationKind: quotations.realisationKind,
       validUntil: quotations.validUntil,
       deletedAt: quotations.deletedAt,
@@ -607,7 +597,10 @@ export async function funnelsGet(
     quoteNumber,
     amountFromQuote,
     pendingApproval,
-    quotations: quotes,
+    quotations: quotes.map((q) => ({
+      ...q,
+      status: (q.status === "sent" ? "approved" : q.status) as import("@/lib/quotation-transitions").QuotationStatus,
+    })),
     history,
   }
 }

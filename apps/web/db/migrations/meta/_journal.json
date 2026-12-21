@@ -932,6 +932,13 @@
 			"when": 1795219280000,
 			"tag": "0132_stage_4a_invoice_requirement",
 			"breakpoints": true
+		},
+		{
+			"idx": 133,
+			"version": "7",
+			"when": 1795219290000,
+			"tag": "0133_bom_driven_quotations",
+			"breakpoints": true
 		}
 	]
 }

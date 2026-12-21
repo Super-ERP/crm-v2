@@ -84,7 +84,6 @@ export default async function QuotationDetailPage({
     canUpdate: ctx.can(PERMISSIONS.QUOTATION_UPDATE),
     canApprove,
     canDirectApprove,
-    canSend: ctx.can(PERMISSIONS.QUOTATION_SEND),
     canAccept: ctx.can(PERMISSIONS.QUOTATION_ACCEPT),
     canDelete: ctx.can(PERMISSIONS.QUOTATION_DELETE),
     canCreateProject:
@@ -102,8 +101,6 @@ export default async function QuotationDetailPage({
           currency: funnels.currency,
           status: funnels.status,
           accountId: funnels.accountId,
-          primaryQuotationId: funnels.primaryQuotationId,
-          dealScopeMode: funnels.dealScopeMode,
           stageCode: pipelineStages.code,
           stageKind: pipelineStages.kind,
         })
@@ -122,7 +119,6 @@ export default async function QuotationDetailPage({
           id: quotations.id,
           quoteNumber: quotations.quoteNumber,
           status: quotations.status,
-          isPrimary: quotations.isPrimary,
           realisationKind: quotations.realisationKind,
         })
         .from(quotations)
@@ -134,15 +130,17 @@ export default async function QuotationDetailPage({
           )
         )
         .orderBy(asc(quotations.createdAt))
+      const newerQuote = detail.quotation.bomSupersededById
+        ? funnelQuotes.find((q) => q.id === detail.quotation.bomSupersededById) ?? null
+        : null
       return {
         funnelCurrency: funnel?.currency ?? null,
         funnelStatus: funnel?.status ?? null,
         stageCode: funnel?.stageCode ?? null,
         stageKind: funnel?.stageKind ?? null,
         funnelAccountId: funnel?.accountId ?? null,
-        dealScopeMode: ((funnel?.dealScopeMode ?? "synced") as "synced" | "independent"),
         funnelQuotes,
-        hasExistingPrimary: !!funnel?.primaryQuotationId && funnel.primaryQuotationId !== id,
+        newerQuote: newerQuote ? { id: newerQuote.id, quoteNumber: newerQuote.quoteNumber } : null,
         pendingWonRequest: !!(await pendingWonRequestFor(tx, tctx.tenantId, id)),
       }
     }),
@@ -153,9 +151,7 @@ export default async function QuotationDetailPage({
             .from(paymentMilestones)
             .where(
               and(
-                detail.quotation.isPrimary
-                  ? eq(paymentMilestones.funnelId, detail.quotation.funnelId)
-                  : eq(paymentMilestones.quotationId, id),
+                eq(paymentMilestones.funnelId, detail.quotation.funnelId),
                 isNull(paymentMilestones.deletedAt)
               )
             )
@@ -168,9 +164,7 @@ export default async function QuotationDetailPage({
     schedule?.length
       ? withTenant(PERMISSIONS.PAYMENT_MILESTONE_VIEW, async (tx, tctx) => {
           const locked = await tx.execute<{ id: string }>(
-            detail.quotation.isPrimary
-              ? sql`select m.id from payment_milestones m where m.funnel_id = ${detail.quotation.funnelId} and m.tenant_id = ${tctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))`
-              : sql`select m.id from payment_milestones m where m.quotation_id = ${id} and m.tenant_id = ${tctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))`
+            sql`select m.id from payment_milestones m where m.funnel_id = ${detail.quotation.funnelId} and m.tenant_id = ${tctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))`
           )
           return locked.map((r) => r.id)
         })
@@ -182,7 +176,7 @@ export default async function QuotationDetailPage({
   const lockedMilestoneSet = new Set(lockedMilestoneIds)
   const lineIdSet = new Set(detail.lines.map((line) => line.id))
 
-  const dealScopeTotal =
+  const bomTotal =
     funnelProducts.length > 0
       ? (
           funnelProducts.reduce(
@@ -190,13 +184,7 @@ export default async function QuotationDetailPage({
             0
           ) / 100
         ).toFixed(2)
-      : null
-  const billingNetValue =
-    funnelMeta.dealScopeMode === "independent" &&
-    dealScopeTotal !== null &&
-    detail.quotation.isPrimary
-      ? dealScopeTotal
-      : String(Number(detail.quotation.subtotal) - Number(detail.quotation.discountTotal))
+      : "0.00"
 
   return (
     <>
@@ -212,6 +200,8 @@ export default async function QuotationDetailPage({
           contacts={formMeta.contacts}
           initialBillToAccounts={formMeta.billToAccounts}
           initialAccountFamily={formMeta.accountFamily}
+          bomItems={formMeta.bomItems}
+          newerQuote={funnelMeta.newerQuote}
           project={
             project ? { id: project.id, projectCode: project.projectCode } : null
           }
@@ -223,7 +213,6 @@ export default async function QuotationDetailPage({
           billingScheduleCount={schedule?.length ?? 0}
           funnelCurrency={funnelMeta.funnelCurrency}
           funnelStatus={funnelMeta.funnelStatus}
-          hasExistingPrimary={funnelMeta.hasExistingPrimary}
           pendingWonRequest={funnelMeta.pendingWonRequest}
           billingSchedule={
             schedule ? (
@@ -231,8 +220,7 @@ export default async function QuotationDetailPage({
                 funnelId={detail.quotation.funnelId}
                 quotationId={id}
                 currency={detail.quotation.currency}
-                netValue={billingNetValue}
-                dealScopeMode={funnelMeta.dealScopeMode}
+                netValue={bomTotal}
                 quotations={funnelMeta.funnelQuotes}
                 lockedIds={lockedMilestoneIds}
                 defaultAccountId={funnelMeta.funnelAccountId}
@@ -277,7 +265,7 @@ export default async function QuotationDetailPage({
                   expectedInvoiceYear: row.expectedInvoiceYear ?? 0,
                 }))}
                 lines={detail.lines}
-                canManage={detail.quotation.isPrimary && ctx.can(PERMISSIONS.PAYMENT_MILESTONE_MANAGE)}
+                canManage={ctx.can(PERMISSIONS.PAYMENT_MILESTONE_MANAGE)}
               />
             ) : null
           }

@@ -80,7 +80,6 @@ export type AccountFunnelItem = {
   status: string
   amount: string | null
   estimatedAmount: string | null
-  primaryQuotationId?: string | null
   currency: string
   pipelineId: string
   stageId: string
