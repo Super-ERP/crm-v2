@@ -1,11 +1,8 @@
-import { randomBytes, randomUUID } from "node:crypto"
-import { readFile } from "node:fs/promises"
-import { resolve } from "node:path"
-import postgres from "postgres"
+import { randomUUID } from "node:crypto"
 import { drizzle } from "drizzle-orm/postgres-js"
-import { migrate } from "drizzle-orm/postgres-js/migrator"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import type { Tx } from "@/db"
+import { createIsolatedMigratedDb, type IsolatedMigratedDb } from "./_helpers/pg-test"
 
 vi.mock("@/db", () => ({
   db: {},
@@ -40,27 +37,15 @@ const baseDisabledConfig: EmailConfig = {
 }
 
 describe.skipIf(!url)("JIE-20 email outbox, Resend/SMTP routing & RLS in PostgreSQL", () => {
-  let admin: ReturnType<typeof postgres>
-  let pg: ReturnType<typeof postgres>
-  let dbName: string
+  let dbHandle: IsolatedMigratedDb
+  let pg: IsolatedMigratedDb["pg"]
 
   const tenantA = randomUUID()
   const tenantB = randomUUID()
 
   beforeAll(async () => {
-    const uri = new URL(url!)
-    uri.pathname = "/postgres"
-    admin = postgres(uri.toString(), { max: 1 })
-    dbName = "crm_outbox_" + randomBytes(5).toString("hex")
-    await admin.unsafe(`CREATE DATABASE "${dbName}"`)
-    uri.pathname = "/" + dbName
-    pg = postgres(uri.toString(), { max: 2 })
-    await migrate(drizzle(pg), {
-      migrationsFolder: resolve(process.cwd(), "db/migrations"),
-    })
-    await pg.unsafe(
-      await readFile(resolve(process.cwd(), "db/sql/rls.sql"), "utf8")
-    )
+    dbHandle = await createIsolatedMigratedDb("email_outbox", { rls: true, max: 2 })
+    pg = dbHandle.pg
 
     await pg`INSERT INTO organization(id, name, slug) VALUES (${tenantA}, 'Outbox A', ${tenantA}), (${tenantB}, 'Outbox B', ${tenantB})`
     await pg`INSERT INTO "user"(id, name, email) VALUES
@@ -77,11 +62,7 @@ describe.skipIf(!url)("JIE-20 email outbox, Resend/SMTP routing & RLS in Postgre
       (${tenantA}, 'inactive', 'disabled')`
   }, 60000)
 
-  afterAll(async () => {
-    await pg?.end()
-    if (dbName) await admin.unsafe(`DROP DATABASE "${dbName}" WITH (FORCE)`)
-    await admin?.end()
-  })
+  afterAll(() => dbHandle?.cleanup())
 
   it("enqueues notifications + outbox, delivers via Resend HTTP / mock transport, handles skips & retries, and enforces RLS", async () => {
     const appDb = drizzle(pg)

@@ -7,35 +7,16 @@ const DB_TEST_FILES = [
   "tests/product-taxonomy-concurrency.test.ts",
 ]
 
-const ISOLATED_DB_TESTS = [
-  "tests/account-owner-cascade.test.ts",
-  "tests/approval-queue-stage-db.test.ts",
-  "tests/approval-routing-db.test.ts",
-  "tests/auth-invitation-query-db.test.ts",
-  "tests/billing-schedule-write-db.test.ts",
-  "tests/commit-stage-db.test.ts",
-  "tests/finance-clarity-db.test.ts",
-  "tests/finance-reference-access-db.test.ts",
-  "tests/funnel-currency-totals-db.test.ts",
-  "tests/funnel-record-save-db.test.ts",
-  "tests/lead-conversion-db.test.ts",
-  "tests/location-import-db.test.ts",
-  "tests/locations-db.test.ts",
-  "tests/payment-milestone-invoicing-db.test.ts",
-  "tests/project-code-directory-db.test.ts",
-  "tests/quotation-approval-inbox-db.test.ts",
-  "tests/quotation-numbering-concurrency-db.test.ts",
-  "tests/process-lock-exits-db.test.ts",
-  "tests/quotation-won-db.test.ts",
-  "tests/record-void-db.test.ts",
-  "tests/record-void-queue-db.test.ts",
-  "tests/related-void-records-db.test.ts",
-  "tests/reset-master-db.test.ts",
-  "tests/service-seat-access-db.test.ts",
-  "tests/stage-advance-in-tx-db.test.ts",
-  "tests/table-core-adapters-db.test.ts",
-  "tests/table-relationships-db.test.ts",
-  "tests/void-duplicate-funnel-db.test.ts",
+const SHARED_DB_TESTS = [
+  "tests/company-name-match-db.test.ts",
+  "tests/deployment-control-db.test.ts",
+  "tests/deployment-seats-db.test.ts",
+  "tests/deployment-status-db.test.ts",
+  "tests/ppvvc-sync-db.test.ts",
+  "tests/product-taxonomy-concurrency.test.ts",
+  "tests/rls-catalog-guard-db.test.ts",
+  "tests/table-filter-parity-db.test.ts",
+  "tests/table-preferences-db.test.ts",
 ]
 
 export default defineConfig({
@@ -49,6 +30,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    reporters: process.env.GITHUB_ACTIONS ? ["default", "github-actions"] : ["default"],
     // Default serial for direct `vitest run` invocations; unit & db-isolated override via CLI flags.
     fileParallelism: false,
     projects: [
@@ -64,15 +46,15 @@ export default defineConfig({
         extends: true,
         test: {
           name: "db-isolated",
-          include: ISOLATED_DB_TESTS,
+          include: DB_TEST_FILES,
+          exclude: SHARED_DB_TESTS,
         },
       },
       {
         extends: true,
         test: {
           name: "db-shared",
-          include: DB_TEST_FILES,
-          exclude: ISOLATED_DB_TESTS,
+          include: SHARED_DB_TESTS,
         },
       },
     ],

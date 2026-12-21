@@ -1,14 +1,11 @@
-import { randomBytes, randomUUID } from "node:crypto"
-import { readFile } from "node:fs/promises"
-import { resolve } from "node:path"
-import postgres from "postgres"
+import { randomUUID } from "node:crypto"
 import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/postgres-js"
-import { migrate } from "drizzle-orm/postgres-js/migrator"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import type { Tx } from "@/db"
 import type { ServerContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
+import { createIsolatedMigratedDb, type IsolatedMigratedDb } from "./_helpers/pg-test"
 
 const runtime = vi.hoisted(() => ({ run: vi.fn() }))
 vi.mock("@/db", () => ({ db: {}, runInTenant: runtime.run }))
@@ -23,9 +20,8 @@ import { requestStageAdvance } from "@/server/services/stage"
 const url = process.env.TEST_DATABASE_ADMIN_URL
 
 describe.skipIf(!url)("JIE-33 stage notifications & RLS in PostgreSQL", () => {
-  let admin: ReturnType<typeof postgres>
-  let pg: ReturnType<typeof postgres>
-  let dbName: string
+  let dbHandle: IsolatedMigratedDb
+  let pg: IsolatedMigratedDb["pg"]
 
   const tenantA = randomUUID()
   const tenantB = randomUUID()
@@ -56,19 +52,8 @@ describe.skipIf(!url)("JIE-33 stage notifications & RLS in PostgreSQL", () => {
   } as unknown as ServerContext
 
   beforeAll(async () => {
-    const uri = new URL(url!)
-    uri.pathname = "/postgres"
-    admin = postgres(uri.toString(), { max: 1 })
-    dbName = "crm_notif_stage_" + randomBytes(5).toString("hex")
-    await admin.unsafe(`CREATE DATABASE "${dbName}"`)
-    uri.pathname = "/" + dbName
-    pg = postgres(uri.toString(), { max: 2 })
-    await migrate(drizzle(pg), {
-      migrationsFolder: resolve(process.cwd(), "db/migrations"),
-    })
-    await pg.unsafe(
-      await readFile(resolve(process.cwd(), "db/sql/rls.sql"), "utf8")
-    )
+    dbHandle = await createIsolatedMigratedDb("notif_stage", { rls: true, max: 2 })
+    pg = dbHandle.pg
 
     await pg`INSERT INTO organization(id, name, slug) VALUES (${tenantA}, 'Org A', ${tenantA}), (${tenantB}, 'Org B', ${tenantB})`
     await pg`INSERT INTO "user"(id, name, email) VALUES
@@ -121,11 +106,7 @@ describe.skipIf(!url)("JIE-33 stage notifications & RLS in PostgreSQL", () => {
     )
   }, 60000)
 
-  afterAll(async () => {
-    await pg?.end()
-    if (dbName) await admin.unsafe(`DROP DATABASE "${dbName}" WITH (FORCE)`)
-    await admin?.end()
-  })
+  afterAll(() => dbHandle?.cleanup())
 
   it("alerts owner manager in-app on forward <4a moves, skips email, suppresses self-notify & rollbacks, and enforces RLS", async () => {
 

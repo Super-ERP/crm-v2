@@ -1,18 +1,15 @@
-import { randomBytes, randomUUID } from "node:crypto"
-import { resolve } from "node:path"
-import postgres from "postgres"
+import { randomUUID } from "node:crypto"
 import { drizzle } from "drizzle-orm/postgres-js"
-import { migrate } from "drizzle-orm/postgres-js/migrator"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import type { Tx } from "@/db"
 import { backfillWonCloseDates, removeTestAccounts } from "@/server/services/cycle1-release-data"
+import { createIsolatedMigratedDb, type IsolatedMigratedDb } from "./_helpers/pg-test"
 
 const url = process.env.TEST_DATABASE_ADMIN_URL
 
 describe.skipIf(!url)("Cycle 1 release data steps in PostgreSQL", () => {
-  let admin: ReturnType<typeof postgres>
-  let pg: ReturnType<typeof postgres>
-  let dbName: string
+  let dbHandle: IsolatedMigratedDb
+  let pg: IsolatedMigratedDb["pg"]
   const tenant = randomUUID()
   const accountId = randomUUID()
   const oppId = randomUUID()
@@ -42,14 +39,8 @@ describe.skipIf(!url)("Cycle 1 release data steps in PostgreSQL", () => {
   }
 
   beforeAll(async () => {
-    const uri = new URL(url!)
-    uri.pathname = "/postgres"
-    admin = postgres(uri.toString(), { max: 1 })
-    dbName = "crm_c1_release_" + randomBytes(5).toString("hex")
-    await admin.unsafe(`CREATE DATABASE "${dbName}"`)
-    uri.pathname = "/" + dbName
-    pg = postgres(uri.toString(), { max: 2 })
-    await migrate(drizzle(pg), { migrationsFolder: resolve(process.cwd(), "db/migrations") })
+    dbHandle = await createIsolatedMigratedDb("cycle1_rel", { max: 2 })
+    pg = dbHandle.pg
     await pg`INSERT INTO organization(id, name, slug) VALUES (${tenant}, 'Release Org', ${tenant})`
     await pg`INSERT INTO "user"(id, name, email) VALUES ('rep-user', 'Rep', 'rep@release.invalid')`
     await pg`INSERT INTO member(id, organization_id, user_id) VALUES ('rep', ${tenant}, 'rep-user')`
@@ -60,11 +51,7 @@ describe.skipIf(!url)("Cycle 1 release data steps in PostgreSQL", () => {
     await pg`INSERT INTO pipeline_stages(id, tenant_id, pipeline_id, name, code, kind, sort_order) VALUES (${stageId}, ${tenant}, ${pipelineId}, 'Closed Won', 'won', 'WON', 9)`
   }, 60000)
 
-  afterAll(async () => {
-    await pg?.end()
-    if (dbName) await admin.unsafe(`DROP DATABASE "${dbName}" WITH (FORCE)`)
-    await admin?.end()
-  })
+  afterAll(() => dbHandle?.cleanup())
 
   describe("backfillWonCloseDates", () => {
     it("copies the award date into the close date of Won deals that have none, and reports the rest", async () => {

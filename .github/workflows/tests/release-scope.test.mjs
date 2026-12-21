@@ -11,7 +11,32 @@ for (const [files, expected] of [
 ]) test(`routes ${files.join(', ')}`, () => assert.deepEqual(releaseScope(files), expected))
 
 test('test-only edits still run checks when CHECK_MODE includes tests', () => {
-  assert.deepEqual(releaseScope(['apps/web/tests/auth.test.ts'], { includeTests: true }), { erp: true })
+  assert.deepEqual(releaseScope(['apps/web/tests/auth.test.ts'], { includeTests: true }), {
+    erp: true,
+    quotation_pagination: false,
+  })
+})
+
+test('CHECK_MODE scopes quotation pagination checks to quotation layout and shared inputs', () => {
+  for (const unrelated of [
+    ['apps/web/tests/auth.test.ts'],
+    ['apps/web/server/services/leads.ts'],
+  ]) {
+    assert.deepEqual(releaseScope(unrelated, { includeTests: true }), {
+      erp: true,
+      quotation_pagination: false,
+    })
+  }
+  for (const relevant of [
+    ['apps/web/app/(app)/quotations/[id]/preview/qm-quotation-document.tsx'],
+    ['apps/web/app/globals.css'],
+    ['pnpm-lock.yaml'],
+  ]) {
+    assert.deepEqual(releaseScope(relevant, { includeTests: true }), {
+      erp: true,
+      quotation_pagination: true,
+    })
+  }
 })
 
 test('cumulative scope retains ERP changes when a newer documentation push supersedes them', async () => {

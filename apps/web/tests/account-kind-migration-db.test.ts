@@ -1,11 +1,9 @@
 import { readFileSync } from "node:fs"
-import { randomBytes, randomUUID } from "node:crypto"
+import { randomUUID } from "node:crypto"
 import { resolve } from "node:path"
-import postgres from "postgres"
-import { drizzle } from "drizzle-orm/postgres-js"
-import { migrate } from "drizzle-orm/postgres-js/migrator"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { accountKindLabel } from "@/lib/account-kind"
+import { createIsolatedMigratedDb, type IsolatedMigratedDb } from "./_helpers/pg-test"
 
 const url = process.env.TEST_DATABASE_ADMIN_URL
 
@@ -13,30 +11,19 @@ const url = process.env.TEST_DATABASE_ADMIN_URL
 // reseller carried false without anyone choosing "Prospect". Production had
 // 46 such resellers on 2026-12-03; they must stay plain "Reseller".
 describe.skipIf(!url)("0120 account reseller customer status migration in PostgreSQL", () => {
-  let admin: ReturnType<typeof postgres>
-  let pg: ReturnType<typeof postgres>
-  let dbName: string
+  let dbHandle: IsolatedMigratedDb
+  let pg: IsolatedMigratedDb["pg"]
   const tenant = randomUUID()
 
   beforeAll(async () => {
-    const uri = new URL(url!)
-    uri.pathname = "/postgres"
-    admin = postgres(uri.toString(), { max: 1 })
-    dbName = "crm_acct_kind_" + randomBytes(5).toString("hex")
-    await admin.unsafe(`CREATE DATABASE "${dbName}"`)
-    uri.pathname = "/" + dbName
-    pg = postgres(uri.toString(), { max: 1 })
-    await migrate(drizzle(pg), { migrationsFolder: resolve(process.cwd(), "db/migrations") })
+    dbHandle = await createIsolatedMigratedDb("acct_kind", { max: 1 })
+    pg = dbHandle.pg
     await pg`INSERT INTO organization(id, name, slug) VALUES (${tenant}, 'Kind Org', ${tenant})`
     await pg`INSERT INTO "user"(id, name, email) VALUES ('kind-user', 'Rep', 'rep@kind.invalid')`
     await pg`INSERT INTO member(id, organization_id, user_id) VALUES ('kind-rep', ${tenant}, 'kind-user')`
   }, 60000)
 
-  afterAll(async () => {
-    await pg?.end()
-    if (dbName) await admin.unsafe(`DROP DATABASE "${dbName}" WITH (FORCE)`)
-    await admin?.end()
-  })
+  afterAll(() => dbHandle?.cleanup())
 
   it("keeps default-false resellers plain Reseller, keeps Reseller + Client, and turns legacy prospect-type rows into Prospect", async () => {
     // Rewind to the pre-0120 shape, then replay the migration.

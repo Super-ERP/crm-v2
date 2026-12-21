@@ -39,6 +39,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       erp: ${{ steps.scope.outputs.erp }}
+      quotation_pagination: ${{ steps.scope.outputs.quotation_pagination }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -76,10 +77,11 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw,size=1g
           --health-cmd "pg_isready -U postgres -d crm"
-          --health-interval 5s
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 12
+          --health-retries 20
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -106,7 +108,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.erp == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -118,21 +120,71 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: apps/web/.next/cache
-          key: ${{ runner.os }}-web-cache-${{ hashFiles('pnpm-lock.yaml', 'apps/web/next.config.ts', 'apps/web/eslint.config.mjs', 'apps/web/tsconfig.json') }}-${{ hashFiles('apps/web/app/**', 'apps/web/components/**', 'apps/web/hooks/**', 'apps/web/lib/**', 'apps/web/server/**') }}
+          key: ${{ runner.os }}-web-lint-ts-${{ hashFiles('pnpm-lock.yaml', 'apps/web/next.config.ts', 'apps/web/eslint.config.mjs', 'apps/web/tsconfig.json') }}-${{ hashFiles('apps/web/app/**', 'apps/web/components/**', 'apps/web/hooks/**', 'apps/web/lib/**', 'apps/web/server/**') }}
           restore-keys: |
-            ${{ runner.os }}-web-cache-${{ hashFiles('pnpm-lock.yaml', 'apps/web/next.config.ts', 'apps/web/eslint.config.mjs', 'apps/web/tsconfig.json') }}-
-            ${{ runner.os }}-web-cache-
-      - name: Lint web (cached)
-        run: pnpm --filter web exec eslint --max-warnings=0 --cache --cache-location .next/cache/.eslintcache
-      - name: Typecheck web (incremental)
-        run: pnpm --filter web exec tsc --noEmit --incremental --tsBuildInfoFile .next/cache/.tsbuildinfo
+            ${{ runner.os }}-web-lint-ts-${{ hashFiles('pnpm-lock.yaml', 'apps/web/next.config.ts', 'apps/web/eslint.config.mjs', 'apps/web/tsconfig.json') }}-
+            ${{ runner.os }}-web-lint-ts-
+      - name: Lint and typecheck web in parallel (cached)
+        shell: bash
+        run: |
+          set -uo pipefail
+          pnpm --filter web exec eslint --max-warnings=0 --cache --cache-location .next/cache/.eslintcache &
+          lint_pid=$!
+          pnpm --filter web exec tsc --noEmit --incremental --tsBuildInfoFile .next/cache/.tsbuildinfo &
+          tsc_pid=$!
+          lint_status=0
+          tsc_status=0
+          wait "$lint_pid" || lint_status=$?
+          wait "$tsc_pid" || tsc_status=$?
+          if [ "$lint_status" -ne 0 ] || [ "$tsc_status" -ne 0 ]; then
+            echo "lint_status=$lint_status tsc_status=$tsc_status" >&2
+            exit 1
+          fi
+
+  web-unit:
+    needs: scope
+    if: needs.scope.outputs.erp == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+        with:
+          filter: "--filter web..."
       - run: pnpm run test:unit
-      - run: pnpm run build
-        if: ${{ github.event_name == 'pull_request' || github.ref_name == 'staging' || inputs.run_build == true }}
+
+  web-build:
+    needs: scope
+    if: needs.scope.outputs.erp == 'true' && (github.event_name == 'pull_request' || github.ref_name == 'staging' || inputs.run_build == true)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+        with:
+          filter: "--filter web..."
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/web/.next/cache
+          key: ${{ runner.os }}-web-build-${{ hashFiles('pnpm-lock.yaml', 'apps/web/next.config.ts', 'apps/web/tsconfig.json') }}-${{ hashFiles('apps/web/app/**', 'apps/web/components/**', 'apps/web/hooks/**', 'apps/web/lib/**', 'apps/web/server/**') }}
+          restore-keys: |
+            ${{ runner.os }}-web-build-${{ hashFiles('pnpm-lock.yaml', 'apps/web/next.config.ts', 'apps/web/tsconfig.json') }}-
+            ${{ runner.os }}-web-build-
+      - name: Build web (skip duplicate typecheck)
+        env:
+          SKIP_TYPECHECK: "1"
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: pnpm --filter web run build --turbopack
 
   quotation-pagination:
     needs: scope
-    if: needs.scope.outputs.erp == 'true'
+    if: needs.scope.outputs.quotation_pagination == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

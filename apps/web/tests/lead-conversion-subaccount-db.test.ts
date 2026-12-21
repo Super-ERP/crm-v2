@@ -1,12 +1,10 @@
-import { randomUUID, randomBytes } from "node:crypto"
-import { resolve } from "node:path"
-import postgres from "postgres"
+import { randomUUID } from "node:crypto"
 import { drizzle } from "drizzle-orm/postgres-js"
-import { migrate } from "drizzle-orm/postgres-js/migrator"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import type { Tx } from "@/db"
 import type { ServerContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
+import { createIsolatedMigratedDb, type IsolatedMigratedDb } from "./_helpers/pg-test"
 
 const runtime = vi.hoisted(() => ({ run: vi.fn() }))
 vi.mock("@/db", () => ({ runInTenant: runtime.run }))
@@ -24,9 +22,8 @@ import { convertLead, decideLeadConversion } from "@/server/services/conversion"
 const url = process.env.TEST_DATABASE_ADMIN_URL
 
 describe.skipIf(!url)("lead conversion subaccount & existing parent opportunity in PostgreSQL", () => {
-  let admin: ReturnType<typeof postgres>
-  let pg: ReturnType<typeof postgres>
-  let dbName: string
+  let dbHandle: IsolatedMigratedDb
+  let pg: IsolatedMigratedDb["pg"]
 
   const tenant = randomUUID()
   const pipelineId = randomUUID()
@@ -64,14 +61,8 @@ describe.skipIf(!url)("lead conversion subaccount & existing parent opportunity 
   } as unknown as ServerContext
 
   beforeAll(async () => {
-    const uri = new URL(url!)
-    uri.pathname = "/postgres"
-    admin = postgres(uri.toString(), { max: 1 })
-    dbName = "crm_subconv_" + randomBytes(5).toString("hex")
-    await admin.unsafe(`CREATE DATABASE "${dbName}"`)
-    uri.pathname = "/" + dbName
-    pg = postgres(uri.toString(), { max: 2 })
-    await migrate(drizzle(pg), { migrationsFolder: resolve(process.cwd(), "db/migrations") })
+    dbHandle = await createIsolatedMigratedDb("lead_sub", { max: 2 })
+    pg = dbHandle.pg
 
     await pg`INSERT INTO organization(id, name, slug) VALUES (${tenant}, 'Subconv Org', ${tenant})`
     for (const [id, uid, name] of [
@@ -119,11 +110,7 @@ describe.skipIf(!url)("lead conversion subaccount & existing parent opportunity 
     )
   }, 60000)
 
-  afterAll(async () => {
-    await pg?.end()
-    if (dbName) await admin.unsafe(`DROP DATABASE "${dbName}" WITH (FORCE)`)
-    await admin?.end()
-  })
+  afterAll(() => dbHandle?.cleanup())
 
   it("creates subaccount with inherited SSM, places contact on subaccount, anchors Opportunity & Funnel on Parent, and links follow-up conversion to existing Opportunity", async () => {
     const lead1Id = randomUUID()

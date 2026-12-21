@@ -69,13 +69,21 @@ test("quality.yml skips duplicate push runs on main, scopes installs, and caches
 
   assert.equal(setupFilter("quality"), "--filter web...")
   assert.equal(setupFilter("web-checks"), "--filter web...")
+  assert.equal(setupFilter("web-unit"), "--filter web...")
+  assert.equal(setupFilter("web-build"), "--filter web...")
   assert.equal(setupFilter("quotation-pagination"), "--filter web...")
   assert.equal(jobs.vendor, undefined)
   assert.equal(setupFilter("workflows"), "--filter .")
 
+  assert.match(
+    String(jobs.quality?.services?.postgres?.options ?? ""),
+    /--tmpfs \/var\/lib\/postgresql\/data/,
+    "quality postgres service should run on tmpfs for faster isolated DB tests",
+  )
+
   const qualityRuns = (jobs.quality?.steps ?? []).map((s) => s.run).filter(Boolean)
   assert.ok(qualityRuns.includes("pnpm run test:db"), "quality job must run pnpm run test:db")
-  assert.ok(!qualityRuns.includes("pnpm test"), "quality job must not duplicate unit tests alongside web-checks")
+  assert.ok(!qualityRuns.includes("pnpm test"), "quality job must not duplicate unit tests alongside web-unit")
 
   const webSteps = jobs["web-checks"]?.steps ?? []
   const cacheStep = webSteps.find((s) => String(s.uses ?? "").startsWith("actions/cache@"))
@@ -83,7 +91,6 @@ test("quality.yml skips duplicate push runs on main, scopes installs, and caches
   assert.equal(cacheStep.with?.path, "apps/web/.next/cache")
 
   const webRuns = webSteps.map((s) => s.run).filter(Boolean)
-  assert.ok(webRuns.includes("pnpm run test:unit"), "web-checks job must run pnpm run test:unit")
   assert.ok(
     webRuns.some((r) => r.includes("--cache") && r.includes(".next/cache/.eslintcache")),
     "web-checks must cache ESLint results inside .next/cache",
@@ -92,6 +99,17 @@ test("quality.yml skips duplicate push runs on main, scopes installs, and caches
     webRuns.some((r) => r.includes("--incremental") && r.includes(".next/cache/.tsbuildinfo")),
     "web-checks must cache incremental TypeScript build info inside .next/cache",
   )
+
+  const webUnitRuns = (jobs["web-unit"]?.steps ?? []).map((s) => s.run).filter(Boolean)
+  assert.ok(webUnitRuns.includes("pnpm run test:unit"), "web-unit job must run pnpm run test:unit")
+
+  const webBuildSteps = jobs["web-build"]?.steps ?? []
+  const webBuildCache = webBuildSteps.find((s) => String(s.uses ?? "").startsWith("actions/cache@"))
+  assert.ok(webBuildCache, "web-build must cache apps/web/.next/cache")
+  assert.equal(webBuildCache.with?.path, "apps/web/.next/cache")
+  const webBuildStep = webBuildSteps.find((s) => String(s.run ?? "").includes("run build"))
+  assert.ok(webBuildStep, "web-build job must run next build")
+  assert.equal(webBuildStep.env?.SKIP_TYPECHECK, "1", "web-build must skip duplicate typecheck")
 
   const dockerfile = readFileSync(dockerfileUrl, "utf8")
   assert.match(

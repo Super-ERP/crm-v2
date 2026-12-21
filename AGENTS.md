@@ -24,4 +24,6 @@ For every new or modified Country, State/Province or City/Town input, use `Locat
 
 - Fast unit check: `pnpm run test:unit` (~25s parallel).
 - Pre-push monorepo check: `pnpm run check` (all `typecheck`, strict `lint --max-warnings=0`, `web` unit suite, workflow tests).
+- Local DB CI parity: `pnpm run check:db` (auto-creates and drops a disposable PostgreSQL DB on `TEST_DATABASE_ADMIN_URL` or local `127.0.0.1:5492`/`5432`, runs `db:migrate` + full `test:db` with `REQUIRE_DEPLOYMENT_CONTROL_DB_TESTS=1`).
+- Full pre-push CI parity: `pnpm run check:ci` (runs `check` + `check:db`; use whenever changes touch `db/`, `server/`, `lib/`, or `*-db.test.ts`).
 - Full PostgreSQL DB suite: `pnpm run test:db` (`TEST_DATABASE_ADMIN_URL` / `TEST_DATABASE_URL` against a clean `db:migrate` database; run `pnpm run test:all` for every package + DB + workflow suite).
