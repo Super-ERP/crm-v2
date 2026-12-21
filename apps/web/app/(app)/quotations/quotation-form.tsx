@@ -1,16 +1,13 @@
 "use client"
 import { StatusCallout } from "@/components/status-callout"
-import { formatQuantity } from "@/lib/quotation-quantity"
 import { canEditQuotationAtStatus, isQuotationLapsed, returnToDraftBlocker } from "@/lib/quotation-role-rules"
-import { LineMoveButtons } from "@/components/line-move-buttons"
 import { useRecordTab } from "@/hooks/use-record-tab"
 
 import { RecordHeaderActions } from "@/components/record-header-actions"
-import { SetPrimaryQuotationButton } from "./set-primary-quotation-button"
+import { QuotationBomSelector } from "@/components/quotation-bom-selector"
 import { DetailCardHeader } from "@/components/detail-page"
 import { useUnsavedChanges } from "@/hooks/use-unsaved-changes"
 
-import { canSetQuotationPrimary } from "@/lib/quotation-primary"
 import { businessToday, toDateString } from "@/lib/dates"
 
 import { QuotationDuplicateDialog } from "@/components/quotation-duplicate-dialog"
@@ -18,18 +15,16 @@ import { ProjectCodeLink } from "@/components/project-code-link"
 import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useForm, useFieldArray, useWatch } from "react-hook-form"
+import { useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
-import { Plus, Trash2, HelpCircleIcon } from "lucide-react"
+import { ArrowRight, HelpCircleIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { QuotationDescriptionEditor } from "@/components/quotation-description"
-import { QuotationDescription } from "@/components/quotation-description-view"
 import { Combobox } from "@/components/ui/combobox"
 import { Badge } from "@/components/ui/badge"
 import type { ProductOption } from "@/lib/lookups"
@@ -72,32 +67,18 @@ import {
   FormLabel,
   FormMessage,
 } from "@/components/ui/form"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { formatMoney, formatDate } from "@/lib/format"
 import type { ActionResult } from "@/lib/action-result"
-import {
-  quotationLineSchema,
-  headerDiscountSchema,
-} from "@/lib/validation-quotation"
 import { computeQuotation } from "@/server/services/quotation-math"
-import {
-  QUOTATION_CONTENT_LIMITS,
-  snapshotQuotationLineDescription,
-} from "@/lib/quotation-content"
-import { RecordReference } from "@/components/record-reference"
+import { QUOTATION_CONTENT_LIMITS } from "@/lib/quotation-content"
 import { canOpenRecord, type LinkAccess } from "@/lib/record-link-access"
-import { quotationActionsFor } from "@/lib/quotation-transitions"
+import { quotationActionsFor, type QuotationStatus } from "@/lib/quotation-transitions"
 import { canCreateQuotationRevision } from "@/lib/quotation-revision-policy"
 import { realisationKindLabel } from "@/lib/quotation-won"
 import {
   getQuotationFormMeta,
-  getFunnelProductsForQuotationImport,
   updateQuotation,
   createQuotationRevision,
   duplicateQuotation,
@@ -106,10 +87,9 @@ import {
   rejectQuotation,
   returnApprovedQuotationToDraft,
   recallQuotation,
-  sendQuotation,
   rejectCustomerQuotation,
-  setPrimaryQuotation,
   type QuotationAccountFamilyOption,
+  type QuotationBomItemOption,
   type QuotationContactOption,
   type QuotationDetail,
   type QuotationDocument,
@@ -127,8 +107,7 @@ const schema = z.object({
   paymentTerm: z.string().max(QUOTATION_CONTENT_LIMITS.paymentTerm, "Payment term must be 120 characters or fewer"),
   billToAccountId: z.string(),
   attentionContactId: z.string(),
-  headerDiscount: headerDiscountSchema,
-  lines: z.array(quotationLineSchema).min(1, "Add at least one line item"),
+  selectedBomIds: z.array(z.string()).min(1, "Select at least one BOM item"),
 })
 
 type FormValues = z.infer<typeof schema>
@@ -137,34 +116,27 @@ const NO_TAX = "__none__"
 /** Sentinel for "no project nature" in the editable picker. */
 const NO_PROJECT_NATURE = "__none__"
 const NO_CONTACT = "__none__"
-const NO_SUBACCOUNT = "__header__"
 
 type TaxOption = { id: string; name: string; ratePercent: string; isDefault: boolean }
 type ProjectNatureOption = { code: string; name: string }
 
-/** Per-affordance permission gates for the quotation actions. Defaults to fully
- * permitted so the component stays drop-in for any caller that omits them. */
+/** Per-affordance permission gates for the quotation actions. */
 export type QuotationPerms = {
   canUpdate: boolean
   canDirectApprove?: boolean
   canApprove: boolean
-  canSend: boolean
   canAccept: boolean
   canDelete: boolean
   canCreateProject: boolean
   canCreateRevision: boolean
-  /** `quotation.accept`: Mark as Won (which statuses depends on canManageAny, see canSeeMarkAsWon). */
   canMarkWon?: boolean
-  /** Owner / Admin / Sales Admin: Undo Won while nothing is invoiced and no Project is linked. */
   canUndoWon?: boolean
-  /** Owner / Admin / Sales Admin: edit approved and sent quotations, skip approval, act past Valid Until (JIE-114). */
   canManageAny?: boolean
 }
 
 const ALL_QUOTATION_PERMS: QuotationPerms = {
   canUpdate: true,
   canApprove: true,
-  canSend: true,
   canAccept: true,
   canDelete: true,
   canCreateProject: true,
@@ -177,17 +149,16 @@ export function QuotationForm({
   taxOptions,
   taxInclusive,
   projectNatures = [],
-  products = [],
   contacts = [],
   initialBillToAccounts = [],
   initialAccountFamily = [],
+  bomItems: initialBomItems = [],
+  newerQuote = null,
   project = null,
   documents = [],
   billingSchedule,
   billingScheduleCount = 0,
-  funnelCurrency,
   funnelStatus,
-  hasExistingPrimary = false,
   pendingWonRequest = false,
   perms = ALL_QUOTATION_PERMS,
   links,
@@ -196,27 +167,21 @@ export function QuotationForm({
   preview?: QuotationDocument | null
   taxOptions: TaxOption[]
   taxInclusive: boolean
-  /** Tenant project-nature picklist; empty hides the picker. */
   projectNatures?: ProjectNatureOption[]
-  /** Active catalog products for the line-item picker. */
   products?: ProductOption[]
-  /** Customer and Bill To contacts available for the Attention snapshot. */
   contacts?: QuotationContactOption[]
   initialBillToAccounts?: { id: string; name: string }[]
   initialAccountFamily?: QuotationAccountFamilyOption[]
-  /** The delivery project created from this quotation, if any. */
+  bomItems?: QuotationBomItemOption[]
+  newerQuote?: { id: string; quoteNumber: string } | null
   project?: { id: string; projectCode: string } | null
-  /** Files attached to this quotation (shown in the Documents tab). */
   billingSchedule?: React.ReactNode
   billingScheduleCount?: number
   funnelCurrency?: string | null
   funnelStatus?: string | null
-  hasExistingPrimary?: boolean
-  /** A Won request for this quotation waits for the manager's approval. */
   pendingWonRequest?: boolean
   documents?: SectionDocument[]
   perms?: QuotationPerms
-  /** Related records this viewer can open. */
   links?: LinkAccess
 }) {
   const router = useRouter()
@@ -224,13 +189,13 @@ export function QuotationForm({
   const isDraft = quotation.status === "draft"
   const isPendingApproval = quotation.status === "pending_approval"
   const isApproved = quotation.status === "approved"
-  const isSent = quotation.status === "sent"
   const isAccepted = quotation.status === "won"
-  // A draft is only editable when the user also holds the update permission.
+  const quoteStatus = (quotation.status === "sent" ? "approved" : quotation.status) as QuotationStatus
+  const lineItemsRef = React.useRef<HTMLDivElement>(null)
+  const bomOutdated = quotation.bomSupersededAt !== null
   const [editing, setEditing] = React.useState(false)
-  const isEditableStatus = canEditQuotationAtStatus(quotation.status, !!perms.canManageAny)
+  const isEditableStatus = canEditQuotationAtStatus(quotation.status, !!perms.canManageAny) && !bomOutdated
   const canEditDraft = isEditableStatus && perms.canUpdate && editing
-  // Live totals while drafting or while Sales Admin edits an approved/sent quote.
   const isLive = isDraft || canEditDraft
   const lapsed = isQuotationLapsed(quotation.validUntil, businessToday())
   const createProjectHref = `/projects/new?funnelId=${quotation.funnelId}`
@@ -240,21 +205,16 @@ export function QuotationForm({
     | "submit"
     | "approve"
     | "reject_approval"
-    | "send"
     | "customer_reject"
     | "reset_or_recall"
     | "revision"
   >(null)
   const [approvalReason, setApprovalReason] = React.useState("")
-  // "Build" = the editor; "Preview" = the finished quotation document (toggle
-  // like the funnel board/list).
   const [view, setView] = useRecordTab<string>("build", billingSchedule ? ["build","preview","documents","milestones"] : ["build","preview","documents"])
 
-  // Whether the Actions card has anything to show for this user/status.
-  const quotationActions = quotationActionsFor(quotation.status, {
+  const quotationActions = quotationActionsFor(quoteStatus, {
     canUpdate: perms.canUpdate,
     canApprove: perms.canApprove,
-    canSend: perms.canSend,
     canAccept: perms.canAccept,
   })
   const hasQuotationAction = (action: (typeof quotationActions)[number]) =>
@@ -262,31 +222,31 @@ export function QuotationForm({
   const showSubmit = hasQuotationAction("submit_for_approval")
   const showApproval =
     isPendingApproval && hasQuotationAction("approve")
-  const showSend = isApproved && hasQuotationAction("send")
   const showRecall = isPendingApproval && hasQuotationAction("recall")
-  const showReset = isApproved && hasQuotationAction("return_to_draft") &&
+  const showReset = isApproved && !bomOutdated && hasQuotationAction("return_to_draft") &&
     !returnToDraftBlocker(funnelStatus, !!perms.canManageAny)
-  // Accept is now Mark as Won (below); the customer can still reject a sent quotation.
   const showCustomerReject =
-    isSent && hasQuotationAction("reject_customer") && !pendingWonRequest
+    isApproved && !bomOutdated && hasQuotationAction("reject_customer") && !pendingWonRequest
   const showCreateProject = isAccepted && !project && perms.canCreateProject
   const showDuplicate = perms.canCreateRevision && !quotation.deletedAt
   const showRevision =
     perms.canCreateRevision &&
-    canCreateQuotationRevision(quotation.status, quotation.deletedAt)
-  const showSetPrimary = canSetQuotationPrimary(quotation, perms.canUpdate, {
-    funnelCurrency,
-    funnelStatus,
-  })
+    !bomOutdated &&
+    canCreateQuotationRevision(quoteStatus, quotation.deletedAt)
   const showVoid = perms.canUpdate && !quotation.deletedAt
-  const showMarkWon = !!perms.canMarkWon && !quotation.deletedAt && !pendingWonRequest &&
-    canSeeMarkAsWon(quotation.status, funnelStatus ?? "", !!perms.canManageAny, lapsed)
-  // Lost / On Hold Funnel: the button is hidden; say why.
-  const showReopenFirst = !!perms.canMarkWon && !quotation.deletedAt && (funnelStatus === "lost" || funnelStatus === "on_hold") &&
-    canSeeMarkAsWon(quotation.status, "open", !!perms.canManageAny, lapsed) && quotation.status !== "won"
+  const showMarkWon = !bomOutdated && !!perms.canMarkWon && !quotation.deletedAt && !pendingWonRequest &&
+    canSeeMarkAsWon(quoteStatus, funnelStatus ?? "", !!perms.canManageAny, lapsed, bomOutdated)
+  const showReopenFirst = !bomOutdated && !!perms.canMarkWon && !quotation.deletedAt && (funnelStatus === "lost" || funnelStatus === "on_hold") &&
+    canSeeMarkAsWon(quoteStatus, "open", !!perms.canManageAny, lapsed, bomOutdated) && quotation.status !== "won"
   const showUndoWon = !!perms.canUndoWon && isAccepted && !quotation.deletedAt
   const hasAnyAction =
-    showMarkWon || showReopenFirst || showUndoWon || showSubmit || showApproval || showSend || showRecall || showReset || showCustomerReject || showCreateProject || showDuplicate || showRevision || showSetPrimary
+    showMarkWon || showReopenFirst || showUndoWon || showSubmit || showApproval || showRecall || showReset || showCustomerReject || showCreateProject || showDuplicate || showRevision
+
+  const initialSelectedBomIds = React.useMemo(() => {
+    const linked = lines.map((l) => l.opportunityProductId).filter((v): v is string => Boolean(v))
+    if (linked.length > 0) return [...new Set(linked)]
+    return initialBomItems.map((i) => i.id)
+  }, [lines, initialBomItems])
 
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -301,32 +261,7 @@ export function QuotationForm({
       paymentTerm: quotation.paymentTerm ?? "",
       billToAccountId: quotation.billToAccountId ?? "__funnel__",
       attentionContactId: quotation.attentionContactId ?? NO_CONTACT,
-      headerDiscount: quotation.headerDiscount ?? "0",
-      lines:
-        lines.length > 0
-          ? lines.map((l) => ({
-              lineId: l.id,
-              accountId: l.accountId ?? "",
-              productId: l.productId ?? "",
-              projectNatureCode: l.projectNatureCode ?? "",
-              uom: l.uom ?? "",
-              description: l.description,
-              quantity: formatQuantity(l.quantity),
-              unitPrice: l.unitPrice,
-              discountAmount: l.discountAmount,
-            }))
-          : [
-              {
-                accountId: "",
-                productId: "",
-                projectNatureCode: "",
-                uom: "",
-                description: "",
-                quantity: "1",
-                unitPrice: "0",
-                discountAmount: "0",
-              },
-            ],
+      selectedBomIds: initialSelectedBomIds,
     },
   })
 
@@ -339,42 +274,11 @@ export function QuotationForm({
     setEditing(false)
   }
 
-  // Product picker items + a helper that fills a line from the chosen product.
-  const NO_PRODUCT = "__custom__"
-  const productItems = React.useMemo(
-    () => [
-      { value: NO_PRODUCT, label: "Custom line (no product)" },
-      ...products.map((p) => ({ value: p.id, label: p.name })),
-    ],
-    [products]
-  )
-  const applyProduct = React.useCallback(
-    (index: number, productId: string) => {
-      if (productId === NO_PRODUCT) {
-        form.setValue(`lines.${index}.productId`, "")
-        return
-      }
-      const p = products.find((x) => x.id === productId)
-      if (!p) return
-      form.setValue(`lines.${index}.productId`, p.id)
-      form.setValue(
-        `lines.${index}.description`,
-        snapshotQuotationLineDescription({ productDescription: p.description, productName: p.name }),
-        { shouldValidate: true }
-      )
-      form.setValue(`lines.${index}.unitPrice`, Number(p.standardPrice).toString(), {
-        shouldValidate: true,
-      })
-      form.setValue(`lines.${index}.uom`, p.uom ?? "")
-    },
-    [products, form]
-  )
-
+  const [bomItems, setBomItems] = React.useState<QuotationBomItemOption[]>(initialBomItems)
   const watchedBillToAccountId = useWatch({ control: form.control, name: "billToAccountId" })
   const [billToAccounts, setBillToAccounts] = React.useState<{ id: string; name: string }[]>(initialBillToAccounts)
   const [accountFamily, setAccountFamily] = React.useState<QuotationAccountFamilyOption[]>(initialAccountFamily)
   const [billingContacts, setBillingContacts] = React.useState(contacts)
-  const lineItemsRef = React.useRef<HTMLDivElement>(null)
   const attentionContact = contacts.find((contact) => contact.id === quotation.attentionContactId)
   const [billingAccount, setBillingAccount] = React.useState(preview?.account ?? null)
   const watchedAttentionContactId = useWatch({ control: form.control, name: "attentionContactId" })
@@ -391,28 +295,24 @@ export function QuotationForm({
       setBillToAccounts(meta.billToAccounts)
       setAccountFamily(meta.accountFamily)
       setBillingContacts(meta.contacts)
+      setBomItems(meta.bomItems)
     }).catch(() => { if (active) toast.error("Could not load billing contacts") })
       .finally(() => { if (active) setBillingLoading(false) })
     return () => { active = false }
   }, [quotation.id, quotation.funnelId, watchedBillToAccountId])
 
-  const { fields, append, remove, move } = useFieldArray({
-    control: form.control,
-    name: "lines",
-  })
-
-  // Live totals: watch lines + tax selection and recompute with the shared formula.
-  const watchedLines = useWatch({ control: form.control, name: "lines" })
+  const rawSelectedBomIds = useWatch({ control: form.control, name: "selectedBomIds" })
+  const watchedSelectedBomIds = React.useMemo(() => rawSelectedBomIds ?? [], [rawSelectedBomIds])
+  const selectedBomItems = React.useMemo(() => {
+    const selectedSet = new Set(watchedSelectedBomIds)
+    return bomItems.filter((item) => selectedSet.has(item.id))
+  }, [bomItems, watchedSelectedBomIds])
   const watchedTaxId = useWatch({ control: form.control, name: "taxSettingId" })
   const watchedQuoteDate = useWatch({ control: form.control, name: "quoteDate" })
   const watchedValidUntil = useWatch({ control: form.control, name: "validUntil" })
   const watchedNotes = useWatch({ control: form.control, name: "notes" })
   const watchedDelivery = useWatch({ control: form.control, name: "delivery" })
   const watchedPaymentTerm = useWatch({ control: form.control, name: "paymentTerm" })
-  const watchedHeaderDiscount = useWatch({
-    control: form.control,
-    name: "headerDiscount",
-  })
   const ratePercent =
     watchedTaxId && watchedTaxId !== NO_TAX
       ? taxOptions.find((t) => t.id === watchedTaxId)?.ratePercent ?? "0"
@@ -421,21 +321,33 @@ export function QuotationForm({
   const totals = React.useMemo(
     () =>
       computeQuotation({
-        lines: (watchedLines ?? []).map((l) => ({
+        lines: selectedBomItems.map((l) => ({
           quantity: l.quantity,
           unitPrice: l.unitPrice,
           discountAmount: l.discountAmount,
         })),
         ratePercent,
-        headerDiscount: watchedHeaderDiscount || "0",
+        headerDiscount: "0",
         taxInclusive,
       }),
-    [watchedLines, ratePercent, watchedHeaderDiscount, taxInclusive]
+    [selectedBomItems, ratePercent, taxInclusive]
   )
 
-  // A draft live-previews from the form; a sent/Won/etc. quote is a frozen
-  // document — render the stored snapshot totals/line breakdown so editing a tax
-  // rate later never retro-alters it.
+  function toggleBomItem(id: string, checked: boolean) {
+    const current = new Set(form.getValues("selectedBomIds"))
+    if (checked) current.add(id)
+    else current.delete(id)
+    form.setValue("selectedBomIds", [...current], { shouldDirty: true, shouldValidate: true })
+  }
+
+  function toggleAllBomItems(checked: boolean) {
+    form.setValue(
+      "selectedBomIds",
+      checked ? bomItems.map((item) => item.id) : [],
+      { shouldDirty: true, shouldValidate: true }
+    )
+  }
+
   const display = isLive
     ? {
         subtotal: totals.subtotal,
@@ -449,9 +361,6 @@ export function QuotationForm({
         taxTotal: Number(quotation.taxTotal),
         total: Number(quotation.total),
       }
-  /** Before tax and header discount, so the column adds up to the subtotal. */
-  const lineAmountAt = (i: number): number | string =>
-    isLive ? totals.lines[i]?.lineSubtotal ?? 0 : lines[i]?.lineSubtotal ?? 0
 
   const livePreview = preview && isLive
     ? {
@@ -473,9 +382,13 @@ export function QuotationForm({
           total: String(totals.total),
         },
         taxSetting: taxOptions.find((t) => t.id === watchedTaxId) ?? null,
-        lines: (watchedLines ?? []).map((line, index) => ({
+        lines: selectedBomItems.map((line, index) => ({
           ...(preview.lines[index] ?? lines[index]),
-          ...line,
+          description: line.description,
+          uom: line.uom,
+          quantity: line.quantity,
+          unitPrice: line.unitPrice,
+          discountAmount: line.discountAmount,
           lineSubtotal: String(totals.lines[index]?.lineSubtotal ?? 0),
           lineTax: String(totals.lines[index]?.lineTax ?? 0),
           lineTotal: String(totals.lines[index]?.lineTotal ?? 0),
@@ -519,17 +432,8 @@ export function QuotationForm({
         values.attentionContactId === NO_CONTACT
           ? null
           : values.attentionContactId || null,
-      headerDiscount: values.headerDiscount || "0",
-      lines: values.lines.map((l) => ({
-        lineId: l.lineId,
-        accountId: l.accountId || null,
-        productId: l.productId || null,
-        projectNatureCode: l.projectNatureCode || null,
-        uom: l.uom || null,
-        description: l.description,
-        quantity: l.quantity,
-        unitPrice: l.unitPrice,
-        discountAmount: l.discountAmount || "0",
+      lines: values.selectedBomIds.map((id) => ({
+        opportunityProductId: id,
       })),
     })
     if (!res.ok) {
@@ -537,43 +441,10 @@ export function QuotationForm({
       setBusy(false)
       return
     }
-    const saved = { ...values, lines: values.lines.map((line,index)=>({...line,lineId:res.data.lineIds[index]})) }
-    setSavedValues(saved)
-    form.reset(saved)
+    setSavedValues(values)
+    form.reset(values)
     setEditing(false)
     toast.success("Quotation saved")
-    setBusy(false)
-  }
-
-  async function onSetPrimary() {
-    setBusy(true)
-    const res = await setPrimaryQuotation(quotation.id)
-    if (!res.ok) {
-      showActionError(res)
-      setBusy(false)
-      return
-    }
-    const previousId = res.data.previousPrimaryId
-    // Set-primary re-values the funnel + shifts the forecast, so make it
-    // reversible: offer an Undo that restores the prior primary quote.
-    toast.success("Set as primary quotation", {
-      description: "This re-values the funnel and shifts the forecast.",
-      ...(previousId
-        ? {
-            action: {
-              label: "Undo",
-              onClick: async () => {
-                const undo = await setPrimaryQuotation(previousId)
-                if (!undo.ok) {
-                  showActionError(undo)
-                  return
-                }
-                toast.success("Primary quotation restored")
-              },
-            },
-          }
-        : {}),
-    })
     setBusy(false)
   }
 
@@ -639,36 +510,41 @@ export function QuotationForm({
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSave)} className="grid gap-6">
             <fieldset disabled={busy} className="contents">
-            {lapsed && !isAccepted ? (
+            {lapsed && !isAccepted && !bomOutdated ? (
               <StatusCallout tone={perms.canManageAny ? "warning" : "danger"}>
                 {perms.canManageAny
-                  ? `The Valid Until date (${formatDate(quotation.validUntil)}) has passed. You can still send it or mark it won; this is recorded in the audit log.`
-                  : `The Valid Until date (${formatDate(quotation.validUntil)}) has passed, so it can't be sent or won. ${quotation.status === "draft" ? "Set a new Valid Until date" : showReset ? "Use Return to Draft and set a new Valid Until date" : "Create a revision with a new Valid Until date"}, or ask Sales Admin.`}
+                  ? `The Valid Until date (${formatDate(quotation.validUntil)}) has passed. You can still mark it won; this is recorded in the audit log.`
+                  : `The Valid Until date (${formatDate(quotation.validUntil)}) has passed, so it can't be marked as won. ${quotation.status === "draft" ? "Set a new Valid Until date" : showReset ? "Use Return to Draft and set a new Valid Until date" : "Create a revision with a new Valid Until date"}, or ask Sales Admin.`}
               </StatusCallout>
             ) : null}
             {pendingWonRequest ? <StatusCallout tone="warning">{PENDING_WON_LOCK_MESSAGE}</StatusCallout> : null}
-            {!isLive ? (
+            {bomOutdated ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-sm text-muted-foreground">
+                <span>
+                  {newerQuote
+                    ? `Newer version available — ${newerQuote.quoteNumber} reflects the latest BOM.`
+                    : "The Funnel’s BOM was updated after this quotation was approved."}
+                </span>
+                {newerQuote ? (
+                  <Link href={`/quotations/${newerQuote.id}`} className="inline-flex items-center gap-1 font-medium text-foreground hover:underline">
+                    Open {newerQuote.quoteNumber}
+                    <ArrowRight className="size-3.5" />
+                  </Link>
+                ) : null}
+              </div>
+            ) : !isLive ? (
               <div className="rounded-lg border border-border bg-muted/50 p-3 text-sm text-muted-foreground">
                 {isPendingApproval
                   ? "This quotation is pending approval and is now read-only."
                   : isApproved
-                    ? "This quotation is approved and read-only. Return it to Draft explicitly before editing; approval is required again before sending."
-                    : isSent
-                  ? `This quotation was sent${
-                      quotation.sentAt
-                        ? ` on ${formatDate(quotation.sentAt)}`
-                        : ""
-                    } and is now read-only.`
-                  : isAccepted
-                    ? `This quotation was marked as Won${
-                        quotation.acceptedAt
-                          ? ` on ${formatDate(quotation.acceptedAt)}`
-                          : ""
-                      } and is now read-only.`
-                    : "This quotation is read-only."}
-                {!isPendingApproval && !isApproved
-                  ? " Create a revision from the funnel to change pricing."
-                  : null}
+                    ? "This quotation is approved and ready to be marked as Won."
+                    : isAccepted
+                      ? `This quotation was marked as Won${
+                          quotation.acceptedAt
+                            ? ` on ${formatDate(quotation.acceptedAt)}`
+                            : ""
+                        } and is now read-only.`
+                      : "This quotation is read-only."}
               </div>
             ) : null}
             <Card>
@@ -802,26 +678,6 @@ export function QuotationForm({
                     </FormItem>
                   )}
                 />
-                <FormField
-                  control={form.control}
-                  name="headerDiscount"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Header discount ({quotation.currency})</FormLabel>
-                      <FormControl>
-                        <Input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          disabled={!canEditDraft}
-                          placeholder="0.00"
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
                 {!hasSubaccounts ? (
                 <FormField
                   control={form.control}
@@ -938,267 +794,21 @@ export function QuotationForm({
               </CardContent>
             </Card>
 
-            <Card>
-              <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-                <CardTitle>Quotation Line Items</CardTitle>
-                {canEditDraft ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={async () => {
-                        const res = await getFunnelProductsForQuotationImport(quotation.funnelId)
-                        if (!res.ok) {
-                          showActionError(res)
-                          return
-                        }
-                        if (res.data.length === 0) {
-                          toast.info("BOM is empty.")
-                          return
-                        }
-                        append(
-                          res.data.map((r) => ({
-                            accountId: r.accountId ?? "",
-                            productId: r.productId ?? "",
-                            projectNatureCode: r.projectNatureCode ?? "",
-                            uom: r.uom ?? "",
-                            description: r.description,
-                            quantity: Number(r.quantity).toString(),
-                            unitPrice: Number(r.unitPrice).toString(),
-                            discountAmount: Number(r.discountAmount || 0).toString(),
-                          }))
-                        )
-                        toast.success(
-                          `Imported ${res.data.length} item${res.data.length === 1 ? "" : "s"} from BOM`
-                        )
-                      }}
-                    >
-                      Import from BOM
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() =>
-                        append({
-                          accountId: "",
-                          productId: "",
-                          projectNatureCode: "",
-                          uom: "",
-                          description: "",
-                          quantity: "1",
-                          unitPrice: "0",
-                          discountAmount: "0",
-                        })
-                      }
-                    >
-                      <Plus /> Add line
-                    </Button>
-                  </div>
-                ) : null}
-              </CardHeader>
-              <CardContent ref={lineItemsRef} className="grid scroll-mt-20 gap-3">
-                {form.formState.errors.lines?.root ? (
-                  <p className="text-sm text-destructive">
-                    {form.formState.errors.lines.root.message}
-                  </p>
-                ) : null}
-                {fields.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">No line items.</p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full border-collapse text-sm">
-                      <thead>
-                        <tr className="border-b text-left text-xs text-muted-foreground">
-                          <th className="w-8 py-2 pr-2 font-medium">#</th>
-                          <th className="py-2 pr-2 font-medium">Product</th>
-                          {hasSubaccounts ? <th className="py-2 pr-2 font-medium">Subaccount</th> : null}
-                          <th className="w-14 py-2 pr-2 font-medium">UOM</th>
-                          <th className="w-20 py-2 pr-2 text-right font-medium">
-                            Quantity
-                          </th>
-                          <th className="w-28 py-2 pr-2 text-right font-medium">
-                            Unit price{labelTaxInclusive ? " (incl. tax)" : ""}
-                          </th>
-                          <th className="w-28 py-2 pr-2 text-right font-medium">Discount ({quotation.currency})</th>
-                          <th className="w-28 py-2 pr-2 text-right font-medium">Amount (excl. tax)</th>
-                          {canEditDraft ? <th className="w-8 py-2" /> : null}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {fields.map((f, i) => {
-                          const line = watchedLines?.[i]
-                          return (
-                            <React.Fragment key={f.id}>
-                            <tr className="align-top">
-                              <td className="py-1.5 pr-2 text-muted-foreground tabular-nums">
-                                {i + 1}
-                              </td>
-                              <td className="py-1.5 pr-2">
-                                {!canEditDraft && canOpenRecord(links, "product", line?.productId) ? (
-                                  <span className="inline-block min-w-44">
-                                    <RecordReference
-                                      href={`/products/${line?.productId}`}
-                                      label={products.find((product) => product.id === line?.productId)?.name ?? "View product"}
-                                    />
-                                  </span>
-                                ) : products.length > 0 ? (
-                                  <Combobox
-                                    value={line?.productId || NO_PRODUCT}
-                                    onChange={(v) =>
-                                      applyProduct(i, v || NO_PRODUCT)
-                                    }
-                                    options={productItems}
-                                    disabled={!canEditDraft}
-                                    placeholder="Pick a product…"
-                                    searchPlaceholder="Search products…"
-                                    emptyMessage="No products found."
-                                    className="min-w-44"
-                                  />
-                                ) : (
-                                  <span className="text-muted-foreground">—</span>
-                                )}
-                              </td>
-                              {hasSubaccounts ? (
-                                <td className="py-1.5 pr-2">
-                                  {canEditDraft ? (
-                                    <Select
-                                      value={line?.accountId || NO_SUBACCOUNT}
-                                      onValueChange={(v) =>
-                                        form.setValue(`lines.${i}.accountId`, !v || v === NO_SUBACCOUNT ? "" : v)
-                                      }
-                                      items={[
-                                        { value: NO_SUBACCOUNT, label: "Same as quotation" },
-                                        ...accountFamily.map((acc) => ({
-                                          value: acc.id,
-                                          label: acc.code ? `${acc.code} — ${acc.name}` : acc.name,
-                                        })),
-                                      ]}
-                                    >
-                                      <SelectTrigger className="min-w-36">
-                                        <SelectValue placeholder="Same as quotation" />
-                                      </SelectTrigger>
-                                      <SelectContent>
-                                        <SelectItem value={NO_SUBACCOUNT}>Same as quotation</SelectItem>
-                                        {accountFamily.map((acc) => (
-                                          <SelectItem key={acc.id} value={acc.id}>
-                                            {acc.code ? `${acc.code} — ${acc.name}` : acc.name}
-                                          </SelectItem>
-                                        ))}
-                                      </SelectContent>
-                                    </Select>
-                                  ) : (
-                                    <span className="text-xs text-muted-foreground">
-                                      {(() => {
-                                        const sub = accountFamily.find((acc) => acc.id === line?.accountId)
-                                        return sub ? (sub.code ? `${sub.code} — ${sub.name}` : sub.name) : "Same as quotation"
-                                      })()}
-                                    </span>
-                                  )}
-                                </td>
-                              ) : null}
-                              <td className="py-1.5 pr-2">
-                                {canEditDraft ? (
-                                  <Input
-                                    className="w-24"
-                                    placeholder="UOM"
-                                    aria-label={`Line ${i + 1} UOM`}
-                                    {...form.register(`lines.${i}.uom`)}
-                                  />
-                                ) : (
-                                  <span className="text-muted-foreground">{line?.uom || "—"}</span>
-                                )}
-                              </td>
-                              <td className="py-1.5 pr-2">
-                                <Input
-                                  type="number"
-                                  step="0.001"
-                                  min="0"
-                                  className="w-20 text-right tabular-nums"
-                                  disabled={!canEditDraft}
-                                  {...form.register(`lines.${i}.quantity`)}
-                                />
-                              </td>
-                              <td className="py-1.5 pr-2">
-                                {canEditDraft ? (
-                                  <Input
-                                    type="number"
-                                    step="0.01"
-                                    min="0"
-                                    className="w-26 text-right tabular-nums"
-                                    aria-label={`Line ${i + 1} unit price`}
-                                    {...form.register(`lines.${i}.unitPrice`)}
-                                  />
-                                ) : (
-                                  <span className="block text-right tabular-nums text-muted-foreground">
-                                    {formatMoney(line?.unitPrice ?? 0, quotation.currency)}
-                                  </span>
-                                )}
-                              </td>
-                              <td className="py-1.5 pr-2">
-                                <Input
-                                  type="number"
-                                  step="0.01"
-                                  min="0"
-                                  className="w-24 text-right tabular-nums"
-                                  disabled={!canEditDraft}
-                                  {...form.register(`lines.${i}.discountAmount`)}
-                                />
-                              </td>
-                              <td className="py-1.5 pr-2 text-right font-medium tabular-nums">
-                                {formatMoney(lineAmountAt(i), quotation.currency)}
-                              </td>
-                              {canEditDraft ? (
-                                <td className="py-1.5 text-right">
-                                  <div className="flex items-center justify-end gap-0.5">
-                                  <LineMoveButtons index={i} count={fields.length} onMove={move} />
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon-sm"
-                                    disabled={fields.length === 1}
-                                    onClick={() => remove(i)}
-                                    aria-label="Remove line"
-                                  >
-                                    <Trash2 className="size-4" />
-                                  </Button>
-                                  </div>
-                                </td>
-                              ) : null}
-                            </tr>
-                            <tr className="border-b last:border-0">
-                              <td colSpan={(canEditDraft ? 8 : 7) + (hasSubaccounts ? 1 : 0)} className="px-3 pb-4 pt-1">
-                                {canEditDraft ? (
-                                  <FormField
-                                    control={form.control}
-                                    name={`lines.${i}.description`}
-                                    render={({ field }) => (
-                                      <QuotationDescriptionEditor
-                                        value={field.value}
-                                        onChange={field.onChange}
-                                        onBlur={field.onBlur}
-                                        label={`Line ${i + 1} description`}
-                                      />
-                                    )}
-                                  />
-                                ) : (
-                                  <QuotationDescription value={line?.description ?? ""} className="py-2" />
-                                )}
-                                {form.formState.errors.lines?.[i]?.description ? (
-                                  <p className="mt-0.5 text-xs text-destructive">Required</p>
-                                ) : null}
-                              </td>
-                            </tr>
-                            </React.Fragment>
-                          )
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
+            <div ref={lineItemsRef}>
+            <QuotationBomSelector
+              funnelId={quotation.funnelId}
+              currency={quotation.currency}
+              taxInclusive={labelTaxInclusive}
+              bomItems={bomItems}
+              selectedIds={watchedSelectedBomIds}
+              editable={canEditDraft}
+              loading={billingLoading && bomItems.length === 0}
+              error={form.formState.errors.selectedBomIds?.message}
+              onToggle={toggleBomItem}
+              onToggleAll={toggleAllBomItems}
+              fallbackLines={preview?.lines ?? lines}
+            />
+            </div>
 
             </fieldset>
           </form>
@@ -1243,18 +853,12 @@ export function QuotationForm({
               label="Project nature"
               value={projectNatureName ?? "—"}
             />
-            {(quotation.isPrimary || quotation.status === "won") ? (
+            {(bomOutdated || quotation.status === "won") ? (
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                {quotation.isPrimary ? (
-                  <>
-                    <Badge variant="secondary" className="w-fit">
-                      Primary quotation
-                    </Badge>
-                    <InfoHint label="What is the primary quotation?">
-                      The primary quotation supplies the Funnel’s quoted net value.
-                      Deal value and forecast use BOM or primary quotation net; manual estimate if neither exists.
-                    </InfoHint>
-                  </>
+                {bomOutdated ? (
+                  <Badge variant="outline" className="w-fit font-normal text-muted-foreground">
+                    Revised
+                  </Badge>
                 ) : null}
                 {quotation.status === "won" ? (
                   <Badge variant="outline" className="w-fit">
@@ -1288,7 +892,7 @@ export function QuotationForm({
                   <AlertDialogHeader>
                     <AlertDialogTitle>{perms.canDirectApprove ? "Approve this quotation?" : "Submit this quotation for approval?"}</AlertDialogTitle>
                     <AlertDialogDescription>
-                      {perms.canDirectApprove ? "Approval locks editing and allows this quotation to be sent." : "Submission locks editing until an approver returns it to Draft or approves it."}
+                      {perms.canDirectApprove ? "Approval allows this quotation to satisfy Stage 4a and be marked as Won." : "Submission locks editing until an approver returns it to Draft or approves it."}
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
@@ -1328,7 +932,7 @@ export function QuotationForm({
                     <AlertDialogHeader>
                       <AlertDialogTitle>Approve this quotation?</AlertDialogTitle>
                       <AlertDialogDescription>
-                        {quotation.quoteNumber} can be sent once it is approved.
+                        {quotation.quoteNumber} can satisfy Stage 4a and be marked as Won once approved.
                       </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
@@ -1399,52 +1003,12 @@ export function QuotationForm({
                 </AlertDialog>
               </>
             ) : null}
-            {showSend ? (
-              <AlertDialog
-                open={confirmAction === "send"}
-                onOpenChange={(next) => !busy && setConfirmAction(next ? "send" : null)}
-              >
-                <AlertDialogTrigger
-                  render={
-                    <Button variant="default" disabled={busy}>
-                      Send
-                    </Button>
-                  }
-                />
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>Send this quotation?</AlertDialogTitle>
-                    <AlertDialogDescription>
-                      Sending freezes {quotation.quoteNumber}: it becomes
-                      read-only and its pricing, line items and tax rate are
-                      locked in. To change anything afterwards you’ll need to
-                      create a revision from the funnel.
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-                    <AlertDialogAction
-                      disabled={busy}
-                      onClick={(event) => {
-                        event.preventDefault()
-                        void submitAction(
-                          () => sendQuotation(quotation.id),
-                          "Quotation sent"
-                        )
-                      }}
-                    >
-                      {busy ? "Sending…" : "Send"}
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
-            ) : null}
             {showMarkWon ? (
               <MarkWonDialog
                 quotationId={quotation.id}
                 quoteNumber={quotation.quoteNumber}
                 manageAny={!!perms.canManageAny}
-                canCreateRevision={perms.canCreateRevision && canCreateQuotationRevision(quotation.status, quotation.deletedAt)}
+                canCreateRevision={perms.canCreateRevision && canCreateQuotationRevision(quoteStatus, quotation.deletedAt)}
                 canCreateProject={perms.canCreateProject}
                 projectNatures={projectNatures}
               />
@@ -1474,9 +1038,7 @@ export function QuotationForm({
                         Reject this quotation?
                       </AlertDialogTitle>
                       <AlertDialogDescription>
-                        Rejecting {quotation.quoteNumber} drops it from the
-                        funnel’s value. If it’s the primary quotation, another live
-                        quotation is promoted in its place.
+                        Rejecting {quotation.quoteNumber} marks it as declined by the customer.
                       </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
@@ -1515,7 +1077,7 @@ export function QuotationForm({
                   <AlertDialogHeader>
                     <AlertDialogTitle>{showRecall ? "Recall quotation to Draft?" : "Return approved quotation to Draft?"}</AlertDialogTitle>
                     <AlertDialogDescription>
-                      Approval metadata clears. Any later send requires approval again.
+                      Approval metadata clears. Re-approval is required before Stage 4a or Mark as Won.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
@@ -1586,16 +1148,6 @@ export function QuotationForm({
                 </AlertDialogContent>
               </AlertDialog>
             ) : null}
-            {showSetPrimary ? (
-              <SetPrimaryQuotationButton
-                disabled={busy}
-                onSetPrimary={onSetPrimary}
-                quoteNumber={quotation.quoteNumber}
-                netLabel={formatMoney(Number(quotation.subtotal) - Number(quotation.discountTotal), quotation.currency)}
-                hasExistingPrimary={hasExistingPrimary}
-              />
-            ) : null}
-
           </CardContent>
         </Card>
         ) : null}

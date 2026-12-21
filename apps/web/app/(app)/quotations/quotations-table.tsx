@@ -156,6 +156,17 @@ export function QuotationsTable({
       cell: ({ row }) => (
         <div className="flex flex-wrap items-center gap-1.5">
           <StatusBadge status={row.original.status} className="capitalize" />
+          {row.original.bomSupersededAt ? (
+            <Badge variant="outline" className="text-xs font-normal text-muted-foreground">
+              {row.original.bomSupersededById ? (
+                <Link href={`/quotations/${row.original.bomSupersededById}`} className="hover:underline">
+                  Updated
+                </Link>
+              ) : (
+                "Revised"
+              )}
+            </Badge>
+          ) : null}
           {row.original.status === "won" ? (
             <Badge variant="outline" className="text-xs">
               {realisationKindLabel(row.original.realisationKind)}
@@ -163,12 +174,6 @@ export function QuotationsTable({
           ) : null}
         </div>
       ),
-    },
-    {
-      id: "primary",
-      header: "Primary",
-      cell: ({ row }) =>
-        row.original.isPrimary ? <Badge variant="secondary">Primary</Badge> : null,
     },
     {
       accessorKey: "validUntil",

@@ -17,7 +17,6 @@ const mocks = vi.hoisted(() => ({
   findManagerApprover: vi.fn(),
   resolveApprovalRoute: vi.fn(),
   syncOpportunityAmount: vi.fn(),
-  syncFunnelProductsFromQuote: vi.fn(),
   seedDefaultFunnelMilestone: vi.fn(),
 }))
 
@@ -39,9 +38,6 @@ vi.mock("@/server/services/value", () => ({
   syncOpportunityAmount: mocks.syncOpportunityAmount,
   quoteNet: vi.fn(),
 }))
-vi.mock("@/server/services/quote-sync", () => ({
-  syncFunnelProductsFromQuote: mocks.syncFunnelProductsFromQuote,
-}))
 vi.mock("@/app/(app)/payment-milestones/actions", () => ({
   seedDefaultFunnelMilestone: mocks.seedDefaultFunnelMilestone,
 }))
@@ -61,7 +57,6 @@ import {
   rejectQuotation,
   returnApprovedQuotationToDraft,
   recallQuotation,
-  sendQuotation,
   submitQuotationForApproval,
   rejectCustomerQuotation,
   updateQuotation,
@@ -156,9 +151,25 @@ describe("quotation approval actions", () => {
       [{ id: "account-1" }],
       [{ id: "quote-1", funnelId: "funnel-1", status: "draft" }],
       [{ ownerMemberId: "rep" }],
+      [{ id: "line-1" }],
     ])
     currentTx = fixture.tx
     expect(await submitQuotationForApproval("quote-1")).toMatchObject({ ok: false, error: "No eligible manager" })
+    expect(fixture.updates).toEqual([])
+  })
+
+  it("refuses submission when a quotation has no line items", async () => {
+    const fixture = txWithSelects([
+      [{ id: "account-1" }],
+      [{ id: "quote-1", funnelId: "funnel-1", status: "draft" }],
+      [{ ownerMemberId: "rep" }],
+      [],
+    ])
+    currentTx = fixture.tx
+    expect(await submitQuotationForApproval("quote-1")).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("no line items"),
+    })
     expect(fixture.updates).toEqual([])
   })
 
@@ -167,6 +178,7 @@ describe("quotation approval actions", () => {
       [{ id: "account-1" }],
       [{ id: "quote-1", funnelId: "funnel-1", status: "draft" }],
       [{ ownerMemberId: "rep" }],
+      [{ id: "line-1" }],
       [{ id: "quote-1", status: "pending_approval" }],
     ])
     currentTx = fixture.tx
@@ -194,6 +206,7 @@ describe("quotation approval actions", () => {
       [{ id: "account-1" }],
       [{ id: "quote-1", funnelId: "funnel-1", status: "draft" }],
       [{ ownerMemberId: "rep" }],
+      [{ id: "line-1" }],
     ])
     currentTx = fixture.tx
     expect(await submitQuotationForApproval("quote-1")).toMatchObject({ ok: true })
@@ -209,6 +222,7 @@ describe("quotation approval actions", () => {
       [{ id: "account-1" }],
       [{ id: "quote-1", funnelId: "funnel-1", status: "draft" }],
       [{ ownerMemberId: "rep" }],
+      [{ id: "line-1" }],
     ])
     currentTx = fixture.tx
     expect(await submitQuotationForApproval("quote-1")).toMatchObject({ ok: true, data: { status: "approved" } })
@@ -319,9 +333,9 @@ describe("quotation approval actions", () => {
       expect.objectContaining({ action: "quotation.recalled" }))
   })
 
-  it("does not recall a quotation already sent to the customer", async () => {
+  it("does not recall an approved quotation", async () => {
     const fixture = txWithSelects([
-      [{ id: "quote-1", funnelId: "funnel-1", status: "sent" }],
+      [{ id: "quote-1", funnelId: "funnel-1", status: "approved", bomSupersededAt: null }],
       [{ ownerMemberId: "rep" }],
     ])
     currentTx = fixture.tx
@@ -331,7 +345,7 @@ describe("quotation approval actions", () => {
 
   it("requires explicit reset before editing an Approved quotation", async () => {
     const fixture = txWithSelects([
-      [{ id: "quote-1", funnelId: "funnel-1", status: "approved" }],
+      [{ id: "quote-1", funnelId: "funnel-1", status: "approved", bomSupersededAt: null }],
       [{ ownerMemberId: "rep" }],
     ])
     currentTx = fixture.tx
@@ -349,7 +363,7 @@ describe("quotation approval actions", () => {
 
   it("allows returning Approved to Draft on a Closed Won funnel, while rejecting Accepted quotations", async () => {
     const wonFixture = txWithSelects([
-      [{ id: "quote-1", funnelId: "funnel-1", status: "approved" }],
+      [{ id: "quote-1", funnelId: "funnel-1", status: "approved", bomSupersededAt: null }],
       [{ ownerMemberId: "rep", status: "won" }],
     ])
     currentTx = wonFixture.tx
@@ -357,7 +371,7 @@ describe("quotation approval actions", () => {
     expect(wonFixture.updates[0]).toMatchObject({ status: "draft" })
 
     const acceptedFixture = txWithSelects([
-      [{ id: "quote-1", funnelId: "funnel-1", status: "won" }],
+      [{ id: "quote-1", funnelId: "funnel-1", status: "won", bomSupersededAt: null }],
       [{ ownerMemberId: "rep", status: "won" }],
     ])
     currentTx = acceptedFixture.tx
@@ -368,109 +382,40 @@ describe("quotation approval actions", () => {
     expect(acceptedFixture.updates).toHaveLength(0)
   })
 
-  it("does not send Draft even when sender has send permission", async () => {
+  it("blocks Sales from editing an approved quotation on a Closed Won funnel", async () => {
     const fixture = txWithSelects([
-      [{ id: "quote-1", funnelId: "funnel-1", status: "draft" }],
-      [{ ownerMemberId: "rep", status: "open" }],
-    ])
-    currentTx = fixture.tx
-
-    const result = await sendQuotation("quote-1")
-
-    expect(result).toEqual({
-      ok: false,
-      error: "Quotation must be approved before it can be sent",
-    })
-  })
-
-  it.each(["open", "won"])("lets Sales Admin send Approved quotations on %s funnels past Valid Until (JIE-114)", async (status) => {
-    const salesAdmin = { ...ctx, can: () => true }
-    mocks.withTenant.mockImplementation(async (_permission, work) => work(currentTx, salesAdmin))
-    const fixture = txWithSelects([
-      [{
-        id: "quote-1",
-        funnelId: "funnel-1",
-        status: "approved",
-        validUntil: "2025-04-30",
-        taxSettingId: null,
-        headerDiscount: "0.00",
-        isPrimary: false,
-        quoteNumber: "Q-1",
-      }],
-      [{ ownerMemberId: "rep", status }],
-      [{ taxInclusive: false }],
-      [],
-    ])
-    currentTx = fixture.tx
-
-    const result = await sendQuotation("quote-1")
-
-    expect(result).toEqual({ ok: true, data: undefined })
-    expect(fixture.updates[0]).toMatchObject({ status: "sent" })
-    expect(mocks.writeAudit).toHaveBeenCalledWith(
-      fixture.tx,
-      salesAdmin,
-      expect.objectContaining({ action: "quotation.sent", metadata: { lapsed: true, validUntil: "2025-04-30" } })
-    )
-  })
-
-  it.each(["lost", "on_hold"])("rejects sending quotations on %s funnels", async (status) => {
-    const fixture = txWithSelects([
-      [{ id: "quote-1", funnelId: "funnel-1", status: "approved", validUntil: null }],
-      [{ ownerMemberId: "rep", status }],
-    ])
-    currentTx = fixture.tx
-
-    const result = await sendQuotation("quote-1")
-
-    expect(result).toEqual({
-      ok: false,
-      error: "This funnel is closed lost or on hold, so its quotation can't be sent.",
-    })
-    expect(fixture.updates).toHaveLength(0)
-  })
-
-  it("blocks Sales from sending a quotation past Valid Until (JIE-114; winning is covered by quotation-won tests)", async () => {
-    currentTx = txWithSelects([
-      [{ id: "quote-1", funnelId: "funnel-1", status: "approved", validUntil: "2025-04-30", taxSettingId: null, headerDiscount: "0.00", isPrimary: false, quoteNumber: "Q-1" }],
-      [{ ownerMemberId: "rep", status: "open" }],
-    ]).tx
-    expect(await sendQuotation("quote-1")).toMatchObject({ ok: false, error: expect.stringContaining("Valid Until date (2025-04-30) has passed") })
-  })
-
-  it("blocks Sales from sending a lapsed quotation on a Closed Won funnel (JIE-114 over the interim relief)", async () => {
-    const fixture = txWithSelects([
-      [{ id: "quote-1", funnelId: "funnel-1", status: "approved", validUntil: "2025-04-30", taxSettingId: null, headerDiscount: "0.00", isPrimary: false, quoteNumber: "Q-1" }],
-      [{ ownerMemberId: "rep", status: "won" }],
-    ])
-    currentTx = fixture.tx
-
-    expect(await sendQuotation("quote-1")).toMatchObject({ ok: false, error: expect.stringContaining("Valid Until date (2025-04-30) has passed") })
-    expect(fixture.updates).toHaveLength(0)
-    expect(mocks.writeAudit).not.toHaveBeenCalled()
-  })
-
-  it("blocks Sales from editing a sent quotation on a Closed Won funnel", async () => {
-    const fixture = txWithSelects([
-      [{ id: "quote-1", funnelId: "funnel-1", status: "sent", validUntil: "2099-01-01" }],
+      [{ id: "quote-1", funnelId: "funnel-1", status: "approved", bomSupersededAt: null, validUntil: "2099-01-01" }],
       [{ ownerMemberId: "rep", currency: "MYR", accountId: "account-1" }],
     ])
     currentTx = fixture.tx
 
     expect(await updateQuotation("quote-1", {} as never)).toEqual({
       ok: false,
-      error: "Only draft quotations can be edited. Ask Sales Admin to change a sent quotation.",
+      error: "Only draft quotations can be edited. Ask Sales Admin to change an approved quotation.",
     })
     expect(fixture.updates).toHaveLength(0)
   })
 
-  it("allows customer rejection only from Sent", async () => {
+  it("blocks editing a superseded quotation", async () => {
+    const fixture = txWithSelects([
+      [{ id: "quote-1", funnelId: "funnel-1", status: "approved", bomSupersededAt: new Date(), validUntil: "2099-01-01" }],
+    ])
+    currentTx = fixture.tx
+
+    expect(await updateQuotation("quote-1", {} as never)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("newer revision"),
+    })
+    expect(fixture.updates).toHaveLength(0)
+  })
+
+  it("allows customer rejection directly from Approved", async () => {
     const fixture = txWithSelects([
       [{
         id: "quote-1",
         funnelId: "funnel-1",
-        status: "sent",
-        isPrimary: false,
+        status: "approved",
+        bomSupersededAt: null,
       }],
       [{ ownerMemberId: "rep" }],
     ])

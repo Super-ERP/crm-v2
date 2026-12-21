@@ -90,7 +90,6 @@ export type AccountFunnelItem = {
   status: string
   amount: string | null
   estimatedAmount: string | null
-  primaryQuotationId?: string | null
   currency: string
   pipelineId: string
   stageId: string
@@ -196,7 +195,6 @@ export async function accountsGet(
       status: funnels.status,
       amount: funnels.amount,
       estimatedAmount: funnels.estimatedAmount,
-      primaryQuotationId: funnels.primaryQuotationId,
       currency: funnels.currency,
       pipelineId: funnels.pipelineId,
       stageId: pipelineStages.id,

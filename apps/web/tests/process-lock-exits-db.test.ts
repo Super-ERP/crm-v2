@@ -13,8 +13,7 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
 
 import { createIsolatedMigratedDb, type IsolatedMigratedDb } from "./_helpers/pg-test"
 import { assertBillingScheduleForFunnel } from "@/server/services/billing-schedule"
-import { reassignPrimaryAfterRemoval } from "@/server/services/quotation-primary"
-import { assertNoPendingWonRequestOnFunnel, markQuotationWon, seedDefaultMilestone } from "@/server/services/quotation-won"
+import { markQuotationWon, seedDefaultMilestone } from "@/server/services/quotation-won"
 
 /** Old data and half-finished deals must always leave the salesperson a way forward. */
 describe.skipIf(!process.env.TEST_DATABASE_ADMIN_URL)("process locks leave a way forward in PostgreSQL", () => {
@@ -30,13 +29,11 @@ describe.skipIf(!process.env.TEST_DATABASE_ADMIN_URL)("process locks leave a way
       return work(tx as unknown as Tx)
     })
 
-  async function deal(o: { mode?: string; nature?: string; scope?: string | null; milestones?: { amount: string; status?: string }[] } = {}) {
+  async function deal(o: { nature?: string; scope?: string | null; milestones?: { amount: string; status?: string }[] } = {}) {
     const funnel = randomUUID(), quote = randomUUID(), line = randomUUID(), product = randomUUID()
-    await pg`insert into funnels(id,tenant_id,opportunity_id,name,account_id,pipeline_id,current_stage_id,owner_member_id,currency,product_type_code,project_natures,project_code,status,deal_scope_mode)
-      values(${funnel},${tenant},${parent},'Deal',${account},${pipeline},${s4a},'lock-mgr','MYR',${o.nature ?? "L"},${JSON.stringify([o.nature ?? "L"])}::text::jsonb,${`C-${++seq}`},'open',${o.mode ?? "synced"})`
-    await addQuote(funnel, quote, "sent")
-    await pg`update funnels set primary_quotation_id=${quote} where id=${funnel}`
-    await pg`update quotations set is_primary=true where id=${quote}`
+    await pg`insert into funnels(id,tenant_id,opportunity_id,name,account_id,pipeline_id,current_stage_id,owner_member_id,currency,product_type_code,project_natures,project_code,status)
+      values(${funnel},${tenant},${parent},'Deal',${account},${pipeline},${s4a},'lock-mgr','MYR',${o.nature ?? "L"},${JSON.stringify([o.nature ?? "L"])}::text::jsonb,${`C-${++seq}`},'open')`
+    await addQuote(funnel, quote, "approved")
     await pg`insert into quotation_line_items(id,tenant_id,quotation_id,description,quantity,unit_price,line_subtotal,line_total,sort_order)
       values(${line},${tenant},${quote},'Licence',1,100,100,108,0)`
     if (o.scope !== null) {
@@ -72,19 +69,6 @@ describe.skipIf(!process.env.TEST_DATABASE_ADMIN_URL)("process locks leave a way
   }, 60000)
   afterAll(() => handle?.cleanup())
 
-  it("refreshes a synced BOM that still holds tax-inclusive amounts", async () => {
-    const { funnel, product } = await deal({ scope: "108" })
-    await inTx((tx) => assertBillingScheduleForFunnel(tx, funnel))
-    expect(await pg`select id, total_price::text from opportunity_products where funnel_id=${funnel}`).toEqual([{ id: product, total_price: "100.00" }])
-    expect((await pg`select opportunity_product_id from payment_milestones where funnel_id=${funnel}`)[0].opportunity_product_id).toBe(product)
-  })
-
-  it("leaves an unlocked BOM alone", async () => {
-    const { funnel } = await deal({ mode: "independent", scope: "150", milestones: [{ amount: "150" }] })
-    await inTx((tx) => assertBillingScheduleForFunnel(tx, funnel))
-    expect((await pg`select total_price::text from opportunity_products where funnel_id=${funnel}`)[0].total_price).toBe("150.00")
-  })
-
   it("accepts an invoiced RM 0.00 milestone nobody can edit, but not an open one", async () => {
     const locked = await deal({ milestones: [{ amount: "100" }, { amount: "0", status: "invoiced" }] })
     await inTx((tx) => assertBillingScheduleForFunnel(tx, locked.funnel))
@@ -92,22 +76,9 @@ describe.skipIf(!process.env.TEST_DATABASE_ADMIN_URL)("process locks leave a way
     await expect(inTx((tx) => assertBillingScheduleForFunnel(tx, open.funnel))).rejects.toThrow("positive amount")
   })
 
-  it("moves open milestones when the primary quotation is replaced automatically", async () => {
-    const { funnel, quote } = await deal({ milestones: [{ amount: "60" }, { amount: "40", status: "invoiced" }] })
-    const next = randomUUID()
-    await addQuote(funnel, next, "sent")
-    await pg`insert into quotation_line_items(tenant_id,quotation_id,description,quantity,unit_price,line_subtotal,line_total,sort_order)
-      values(${tenant},${next},'Licence',1,100,100,108,0)`
-    await pg`update quotations set status='rejected' where id=${quote}`
-    await inTx((tx) => reassignPrimaryAfterRemoval(tx, ctx, funnel, quote))
-    const rows = await pg`select quotation_id from payment_milestones where funnel_id=${funnel} order by sort_order`
-    expect(rows.map((r) => r.quotation_id)).toEqual([next, quote])
-    await inTx((tx) => assertBillingScheduleForFunnel(tx, funnel))
-  })
-
-  it("seeds the default milestone from an unlocked BOM total", async () => {
-    const { funnel, quote } = await deal({ mode: "independent", scope: "150", milestones: [] })
-    await inTx((tx) => seedDefaultMilestone(tx, ctx, funnel, { id: quote, subtotal: "100", discountTotal: "0" }, "2026-12-01", "independent"))
+  it("seeds the default milestone from the BOM total", async () => {
+    const { funnel, quote } = await deal({ scope: "150", milestones: [] })
+    await inTx((tx) => seedDefaultMilestone(tx, ctx, funnel, { id: quote, subtotal: "100", discountTotal: "0" }, "2026-12-01"))
     expect((await pg`select amount::text from payment_milestones where funnel_id=${funnel}`)[0].amount).toBe("150.00")
     await inTx((tx) => assertBillingScheduleForFunnel(tx, funnel))
   })
@@ -119,13 +90,5 @@ describe.skipIf(!process.env.TEST_DATABASE_ADMIN_URL)("process locks leave a way
     }))
     expect(result.outcome).toBe("moved")
     expect((await pg`select product_type_code, project_natures from funnels where id=${funnel}`)[0]).toEqual({ product_type_code: "L", project_natures: ["L"] })
-  })
-
-  it("holds the Primary quotation while a Won request waits for approval", async () => {
-    const { funnel, quote } = await deal()
-    await inTx((tx) => assertNoPendingWonRequestOnFunnel(tx, tenant, funnel))
-    await pg`insert into stage_approval_requests(tenant_id,funnel_id,requester_member_id,from_stage_id,target_stage_id,reason,status,approver_member_id,won_quotation_id,won_payload)
-      values(${tenant},${funnel},'lock-mgr',${s4a},${sWon},'Won','pending','lock-mgr',${quote},'{}'::jsonb)`
-    await expect(inTx((tx) => assertNoPendingWonRequestOnFunnel(tx, tenant, funnel))).rejects.toThrow("waiting for approval to be marked as Won")
   })
 })

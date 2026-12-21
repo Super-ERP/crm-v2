@@ -1,14 +1,13 @@
 "use client"
 
-import { LineMoveButtons } from "@/components/line-move-buttons"
 import * as React from "react"
-import { useForm, useFieldArray, useWatch } from "react-hook-form"
+import { useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
-import { Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
+import { QuotationBomSelector } from "@/components/quotation-bom-selector"
 import { showActionError } from "@/lib/show-action-error"
 import {
   Card,
@@ -18,7 +17,6 @@ import {
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { QuotationDescriptionEditor } from "@/components/quotation-description"
 import { Separator } from "@/components/ui/separator"
 import {
   Select,
@@ -38,21 +36,14 @@ import {
 } from "@/components/ui/form"
 import { formatMoney } from "@/lib/format"
 import { toDateString } from "@/lib/dates"
-import {
-  quotationLineSchema,
-  headerDiscountSchema,
-} from "@/lib/validation-quotation"
 import { computeQuotation } from "@/server/services/quotation-math"
-import {
-  QUOTATION_CONTENT_LIMITS,
-  snapshotQuotationLineDescription,
-} from "@/lib/quotation-content"
+import { QUOTATION_CONTENT_LIMITS } from "@/lib/quotation-content"
 import type { ProductOption } from "@/lib/lookups"
 import {
   createQuotation,
   getQuotationFormMeta,
-  getFunnelProductsForQuotationImport,
   type QuotationAccountFamilyOption,
+  type QuotationBomItemOption,
   type QuotationContactOption,
   type QuotationRow,
   type TaxOption,
@@ -61,10 +52,7 @@ import {
 const NO_TAX = "__none__"
 /** Sentinel: leave project nature to the funnel's default (server inherits it). */
 const INHERIT_PROJECT_NATURE = "__inherit__"
-/** Sentinel: a free-text line with no linked product. */
-const NO_PRODUCT = "__custom__"
 const NO_CONTACT = "__none__"
-const NO_SUBACCOUNT = "__header__"
 
 const schema = z.object({
   funnelId: z.string().trim().min(1, "Select a funnel"),
@@ -77,8 +65,7 @@ const schema = z.object({
   paymentTerm: z.string().max(QUOTATION_CONTENT_LIMITS.paymentTerm, "Payment term must be 120 characters or fewer"),
   billToAccountId: z.string(),
   attentionContactId: z.string(),
-  headerDiscount: headerDiscountSchema,
-  lines: z.array(quotationLineSchema).min(1, "Add at least one line item"),
+  selectedBomIds: z.array(z.string()).min(1, "Select at least one BOM item"),
 })
 
 type FormValues = z.infer<typeof schema>
@@ -97,24 +84,9 @@ function isFormDraft(value: unknown): value is FormValues {
     "paymentTerm",
     "billToAccountId",
     "attentionContactId",
-    "headerDiscount",
   ]
   if (!stringFields.every((field) => typeof draft[field] === "string")) return false
-  if (!Array.isArray(draft.lines)) return false
-
-  return draft.lines.every((line) => {
-    if (!line || typeof line !== "object") return false
-    const item = line as Record<string, unknown>
-    return [
-      "productId",
-      "projectNatureCode",
-      "uom",
-      "description",
-      "quantity",
-      "unitPrice",
-      "discountAmount",
-    ].every((field) => typeof item[field] === "string")
-  })
+  return Array.isArray(draft.selectedBomIds) && draft.selectedBomIds.every((id) => typeof id === "string")
 }
 
 export type OpportunityOption = { id: string; name: string; currency?: string }
@@ -130,13 +102,14 @@ export function QuotationCreateForm({
   taxOptions,
   taxInclusive,
   projectNatures = [],
-  products = [],
+  products: _products = [],
   funnels,
   funnelId,
   defaultOpportunityId,
   defaultBillToAccountId,
   initialBillToAccounts = [],
   initialAccountFamily = [],
+  initialBomItems = [],
   draftNamespace,
   currency,
   currencies = [],
@@ -152,7 +125,7 @@ export function QuotationCreateForm({
   taxInclusive: boolean
   /** Tenant project-nature picklist; empty hides the picker. */
   projectNatures?: ProjectNatureOption[]
-  /** Active catalog products for the line-item picker. */
+  /** Active catalog products (kept for caller compatibility). */
   products?: ProductOption[]
   /** Picker options. Omit/empty when `funnelId` is fixed. */
   funnels?: OpportunityOption[]
@@ -163,6 +136,7 @@ export function QuotationCreateForm({
   defaultBillToAccountId?: string
   initialBillToAccounts?: { id: string; name: string }[]
   initialAccountFamily?: QuotationAccountFamilyOption[]
+  initialBomItems?: QuotationBomItemOption[]
   /** Tenant/user scope for keeping resumable form values separate. */
   draftNamespace: string
   currency?: string
@@ -200,19 +174,7 @@ export function QuotationCreateForm({
     paymentTerm: quoteDefaults.paymentTerm ?? "",
     billToAccountId: defaultBillToAccountId ?? "__funnel__",
     attentionContactId: defaultAttentionContactId ?? NO_CONTACT,
-    headerDiscount: "0",
-    lines: [
-      {
-        accountId: "",
-        productId: "",
-        projectNatureCode: "",
-        uom: "",
-        description: "",
-        quantity: "1",
-        unitPrice: "0",
-        discountAmount: "0",
-      },
-    ],
+    selectedBomIds: initialBomItems.map((item) => item.id),
   }
 
   const form = useForm<FormValues>({
@@ -252,15 +214,13 @@ export function QuotationCreateForm({
     return () => subscription.unsubscribe()
   }, [draftKey, draftReady, form])
 
-  const { fields, append, remove, move } = useFieldArray({
-    control: form.control,
-    name: "lines",
-  })
-
   const watchedFunnelId = useWatch({ control: form.control, name: "funnelId" })
   const watchedBillToAccountId = useWatch({ control: form.control, name: "billToAccountId" })
+  const rawSelectedBomIds = useWatch({ control: form.control, name: "selectedBomIds" })
+  const watchedSelectedBomIds = React.useMemo(() => rawSelectedBomIds ?? [], [rawSelectedBomIds])
   const [billToAccounts, setBillToAccounts] = React.useState<{ id: string; name: string }[]>(initialBillToAccounts)
   const [accountFamily, setAccountFamily] = React.useState<QuotationAccountFamilyOption[]>(initialAccountFamily)
+  const [bomItems, setBomItems] = React.useState<QuotationBomItemOption[]>(initialBomItems)
   const [billingLoading, setBillingLoading] = React.useState(false)
   const [availableContacts, setAvailableContacts] = React.useState(contacts)
   const renderedContacts = watchedFunnelId ? availableContacts : []
@@ -270,7 +230,9 @@ export function QuotationCreateForm({
     let active = true
     if (!watchedFunnelId) {
       form.setValue("attentionContactId", NO_CONTACT)
+      form.setValue("selectedBomIds", [])
       setAccountFamily([])
+      setBomItems([])
       return () => {
         active = false
       }
@@ -282,100 +244,44 @@ export function QuotationCreateForm({
         setBillToAccounts(meta.billToAccounts)
         setAccountFamily(meta.accountFamily)
         setAvailableContacts(meta.contacts)
+        setBomItems(meta.bomItems)
+        if (meta.funnelCurrency) {
+          form.setValue("currency", meta.funnelCurrency)
+        }
+        const currentIds = form.getValues("selectedBomIds")
+        const validSet = new Set(meta.bomItems.map((i) => i.id))
+        const retained = currentIds.filter((id) => validSet.has(id))
+        form.setValue(
+          "selectedBomIds",
+          retained.length > 0 ? retained : meta.bomItems.map((i) => i.id),
+          { shouldValidate: true }
+        )
         const currentContactId = form.getValues("attentionContactId")
         if (!meta.contacts.some((contact) => contact.id === currentContactId)) {
           form.setValue("attentionContactId", meta.defaultAttentionContactId ?? NO_CONTACT)
         }
-      }).catch(() => { if (active) { setAvailableContacts([]); setAccountFamily([]); form.setValue("billToAccountId", "__funnel__"); toast.error("Could not load billing contacts") } })
+      }).catch(() => {
+        if (active) {
+          setAvailableContacts([])
+          setAccountFamily([])
+          setBomItems([])
+          form.setValue("selectedBomIds", [])
+          form.setValue("billToAccountId", "__funnel__")
+          toast.error("Could not load Funnel details")
+        }
+      })
         .finally(() => { if (active) setBillingLoading(false) })
     })
     return () => { active = false }
   }, [form, watchedFunnelId, watchedBillToAccountId])
 
-  const [importingProducts, setImportingProducts] = React.useState(false)
+  const selectedBomItems = React.useMemo(() => {
+    const selectedSet = new Set(watchedSelectedBomIds)
+    return bomItems.filter((item) => selectedSet.has(item.id))
+  }, [bomItems, watchedSelectedBomIds])
 
-  async function onImportFromFunnelProducts() {
-    if (!watchedFunnelId) {
-      toast.error("Select a funnel first.")
-      return
-    }
-    setImportingProducts(true)
-    const res = await getFunnelProductsForQuotationImport(watchedFunnelId)
-    setImportingProducts(false)
-    if (!res.ok) {
-      showActionError(res)
-      return
-    }
-    if (res.data.length === 0) {
-      toast.info("BOM is empty.")
-      return
-    }
-    const mapped = res.data.map((r) => ({
-      accountId: r.accountId ?? "",
-      productId: r.productId ?? "",
-      projectNatureCode: r.projectNatureCode ?? "",
-      uom: r.uom ?? "",
-      description: r.description,
-      quantity: Number(r.quantity).toString(),
-      unitPrice: Number(r.unitPrice).toString(),
-      discountAmount: Number(r.discountAmount || 0).toString(),
-    }))
-    const current = form.getValues("lines")
-    const onlyEmptyStub =
-      current.length === 1 &&
-      !current[0].description.trim() &&
-      !current[0].productId &&
-      Number(current[0].unitPrice || 0) === 0
-    if (onlyEmptyStub) {
-      form.setValue("lines", mapped, { shouldDirty: true, shouldValidate: true })
-    } else {
-      append(mapped)
-    }
-    toast.success(`Imported ${mapped.length} item${mapped.length === 1 ? "" : "s"} from BOM`)
-  }
-
-  // Product picker items + a helper that fills a line from the chosen product.
-  const productItems = React.useMemo(
-    () => [
-      { value: NO_PRODUCT, label: "Custom line (no product)" },
-      ...products.map((p) => ({ value: p.id, label: p.name })),
-    ],
-    [products]
-  )
-  const applyProduct = React.useCallback(
-    (index: number, productId: string) => {
-      if (productId === NO_PRODUCT) {
-        form.setValue(`lines.${index}.productId`, "")
-        return
-      }
-      const p = products.find((x) => x.id === productId)
-      if (!p) return
-      form.setValue(`lines.${index}.productId`, p.id)
-      form.setValue(
-        `lines.${index}.description`,
-        snapshotQuotationLineDescription({ productDescription: p.description, productName: p.name }),
-        {
-        shouldValidate: true,
-        }
-      )
-      form.setValue(
-        `lines.${index}.unitPrice`,
-        Number(p.standardPrice).toString(),
-        { shouldValidate: true }
-      )
-      form.setValue(`lines.${index}.uom`, p.uom ?? "")
-    },
-    [products, form]
-  )
-
-  const watchedLines = useWatch({ control: form.control, name: "lines" })
   const watchedTaxId = useWatch({ control: form.control, name: "taxSettingId" })
-  // The form currency (picked or inherited from the Funnel); the `currency` prop is only a default.
   const displayCurrency = useWatch({ control: form.control, name: "currency" }) || currency || ""
-  const watchedDiscount = useWatch({
-    control: form.control,
-    name: "headerDiscount",
-  })
   const ratePercent =
     watchedTaxId && watchedTaxId !== NO_TAX
       ? taxOptions.find((t) => t.id === watchedTaxId)?.ratePercent ?? "0"
@@ -384,19 +290,38 @@ export function QuotationCreateForm({
   const totals = React.useMemo(
     () =>
       computeQuotation({
-        lines: (watchedLines ?? []).map((l) => ({
+        lines: selectedBomItems.map((l) => ({
           quantity: l.quantity,
           unitPrice: l.unitPrice,
           discountAmount: l.discountAmount,
         })),
         ratePercent,
-        headerDiscount: watchedDiscount || "0",
+        headerDiscount: "0",
         taxInclusive,
       }),
-    [watchedLines, ratePercent, watchedDiscount, taxInclusive]
+    [selectedBomItems, ratePercent, taxInclusive]
   )
 
+  function toggleBomItem(id: string, checked: boolean) {
+    const current = new Set(form.getValues("selectedBomIds"))
+    if (checked) current.add(id)
+    else current.delete(id)
+    form.setValue("selectedBomIds", [...current], { shouldDirty: true, shouldValidate: true })
+  }
+
+  function toggleAllBomItems(checked: boolean) {
+    form.setValue(
+      "selectedBomIds",
+      checked ? bomItems.map((item) => item.id) : [],
+      { shouldDirty: true, shouldValidate: true }
+    )
+  }
+
   async function onSubmit(values: FormValues) {
+    if (values.selectedBomIds.length === 0) {
+      toast.error("Select at least one BOM item.")
+      return
+    }
     setBusy(true)
     const res = await createQuotation({
       funnelId: values.funnelId,
@@ -416,17 +341,7 @@ export function QuotationCreateForm({
         values.attentionContactId === NO_CONTACT
           ? null
           : values.attentionContactId || null,
-      headerDiscount: values.headerDiscount || "0",
-      lines: values.lines.map((l) => ({
-        accountId: l.accountId || null,
-        productId: l.productId || null,
-        projectNatureCode: l.projectNatureCode || null,
-        uom: l.uom || null,
-        description: l.description,
-        quantity: l.quantity,
-        unitPrice: l.unitPrice,
-        discountAmount: l.discountAmount || "0",
-      })),
+      opportunityProductIds: values.selectedBomIds,
     })
     if (!res.ok) {
       showActionError(res)
@@ -503,6 +418,7 @@ export function QuotationCreateForm({
                 <Select
                   value={field.value}
                   onValueChange={field.onChange}
+                  disabled
                   items={currencies.map((value) => ({ value, label: value }))}
                 >
                   <FormControl>
@@ -518,6 +434,7 @@ export function QuotationCreateForm({
                     ))}
                   </SelectContent>
                 </Select>
+                <p className="text-xs text-muted-foreground">Inherited from the Funnel&apos;s BOM.</p>
                 <FormMessage />
               </FormItem>
             )}
@@ -550,7 +467,7 @@ export function QuotationCreateForm({
             <summary className="cursor-pointer font-medium marker:text-muted-foreground">
               Optional quotation settings
               <span className="mt-1 block text-xs font-normal text-muted-foreground">
-                Defaults are applied. Open to change tax, validity, contact, discount, or customer terms.
+                Defaults are applied. Open to change tax, validity, contact, or customer terms.
               </span>
             </summary>
             <div className="grid gap-4 pt-4 sm:grid-cols-2">
@@ -709,20 +626,6 @@ export function QuotationCreateForm({
 
           <FormField
             control={form.control}
-            name="headerDiscount"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Header discount ({displayCurrency})</FormLabel>
-                <FormControl>
-                  <Input type="number" step="0.01" min="0" {...field} />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-
-          <FormField
-            control={form.control}
             name="notes"
             render={({ field }) => (
               <FormItem className="sm:col-span-2">
@@ -780,203 +683,18 @@ export function QuotationCreateForm({
             </CardContent>
           </Card>
 
-          <Card>
-            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-              <CardTitle className="text-base">Line items</CardTitle>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={!watchedFunnelId || importingProducts}
-                  onClick={onImportFromFunnelProducts}
-                >
-                  {importingProducts ? "Importing…" : "Import from BOM"}
-                </Button>
-                <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() =>
-                      append({
-                        accountId: "",
-                        productId: "",
-                        projectNatureCode: "",
-                        uom: "",
-                        description: "",
-                        quantity: "1",
-                        unitPrice: "0",
-                        discountAmount: "0",
-                      })
-                    }
-                  >
-                    <Plus /> Add line
-                </Button>
-              </div>
-            </CardHeader>
-            <CardContent className="grid gap-3">
-          {form.formState.errors.lines?.root ? (
-            <p className="text-sm text-destructive">
-              {form.formState.errors.lines.root.message}
-            </p>
-          ) : null}
-          {/* Line-to-line billing table — same anatomy as the quotation edit page. */}
-          <div className="overflow-x-auto rounded-lg border">
-            <table className="w-full border-collapse text-sm">
-              <thead>
-                <tr className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
-                  <th className="w-8 py-2 pr-2 pl-2 font-medium">#</th>
-                  {products.length > 0 ? (
-                    <th className="py-2 pr-2 font-medium">Product</th>
-                  ) : null}
-                  {hasSubaccounts ? (
-                    <th className="py-2 pr-2 font-medium">Subaccount</th>
-                  ) : null}
-                  <th className="w-20 py-2 pr-2 text-right font-medium">Qty</th>
-                  <th className="w-14 py-2 pr-2 font-medium">UOM</th>
-                  <th className="w-28 py-2 pr-2 text-right font-medium">
-                    Unit price{taxInclusive ? " (incl. tax)" : ""}
-                  </th>
-                  <th className="w-28 py-2 pr-2 text-right font-medium">
-                    Disc ({displayCurrency})
-                  </th>
-                  <th className="w-28 py-2 pr-2 text-right font-medium">
-                    Amount (excl. tax)
-                  </th>
-                  <th className="w-8 py-2 pr-2" />
-                </tr>
-              </thead>
-              <tbody>
-                {fields.map((f, i) => {
-                  const line = totals.lines[i]
-                  const watched = watchedLines?.[i]
-                  return (
-                    <React.Fragment key={f.id}>
-                    <tr className="align-top">
-                      <td className="py-1.5 pr-2 pl-2 text-muted-foreground tabular-nums">
-                        {i + 1}
-                      </td>
-                      {products.length > 0 ? (
-                        <td className="py-1.5 pr-2">
-                          <Combobox
-                            value={watched?.productId || NO_PRODUCT}
-                            onChange={(v) => applyProduct(i, v || NO_PRODUCT)}
-                            options={productItems}
-                            placeholder="Pick a product…"
-                            searchPlaceholder="Search products…"
-                            emptyMessage="No products found."
-                            className="min-w-44"
-                          />
-                        </td>
-                      ) : null}
-                      {hasSubaccounts ? (
-                        <td className="py-1.5 pr-2">
-                          <Select
-                            value={watched?.accountId || NO_SUBACCOUNT}
-                            onValueChange={(v) => form.setValue(`lines.${i}.accountId`, !v || v === NO_SUBACCOUNT ? "" : v)}
-                            items={[
-                              { value: NO_SUBACCOUNT, label: "Same as quotation" },
-                              ...accountFamily.map((acc) => ({
-                                value: acc.id,
-                                label: acc.code ? `${acc.code} — ${acc.name}` : acc.name,
-                              })),
-                            ]}
-                          >
-                            <SelectTrigger className="min-w-36">
-                              <SelectValue placeholder="Same as quotation" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value={NO_SUBACCOUNT}>Same as quotation</SelectItem>
-                              {accountFamily.map((acc) => (
-                                <SelectItem key={acc.id} value={acc.id}>
-                                  {acc.code ? `${acc.code} — ${acc.name}` : acc.name}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </td>
-                      ) : null}
-                      <td className="py-1.5 pr-2">
-                        <Input
-                          type="number"
-                          step="0.001"
-                          min="0"
-                          className="w-20 text-right tabular-nums"
-                          {...form.register(`lines.${i}.quantity`)}
-                        />
-                      </td>
-                      <td className="py-1.5 pr-2">
-                        <Input
-                          className="w-24"
-                          placeholder="UOM"
-                          aria-label={`Line ${i + 1} UOM`}
-                          {...form.register(`lines.${i}.uom`)}
-                        />
-                      </td>
-                      <td className="py-1.5 pr-2">
-                        <Input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          className="w-26 text-right tabular-nums"
-                          {...form.register(`lines.${i}.unitPrice`)}
-                        />
-                      </td>
-                      <td className="py-1.5 pr-2">
-                        <Input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          className="w-24 text-right tabular-nums"
-                          {...form.register(`lines.${i}.discountAmount`)}
-                        />
-                      </td>
-                      <td className="py-1.5 pr-2 text-right font-medium tabular-nums">
-                        {formatMoney(line?.lineSubtotal ?? 0, displayCurrency)}
-                      </td>
-                      <td className="py-1.5 pr-2 text-right">
-                        <div className="flex items-center justify-end gap-0.5">
-                        <LineMoveButtons index={i} count={fields.length} onMove={move} />
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          disabled={fields.length === 1}
-                          onClick={() => remove(i)}
-                          aria-label="Remove line"
-                        >
-                          <Trash2 className="size-4" />
-                        </Button>
-                        </div>
-                      </td>
-                    </tr>
-                    <tr className="border-b last:border-0">
-                      <td colSpan={(products.length > 0 ? 8 : 7) + (hasSubaccounts ? 1 : 0)} className="px-3 pb-4 pt-1">
-                        <FormField
-                          control={form.control}
-                          name={`lines.${i}.description`}
-                          render={({ field }) => (
-                            <QuotationDescriptionEditor
-                              value={field.value}
-                              onChange={field.onChange}
-                              onBlur={field.onBlur}
-                              label={`Line ${i + 1} description`}
-                            />
-                          )}
-                        />
-                        {form.formState.errors.lines?.[i]?.description ? (
-                          <p className="mt-0.5 text-xs text-destructive">Required</p>
-                        ) : null}
-                      </td>
-                    </tr>
-                    </React.Fragment>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-            </CardContent>
-          </Card>
+          <QuotationBomSelector
+            funnelId={watchedFunnelId}
+            currency={displayCurrency}
+            taxInclusive={taxInclusive}
+            bomItems={bomItems}
+            selectedIds={watchedSelectedBomIds}
+            editable
+            loading={billingLoading}
+            error={form.formState.errors.selectedBomIds?.message}
+            onToggle={toggleBomItem}
+            onToggleAll={toggleAllBomItems}
+          />
         </div>
 
         {/* Right rail: live totals + actions, like the detail page sidebar. */}
@@ -1037,7 +755,7 @@ export function QuotationCreateForm({
           </Card>
 
           <div className="grid gap-2">
-            <Button type="submit" disabled={busy || billingLoading}>
+            <Button type="submit" disabled={busy || billingLoading || bomItems.length === 0 || selectedBomItems.length === 0}>
               {busy ? "Creating…" : submitLabel}
             </Button>
             {onCancel ? (

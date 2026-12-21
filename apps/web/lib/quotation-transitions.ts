@@ -2,7 +2,6 @@ export const QUOTATION_STATUSES = [
   "draft",
   "pending_approval",
   "approved",
-  "sent",
   "won",
   "rejected",
   "expired",
@@ -15,7 +14,6 @@ export type QuotationAction =
   | "submit_for_approval"
   | "approve"
   | "reject_approval"
-  | "send"
   | "return_to_draft"
   | "recall"
   | "reject_customer"
@@ -23,7 +21,6 @@ export type QuotationAction =
 export type QuotationPermissionSet = {
   canUpdate: boolean
   canApprove: boolean
-  canSend: boolean
   canAccept: boolean
 }
 
@@ -34,19 +31,15 @@ export function assertQuotationTransition(
   const allowed =
     (from === "draft" && to === "pending_approval") ||
     (from === "pending_approval" && (to === "approved" || to === "draft")) ||
-    (from === "approved" && (to === "sent" || to === "draft")) ||
-    (from === "sent" && (to === "won" || to === "rejected"))
+    (from === "approved" && (to === "won" || to === "rejected" || to === "draft"))
 
   if (allowed) return
 
-  if (from === "draft" && to === "sent") {
-    throw new Error("Quotation must be approved before it can be sent")
-  }
   if (to === "won") {
-    throw new Error("Only sent quotations can be marked as Won")
+    throw new Error("Only approved quotations can be marked as Won")
   }
   if (to === "rejected") {
-    throw new Error("Only sent quotations can be rejected by the customer")
+    throw new Error("Only approved quotations can be rejected by the customer")
   }
   throw new Error(`Quotation cannot transition from ${from} to ${to}`)
 }
@@ -73,13 +66,11 @@ export function quotationActionsFor(
         ...(permissions.canUpdate ? ["recall" as const] : []),
       ]
     case "approved":
-      return [
-        ...(permissions.canSend ? ["send" as const] : []),
-        ...(permissions.canUpdate ? ["return_to_draft" as const] : []),
-      ]
-    case "sent":
       // Won goes through Mark as Won (canSeeMarkAsWon), not this list.
-      return permissions.canAccept ? ["reject_customer"] : []
+      return [
+        ...(permissions.canUpdate ? ["return_to_draft" as const] : []),
+        ...(permissions.canAccept ? ["reject_customer" as const] : []),
+      ]
     default:
       return []
   }

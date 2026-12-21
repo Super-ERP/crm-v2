@@ -23,9 +23,9 @@ describe.skipIf(!databaseUrl)("payment milestone invoicing policy", () => {
       await client.unsafe(`
         CREATE TYPE payment_milestone_status AS ENUM ('planned', 'won', 'invoiced');
         CREATE TABLE pipeline_stages (id text PRIMARY KEY, tenant_id text, code text, kind text);
-        CREATE TABLE quotations (id text PRIMARY KEY, tenant_id text, status text, deleted_at timestamptz, funnel_id text, subtotal numeric default 100, discount_total numeric default 0);
+        CREATE TABLE quotations (id text PRIMARY KEY, tenant_id text, status text, deleted_at timestamptz, funnel_id text, subtotal numeric default 100, discount_total numeric default 0, bom_superseded_at timestamptz);
         CREATE TABLE funnels (id text PRIMARY KEY, tenant_id text, owner_member_id text, current_stage_id text,
-          primary_quotation_id text, status text, deleted_at timestamptz);
+          status text, deleted_at timestamptz);
         CREATE TABLE projects (id text PRIMARY KEY, tenant_id text, owner_member_id text, funnel_id text);
         CREATE TABLE membership_profiles (member_id text, manager_member_id text);
         CREATE TABLE payment_milestones (id text PRIMARY KEY, tenant_id text, funnel_id text, project_id text,
@@ -33,11 +33,11 @@ describe.skipIf(!databaseUrl)("payment milestone invoicing policy", () => {
         INSERT INTO pipeline_stages VALUES ('early','t','3b','OPEN'), ('commit','t','4a','OPEN'), ('closed','t','won','WON');
         INSERT INTO quotations (id,tenant_id,status,funnel_id) VALUES ('early-quote','t','won','early'), ('commit-quote','t','won','commit'), ('closed-quote','t','won','closed'), ('peer-quote','t','won','peer'), ('draft','t','draft','draft');
         INSERT INTO funnels VALUES
-          ('early','t','sales','early','accepted','open',null),
-          ('commit','t','sales','commit','accepted','open',null),
-          ('closed','t','sales','closed','accepted','won',null),
-          ('draft','t','sales','commit','draft','open',null),
-          ('peer','t','other','commit','accepted','open',null);
+          ('early','t','sales','early','open',null),
+          ('commit','t','sales','commit','open',null),
+          ('closed','t','sales','closed','won',null),
+          ('draft','t','sales','commit','open',null),
+          ('peer','t','other','commit','open',null);
         INSERT INTO projects VALUES ('delivery','t','sales','commit');
         INSERT INTO membership_profiles VALUES ('sales','manager'), ('other','unrelated');
         INSERT INTO payment_milestones VALUES
@@ -86,7 +86,6 @@ describe.skipIf(!databaseUrl)("payment milestone invoicing policy", () => {
         expect(afterVoid.map((r) => r.id)).toEqual(["closed"])
         const retained = await tx.execute(query`select status::text, invoice_number, amount::text from payment_milestones where id = 'invoice'`)
         expect(retained[0]).toEqual({ status: "invoiced", invoice_number: "INV-KEEP", amount: "100" })
-        await tx.execute(query`update funnels set primary_quotation_id = 'early-quote' where id = 'early'`)
         await tx.execute(query`update payment_milestones set quotation_id = 'early-quote', expected_invoice_month = 'January', expected_invoice_year = 2027 where id = 'early'`)
         const prepared = await tx.select({id:schema.paymentMilestones.id}).from(schema.paymentMilestones).where(await milestoneReadScope(tx,ctx))
         expect(prepared.map(row => row.id).sort()).toEqual(["closed", "early"])

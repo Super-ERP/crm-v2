@@ -2,12 +2,13 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { Plus, Trash2, CheckCircle2, AlertTriangle, Pencil, Save, X, RefreshCw } from "lucide-react"
+import { useRouter } from "next/navigation"
+import { Plus, Trash2, Pencil, Save, X } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
-import { formatAccounting, formatMoney } from "@/lib/format"
+import { formatAccounting } from "@/lib/format"
 import { conciseProductLabel } from "@/lib/billing-schedule"
 import { RecordReference } from "@/components/record-reference"
 import { canOpenRecord, type LinkAccess } from "@/lib/record-link-access"
@@ -18,6 +19,7 @@ import type { ActionResult } from "@/lib/action-result"
 import type {
   FunnelProductRow,
   FunnelProductInput,
+  SaveFunnelProductsResult,
 } from "@/server/services/funnel-products"
 
 type EditableProductRow = {
@@ -95,19 +97,11 @@ export function FunnelProductsPanel({
   links,
   currency,
   canEdit,
-  isWon = false,
-  primaryQuotationId,
-  primaryQuoteNumber,
-  primaryQuoteNet,
   unitPriceTaxInclusive = false,
-  dealScopeMode = "synced",
-  canToggleMode = false,
-  canResyncPrimary = Boolean(primaryQuotationId),
   catalogProducts,
   projectNatures = [],
   accountFamily = [],
   onSave,
-  onToggleMode,
 }: {
   funnelId: string
   initialRows: FunnelProductRow[]
@@ -115,27 +109,17 @@ export function FunnelProductsPanel({
   links?: LinkAccess
   currency: string
   canEdit: boolean
-  isWon?: boolean
-  primaryQuotationId: string | null
-  primaryQuoteNumber: string | null
-  primaryQuoteNet: string | null
   /** Rows synced from a tax-inclusive quotation keep its unit prices; net amounts stay excl. tax. */
   unitPriceTaxInclusive?: boolean
-  dealScopeMode?: "synced" | "independent"
-  canToggleMode?: boolean
-  canResyncPrimary?: boolean
   catalogProducts: ProductOption[]
   projectNatures?: ProjectNatureOption[]
   accountFamily?: { id: string; name: string; label?: string }[]
   onSave: (
     funnelId: string,
-    rows: FunnelProductInput[],
-    opts?: { autoUnlock?: boolean }
-  ) => Promise<ActionResult<FunnelProductRow[]>>
-  onToggleMode?: (
-    mode: "synced" | "independent"
-  ) => Promise<ActionResult<{ dealScopeMode: "synced" | "independent" }>>
+    rows: FunnelProductInput[]
+  ) => Promise<ActionResult<SaveFunnelProductsResult>>
 }) {
+  const router = useRouter()
   const [editing, setEditing] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
   const [savedRows, setSavedRows] = React.useState<FunnelProductRow[]>(initialRows)
@@ -150,45 +134,20 @@ export function FunnelProductsPanel({
     if (!editing) setDraft(toDraftRows(initialRows, unitPriceTaxInclusive))
   }
 
-  const [togglingMode, setTogglingMode] = React.useState(false)
   const [expandedIds, setExpandedIds] = React.useState<Set<string>>(() => new Set())
-  const isIndependent = dealScopeMode === "independent"
   const unitPriceLabel = unitPriceTaxInclusive ? "Unit price (incl. tax)" : "Unit price"
   const hasSubaccounts = accountFamily.length > 1
   const activeRows = editing ? draft : toDraftRows(savedRows, unitPriceTaxInclusive)
   const totalCents = activeRows.reduce((acc, r) => acc + toCents(r.totalPrice), 0)
-  const targetCents = primaryQuotationId && primaryQuoteNet != null ? toCents(primaryQuoteNet) : null
-  const diffCents = targetCents == null ? 0 : totalCents - targetCents
-  const sumMatched = isIndependent || targetCents == null || diffCents === 0
-  const autoUnlockOnSave = !isIndependent && Boolean(canToggleMode) && (isWon || !sumMatched)
 
   const distinctQuotes = new Set(savedRows.map((r) => r.quotationId ?? r.quoteNumber).filter(Boolean))
-  const showRowQuoteBadge =
-    distinctQuotes.size > 1 ||
-    (isIndependent && distinctQuotes.size > 0 && savedRows.some((r) => !r.quotationId))
+  const showRowQuoteBadge = distinctQuotes.size > 1
   const hasAnyDiscount = savedRows.some((r) => effectiveRowDiscountCents(r, unitPriceTaxInclusive) > 0)
   const totalDiscountCents = savedRows.reduce(
     (sum, r) => sum + effectiveRowDiscountCents(r, unitPriceTaxInclusive),
     0
   )
   const draftDiscountCents = draft.reduce((sum, r) => sum + toCents(r.discount), 0)
-
-  async function handleToggleMode(nextMode: "synced" | "independent") {
-    if (!onToggleMode) return
-    setTogglingMode(true)
-    const res = await onToggleMode(nextMode)
-    setTogglingMode(false)
-    if (!res.ok) {
-      toast.error(res.error)
-      return
-    }
-    setEditing(false)
-    toast.success(
-      nextMode === "independent"
-        ? "BOM unlocked — Funnel Contract Amount now follows BOM"
-        : "BOM re-synced to Primary quotation"
-    )
-  }
 
   function addRow() {
     setDraft((prev) => [
@@ -251,10 +210,6 @@ export function FunnelProductsPanel({
   }
 
   async function handleSave() {
-    if (!sumMatched && !autoUnlockOnSave) {
-      toast.error("BOM total must match the primary quotation net amount excluding tax.")
-      return
-    }
     if (draft.some((r) => !r.description.trim())) {
       toast.error("Every product row needs a description.")
       return
@@ -273,125 +228,90 @@ export function FunnelProductsPanel({
         unitPrice: r.unitPrice || "0",
         discount: r.discount || "0",
         totalPrice: r.totalPrice || "0.00",
-      })),
-      autoUnlockOnSave ? { autoUnlock: true } : undefined
+      }))
     )
     setSaving(false)
     if (!res.ok) {
       showActionError(res)
       return
     }
-    setSavedRows(res.data)
-    setDraft(toDraftRows(res.data, unitPriceTaxInclusive))
+    setSavedRows(res.data.rows)
+    setDraft(toDraftRows(res.data.rows, unitPriceTaxInclusive))
     setEditing(false)
-    toast.success("BOM saved")
+    const triggered = res.data.triggeredQuotations
+    if (triggered.length === 1) {
+      const q = triggered[0]
+      toast.success(`BOM saved · Draft ${q.quoteNumber} ready for approval`, {
+        action: {
+          label: "Open",
+          onClick: () => router.push(`/quotations/${q.id}`),
+        },
+      })
+    } else if (triggered.length > 1) {
+      toast.success(
+        `BOM saved · ${triggered.length} draft quotations ready for approval`,
+        {
+          description: triggered.map((q) => q.quoteNumber).join(", "),
+        }
+      )
+    } else {
+      toast.success("BOM saved")
+    }
   }
-
-  const syncQuoteLabel = primaryQuoteNumber ?? "Primary"
-  const showingCustomChip = isIndependent || (editing && autoUnlockOnSave)
 
   return (
     <div className="grid gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          {showingCustomChip ? (
-            <Badge variant="outline">Custom scope</Badge>
-          ) : primaryQuotationId && primaryQuoteNet != null ? (
-            <Badge variant={sumMatched ? "outline" : "destructive"} className="gap-1.5 tabular-nums">
-              {sumMatched ? (
-                <CheckCircle2 className="size-3 text-success" />
-              ) : (
-                <AlertTriangle className="size-3" />
-              )}
-              {sumMatched ? (
-                <>
-                  <span>Synced ·</span>
-                  {canOpenRecord(links, "quotation", primaryQuotationId) ? (
-                    <Link href={`/quotations/${primaryQuotationId}`} className="link">
-                      {syncQuoteLabel}
-                    </Link>
-                  ) : (
-                    <span>{syncQuoteLabel}</span>
-                  )}
-                </>
-              ) : (
-                <span>
-                  {syncQuoteLabel} {diffCents > 0 ? "+" : "−"}
-                  {formatMoney(formatCents(Math.abs(diffCents)), currency)}
-                </span>
-              )}
-            </Badge>
-          ) : null}
-        </div>
-
-        {(canToggleMode && onToggleMode) || canEdit ? (
-          <div className="flex flex-wrap items-center gap-2">
-            {!editing && isIndependent && canToggleMode && onToggleMode && primaryQuotationId && canResyncPrimary ? (
+      {canEdit ? (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {editing ? (
+            <>
+              <Button type="button" size="sm" variant="outline" onClick={addRow} disabled={saving}>
+                <Plus className="size-4" />
+                Add product
+              </Button>
               <Button
                 type="button"
-                variant="outline"
                 size="sm"
-                disabled={togglingMode || editing}
-                onClick={() => handleToggleMode("synced")}
+                variant="ghost"
+                onClick={() => {
+                  setDraft(toDraftRows(savedRows, unitPriceTaxInclusive))
+                  setEditing(false)
+                }}
+                disabled={saving}
               >
-                <RefreshCw className="size-3.5" />
-                {togglingMode ? "Syncing…" : `Sync from ${syncQuoteLabel}`}
+                <X className="size-4" />
+                Cancel
               </Button>
-            ) : null}
-            {canEdit ? (
-              editing ? (
-                <>
-                  <Button type="button" size="sm" variant="outline" onClick={addRow} disabled={saving}>
-                    <Plus className="size-4" />
-                    Add product
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setDraft(toDraftRows(savedRows, unitPriceTaxInclusive))
-                      setEditing(false)
-                    }}
-                    disabled={saving}
-                  >
-                    <X className="size-4" />
-                    Cancel
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={handleSave}
-                    disabled={saving || (!sumMatched && !autoUnlockOnSave)}
-                  >
-                    <Save className="size-4" />
-                    {saving ? "Saving…" : "Save list"}
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setDraft(toDraftRows(savedRows, unitPriceTaxInclusive))
-                    setEditing(true)
-                  }}
-                >
-                  <Pencil className="size-4" />
-                  {savedRows.length ? "Edit list" : "Add products"}
-                </Button>
-              )
-            ) : null}
-          </div>
-        ) : null}
-      </div>
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleSave}
+                disabled={saving}
+              >
+                <Save className="size-4" />
+                {saving ? "Saving…" : "Save list"}
+              </Button>
+            </>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setDraft(toDraftRows(savedRows, unitPriceTaxInclusive))
+                setEditing(true)
+              }}
+            >
+              <Pencil className="size-4" />
+              {savedRows.length ? "Edit list" : "Add products"}
+            </Button>
+          )}
+        </div>
+      ) : null}
 
       {activeRows.length === 0 ? (
         <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-          {primaryQuotationId && !isIndependent
-            ? "No products on this BOM yet."
-            : "No products listed yet. Build the BOM here to track deliverables or import into quotations later."}
+          No products in this BOM yet. Add products here to build quotations.
         </p>
       ) : editing ? (
         <div className="overflow-x-auto rounded-lg border">

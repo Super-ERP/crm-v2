@@ -11,20 +11,19 @@ export function migrationId(tenant: string, object: string, sourceId: string): s
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 
-const SOURCE_STATUSES = new Set(["approved", "sent", "won"])
+const SOURCE_STATUSES = new Set(["approved", "won"])
 
-/** Won Funnel: its Won quotation. Otherwise the Primary; a Draft or Rejected Primary is flagged. */
+/** Won Funnel: its Won quotation. Otherwise the latest approved quotation. */
 export function chooseSourceQuotation(
-  funnel: { status: string; primaryQuotationId: string | null },
-  quotes: readonly { id: string; status: string; isPrimary: boolean }[]
+  funnel: { status: string },
+  quotes: readonly { id: string; status: string }[]
 ): { quotationId: string | null; note: string | null } {
   if (funnel.status === "won") {
-    const won = quotes.filter(q => q.status === "won")
-    const pick = won.find(q => q.id === funnel.primaryQuotationId) ?? won.find(q => q.isPrimary) ?? won[0]
-    if (pick) return { quotationId: pick.id, note: pick.id === funnel.primaryQuotationId ? null : "won-not-primary" }
+    const won = quotes.find(q => q.status === "won")
+    if (won) return { quotationId: won.id, note: null }
   }
-  const primary = quotes.find(q => q.id === funnel.primaryQuotationId)
-  if (primary) return { quotationId: primary.id, note: SOURCE_STATUSES.has(primary.status) ? null : "ineligible-primary" }
+  const approved = quotes.find(q => SOURCE_STATUSES.has(q.status))
+  if (approved) return { quotationId: approved.id, note: null }
   return { quotationId: null, note: "no-source-quotation" }
 }
 

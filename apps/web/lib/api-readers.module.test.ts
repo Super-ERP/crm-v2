@@ -309,7 +309,6 @@ describe("module-owned nested API readers", () => {
         currentStageId: "stage-1",
         pipelineId: "pipeline-1",
         primaryPersonId: null,
-        primaryQuotationId: null,
         isIntercompany: false,
       }]]],
       [accounts, [[{ name: "Acme" }]]],
@@ -322,7 +321,6 @@ describe("module-owned nested API readers", () => {
         status: "sent",
         total: "100.00",
         currency: "MYR",
-        isPrimary: false,
         deletedAt,
       }]]],
       [funnelStageHistory, [[]]],
@@ -334,7 +332,7 @@ describe("module-owned nested API readers", () => {
     expect(detail).not.toBeNull()
     const quotation = detail!.quotations[0]!
     const status: QuotationStatus = quotation.status
-    expect(status).toBe("sent")
+    expect(status).toBe("approved")
     expect(quotation.deletedAt).toBe(deletedAt)
 
     const quotationSelection = (tx.select as ReturnType<typeof vi.fn>).mock.calls.find(
@@ -492,7 +490,6 @@ describe("module-owned nested API readers", () => {
         currentStageId: "stage-1",
         pipelineId: "pipeline-1",
         primaryPersonId: null,
-        primaryQuotationId: null,
         isIntercompany: true,
       }]]],
       [accounts, [[{ name: "Acme" }]]],

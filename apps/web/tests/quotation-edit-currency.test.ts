@@ -24,12 +24,9 @@ vi.mock("@/lib/access-scope", () => ({
   ownerScope: vi.fn(),
 }))
 // The pending Won request lock is covered by tests/quotation-won-db.test.ts.
-vi.mock("@/server/services/quotation-won", () => ({ assertNoPendingWonRequest: vi.fn(), assertNoPendingWonRequestOnFunnel: vi.fn() }))
+vi.mock("@/server/services/quotation-won", () => ({ assertNoPendingWonRequest: vi.fn() }))
 vi.mock("@/server/audit", () => ({ writeAudit: mocks.writeAudit }))
 vi.mock("@/server/services/activity", () => ({ logActivity: vi.fn() }))
-vi.mock("@/server/services/quote-sync", () => ({
-  syncFunnelProductsFromQuote: vi.fn(),
-}))
 vi.mock("@/server/services/value", () => ({
   quoteNet: vi.fn(),
   syncOpportunityAmount: vi.fn(),
@@ -44,7 +41,7 @@ vi.mock("@/lib/modules.server", () => ({
 vi.mock("@/lib/quotation-template-registry", () => ({ listActiveQuotationTemplateCodes: vi.fn(async () => new Set(["default"])), getActiveQuotationTemplateByCode: vi.fn(async () => null) }))
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
 
-import { getQuotationDocument, getQuotationFormMeta, setPrimaryQuotation, updateQuotation } from "@/app/(app)/quotations/actions"
+import { getQuotationDocument, getQuotationFormMeta, updateQuotation } from "@/app/(app)/quotations/actions"
 
 type Chain = {
   from: ReturnType<typeof vi.fn>
@@ -88,23 +85,37 @@ function txWithSelects(values: unknown[], updatedRow: unknown = { id: "quotation
   return { tx, updates }
 }
 
+const bomRow = {
+  id: "bom-1",
+  accountId: null,
+  productId: null,
+  projectNatureCode: null,
+  uom: null,
+  description: "Consulting",
+  productName: null,
+  quantity: "1",
+  unitPrice: "100",
+  discount: "0",
+  sortOrder: 0,
+}
+
 describe("quotation edit currency persistence", () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
 
-  it.each([undefined, "2020-01-01", "2030-12-31"])("keeps currency and persists the selected quotation date %s", async (quoteDate) => {
+  it.each([undefined, "2020-01-01", "2030-12-31"])("inherits Funnel currency, ignores client price/discount, and persists quoteDate %s", async (quoteDate) => {
     const existing = {
       id: "quotation-1",
       funnelId: "funnel-1",
       status: "draft",
       currency: "USD",
-      isPrimary: false,
+      bomSupersededAt: null,
     }
     const { tx, updates } = txWithSelects([
       [existing],
-      [{ ownerMemberId: "member-1", currency: "MYR" }],
-      [{ currencies: ["MYR", "USD"], defaultCurrency: "MYR" }],
+      [{ ownerMemberId: "member-1", currency: "MYR", accountId: "account-1", bomVersion: 2 }],
+      [bomRow],
       [{ taxInclusive: false }],
     ])
     mocks.withTenant.mockImplementation(async (_permission, work) =>
@@ -116,19 +127,20 @@ describe("quotation edit currency persistence", () => {
       taxSettingId: null,
       validUntil: null,
       notes: null,
-      headerDiscount: "0",
+      headerDiscount: "50",
       lines: [
         {
-          description: "Consulting",
+          opportunityProductId: "bom-1",
+          description: "Client spoof",
           quantity: "1",
-          unitPrice: "100",
+          unitPrice: "1",
           discountAmount: "0",
         },
       ],
     })
 
     expect(result.ok).toBe(true)
-    expect(updates[0]).toMatchObject({ currency: "USD", quoteDate })
+    expect(updates[0]).toMatchObject({ currency: "MYR", headerDiscount: "0.00", subtotal: "100.00", total: "100.00", bomVersion: 2, quoteDate })
   })
 
   it("saves a draft when its unchanged attention contact is now unavailable", async () => {
@@ -136,8 +148,8 @@ describe("quotation edit currency persistence", () => {
       id: "quotation-1",
       funnelId: "funnel-1",
       status: "draft",
-      currency: "USD",
-      isPrimary: false,
+      currency: "MYR",
+      bomSupersededAt: null,
       attentionContactId: "legacy-contact",
       notes: "Saved note",
       delivery: "14 days",
@@ -146,8 +158,8 @@ describe("quotation edit currency persistence", () => {
     const updated = { ...existing, total: "100.00" }
     const { tx } = txWithSelects([
       [existing],
-      [{ ownerMemberId: "member-1", currency: "MYR", accountId: "account-1" }],
-      [{ currencies: ["MYR", "USD"], defaultCurrency: "MYR" }],
+      [{ ownerMemberId: "member-1", currency: "MYR", accountId: "account-1", bomVersion: 1 }],
+      [bomRow],
       [{ taxInclusive: false }],
     ], updated)
     mocks.withTenant.mockImplementation(async (_permission, work) =>
@@ -164,10 +176,7 @@ describe("quotation edit currency persistence", () => {
       headerDiscount: "0",
       lines: [
         {
-          description: "Consulting",
-          quantity: "1",
-          unitPrice: "100",
-          discountAmount: "0",
+          opportunityProductId: "bom-1",
         },
       ],
     })
@@ -189,28 +198,28 @@ describe("quotation edit currency persistence", () => {
 })
 
 it.each(["reseller", "end-user"])("stores the Bill To address independently from the selected Attention account %s", async (contactAccountId) => {
-  const existing = { id: "quotation-1", funnelId: "funnel-1", status: "draft", currency: "MYR", isPrimary: false, billToAccountId: null, attentionContactId: null }
+  const existing = { id: "quotation-1", funnelId: "funnel-1", status: "draft", currency: "MYR", bomSupersededAt: null, billToAccountId: null, attentionContactId: null }
   const { tx, updates } = txWithSelects([
-    [existing], [{ ownerMemberId: "member-1", currency: "MYR", accountId: "end-user" }],
-    [{ currencies: ["MYR"], defaultCurrency: "MYR" }], [{ taxInclusive: false }],
+    [existing], [{ ownerMemberId: "member-1", currency: "MYR", accountId: "end-user", bomVersion: 1 }],
+    [bomRow], [{ taxInclusive: false }],
     [{ id: "reseller", accountType: "reseller", ownerMemberId: "other" }],
     [{ accountId: contactAccountId }], [{ name: "Uniti", code: null, phone: null, address: { line1: "Billing street" } }],
     [{ firstName: "Billing", lastName: "Contact", email: null, phone: null }],
   ])
   mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1", can: () => false }))
-  await updateQuotation("quotation-1", { billToAccountId: "reseller", attentionContactId: "billing-contact", taxSettingId: null, validUntil: null, notes: null, lines: [] })
+  await updateQuotation("quotation-1", { billToAccountId: "reseller", attentionContactId: "billing-contact", taxSettingId: null, validUntil: null, notes: null, lines: [{ opportunityProductId: "bom-1" }] })
   expect(updates[0]).toMatchObject({ billToAccountId: "reseller", attentionContactId: "billing-contact", billingSnapshot: { account: { name: "Uniti", address: { line1: "Billing street" } }, contact: { name: "Billing Contact" } } })
 })
 
 it("rejects an unrelated contact when billing changes to a reseller", async () => {
   const { tx, updates } = txWithSelects([
-    [{ id: "quotation-1", funnelId: "funnel-1", status: "draft", currency: "MYR", billToAccountId: null, attentionContactId: "end-contact" }],
-    [{ ownerMemberId: "member-1", currency: "MYR", accountId: "end-user" }],
-    [{ currencies: ["MYR"], defaultCurrency: "MYR" }], [{ taxInclusive: false }],
+    [{ id: "quotation-1", funnelId: "funnel-1", status: "draft", currency: "MYR", bomSupersededAt: null, billToAccountId: null, attentionContactId: "end-contact" }],
+    [{ ownerMemberId: "member-1", currency: "MYR", accountId: "end-user", bomVersion: 1 }],
+    [bomRow], [{ taxInclusive: false }],
     [{ id: "reseller", accountType: "reseller", ownerMemberId: "other" }], [{ accountId: "unrelated" }],
   ])
   mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1", can: () => false }))
-  await expect(updateQuotation("quotation-1", { billToAccountId: "reseller", attentionContactId: "end-contact", taxSettingId: null, validUntil: null, notes: null, lines: [] })).rejects.toThrow("Attention contact must belong to the Bill To account or funnel customer")
+  await expect(updateQuotation("quotation-1", { billToAccountId: "reseller", attentionContactId: "end-contact", taxSettingId: null, validUntil: null, notes: null, lines: [{ opportunityProductId: "bom-1" }] })).rejects.toThrow("Attention contact must belong to the Bill To account or funnel customer")
   expect(updates).toEqual([])
 })
 
@@ -218,7 +227,7 @@ it("renders issued billing snapshots after live company details change", async (
   mocks.ownsOrManages.mockReturnValue(true)
   const billingSnapshot = { account: { name: "Uniti (issued)", code: null, phone: "123", address: { line1: "Original billing street" } }, contact: { name: "Original billing contact", email: null, phone: null } }
   const { tx } = txWithSelects([
-    [{ q: { id: "quote", status: "sent", billToAccountId: "reseller", attentionContactId: "old-contact", billingSnapshot }, oppOwner: "member-1", accountId: "mcmc", projectName: "MCMC deal" }],
+    [{ q: { id: "quote", status: "approved", billToAccountId: "reseller", attentionContactId: "old-contact", billingSnapshot }, oppOwner: "member-1", accountId: "mcmc", projectName: "MCMC deal" }],
     [], [{ name: "Uniti renamed", billingAddress: { line1: "New street" }, accountType: "reseller", endUserAccountId: "another-end-user" }],
     [{ name: "Seller", slug: "seller" }], [],
   ])
@@ -233,7 +242,8 @@ it("renders issued billing snapshots after live company details change", async (
 it("labels both customer and Bill To contacts with their company while retaining the Bill To default", async () => {
   const { tx } = txWithSelects([
     [], [{ taxInclusive: false }], [{ currencies: ["MYR"] }], [],
-    [{ ownerMemberId: "member-1", accountId: "dell" }],
+    [{ ownerMemberId: "member-1", accountId: "dell", currency: "MYR" }],
+    [],
     [{ id: "dell", name: "Dell", accountType: "customer" }, { id: "psmb", name: "PSMB", accountType: "reseller" }],
     [{ id: "customer-contact", accountId: "dell", firstName: "Customer", lastName: "Contact", isPrimary: true },
      { id: "payer-contact", accountId: "psmb", firstName: "Payer", lastName: "Contact", isPrimary: true }],
@@ -259,55 +269,4 @@ it("renders customer Attention independently from Bill To even without a saved s
   const doc = await getQuotationDocument("quote")
   expect(doc?.account).toMatchObject({ name: "PSMB", address: { line1: "PSMB street" } })
   expect(doc?.contact).toMatchObject({ name: "Customer Contact", email: "customer@example.test" })
-})
-
-
-it.each(["approved", "sent", "won"] as const)(
-  "sets an %s quotation primary when currency matches without altering its status",
-  async status => {
-    mocks.canManageAllRecords.mockReturnValue(true)
-    const { tx, updates } = txWithSelects([
-      [{ id: "quote-2", funnelId: "funnel-1", status, currency: "MYR" }],
-      [{ ownerMemberId: "member-1", primaryQuotationId: "quote-1", currency: "MYR", status: "open" }],
-      [{ id: "quote-2" }],
-      ...(status === "won" ? [] : [[]]),
-    ])
-    mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1", can: () => false }))
-    expect(await setPrimaryQuotation("quote-2")).toMatchObject({ ok: true, data: { previousPrimaryId: "quote-1" } })
-    expect(updates).toEqual([
-      { isPrimary: false },
-      expect.objectContaining({ isPrimary: true }),
-      expect.objectContaining({ primaryQuotationId: "quote-2" }),
-    ])
-    expect(updates.every(update => !("status" in (update as object)))).toBe(true)
-  }
-)
-
-it.each(["draft", "pending_approval", "rejected", "expired", "void"] as const)(
-  "rejects setting a %s quotation as primary",
-  async status => {
-    mocks.canManageAllRecords.mockReturnValue(true)
-    const { tx, updates } = txWithSelects([[{ id: "quote-2", funnelId: "funnel-1", status, currency: "MYR" }]])
-    mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1", can: () => false }))
-    await expect(setPrimaryQuotation("quote-2")).rejects.toThrow("Only approved, sent or Won quotations")
-    expect(updates).toEqual([])
-  }
-)
-
-it("rejects setting primary when quotation currency mismatches funnel currency", async () => {
-  mocks.canManageAllRecords.mockReturnValue(true)
-  const { tx, updates } = txWithSelects([
-    [{ id: "quote-2", funnelId: "funnel-1", status: "approved", currency: "USD" }],
-    [{ ownerMemberId: "member-1", primaryQuotationId: null, currency: "MYR", status: "open" }],
-  ])
-  mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1", can: () => false }))
-  await expect(setPrimaryQuotation("quote-2")).rejects.toThrow("currency")
-  expect(updates).toEqual([])
-})
-
-it("does not assign primary on an archived or unavailable funnel", async () => {
-  const { tx, updates } = txWithSelects([[{ id: "quote-2", funnelId: "archived", status: "approved", currency: "MYR" }], []])
-  mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, { tenantId: "tenant-1", can: () => false }))
-  await expect(setPrimaryQuotation("quote-2")).rejects.toThrow("Funnel not found")
-  expect(updates).toEqual([])
 })

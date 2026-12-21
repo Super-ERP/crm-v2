@@ -21,17 +21,6 @@ import { ChoiceChip } from "@/components/ui/choice-chip"
 import { Switch } from "@/components/ui/switch"
 import { StatusBadge } from "@/components/status-badge"
 import { canCreateQuotationRevision } from "@/lib/quotation-revision-policy"
-import { canSetQuotationPrimary, isPrimaryEligibleStatus } from "@/lib/quotation-primary"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Separator } from "@/components/ui/separator"
 import { TabsContent, TabsList } from "@/components/ui/tabs"
 import {
@@ -80,14 +69,11 @@ import { RecordReference } from "@/components/record-reference"
 import { canOpenRecord, type LinkAccess } from "@/lib/record-link-access"
 import { FunnelProductsPanel } from "@/components/funnel-products-panel"
 import { realisationKindLabel } from "@/lib/quotation-won"
-import { updateOpportunity, saveFunnelProductsAction, setFunnelDealScopeModeAction } from "../actions"
+import { updateOpportunity, saveFunnelProductsAction } from "../actions"
 import {
   type OpportunityContainerUpdateInput,
 } from "@/app/(app)/opportunities/actions"
-import {
-  createQuotationRevision,
-  setPrimaryQuotation,
-} from "@/app/(app)/quotations/actions"
+import { createQuotationRevision } from "@/app/(app)/quotations/actions"
 import { showActionError } from "@/lib/show-action-error"
 import type {
   OpportunityDetail,
@@ -180,7 +166,7 @@ export type FunnelDetailData = {
     designation: string | null
     department: string | null
   }[]
-  /** Quoted amount (from the primary quotation). */
+  /** BOM total (excl. tax). */
   quotedAmount: string | null
   /** Estimated Funnel Amount (manual) — drives the forecast. */
   estimatedAmount: string | null
@@ -188,8 +174,6 @@ export type FunnelDetailData = {
   currency: string
   /** Tenant currency picklist, for the inline Currency picker. */
   currencies: string[]
-  /** A primary quotation locks the currency (its currency is frozen at send). */
-  primaryQuotationId: string | null
   quoteNumber: string | null
   status: string
   projectNatureName: string | null
@@ -226,7 +210,6 @@ export type FunnelDetailData = {
   products: OpportunityProductRow[]
   catalogProducts?: ProductOption[]
   productAccountFamily?: { id: string; name: string; label?: string }[]
-  primaryQuoteNet?: string | null
   costs: DealCostRow[]
   /** Quoted revenue (base currency) margin is computed against. */
   costRevenue: number
@@ -260,7 +243,6 @@ export type FunnelDetailData = {
   /** Gates the milestones panel's add/edit/reorder affordances. */
   milestoneValueCeiling: string | null
   milestoneEligible: boolean
-  dealScopeMode?: "synced" | "independent"
   canViewMilestones?: boolean
   canManageMilestones: boolean
 }
@@ -295,7 +277,6 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     recognizedPercent,
     currency,
     currencies,
-    primaryQuotationId,
     quoteNumber,
     status,
     projectNatureName,
@@ -340,7 +321,6 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     milestones,
     canManageMilestones,
   } = editor.record.funnel
-  const dealScopeMode = props.dealScopeMode ?? "synced"
   const canEdit = props.canEdit && editor.editing && !editor.saving
 
   function saveField(patch: Partial<OpportunityInput>) {
@@ -376,7 +356,9 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         return { value: p.id, label: subName ? `${p.name} (${subName})` : p.name }
       })
   }, [persons, accountId, props.productAccountFamily])
-  const currencyLocked = !!primaryQuotationId
+  const currencyLocked = quotations.some(
+    (q) => !q.deletedAt && (q.status === "approved" || q.status === "won")
+  )
   const currencyOptions = React.useMemo(
     () => currencies.map((c) => ({ value: c, label: c })),
     [currencies]
@@ -402,15 +384,11 @@ export function FunnelDetailBody(props: FunnelDetailData) {
   const showProcurement = procurementOpen || editor.editing
   const revalidate = `/funnel/${funnelId}`
 
-  // Recognized Amount = deal value × Recognized % (the tenant's cut). Once a
-  // primary quotation exists its net IS the deal's real value, so the quoted
-  // amount becomes the basis; before any quote, the rep's estimate is all we
-  // have. The label states which basis applied.
-  // "Primary quotation net" must be the quotation's own net, not the stored deal value.
-  const quoteNetShown =
-    dealScopeMode !== "independent" && primaryQuotationId ? (props.primaryQuoteNet ?? quotedAmount) : quotedAmount
+  // Recognized Amount = deal value × Recognized % (the tenant's cut). BOM
+  // total is the deal's real value; before any BOM items, the rep's estimate
+  // is all we have.
   const recognizedBasis = quotedAmount ?? estimatedAmount
-  const recognizedBasisLabel = quotedAmount ? "quoted" : "estimated"
+  const recognizedBasisLabel = quotedAmount ? "BOM" : "estimated"
   // Exact recognized money: when handling partners are authored, derive it from
   // their shares (basis − Σ shares) so a fixed-amount leg is exact to the cent
   // instead of round-tripping through the 2-decimal recognizedPercent. Fall
@@ -436,57 +414,13 @@ export function FunnelDetailBody(props: FunnelDetailData) {
   const marginRevenueLabel =
     isIntercompany && parties.length > 0 ? "Our allocated deal share" : "Deal basis (excl. tax)"
 
-  const [pendingPrimaryQuote, setPendingPrimaryQuote] = React.useState<
-    (typeof quotations)[number] | null
-  >(null)
-  const [settingPrimary, setSettingPrimary] = React.useState(false)
-
-  async function confirmSetPrimaryQuote(quote: (typeof quotations)[number]) {
-    setSettingPrimary(true)
-    const res = await setPrimaryQuotation(quote.id)
-    setSettingPrimary(false)
-    setPendingPrimaryQuote(null)
-    if (!res.ok) {
-      showActionError(res)
-      return
-    }
-    const previousId = res.data.previousPrimaryId
-    toast.success(`Set ${quote.quoteNumber} as primary quotation`, {
-      description: "Funnel quoted value and BOM synced.",
-      ...(previousId
-        ? {
-            action: {
-              label: "Undo",
-              onClick: async () => {
-                const undo = await setPrimaryQuotation(previousId)
-                if (!undo.ok) {
-                  showActionError(undo)
-                  return
-                }
-                toast.success("Primary quotation restored")
-                router.refresh()
-              },
-            },
-          }
-        : {}),
-    })
-    router.refresh()
-  }
-
   const quoteColumns = React.useMemo<ColumnDef<(typeof quotations)[number]>[]>(
     () => [
       {
         accessorKey: "quoteNumber",
         header: ({ column }) => <SortableHeader column={column} title="Number" />,
         cell: ({ row }) => {
-          const showSetPrimary = canSetQuotationPrimary(
-            row.original,
-            props.canUpdateQuote ?? false,
-            {
-              funnelCurrency: currency,
-              funnelStatus: status,
-            }
-          )
+          const isRevised = row.original.bomSupersededAt != null
           return (
             <div className="flex flex-wrap items-center gap-2">
               <Link
@@ -495,22 +429,22 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               >
                 {row.original.quoteNumber}
               </Link>
-              {row.original.isPrimary ? (
-                <Badge variant="outline">Primary</Badge>
-              ) : null}
-              {showSetPrimary ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-7 px-2 text-xs"
-                  disabled={settingPrimary}
-                  onClick={() => setPendingPrimaryQuote(row.original)}
-                >
-                  Set as primary
-                </Button>
+              {isRevised ? (
+                row.original.bomSupersededById ? (
+                  <Link
+                    href={`/quotations/${row.original.bomSupersededById}`}
+                    className="inline-flex items-center rounded-md border border-border bg-muted/50 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                  >
+                    Revised
+                  </Link>
+                ) : (
+                  <Badge variant="outline" className="text-[11px] text-muted-foreground">
+                    Revised
+                  </Badge>
+                )
               ) : null}
               {canCreateQuote &&
+              !isRevised &&
               canCreateQuotationRevision(row.original.status, row.original.deletedAt) ? (
                 <Button
                   type="button"
@@ -568,7 +502,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         ),
       },
     ],
-    [canCreateQuote, currency, props.canUpdateQuote, router, setPendingPrimaryQuote, settingPrimary, status]
+    [canCreateQuote, router]
   )
 
   const projectColumns = React.useMemo<ColumnDef<OpportunityProjectRow>[]>(
@@ -1186,7 +1120,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                     title="Click to change currency"
                   />
                 ) : (
-                  <span title="Locked to the primary quotation's currency.">{currency}</span>
+                  <span title="Locked while an approved or won quotation exists.">{currency}</span>
                 )}
               </FieldRow>
             ) : null}
@@ -1209,26 +1143,13 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                 </span>
               )}
             </FieldRow>
-            <FieldRow
-              label={
-                dealScopeMode === "independent"
-                  ? "Contract amount (BOM, excl. tax)"
-                  : primaryQuotationId
-                    ? "Primary quotation net (excl. tax)"
-                    : "Stored deal value (excl. tax)"
-              }
-            >
-              {quoteNetShown ? (
+            <FieldRow label="BOM total (excl. tax)">
+              {quotedAmount ? (
                 <span className="tabular-nums">
-                  {formatMoney(quoteNetShown, currency)}
-                  {quoteNumber ? (
-                    <span className="ml-1 text-xs text-muted-foreground">
-                      <Link href={`/quotations/${primaryQuotationId}`} className="link">from {quoteNumber}</Link>
-                    </span>
-                  ) : null}
+                  {formatMoney(quotedAmount, currency)}
                 </span>
               ) : (
-                <span className="text-muted-foreground">No quotation yet</span>
+                <span className="text-muted-foreground">No BOM yet</span>
               )}
             </FieldRow>
             {financeEnabled ? (
@@ -1635,33 +1556,17 @@ export function FunnelDetailBody(props: FunnelDetailData) {
 
               <TabsContent value="products" className="mt-4">
                 <FunnelProductsPanel
-                  key={`${dealScopeMode}-${products.map((p) => `${p.id}:${p.totalPrice}`).join(",")}`}
+                  key={products.map((p) => `${p.id}:${p.totalPrice}`).join(",")}
                   funnelId={funnelId}
                   initialRows={products}
                   links={props.links}
                   currency={currency}
                   canEdit={(props.canManageDealScope ?? props.canEdit) && status !== "lost"}
-                  isWon={status === "won"}
-                  primaryQuotationId={primaryQuotationId}
-                  primaryQuoteNumber={quoteNumber}
-                  primaryQuoteNet={props.primaryQuoteNet ?? null}
-                  unitPriceTaxInclusive={dealScopeMode !== "independent" && !!quotations.find((q) => q.id === primaryQuotationId)?.taxInclusive}
-                  dealScopeMode={dealScopeMode}
-                  canToggleMode={(props.canManageDealScope ?? props.canEdit) && status !== "lost"}
-                  canResyncPrimary={Boolean(
-                    primaryQuotationId &&
-                    isPrimaryEligibleStatus(quotations.find((q) => q.id === primaryQuotationId && !q.deletedAt)?.status)
-                  )}
                   catalogProducts={props.catalogProducts ?? []}
                   projectNatures={props.projectNatureCatalog}
                   accountFamily={props.productAccountFamily ?? []}
-                  onSave={async (id, rows, opts) => {
-                    const res = await saveFunnelProductsAction(id, rows, opts)
-                    if (res.ok) router.refresh()
-                    return res
-                  }}
-                  onToggleMode={async (mode) => {
-                    const res = await setFunnelDealScopeModeAction(funnelId, mode)
+                  onSave={async (id, rows) => {
+                    const res = await saveFunnelProductsAction(id, rows)
                     if (res.ok) router.refresh()
                     return res
                   }}
@@ -1669,64 +1574,33 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               </TabsContent>
 
               {availableTabs.includes("milestones") ? <TabsContent value="milestones" className="mt-4 grid gap-4">
-                {(() => {
-                  const primaryQuote = primaryQuotationId
-                    ? quotations.find((q) => q.id === primaryQuotationId && !q.deletedAt)
-                    : undefined
-                  const canEditPrimaryPlan = Boolean(primaryQuote && isPrimaryEligibleStatus(primaryQuote.status))
-                  const eligiblePlanHref =
-                    canEditPrimaryPlan && primaryQuotationId
-                      ? `/quotations/${primaryQuotationId}?tab=milestones`
-                      : undefined
-                  return (
-                    <>
-                      {props.billingSchedule ? (
-                        props.billingSchedule
-                      ) : primaryQuotationId && quoteNumber ? (
-                        <p className="text-sm text-muted-foreground">
-                          Primary quotation:{" "}
-                          <Link
-                            className="link"
-                            href={canEditPrimaryPlan ? `/quotations/${primaryQuotationId}?tab=milestones` : `/quotations/${primaryQuotationId}`}
-                          >
-                            {quoteNumber} — {canEditPrimaryPlan ? "view linked items and payment plan" : "view quotation"}
-                          </Link>
-                        </p>
-                      ) : (
-                        <p className="text-sm text-muted-foreground">
-                          Approve and set a primary quotation in{" "}
-                          <button type="button" className="link" onClick={() => setTab("quotations")}>
-                            Quotations
-                          </button>{" "}
-                          to prepare the full payment schedule.
-                        </p>
-                      )}
-                      {props.billingSchedule ? null : (
-                        <MilestonesPanel
-                          milestones={milestones as MilestoneItemBase[]}
-                          planHref={eligiblePlanHref}
-                          valueCeiling={milestoneValueCeiling}
-                          valueCeilingLabel={
-                            dealScopeMode === "independent"
-                              ? "BOM total"
-                              : primaryQuotationId
-                                ? "Quotation net"
-                                : "Funnel estimate"
-                          }
-                          currency={currency}
-                          canEditPlan={canManageMilestones && canEditPrimaryPlan}
-                          canManage={canManageMilestones && props.milestoneEligible}
-                          onCreate={(values) =>
-                            createFunnelMilestone({ funnelId, ...values })
-                          }
-                          onUpdate={(id, values) => updateFunnelMilestone(id, values)}
-                          onReorder={(order) => reorderFunnelMilestones(funnelId, order)}
-                          onSplit={(parts) => splitFunnelMilestones(funnelId, parts)}
-                        />
-                      )}
-                    </>
-                  )
-                })()}
+                {props.billingSchedule ? (
+                  props.billingSchedule
+                ) : (
+                  <>
+                    <p className="text-sm text-muted-foreground">
+                      Add BOM items and approve a quotation in{" "}
+                      <button type="button" className="link" onClick={() => setTab("quotations")}>
+                        Quotations
+                      </button>{" "}
+                      to prepare the payment schedule.
+                    </p>
+                    <MilestonesPanel
+                      milestones={milestones as MilestoneItemBase[]}
+                      valueCeiling={milestoneValueCeiling}
+                      valueCeilingLabel={products.length > 0 ? "BOM total" : "Funnel estimate"}
+                      currency={currency}
+                      canEditPlan={false}
+                      canManage={canManageMilestones && props.milestoneEligible}
+                      onCreate={(values) =>
+                        createFunnelMilestone({ funnelId, ...values })
+                      }
+                      onUpdate={(id, values) => updateFunnelMilestone(id, values)}
+                      onReorder={(order) => reorderFunnelMilestones(funnelId, order)}
+                      onSplit={(parts) => splitFunnelMilestones(funnelId, parts)}
+                    />
+                  </>
+                )}
               </TabsContent> : null}
 
               {availableTabs.includes("projects") ? (
@@ -1795,42 +1669,6 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         </TabsCard>
       </div>
     </fieldset>
-    <AlertDialog
-      open={!!pendingPrimaryQuote}
-      onOpenChange={(open) => {
-        if (!open && !settingPrimary) setPendingPrimaryQuote(null)
-      }}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            {pendingPrimaryQuote
-              ? `Set ${pendingPrimaryQuote.quoteNumber} as primary quotation?`
-              : "Set as primary quotation?"}
-          </AlertDialogTitle>
-          <AlertDialogDescription>
-            {primaryQuotationId
-              ? "This will replace the current primary quotation on this Funnel, update the Funnel’s quoted value"
-              : "This will set this quotation as the primary quotation on the Funnel, update the Funnel’s quoted value"}
-            {pendingPrimaryQuote
-              ? ` (${formatMoney(pendingPrimaryQuote.netValue, pendingPrimaryQuote.currency)} excl. tax)`
-              : ""}
-            , and sync the BOM to match its line items.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={settingPrimary}>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            disabled={settingPrimary}
-            onClick={() => {
-              if (pendingPrimaryQuote) void confirmSetPrimaryQuote(pendingPrimaryQuote)
-            }}
-          >
-            {settingPrimary ? "Setting…" : "Confirm primary quotation"}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   </>
   )
 }

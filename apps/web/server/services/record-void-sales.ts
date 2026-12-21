@@ -5,7 +5,6 @@ import type { ServerContext } from "@/lib/server-context"
 import type { VoidTarget,VoidBlocker } from "@/lib/record-void"
 import { voidEntityCatalog,loadVoidRecord } from './record-void-registry'
 import { recomputeOpportunityTotal } from './opportunity-container'
-import { reassignPrimaryAfterRemoval } from './quotation-primary'
 import { pendingWonRequestFor } from './quotation-won'
 import { PENDING_WON_LOCK_MESSAGE } from '@/lib/quotation-won'
 
@@ -54,12 +53,7 @@ export async function getSalesVoidImpact(tx:Tx,ctx:ServerContext,target:VoidTarg
   if(data.status==='won')blockers.push({code:'won_quotation',message:'Undo Won on this quotation before voiding it.'})
   if(await pendingWonRequestFor(tx,tenant,id))blockers.push({code:'live_dependency',message:PENDING_WON_LOCK_MESSAGE})
   await references('projects',sql`select id from projects where tenant_id=${tenant} and quotation_id=${id} and deleted_at is null`)
-  const [parent]=await tx.execute<{primary:string|null}>(sql`select primary_quotation_id as primary from funnels where tenant_id=${tenant} and id=${data.funnel_id}`)
-  if(parent?.primary===id) {
-   const [next]=await tx.execute<{number:string;net:string;currency:string}>(sql`select q.quote_number as number,(q.subtotal-q.discount_total)::text as net,q.currency from quotations q join funnels f on f.id=q.funnel_id and f.tenant_id=q.tenant_id where q.tenant_id=${tenant} and q.funnel_id=${data.funnel_id} and q.id<>${id} and q.deleted_at is null and q.status in ('approved','sent','won') and q.currency=f.currency order by case when q.status='won' then 0 else 1 end, q.created_at desc,q.id desc limit 1`)
-   effects.push(next?`Primary becomes ${next.number}; the quoted funnel value becomes ${next.net} ${next.currency} before tax.`:'No eligible quotation remains: the primary link and quoted amount are cleared while the Deal Scope and independent funnel estimate are retained.')
-  }else effects.push('This is not the primary quotation; the selected primary and its quoted value stay unchanged.')
-  effects.push('Historical quotation amounts remain unchanged.');break
+  effects.push('The quotation is voided while the Funnel BOM and historical amounts remain unchanged.');break
  case 'project':
   await references('Sales Orders',sql`select id from sales_orders where tenant_id=${tenant} and project_id=${id} and status not in ('void','rejected')`)
   await references('finance documents',sql`select id from finance_docs where tenant_id=${tenant} and project_id=${id} and status<>'cancelled'`)
@@ -118,8 +112,7 @@ export async function executeSalesVoid(tx:Tx,ctx:ServerContext,target:VoidTarget
  const table=voidEntityCatalog[target.type].table
  if(isMilestoneParent(target.type))await tx.execute(sql`update payment_milestones set deleted_at=now(),updated_at=now() where tenant_id=${ctx.tenantId} and ${sql.identifier(MILESTONE_PARENT_COLUMN[target.type])}=${target.id} and deleted_at is null`)
  if(target.type==='quotation') {
-  await tx.execute(sql`update quotations set status='void',is_primary=false,deleted_at=now(),updated_at=now() where tenant_id=${ctx.tenantId} and id=${target.id}`)
-  await reassignPrimaryAfterRemoval(tx,ctx,String(data.funnel_id),target.id)
+  await tx.execute(sql`update quotations set status='void',deleted_at=now(),updated_at=now() where tenant_id=${ctx.tenantId} and id=${target.id}`)
  } else {
   await tx.execute(sql`update ${sql.identifier(table)} set deleted_at=now(),updated_at=now() where tenant_id=${ctx.tenantId} and id=${target.id}`)
  }

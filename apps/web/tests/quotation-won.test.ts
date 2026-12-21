@@ -26,21 +26,21 @@ describe("backfillAcceptanceDate", () => {
 })
 
 describe("classifyBackfill", () => {
-  it("accepts sent, approved and expired primaries", () => {
-    for (const s of ["sent", "approved", "expired"] as const) expect(classifyBackfill({ primaryStatus: s, acceptedOtherId: null }).action).toBe("accept")
+  it("accepts approved and expired quotations", () => {
+    for (const s of ["approved", "expired"] as const) expect(classifyBackfill({ hasWonQuotation: false, candidateStatus: s }).action).toBe("accept")
   })
-  it("switches primary when another quotation is already accepted", () => {
-    expect(classifyBackfill({ primaryStatus: "sent", acceptedOtherId: "x" }).action).toBe("switch_primary")
-    expect(classifyBackfill({ primaryStatus: null, acceptedOtherId: "x" }).action).toBe("switch_primary")
+  it("skips when another quotation is already Won", () => {
+    expect(classifyBackfill({ hasWonQuotation: true, candidateStatus: "approved" }).action).toBe("skip")
+    expect(classifyBackfill({ hasWonQuotation: true, candidateStatus: null }).action).toBe("skip")
   })
-  it("skips drafts, missing primaries and dead quotations for review", () => {
-    for (const s of ["draft", "pending_approval", "rejected", "void", null] as const) expect(classifyBackfill({ primaryStatus: s, acceptedOtherId: null }).action).toBe("skip")
+  it("skips drafts, missing and dead quotations for review", () => {
+    for (const s of ["draft", "pending_approval", "rejected", "void", null] as const) expect(classifyBackfill({ hasWonQuotation: false, candidateStatus: s }).action).toBe("skip")
   })
 })
 
 function base(over: Partial<WonCheckInput> = {}): WonCheckInput {
   return {
-    status: "sent", deleted: false, manageAny: false,
+    status: "approved", deleted: false, manageAny: false,
     quoteDate: "2026-11-01", validUntil: "2026-12-31", today: "2026-12-03", acceptedOn: "2026-12-03",
     hasProof: true, noProofReason: null,
     funnelStatus: "open", otherWonQuoteNumber: null, needsApproval: false,
@@ -53,7 +53,12 @@ function base(over: Partial<WonCheckInput> = {}): WonCheckInput {
 const find = (i: Partial<WonCheckInput>, code: string) => evaluateWonChecks(base(i)).find((c) => c.code === code)
 
 describe("evaluateWonChecks", () => {
-  it("has no checks for a clean sent quotation", () => expect(evaluateWonChecks(base())).toEqual([]))
+  it("has no checks for a clean approved quotation", () => expect(evaluateWonChecks(base())).toEqual([]))
+  it("blocks a quotation superseded by a BOM update", () => {
+    const c = find({ bomOutdated: true, newerQuoteNumber: "QM-2" }, "bom_outdated")
+    expect(c?.level).toBe("blocker")
+    expect(c?.message).toContain("QM-2")
+  })
   it("blocks a salesperson past Valid Until", () => {
     const c = find({ validUntil: "2026-11-30" }, "lapsed")
     expect(c).toMatchObject({ level: "blocker", message: lapsedQuotationBlocker("2026-11-30", "2026-12-03", false, "won") })
@@ -147,11 +152,9 @@ describe("evaluateWonChecks", () => {
     expect(find({ status: "won", missingAccountCode: true }, "account_code")?.level).toBe("blocker")
     expect(find({ status: "won", needsApproval: true }, "needs_approval")?.level).toBe("warning")
   })
-  it("names the cause when a Won request can't take over the milestones or products", () => {
+  it("names the cause when a Won request can't take over the milestones", () => {
     const m = find({ milestones: { count: 1, relinkable: 1, totalMatches: false, plannedAgainst: "QM-7" } }, "billing_mismatch")
     expect(m).toMatchObject({ level: "blocker", message: "Payment milestones are planned against QM-7. Adjust the milestones first." })
-    expect(find({ productsFollowQuoteNumber: "QM-7" }, "billing_mismatch")?.message).toContain("BOM follows QM-7")
-    expect(find({ becomesPrimaryQuoteNumber: "QM-8" }, "becomes_primary")).toMatchObject({ level: "info", message: "QM-8 becomes the Primary quotation now." })
   })
   it("blocks when the pipeline has no Closed Won stage", () => {
     const c = find({ noWonStage: true }, "no_won_stage")
@@ -193,13 +196,15 @@ describe("businessToday MYT boundary", () => {
 })
 
 describe("canSeeMarkAsWon", () => {
-  it("shows a salesperson sent, not lapsed quotations", () => {
-    expect(canSeeMarkAsWon("sent", "open", false, false)).toBe(true)
-    expect(canSeeMarkAsWon("sent", "open", false, true)).toBe(false)
+  it("shows a salesperson approved, not lapsed, non-superseded quotations", () => {
+    expect(canSeeMarkAsWon("approved", "open", false, false)).toBe(true)
+    expect(canSeeMarkAsWon("approved", "open", false, true)).toBe(false)
+    expect(canSeeMarkAsWon("approved", "open", false, false, true)).toBe(false)
     expect(canSeeMarkAsWon("draft", "open", false, false)).toBe(false)
   })
-  it("shows Sales Admin draft, approved, sent and expired", () => {
-    for (const s of ["draft", "approved", "sent", "expired"] as const) expect(canSeeMarkAsWon(s, "open", true, true)).toBe(true)
+  it("shows Sales Admin draft, approved and expired (unless superseded)", () => {
+    for (const s of ["draft", "approved", "expired"] as const) expect(canSeeMarkAsWon(s, "open", true, true)).toBe(true)
+    expect(canSeeMarkAsWon("approved", "open", true, false, true)).toBe(false)
   })
   it("shows a Won quotation on an open Funnel to anyone, so the Funnel can close", () => {
     expect(canSeeMarkAsWon("won", "open", false, true)).toBe(true)
@@ -209,7 +214,7 @@ describe("canSeeMarkAsWon", () => {
   })
   it("hides it for finished quotations and closed funnels", () => {
     for (const s of ["rejected", "void"] as const) expect(canSeeMarkAsWon(s, "open", true, false)).toBe(false)
-    for (const f of ["lost", "on_hold"]) expect(canSeeMarkAsWon("sent", f, true, false)).toBe(false)
+    for (const f of ["lost", "on_hold"]) expect(canSeeMarkAsWon("approved", f, true, false)).toBe(false)
   })
 })
 

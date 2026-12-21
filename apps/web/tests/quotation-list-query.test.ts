@@ -16,7 +16,7 @@ describe("quotation list paging", () => {
       sorting: [{ id: "quoteNumber", desc: true }],
       filters: [
         { id: "accountId", value: { type: "relation", value: ["account-1"] } },
-        { id: "status", value: { type: "enum", value: ["draft", "sent"] } },
+        { id: "status", value: { type: "enum", value: ["draft", "approved"] } },
       ],
     })).toEqual({
       limit: 50,
@@ -26,7 +26,7 @@ describe("quotation list paging", () => {
         sort: { id: "quoteNumber", desc: true },
         sorting: [{id:"quoteNumber",desc:true}],
         accountIds: ["account-1"],
-        statuses: ["draft", "sent"],
+        statuses: ["draft", "approved"],
       },
     })
   })

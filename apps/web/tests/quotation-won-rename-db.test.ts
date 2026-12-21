@@ -41,8 +41,8 @@ describe.skipIf(!url)("0122 quotation won rename migration in PostgreSQL", () =>
     expect(r).toContain("won")
     expect(r).not.toContain("accepted")
     const idx = await pg<{ indexname: string }[]>`select indexname from pg_indexes where indexname in ('quotations_primary_uq','quotations_won_uq','quotations_accepted_uq') order by indexname`
-    // Migration 0122 replaced accepted->won; migration 0128 later dropped quotations_won_uq to support multiple Realised quotations.
-    expect(idx.map((i) => i.indexname)).toEqual(["quotations_primary_uq"])
+    // Migration 0122 replaced accepted->won; 0128 dropped quotations_won_uq; 0133 dropped quotations_primary_uq.
+    expect(idx.map((i) => i.indexname)).toEqual([])
     const [{ s }] = await pg<{ s: string }[]>`select enum_range(null::stage_change_source)::text as s`
     expect(s).toContain("quote_won")
     expect(s).not.toContain("quote_accept")

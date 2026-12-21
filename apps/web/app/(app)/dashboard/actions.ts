@@ -15,7 +15,6 @@ import {
   tenantSettings,
   financeDocs,
   opportunityProducts,
-  quotations,
 } from "@/db/schema"
 import { getEntitledModuleMap } from "@/lib/modules.server"
 import { DEFAULT_REMINDER_DAYS } from "@/lib/tenant-defaults"
@@ -327,25 +326,18 @@ export async function getDashboardData(): Promise<DashboardData> {
           }))
         : []
 
-    // Grouped by effective value currency so we never sum across currencies
-    // (no implicit FX). A primary quotation drives funnels.amount, so its
-    // currency takes precedence over the funnel's original currency.
+    // Grouped by Funnel currency so we never sum across currencies (no implicit FX).
     // `ownerFilter` undefined → tenant-wide rollup (RLS still scopes to tenant).
     const pipelineFor = async (
       ownerFilter: SQL | undefined
     ): Promise<OpenPipeline> => {
-      const valueCurrency = sql<string>`coalesce(${quotations.currency}, ${funnels.currency})`
       const rows = await tx
         .select({
-          currency: valueCurrency,
+          currency: funnels.currency,
           count: sql<number>`count(*)::int`,
           total: sql<string>`coalesce(sum(coalesce(${funnels.amount}, ${funnels.estimatedAmount})), 0)`,
         })
         .from(funnels)
-        .leftJoin(quotations, and(
-          eq(funnels.primaryQuotationId, quotations.id),
-          isNull(quotations.deletedAt)
-        ))
         .where(
           and(
             eq(funnels.status, "open"),
@@ -353,7 +345,7 @@ export async function getDashboardData(): Promise<DashboardData> {
             ownerFilter
           )
         )
-        .groupBy(valueCurrency)
+        .groupBy(funnels.currency)
 
       const count = rows.reduce((n, r) => n + Number(r.count), 0)
       return {
@@ -422,22 +414,16 @@ export async function getDashboardData(): Promise<DashboardData> {
     // category for CLOSED-WON funnels. Sourced from opportunity_products (the SF
     // OpportunityLineItem import), which is the only table carrying both a
     // product category and a per-line amount. Tenant RLS and record scope both
-    // apply. Lines
-    // with no category fall under "Uncategorized". Synced lines inherit the
-    // primary quotation currency, not the funnel's original currency.
+    // apply. Lines with no category fall under "Uncategorized".
     const closedDealsByProduct: ClosedDealsByProduct[] = (
       await tx
         .select({
           category: sql<string>`coalesce(nullif(${opportunityProducts.productCategory}, ''), 'Uncategorized')`,
-          currency: sql<string>`coalesce(${quotations.currency}, ${funnels.currency})`,
+          currency: funnels.currency,
           amount: sql<string>`coalesce(sum(coalesce(${opportunityProducts.totalPrice}, 0)), 0)`,
         })
         .from(opportunityProducts)
         .innerJoin(funnels, eq(opportunityProducts.funnelId, funnels.id))
-        .leftJoin(quotations, and(
-          eq(funnels.primaryQuotationId, quotations.id),
-          isNull(quotations.deletedAt)
-        ))
         .where(and(
           eq(funnels.status, "won"),
           isNull(funnels.deletedAt),
@@ -445,7 +431,7 @@ export async function getDashboardData(): Promise<DashboardData> {
         ))
         .groupBy(
           sql`coalesce(nullif(${opportunityProducts.productCategory}, ''), 'Uncategorized')`,
-          sql`coalesce(${quotations.currency}, ${funnels.currency})`
+          funnels.currency
         )
     ).map((r) => ({
       category: r.category,

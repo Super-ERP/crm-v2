@@ -8,7 +8,6 @@ import {
 const fullPermissions: QuotationPermissionSet = {
   canUpdate: true,
   canApprove: true,
-  canSend: true,
   canAccept: true,
 }
 
@@ -25,49 +24,48 @@ describe("quotation approval state machine", () => {
     expect(() => assertQuotationTransition("pending_approval", "draft")).not.toThrow()
   })
 
-  it("allows Approved to Sent", () => {
-    expect(() => assertQuotationTransition("approved", "sent")).not.toThrow()
-  })
-
-  it("forbids direct Draft to Sent", () => {
-    expect(() => assertQuotationTransition("draft", "sent")).toThrow(
-      "Quotation must be approved before it can be sent"
-    )
-  })
-
   it("allows explicit Approved reset to Draft", () => {
     expect(() => assertQuotationTransition("approved", "draft")).not.toThrow()
   })
 
-  it("allows customer decisions only from Sent", () => {
-    expect(() => assertQuotationTransition("sent", "won")).not.toThrow()
-    expect(() => assertQuotationTransition("sent", "rejected")).not.toThrow()
-    expect(() => assertQuotationTransition("approved", "won")).toThrow(
-      "Only sent quotations can be marked as Won"
+  it("allows customer decisions directly from Approved (no sent step)", () => {
+    expect(() => assertQuotationTransition("approved", "won")).not.toThrow()
+    expect(() => assertQuotationTransition("approved", "rejected")).not.toThrow()
+    expect(() => assertQuotationTransition("draft", "won")).toThrow(
+      "Only approved quotations can be marked as Won"
     )
     expect(() => assertQuotationTransition("draft", "rejected")).toThrow(
-      "Only sent quotations can be rejected by the customer"
+      "Only approved quotations can be rejected by the customer"
     )
   })
 
-  it("never offers Funnel-changing behavior as a quotation transition", () => {
-    // Won goes through Mark as Won, not a quotation transition action.
-    expect(quotationActionsFor("sent", fullPermissions)).toEqual([
-      "reject_customer",
-    ])
+  it("rejects transitions to removed sent status", () => {
+    expect(() =>
+      assertQuotationTransition("approved", "sent" as unknown as Parameters<typeof assertQuotationTransition>[1])
+    ).toThrow()
+    expect(() =>
+      assertQuotationTransition("draft", "sent" as unknown as Parameters<typeof assertQuotationTransition>[1])
+    ).toThrow()
   })
 
-  it("filters actions by permission and keeps Approved read-only until reset", () => {
+  it("exposes reject_customer and return_to_draft on Approved (Won goes through Mark as Won)", () => {
+    expect(quotationActionsFor("approved", fullPermissions)).toEqual([
+      "return_to_draft",
+      "reject_customer",
+    ])
     expect(
       quotationActionsFor("approved", {
         ...fullPermissions,
         canUpdate: false,
       })
-    ).toEqual(["send"])
-    expect(quotationActionsFor("approved", fullPermissions)).toEqual([
-      "send",
-      "return_to_draft",
-    ])
+    ).toEqual(["reject_customer"])
+    expect(
+      quotationActionsFor("approved", {
+        ...fullPermissions,
+        canUpdate: false,
+        canAccept: false,
+      })
+    ).toEqual([])
     expect(quotationActionsFor("draft", { ...fullPermissions, canUpdate: false })).toEqual([])
   })
 })

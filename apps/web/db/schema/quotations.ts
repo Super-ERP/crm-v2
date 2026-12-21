@@ -76,9 +76,16 @@ export const quotations = pgTable(
     /** Independent numbering family; immutable across revisions. */
     seriesKey: text("series_key").notNull().default(""),
     version: integer("version").notNull().default(1),
-    isPrimary: boolean("is_primary").notNull().default(false),
     status: quotationStatus("status").notNull().default("draft"),
-    /** How a Realised (`won`) quotation interacts with the Funnel's Deal Scope. */
+    /** Snapshot of `funnels.bom_version` when this quotation's items were pulled from BOM. */
+    bomVersion: integer("bom_version"),
+    /** Set when a later BOM edit affected this approved quotation and triggered a new draft revision. */
+    bomSupersededAt: timestamp("bom_superseded_at", { withTimezone: true }),
+    /** The newer quotation revision automatically created when BOM changed. */
+    bomSupersededById: uuid("bom_superseded_by_id").references((): AnyPgColumn => quotations.id, {
+      onDelete: "set null",
+    }),
+    /** How a Realised (`won`) quotation interacts with the Funnel's BOM. */
     realisationKind: text("realisation_kind"),
     approverMemberId: text("approver_member_id").references(() => member.id, {
       onDelete: "set null",
@@ -141,13 +148,10 @@ export const quotations = pgTable(
     }).onDelete("restrict"),
     index("quotations_bill_to_account_idx").on(t.tenantId, t.billToAccountId),
     index("quotations_revision_of_idx").on(t.revisionOfId),
+    index("quotations_bom_superseded_by_idx")
+      .on(t.bomSupersededById)
+      .where(sql`${t.bomSupersededById} IS NOT NULL`),
     uniqueIndex("quotations_series_version_uq").on(t.tenantId, t.seriesKey, t.version),
-    // DB-level backstop for setPrimaryQuotation: at most ONE live primary
-    // quotation per funnel. Multiple Realised (`won`) quotations are allowed per
-    // funnel to support subsidiary / addendum realisations.
-    uniqueIndex("quotations_primary_uq")
-      .on(t.funnelId)
-      .where(sql`${t.isPrimary} AND ${t.deletedAt} IS NULL`),
   ]
 )
 
@@ -168,6 +172,8 @@ export const quotationLineItems = pgTable(
   productId: uuid("product_id").references(() => products.id, {
     onDelete: "set null",
   }),
+  /** Source Funnel BOM row (`opportunity_products.id`); FK enforced in SQL migration to avoid schema cycle. */
+  opportunityProductId: uuid("opportunity_product_id"),
   /**
    * Project-nature code this line bills under (tenant picklist). A multi-nature
    * deal (License + PS + AMS…) tags each line so revenue can be split per

@@ -171,7 +171,6 @@ export type OpportunityContainerDetail = {
     status: string
     amount: string | null
     estimatedAmount: string | null
-    primaryQuotationId?: string | null
     currency: string
   }[]
   quotations: {
@@ -262,7 +261,6 @@ export async function opportunitiesGet(
       status: funnels.status,
       amount: funnels.amount,
       estimatedAmount: funnels.estimatedAmount,
-      primaryQuotationId: funnels.primaryQuotationId,
       currency: funnels.currency,
       stageName: pipelineStages.name,
       stageKind: pipelineStages.kind,

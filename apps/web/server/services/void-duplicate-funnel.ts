@@ -72,7 +72,7 @@ export async function voidDuplicateWonFunnel(tx: Tx, ctx: ServerContext, input: 
   const blocked = Object.keys(labels).filter(key => blockers[key])
   if (blocked.length) throw new Error(`Cannot void: linked ${blocked.map(key => labels[key]).join(", ")} require review first.`)
   const now = new Date()
-  const archivedQuotes = await tx.update(quotations).set({ deletedAt: now, isPrimary: false, updatedAt: now })
+  const archivedQuotes = await tx.update(quotations).set({ deletedAt: now, updatedAt: now })
     .where(and(eq(quotations.tenantId, ctx.tenantId), eq(quotations.funnelId, funnelId), isNull(quotations.deletedAt))).returning({ id: quotations.id })
   await tx.update(stageApprovalRequests).set({ status: "cancelled", decidedAt: now, updatedAt: now, decisionNote: `Duplicate voided: ${reason}` })
     .where(and(eq(stageApprovalRequests.tenantId, ctx.tenantId), eq(stageApprovalRequests.funnelId, funnelId), eq(stageApprovalRequests.status, "pending")))

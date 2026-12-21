@@ -41,6 +41,7 @@ export default async function NewQuotationPage({
           }
           initialBillToAccounts={meta.billToAccounts}
           initialAccountFamily={meta.accountFamily}
+          initialBomItems={meta.bomItems}
           draftNamespace={`${ctx.tenantId}:${ctx.userId}`}
           taxOptions={meta.taxOptions}
           taxInclusive={meta.taxInclusive}

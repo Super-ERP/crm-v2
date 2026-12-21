@@ -33,7 +33,6 @@ vi.mock("@/server/services/value", () => ({
   syncOpportunityAmount: vi.fn(),
   quoteNet: vi.fn(),
 }))
-vi.mock("@/server/services/quote-sync", () => ({ syncFunnelProductsFromQuote: vi.fn() }))
 vi.mock("@/app/(app)/payment-milestones/actions", () => ({
   seedDefaultFunnelMilestone: vi.fn(),
 }))
@@ -58,6 +57,7 @@ type Chain = {
 function chain(value: unknown, inserts: unknown[]): Chain {
   const promise = Promise.resolve(value)
   const q = {} as Chain
+  Object.assign(q, { leftJoin: vi.fn(() => q) })
   q.from = vi.fn(() => q)
   q.where = vi.fn(() => q)
   q.limit = vi.fn(() => q)
@@ -99,7 +99,6 @@ const source = {
   version: 2,
   status: "won",
   deletedAt: null,
-  isPrimary: true,
   currency: "MYR",
   projectNatureCode: "WEB",
   taxSettingId: "tax-1",
@@ -123,10 +122,25 @@ const source = {
   acceptedAt: new Date("2026-08-12T00:00:00Z"),
 }
 
+const sourceBomRow = {
+  id: "bom-1",
+  accountId: null,
+  productId: "product-1",
+  projectNatureCode: "WEB",
+  uom: "month",
+  description: "Editable snapshot",
+  productName: null,
+  quantity: "2",
+  unitPrice: "50.00",
+  discount: "0.00",
+  sortOrder: 0,
+}
+
 const sourceLine = {
   id: "line-source",
   tenantId: "tenant-1",
   quotationId: "quote-source",
+  opportunityProductId: "bom-1",
   productId: "product-1",
   projectNatureCode: "WEB",
   description: "Editable snapshot",
@@ -158,7 +172,8 @@ describe("quotation revisions", () => {
       [source],
       [{ ownerMemberId: "member-1" }],
       [sourceLine],
-      [{ accountId: "account-1" }],
+      [{ accountId: "account-1", currency: "MYR", bomVersion: 2 }],
+      [sourceBomRow],
       [{ accountType: "customer", endUserAccountId: null }],
       [{ accountId: "account-1" }],
     ], [[created]])
@@ -177,17 +192,17 @@ describe("quotation revisions", () => {
         version: 3,
         revisionOfId: "quote-source",
         status: "draft",
-        isPrimary: false,
+        bomVersion: 2,
         currency: "MYR",
         projectNatureCode: "WEB",
         taxSettingId: "tax-1",
         taxRateSnapshot: "8.00",
         taxInclusive: false,
         subtotal: "100.00",
-        headerDiscount: "5.00",
-        discountTotal: "5.00",
-        taxTotal: "7.60",
-        total: "102.60",
+        headerDiscount: "0.00",
+        discountTotal: "0.00",
+        taxTotal: "8.00",
+        total: "108.00",
         quoteDate: "2026-08-18",
         validUntil: "2099-09-18",
         attentionContactId: "contact-1",
@@ -205,6 +220,7 @@ describe("quotation revisions", () => {
         expect.objectContaining({
           tenantId: "tenant-1",
           quotationId: "quote-revision",
+          opportunityProductId: "bom-1",
           description: "Editable snapshot",
           productId: "product-1",
           lineTotal: "108.00",
@@ -232,14 +248,15 @@ describe("quotation revisions", () => {
       [{ ...source, attentionContactId: null, ...overrides }],
       [{ ownerMemberId: "member-1" }],
       [],
-      [{ accountId: null }],
+      [{ accountId: null, currency: "MYR", bomVersion: 1 }],
+      [sourceBomRow],
     ], [[created]])
     currentTx = fixture.tx
     mocks.withTenant.mockImplementation(async (_permission, work) => work(currentTx, ctx))
     return fixture
   }
 
-  it("drops a Valid Until date that has already passed, so the revision can be sent once approved", async () => {
+  it("drops a Valid Until date that has already passed, so the revision can be approved and won", async () => {
     mocks.ownsOrManages.mockReturnValue(true)
     mocks.nextQuoteNumber.mockResolvedValue({ quoteNumber: "Q10001-3", version: 3, seriesKey: "Q10001" })
     const fixture = configureRevision({ validUntil: "2020-01-01" })
@@ -258,9 +275,9 @@ describe("quotation revisions", () => {
       expect(mocks.nextQuoteNumber).toHaveBeenCalledWith(currentTx, ctx, source.funnelId, {newSeries:true, attentionContactId:null})
       expect(fixture.inserts[0]).toMatchObject({
         funnelId: source.funnelId, revisionOfId: null, status: "draft",
-        version: 1, seriesKey:"Q10002", isPrimary: false, approvedAt: null, approverMemberId: null,
+        version: 1, seriesKey:"Q10002", approvedAt: null, approverMemberId: null,
         sentAt: null, acceptedAt: null, validUntil: null,
-        subtotal: source.subtotal, notes: source.notes,
+        subtotal: source.subtotal, headerDiscount: "0.00", notes: source.notes,
       })
       expect(mocks.writeAudit).toHaveBeenCalledWith(currentTx, ctx,
         expect.objectContaining({ action: "quotation.duplicated" }))
@@ -273,7 +290,7 @@ describe("quotation revisions", () => {
     expect(mocks.nextQuoteNumber).not.toHaveBeenCalled()
   })
 
-  it.each(["sent", "won", "rejected", "expired", "void"] as const)(
+  it.each(["approved", "won", "rejected", "expired", "void"] as const)(
     "allows a live %s source",
     async (status) => {
       const fixture = configureRevision({ status })
@@ -285,7 +302,7 @@ describe("quotation revisions", () => {
     }
   )
 
-  it.each(["pending_approval", "approved", "sent", "won", "rejected", "expired", "void"] as const)(
+  it.each(["pending_approval", "approved", "won", "rejected", "expired", "void"] as const)(
     "allows soft-deleted non-Draft %s history",
     async (status) => {
       configureRevision({ status, deletedAt: new Date("2026-08-18T00:00:00Z") })
@@ -315,26 +332,24 @@ describe("quotation revisions", () => {
     expect(deletedResult).toEqual({ ok: false, error: "Only eligible non-draft quotations can be revised" })
   })
 
-  it.each(["pending_approval", "approved"] as const)(
-    "rejects a live %s source",
-    async (status) => {
-      const fixture = txWithSelects([[{ ...source, status, deletedAt: null }]])
-      currentTx = fixture.tx
-      mocks.withTenant.mockImplementation(async (_permission, work) => work(currentTx, ctx))
+  it("rejects a live pending_approval source", async () => {
+    const fixture = txWithSelects([[{ ...source, status: "pending_approval", deletedAt: null }]])
+    currentTx = fixture.tx
+    mocks.withTenant.mockImplementation(async (_permission, work) => work(currentTx, ctx))
 
-      const result = await createQuotationRevision(source.id)
+    const result = await createQuotationRevision(source.id)
 
-      expect(result).toEqual({ ok: false, error: "Only eligible non-draft quotations can be revised" })
-      expect(mocks.nextQuoteNumber).not.toHaveBeenCalled()
-    }
-  )
+    expect(result).toEqual({ ok: false, error: "Only eligible non-draft quotations can be revised" })
+    expect(mocks.nextQuoteNumber).not.toHaveBeenCalled()
+  })
 
   it.each([createQuotationRevision, duplicateQuotation])("recovers a mismatched historical contact into a draft without changing Bill To", async (copy) => {
     const fixture = txWithSelects([
       [{...source,billToAccountId:"reseller",billingSnapshot:{account:{name:"Reseller"},contact:{name:"Old contact"}}}],
       [{ ownerMemberId: "member-1" }],
       [],
-      [{ accountId: "account-1" }],
+      [{ accountId: "account-1", currency: "MYR", bomVersion: 1 }],
+      [sourceBomRow],
       [{ accountType: "customer", endUserAccountId: null }],
       [{ accountId: "another-account" }],
     ], [[{id:"recovered",quoteNumber:"Q10001-3"}]])
@@ -384,7 +399,8 @@ it.each([createQuotationRevision, duplicateQuotation])("preserves the quote-spec
   const billingSnapshot = { account: { name: "Uniti", code: null, phone: null, address: null }, contact: { name: "Billing Contact", email: null, phone: null } }
   const fixture = txWithSelects([
     [{ ...source, billToAccountId: "reseller", billingSnapshot }],
-    [{ ownerMemberId: "member-1" }], [sourceLine], [{ accountId: "end-user" }],
+    [{ ownerMemberId: "member-1" }], [sourceLine], [{ accountId: "end-user", currency: "MYR", bomVersion: 1 }],
+    [sourceBomRow],
     [{ accountType: "reseller", endUserAccountId: "another-end-user" }], [{ accountId: "reseller" }],
   ], [[{ id: "duplicate", quoteNumber: "Q10001-4" }]])
   mocks.withTenant.mockImplementation(async (_permission, work) => work(fixture.tx, ctx))
@@ -399,7 +415,8 @@ it.each([createQuotationRevision, duplicateQuotation])('copies a legacy reseller
   mocks.visibleMemberIds.mockResolvedValue(['member-1'])
   const fixture = txWithSelects([
     [{...source, billToAccountId:null}],
-    [{ownerMemberId:'member-1'}], [sourceLine], [{accountId:'reseller'}],
+    [{ownerMemberId:'member-1'}], [sourceLine], [{accountId:'reseller', currency:'MYR', bomVersion:1}],
+    [sourceBomRow],
     [{accountType:'reseller',endUserAccountId:'end-user'}], [{accountId:'reseller'}],
   ], [[{id:'copied',quoteNumber:'Q10001-4'}]])
   mocks.withTenant.mockImplementation(async (_permission,work)=>work(fixture.tx,ctx))
@@ -412,7 +429,8 @@ it.each(['reseller','destination-customer'])('duplicates into an authorized dest
   vi.clearAllMocks();mocks.ownsOrManages.mockReturnValue(true)
   const fixture=txWithSelects([
     [source],[{ownerMemberId:'member-1'}],[sourceLine],
-    [{accountId:'destination-customer',ownerMemberId:'member-1',currency:'MYR'}],
+    [{accountId:'destination-customer',ownerMemberId:'member-1',currency:'MYR',bomVersion:1}],
+    [sourceBomRow],
     [{id:'reseller',accountType:'reseller',ownerMemberId:'peer'}],
     [{id:'reseller'}],[{accountId:contactAccountId}],
     [{name:'Reseller',code:null,phone:null,address:null}],
@@ -444,7 +462,7 @@ it.each([createQuotationRevision, duplicateQuotation])("preserves customer Atten
   const fixture = txWithSelects([
     [{ ...source, billToAccountId: "psmb", billingSnapshot }],
     [{ ownerMemberId: "member-1" }], [sourceLine],
-    [{ accountId: "dell", currency: "MYR" }], [{ id: "psmb" }], [{ accountId: "dell" }],
+    [{ accountId: "dell", currency: "MYR", bomVersion: 1 }], [sourceBomRow], [{ id: "psmb" }], [{ accountId: "dell" }],
   ], [[{ id: "copy", quoteNumber: "Q10600-1" }]])
   mocks.withTenant.mockImplementation(async (_permission, work) => work(fixture.tx, ctx))
   mocks.nextQuoteNumber.mockResolvedValue({ quoteNumber: "Q10600-1", version: 1 })
@@ -457,15 +475,16 @@ it.each(["dell", "psmb", "unrelated"])("creates PSMB billing with Attention from
   vi.clearAllMocks()
   mocks.ownsOrManages.mockReturnValue(true)
   const fixture = txWithSelects([
-    [{ id: "funnel-1", accountId: "dell", ownerMemberId: "member-1", currency: "MYR", primaryQuotationId: "existing" }],
-    [{ taxInclusive: false }], [{ currencies: ["MYR"], defaultCurrency: "MYR" }],
+    [{ id: "funnel-1", accountId: "dell", ownerMemberId: "member-1", currency: "MYR", bomVersion: 1 }],
+    [sourceBomRow],
+    [{ taxInclusive: false }],
     [{ id: "psmb", accountType: "reseller", ownerMemberId: "member-1" }], [{ accountId: contactAccountId }],
     [{}], [{ name: "PSMB", code: null, phone: null, address: { line1: "PSMB billing street" } }],
     [{ firstName: "Selected", lastName: "Contact", email: null, phone: null }],
   ], [[{ id: "created", quoteNumber: "Q10600-1" }]])
   mocks.withTenant.mockImplementation(async (_permission, work) => work(fixture.tx, ctx))
   mocks.nextQuoteNumber.mockResolvedValue({ quoteNumber: "Q10600-1", version: 1, seriesKey: "Q10600" })
-  const result = await createQuotation({ funnelId: "funnel-1", billToAccountId: "psmb", attentionContactId: "chosen", taxSettingId: null, validUntil: null, lines: [] })
+  const result = await createQuotation({ funnelId: "funnel-1", billToAccountId: "psmb", attentionContactId: "chosen", taxSettingId: null, validUntil: null, opportunityProductIds: ["bom-1"] })
   if (contactAccountId === "unrelated") {
     expect(result).toMatchObject({ ok: false })
     expect(fixture.inserts).toEqual([])

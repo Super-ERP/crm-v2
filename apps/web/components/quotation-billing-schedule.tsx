@@ -56,7 +56,6 @@ export function QuotationBillingSchedule({
   products = [],
   accounts = [],
   quotations = [],
-  dealScopeMode = "synced",
   lockedIds = [],
   canManage,
   currency,
@@ -74,8 +73,7 @@ export function QuotationBillingSchedule({
   lines?: { id: string; description: string; lineSubtotal: string | null }[]
   products?: { id: string; productName?: string | null; description: string; accountId?: string | null; totalPrice: string }[]
   accounts?: { id: string; name: string; label?: string }[]
-  quotations?: { id: string; quoteNumber: string; status: string; isPrimary?: boolean; realisationKind?: string | null }[]
-  dealScopeMode?: "synced" | "independent"
+  quotations?: { id: string; quoteNumber: string; status: string; realisationKind?: string | null }[]
   lockedIds?: string[]
   canManage: boolean
   currency: string
@@ -118,9 +116,9 @@ export function QuotationBillingSchedule({
   const scheduled = displayed.reduce((sum, row) => sum + Math.round(Number(row.amount || 0) * 100), 0) / 100
   const remaining = (Math.round(Number(netValue) * 100) - Math.round(scheduled * 100)) / 100
 
-  const netLabel = dealScopeMode === "independent" ? "BOM total" : "Quotation net"
+  const netLabel = "BOM total"
   const items = quotationItemAllocations(lines, netValue)
-  const showQuotations = quotations.length > 0 && (quotations.length > 1 || dealScopeMode === "independent")
+  const showQuotations = quotations.length > 0
   const order = initial.flatMap(row => (row.id ? [row.id] : []))
 
   /** What the milestone bills for, only where that adds something to its title. */
@@ -238,7 +236,7 @@ export function QuotationBillingSchedule({
       })
       if (remaining !== 0 && !amountsUnchanged) {
         throw new Error(
-          `Milestones must equal ${dealScopeMode === "independent" ? "the BOM total" : "the quotation net"}. ${formatMoney(Math.abs(remaining), currency)} is ${
+          `Milestones must equal the BOM total. ${formatMoney(Math.abs(remaining), currency)} is ${
             remaining > 0 ? "still unallocated" : "over allocated"
           }.`
         )
@@ -321,8 +319,8 @@ export function QuotationBillingSchedule({
           className="rounded-md border border-amber-300/60 bg-amber-50/70 px-3 py-2 text-sm text-amber-900 dark:border-amber-700/50 dark:bg-amber-950/30 dark:text-amber-200"
         >
           {remaining > 0
-            ? `Payment milestones are short by ${formatMoney(remaining, currency)} against ${dealScopeMode === "independent" ? "BOM" : "the quotation net"}. Edit the payment plan to allocate the difference.`
-            : `Payment milestones exceed ${dealScopeMode === "independent" ? "BOM" : "the quotation net"} by ${formatMoney(Math.abs(remaining), currency)}. Edit the payment plan or unlock BOM to align.`}
+            ? `Payment milestones are short by ${formatMoney(remaining, currency)} against the BOM total. Edit the payment plan to allocate the difference.`
+            : `Payment milestones exceed the BOM total by ${formatMoney(Math.abs(remaining), currency)}. Edit the payment plan or BOM to align.`}
         </p>
       ) : null}
       {editing && remaining !== 0 ? (
@@ -391,7 +389,6 @@ export function QuotationBillingSchedule({
             products={products}
             accounts={accounts}
             quotations={quotations}
-            dealScopeMode={dealScopeMode}
             lockedIds={effectiveLockedIds}
             phases={Object.fromEntries(initial.flatMap(row => (row.id && row.phase ? [[row.id, row.phase]] : [])))}
             targetNet={netValue}

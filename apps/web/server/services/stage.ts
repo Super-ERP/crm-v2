@@ -219,21 +219,38 @@ async function cancelPendingApprovalRequests(
   }
 }
 
+async function hasQualifyingQuotationForStage(
+  tx: Tx,
+  tenantId: string,
+  funnelId: string
+): Promise<boolean> {
+  const rows = await tx.execute<{ ok: number }>(sql`
+    select 1 as ok
+    from quotations
+    where tenant_id = ${tenantId}
+      and funnel_id = ${funnelId}
+      and deleted_at is null
+      and status in ('approved', 'won')
+      and bom_superseded_at is null
+    limit 1
+  `)
+  return rows.length > 0
+}
+
 function stageGateState(
   opp: OppRow,
-  container: typeof opportunities.$inferSelect
+  container: typeof opportunities.$inferSelect,
+  hasQualifyingQuote: boolean
 ): StageGateState {
   return {
     hasEstimate:
       (opp.estimatedAmount != null && Number(opp.estimatedAmount) > 0) ||
-      (opp.amount != null &&
-        Number(opp.amount) === 0 &&
-        (!!opp.primaryQuotationId || opp.dealScopeMode === "independent")),
+      (opp.amount != null && Number(opp.amount) === 0 && hasQualifyingQuote),
     hasCloseDate: !!opp.expectedCloseDate,
     hasContact: !!opp.primaryPersonId,
     hasNature:
       Array.isArray(opp.projectNatures) && opp.projectNatures.length > 0,
-    hasQuote: !!opp.primaryQuotationId,
+    hasQuote: hasQualifyingQuote,
     hasVision: !!container.vision?.trim(),
     hasPain: !!container.pain?.trim(),
     hasOwnerContact: !!container.ownerContactId,
@@ -339,8 +356,12 @@ async function applyStageMove(
     }
     // Account type Prospect → Customer (parent account + end-client bill-to/line accounts, without promoting plain Resellers).
     const customerAccountIds = new Set<string>([opp.accountId])
+    const wonQuotesOnFunnel = await tx
+      .select({ id: quotations.id })
+      .from(quotations)
+      .where(and(eq(quotations.tenantId, ctx.tenantId), eq(quotations.funnelId, opp.id), eq(quotations.status, "won"), isNull(quotations.deletedAt)))
     const quoteIdsToPromote = new Set<string>(
-      [opp.primaryQuotationId, wonQuotationId].filter((id): id is string => Boolean(id))
+      [...wonQuotesOnFunnel.map((q) => q.id), wonQuotationId].filter((id): id is string => Boolean(id))
     )
     for (const qId of quoteIdsToPromote) {
       const [quoteRow] = await tx
@@ -587,7 +608,8 @@ export async function missingStageEntryFieldEntries(
     .where(eq(tenantSettings.organizationId, ctx.tenantId))
     .limit(1)
   const defs = settings?.customFunnelFields ?? []
-  const gate = buildStageGate(stageGateState(opp, container), (opp.customFields ?? {}) as Record<string, unknown>, defs)
+  const hasQualifyingQuote = await hasQualifyingQuotationForStage(tx, ctx.tenantId, opp.id)
+  const gate = buildStageGate(stageGateState(opp, container, hasQualifyingQuote), (opp.customFields ?? {}) as Record<string, unknown>, defs)
   const missing = missingFromKeys(requiredKeysForTransition(allStages, from, target, defs), gate)
   if (missing.some((m) => m.key === "expectedInvoice")) {
     let satisfied = !!opts?.willSeedMilestone
@@ -600,7 +622,7 @@ export async function missingStageEntryFieldEntries(
       `)
       satisfied = !!earliest
     }
-    if (!satisfied && Number(opp.amount ?? 0) === 0 && (!!opp.primaryQuotationId || opp.dealScopeMode === "independent")) {
+    if (!satisfied && Number(opp.amount ?? 0) === 0 && hasQualifyingQuote) {
       satisfied = true
     }
     if (satisfied) return missing.filter((m) => m.key !== "expectedInvoice")
@@ -733,7 +755,11 @@ export async function advanceStageInTx(
     if (reopenBlocker) throw new Error(reopenBlocker)
   }
   const rollback = isRollbackTransition(from, target)
+  const hasQualifyingQuote = await hasQualifyingQuotationForStage(tx, ctx.tenantId, opp.id)
   if (!rollback && requiresCommitSetup(from, target, allStages)) {
+    if (!hasQualifyingQuote && !input.wonQuotationId) {
+      throw new Error("Approve a quotation matching the current BOM before advancing to 4a.")
+    }
     await assertCommitNature(tx, ctx, opp)
     if (!input.projectCodeChoice || !["new", "existing"].includes(input.projectCodeChoice.mode)) throw new Error("Choose Generate new project code or Select existing project code before advancing to 4a.")
     opp.projectCode = await assignFunnelProjectCode(tx, ctx, opp.id, input.projectCodeChoice)
@@ -781,7 +807,7 @@ export async function advanceStageInTx(
   // Presets read real columns; custom fields read the merged values. A
   // multi-stage jump (e.g. 0e→4a) must satisfy every stage it passes through.
   const stageGate = buildStageGate(
-    stageGateState(opp, container),
+    stageGateState(opp, container, hasQualifyingQuote),
     mergedCustom,
     customFieldDefs
   )
@@ -814,7 +840,7 @@ export async function advanceStageInTx(
       missing = missing.filter((m) => m.key !== "expectedInvoice")
     } else {
       let expectedInvoiceCovered = Boolean(input.wonRequest && input.wonSeededMilestone)
-      if (!expectedInvoiceCovered && Number(opp.amount ?? 0) === 0 && (!!opp.primaryQuotationId || opp.dealScopeMode === "independent")) {
+      if (!expectedInvoiceCovered && Number(opp.amount ?? 0) === 0 && hasQualifyingQuote) {
         expectedInvoiceCovered = true
       }
       if (!expectedInvoiceCovered && input.wonQuotationId) {
@@ -1244,10 +1270,11 @@ export async function decideApproval(
       target,
       customFieldDefs
     )
+    const hasQualifyingQuote = await hasQualifyingQuotationForStage(tx, ctx.tenantId, opp.id)
     let missing = missingFromKeys(
       requiredKeys,
       buildStageGate(
-        stageGateState(opp, container),
+        stageGateState(opp, container, hasQualifyingQuote),
         (opp.customFields ?? {}) as Record<string, unknown>,
         customFieldDefs
       )
@@ -1281,7 +1308,7 @@ export async function decideApproval(
           // 0 milestones on a Won request will be seeded on approval (Decision 2) or is an RM 0.00 FOC deal (Decision 3).
           missing = missing.filter((m) => m.key !== "expectedInvoice")
         }
-      } else if (Number(opp.amount ?? 0) === 0 && (!!opp.primaryQuotationId || opp.dealScopeMode === "independent")) {
+      } else if (Number(opp.amount ?? 0) === 0 && hasQualifyingQuote) {
         missing = missing.filter((m) => m.key !== "expectedInvoice")
       }
     }
@@ -1304,7 +1331,12 @@ export async function decideApproval(
       : null
     if (won) {
       const [quote] = await tx
-        .select({ status: quotations.status, funnelId: quotations.funnelId, deletedAt: quotations.deletedAt })
+        .select({
+          status: quotations.status,
+          funnelId: quotations.funnelId,
+          deletedAt: quotations.deletedAt,
+          bomSupersededAt: quotations.bomSupersededAt,
+        })
         .from(quotations)
         .where(and(eq(quotations.id, won.quotationId), eq(quotations.tenantId, ctx.tenantId)))
         .limit(1)
@@ -1324,6 +1356,7 @@ export async function decideApproval(
             .limit(1)
         : []
       const startable = !!quote && !quote.deletedAt && quote.funnelId === opp.id &&
+        quote.bomSupersededAt === null &&
         (quote.status === "won" || WON_STARTABLE_STATUSES.includes(quote.status as QuotationStatus))
       if (!startable || otherWon) {
         const closeNote = "The quotation changed after the request; request closed."
@@ -1334,22 +1367,22 @@ export async function decideApproval(
       }
     }
 
-    // A plain Closed Won request (no Won quotation) filed before JIE-113:
-    // with a live, non-Won Primary the Funnel closes through Mark as Won
-    // instead (ruling R18), so the request is closed as obsolete.
-    if (!won && target.kind === "WON" && opp.primaryQuotationId) {
-      const [primary] = await tx
-        .select({ quoteNumber: quotations.quoteNumber, status: quotations.status })
+    // A plain Closed Won request (no Won quotation): if a live, non-Won
+    // approved quotation exists, the Funnel closes through Mark as Won instead.
+    if (!won && target.kind === "WON") {
+      const [eligible] = await tx
+        .select({ quoteNumber: quotations.quoteNumber })
         .from(quotations)
         .where(and(
-          eq(quotations.id, opp.primaryQuotationId),
           eq(quotations.tenantId, ctx.tenantId),
           eq(quotations.funnelId, opp.id),
-          isNull(quotations.deletedAt)
+          isNull(quotations.deletedAt),
+          eq(quotations.status, "approved"),
+          isNull(quotations.bomSupersededAt)
         ))
         .limit(1)
-      if (primary && primary.status !== "won") {
-        const closeNote = wonStageMoveBlockedMessage(primary.quoteNumber)
+      if (eligible) {
+        const closeNote = wonStageMoveBlockedMessage(eligible.quoteNumber)
         const note = input.note?.trim()
           ? `${input.note.trim()} — ${closeNote}`
           : closeNote

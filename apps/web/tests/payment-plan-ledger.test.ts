@@ -40,7 +40,7 @@ describe("payment plan ledger", () => {
   })
   it("ends with the difference when the plan does not add up", () => {
     const foot = render([m("a", "1220.29")]).match(/<tfoot[\s\S]*<\/tfoot>/)?.[0] ?? ""
-    expect(foot).toContain("Quotation net")
+    expect(foot).toContain("BOM total")
     expect(foot).toContain("Difference")
     expect(foot).toContain("220.29")
     expect(foot).not.toContain("(220.29)")

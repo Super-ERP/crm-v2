@@ -45,7 +45,7 @@ import {
   getOpportunityReassignImpactAction,
   reassignOpportunityAccountAction,
 } from "@/app/(app)/opportunities/actions"
-import { createQuotation, approveQuotation, submitQuotationForApproval, sendQuotation } from "@/app/(app)/quotations/actions"
+import { createQuotation, approveQuotation, submitQuotationForApproval } from "@/app/(app)/quotations/actions"
 import {
   getOpportunityReassignImpact,
   reassignOpportunityAccount,
@@ -260,7 +260,12 @@ describe.skipIf(!url)("Reseller guardrail, Funnel account lock & Opportunity End
       VALUES (${reqId}, ${tenant}, ${funnel2Id}, 'rep-a', ${stage0eId}, ${stage4aId}, 'Need 4a', 'pending')
     `
 
-    // Create & Send quotation under Funnel 1 with bill_to_account_id = NULL (legacy) + line item referencing resellerSubId.
+    // Seed BOM row and create & approve quotation under Funnel 1 with bill_to_account_id = NULL (legacy) + line item referencing resellerSubId.
+    const bomId = randomUUID()
+    await pg`
+      INSERT INTO opportunity_products (id, tenant_id, funnel_id, account_id, description, quantity, unit_price, total_price)
+      VALUES (${bomId}, ${tenant}, ${funnel1Id}, ${resellerSubId}, 'Annual Subscription', 1, 5000.00, 5000.00)
+    `
     runtime.ctx = saCtx
     const createdQuote = await createQuotation({
       funnelId: funnel1Id,
@@ -269,15 +274,7 @@ describe.skipIf(!url)("Reseller guardrail, Funnel account lock & Opportunity End
       notes: null,
       billToAccountId: null,
       attentionContactId: resellerContactId,
-      lines: [
-        {
-          accountId: resellerSubId,
-          description: "Annual Subscription",
-          quantity: "1",
-          unitPrice: "5000.00",
-          discountAmount: "0",
-        },
-      ],
+      opportunityProductIds: [bomId],
     })
     if (!createdQuote.ok) throw new Error(createdQuote.error)
     const submit = await submitQuotationForApproval(createdQuote.data.id)
@@ -286,8 +283,6 @@ describe.skipIf(!url)("Reseller guardrail, Funnel account lock & Opportunity End
       const app = await approveQuotation(createdQuote.data.id)
       if (!app.ok) throw new Error(app.error)
     }
-    const sent = await sendQuotation(createdQuote.data.id)
-    if (!sent.ok) throw new Error(sent.error)
     const [{ quote_number: originalQuoteNumber }] = await pg`SELECT quote_number FROM quotations WHERE id = ${createdQuote.data.id}`
 
     // Also insert one legacy quotation on Funnel 2 with bill_to_account_id = NULL.
@@ -297,11 +292,7 @@ describe.skipIf(!url)("Reseller guardrail, Funnel account lock & Opportunity End
       VALUES (${legacyQuoteId}, ${tenant}, ${funnel2Id}, 'Q26-9999', 'Q26-9999', 1, 'draft', 'MYR', 1000.00, 1000.00, null)
     `
 
-    // Stale reseller subaccount references in opportunity_products and payment_milestones.
-    await pg`
-      INSERT INTO opportunity_products (tenant_id, funnel_id, account_id, description, quantity, unit_price, total_price)
-      VALUES (${tenant}, ${funnel1Id}, ${resellerSubId}, 'Annual Subscription', 1, 5000.00, 5000.00)
-    `
+    // Stale reseller subaccount reference in payment_milestones.
     await pg`
       INSERT INTO payment_milestones (tenant_id, funnel_id, quotation_id, account_id, title, amount, expected_invoice_month, expected_invoice_year)
       VALUES (${tenant}, ${funnel1Id}, ${createdQuote.data.id}, ${resellerSubId}, '100% Delivery', 5000.00, 'January', 2027)
@@ -384,7 +375,7 @@ describe.skipIf(!url)("Reseller guardrail, Funnel account lock & Opportunity End
     `
     expect(quoteAfter).toEqual({
       quote_number: originalQuoteNumber,
-      status: "sent",
+      status: "approved",
       bill_to_account_id: pureResellerId,
     })
 

@@ -12,19 +12,27 @@ const row = {
 }
 
 function database({
-  financeIds = [] as string[],
+  financeIds = [],
   financeMockEmpty = false,
   lines = ["line"],
-  existing = [] as Array<Record<string, unknown>>,
+  existing = [],
   subtotal = "100",
-  productCount = 0,
-  productTotal = "100.00",
+  productCount = 1,
+  productTotal = subtotal,
+}: {
+  financeIds?: string[]
+  financeMockEmpty?: boolean
+  lines?: string[]
+  existing?: Array<Record<string, unknown>>
+  subtotal?: string
+  productCount?: number
+  productTotal?: string
 } = {}) {
   const results: unknown[] = [
-    [{ id: "funnel", tenantId: "tenant", accountId: "acc-parent", primaryQuotationId: "quote" }],
-    [{ id: "quote", status: "sent", subtotal, discountTotal: "0" }],
+    [{ id: "funnel", tenantId: "tenant", accountId: "acc-parent" }],
+    [{ id: "quote", status: "approved", subtotal, discountTotal: "0" }],
     existing,
-    lines.map(id => ({ id })),
+    lines.map(id => ({ id, quotationId: "quote" })),
   ]
   const inserted = vi.fn((_rows: unknown) => ({ returning: async () => [] }))
   const update = vi.fn(() => ({ set: () => ({ where: async () => [], returning: async () => [] }) }))
@@ -34,10 +42,11 @@ function database({
       const result = results.shift() ?? []
       const query = {
         from: () => query,
+        innerJoin: () => query,
         where: () => query,
         orderBy: () => query,
         for: async () => result,
-        limit: async () => [], // no quotation lines to refresh BOM from
+        limit: async () => [],
         then: (resolve: (value: unknown) => unknown) => Promise.resolve(result).then(resolve),
       }
       return query
@@ -45,10 +54,10 @@ function database({
     execute: async () => {
       execCall++
       if (execCall === 1) {
-        if (financeMockEmpty) return [{ linked: true }]
-        return financeIds.map(id => ({ id }))
+        return [{ n: productCount, total: productTotal }]
       }
-      return [{ n: productCount, total: productTotal }]
+      if (financeMockEmpty) return [{ linked: true }]
+      return financeIds.map(id => ({ id }))
     },
     update,
     insert: () => ({ values: inserted }),
@@ -57,10 +66,11 @@ function database({
 }
 
 describe("transactional billing schedule preparation", () => {
-  it("allows flexible preparation from a sent primary quote without forcing per-line allocations", async () => {
+  it("allows flexible preparation against BOM total without forcing per-line allocations", async () => {
     const db = database()
     await saveBillingSchedule(db.tx, {
       funnelId: "funnel",
+      quotationId: "quote",
       rows: [row, { ...row, title: "Balance", quotationLineItemId: null }],
     })
     expect(db.inserted).toHaveBeenCalledWith(
@@ -84,6 +94,7 @@ describe("transactional billing schedule preparation", () => {
     const db = database({ subtotal: "50" })
     await saveBillingSchedule(db.tx, {
       funnelId: "funnel",
+      quotationId: "quote",
       rows: [
         { ...row, id: "old", status: "invoiced", projectId: "injected", deletedAt: new Date() } as typeof row,
       ],
@@ -95,39 +106,40 @@ describe("transactional billing schedule preparation", () => {
     expect(inserted[0]).not.toHaveProperty("deletedAt")
   })
 
-  it("rejects exceeding net quoted value before any mutation", async () => {
+  it("rejects exceeding BOM total before any mutation", async () => {
     const db = database({ subtotal: "20" })
-    await expect(saveBillingSchedule(db.tx, { funnelId: "funnel", rows: [row] })).rejects.toThrow("exceeds")
+    await expect(saveBillingSchedule(db.tx, { funnelId: "funnel", quotationId: "quote", rows: [row] })).rejects.toThrow("exceeds")
     expect(db.update).not.toHaveBeenCalled()
   })
 
   it("rejects product lines from another quotation when specified", async () => {
     const db = database({ lines: [], subtotal: "50" })
-    await expect(saveBillingSchedule(db.tx, { funnelId: "funnel", rows: [row] })).rejects.toThrow("does not belong")
+    await expect(saveBillingSchedule(db.tx, { funnelId: "funnel", quotationId: "quote", rows: [row] })).rejects.toThrow("does not belong")
     expect(db.update).not.toHaveBeenCalled()
   })
 
   it("preserves financially linked history", async () => {
     const db = database({ financeMockEmpty: true, subtotal: "50" })
-    await expect(saveBillingSchedule(db.tx, { funnelId: "funnel", rows: [row] })).rejects.toThrow("only allow")
+    await expect(saveBillingSchedule(db.tx, { funnelId: "funnel", quotationId: "quote", rows: [row] })).rejects.toThrow("only allow")
     expect(db.update).not.toHaveBeenCalled()
   })
 
   it("rejects under-allocation before changing any rows", async () => {
     const db = database()
-    await expect(saveBillingSchedule(db.tx, { funnelId: "funnel", rows: [row] })).rejects.toThrow("must equal")
+    await expect(saveBillingSchedule(db.tx, { funnelId: "funnel", quotationId: "quote", rows: [row] })).rejects.toThrow("must equal")
     expect(db.update).not.toHaveBeenCalled()
     expect(db.inserted).not.toHaveBeenCalled()
   })
 
-  it("enforces 3-way match when funnel product rows exist", async () => {
+  it("reconciles against BOM total excluding tax even when quote subtotal differs", async () => {
     const db = database({ subtotal: "100", productCount: 1, productTotal: "90.00" })
     await expect(
       saveBillingSchedule(db.tx, {
         funnelId: "funnel",
+        quotationId: "quote",
         rows: [{ ...row, quotationLineItemId: null, amount: "100.00" }],
       })
-    ).rejects.toThrow("BOM total must equal")
+    ).rejects.toThrow("exceeds BOM total")
     expect(db.update).not.toHaveBeenCalled()
     expect(db.inserted).not.toHaveBeenCalled()
   })

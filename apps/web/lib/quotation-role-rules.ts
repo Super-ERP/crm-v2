@@ -5,7 +5,7 @@
  * past its Valid Until date with a warning. Everyone else edits drafts only
  * (a sent quotation is locked) and is blocked once Valid Until has passed.
  */
-const FREELY_EDITABLE = ["draft", "approved", "sent"] as const
+const FREELY_EDITABLE = ["draft", "approved"] as const
 
 export function canEditQuotationAtStatus(status: string, manageAny: boolean): boolean {
   return manageAny ? (FREELY_EDITABLE as readonly string[]).includes(status) : status === "draft"
@@ -13,8 +13,8 @@ export function canEditQuotationAtStatus(status: string, manageAny: boolean): bo
 
 export function quotationEditBlockedMessage(manageAny: boolean): string {
   return manageAny
-    ? "Only draft, approved or sent quotations can be edited. Recall a pending approval first."
-    : "Only draft quotations can be edited. Ask Sales Admin to change a sent quotation."
+    ? "Only draft or approved quotations can be edited. Recall a pending approval first."
+    : "Only draft quotations can be edited. Ask Sales Admin to change an approved quotation."
 }
 
 /** Valid Until has passed (dates are YYYY-MM-DD in Malaysia time). */
@@ -23,9 +23,9 @@ export function isQuotationLapsed(validUntil: string | null | undefined, today: 
 }
 
 /** Error for a lapsed quotation, or null when the action may go ahead. */
-export function lapsedQuotationBlocker(validUntil: string | null | undefined, today: string, manageAny: boolean, action: "sent" | "won"): string | null {
+export function lapsedQuotationBlocker(validUntil: string | null | undefined, today: string, manageAny: boolean, action: "won" = "won"): string | null {
   if (!isQuotationLapsed(validUntil, today) || manageAny) return null
-  return `This quotation's Valid Until date (${validUntil}) has passed, so it can't be ${action}. Use Return to Draft (approved) or Create revision (sent), set a new Valid Until date and get it approved, or ask Sales Admin.`
+  return `This quotation's Valid Until date (${validUntil}) has passed, so it can't be marked as ${action}. Use Return to Draft, set a new Valid Until date and get it approved, or ask Sales Admin.`
 }
 
 /**

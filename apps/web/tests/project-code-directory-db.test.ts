@@ -50,7 +50,7 @@ const url = process.env.TEST_DATABASE_ADMIN_URL
     await client`insert into quotations values (${quotation}, 'qm', 'Q-1', ${active}, ${reseller}, ${contact}, null)`
     await client`insert into projects values (${delivery}, 'qm', 'Delivery', 'A/a & #1', ${active}, ${account}, 'rep', null)`
     await client.unsafe(`
-      alter table funnels add column amount numeric, add column primary_quotation_id uuid, add column estimated_amount numeric default 1000, add column currency text default 'MYR', add column expected_close_date date;
+      alter table funnels add column amount numeric, add column estimated_amount numeric default 1000, add column currency text default 'MYR', add column expected_close_date date;
       alter table quotations add column status text default 'draft', add column subtotal numeric default 1000, add column discount_total numeric default 0, add column total numeric default 1000, add column currency text default 'MYR';
       alter table accounts add column code text;
       alter table persons add column email text, add column title text;

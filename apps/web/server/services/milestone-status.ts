@@ -17,8 +17,6 @@ export async function milestoneContextForFunnel(
       stageCode: pipelineStages.code,
       stageKind: pipelineStages.kind,
       funnelStatus: funnels.status,
-      primaryQuotationId: funnels.primaryQuotationId,
-      dealScopeMode: sql<string>`coalesce(to_jsonb(${funnels}) ->> 'deal_scope_mode', 'synced')`,
     })
     .from(funnels)
     .innerJoin(pipelineStages, eq(funnels.currentStageId, pipelineStages.id))
@@ -58,44 +56,37 @@ export async function milestoneContextForFunnel(
   }
 
   let value: string
-  if (wonQuotes.length === 1 && funnel.dealScopeMode !== "independent") {
-    value = quoteNet(wonQuotes[0])
-  } else {
-    let scopeTotalCents = 0
-    const [hasScopeTable] = await tx.execute<{ exists: boolean }>(
-      sql`select exists(select 1 from information_schema.tables where table_schema = current_schema() and table_name = 'opportunity_products') as "exists"`
+  let scopeTotalCents = 0
+  const [hasScopeTable] = await tx.execute<{ exists: boolean }>(
+    sql`select exists(select 1 from information_schema.tables where table_schema = current_schema() and table_name = 'opportunity_products') as "exists"`
+  )
+  if (hasScopeTable?.exists) {
+    const [scopeAgg] = await tx.execute<{ n: number; total: string }>(
+      sql`select count(*)::int as n, coalesce(sum(total_price), 0)::text as total from opportunity_products where tenant_id = ${funnel.tenantId} and funnel_id = ${funnelId}`
     )
-    if (hasScopeTable?.exists) {
-      const [scopeAgg] = await tx.execute<{ n: number; total: string }>(
-        sql`select count(*)::int as n, coalesce(sum(total_price), 0)::text as total from opportunity_products where tenant_id = ${funnel.tenantId} and funnel_id = ${funnelId}`
-      )
-      if (scopeAgg && scopeAgg.n > 0) {
-        scopeTotalCents = Math.round(Number(scopeAgg.total || 0) * 100)
-      }
+    if (scopeAgg && scopeAgg.n > 0) {
+      scopeTotalCents = Math.round(Number(scopeAgg.total || 0) * 100)
     }
-    if (scopeTotalCents > 0) {
-      value = (scopeTotalCents / 100).toFixed(2)
-    } else if (wonQuotes.length > 0) {
-      const wonCents = wonQuotes.reduce(
-        (sum, q) => sum + Math.round(Number(quoteNet({ subtotal: q.subtotal ?? "0", discountTotal: q.discountTotal ?? "0" })) * 100),
-        0
-      )
-      value = (wonCents / 100).toFixed(2)
-    } else {
-      const [msAgg] = await tx
-        .select({ total: sql<string>`coalesce(sum(${paymentMilestones.amount}), 0)::text` })
-        .from(paymentMilestones)
-        .where(and(eq(paymentMilestones.funnelId, funnelId), isNull(paymentMilestones.deletedAt)))
-      value = (Math.round(Number(msAgg?.total ?? 0) * 100) / 100).toFixed(2)
-    }
+  }
+  if (scopeTotalCents > 0) {
+    value = (scopeTotalCents / 100).toFixed(2)
+  } else if (wonQuotes.length > 0) {
+    const wonCents = wonQuotes.reduce(
+      (sum, q) => sum + Math.round(Number(quoteNet({ subtotal: q.subtotal ?? "0", discountTotal: q.discountTotal ?? "0" })) * 100),
+      0
+    )
+    value = (wonCents / 100).toFixed(2)
+  } else {
+    const [msAgg] = await tx
+      .select({ total: sql<string>`coalesce(sum(${paymentMilestones.amount}), 0)::text` })
+      .from(paymentMilestones)
+      .where(and(eq(paymentMilestones.funnelId, funnelId), isNull(paymentMilestones.deletedAt)))
+    value = (Math.round(Number(msAgg?.total ?? 0) * 100) / 100).toFixed(2)
   }
 
   return {
     status: "pending_invoicing" as const,
-    quotationId:
-      wonQuotes.length === 1
-        ? wonQuotes[0].id
-        : (funnel.primaryQuotationId ?? wonQuotes[0]?.id ?? null),
+    quotationId: wonQuotes[0]?.id ?? null,
     value,
   }
 }

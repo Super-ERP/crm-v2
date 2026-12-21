@@ -37,8 +37,8 @@ describe.skipIf(!url)('commit setup transaction',()=>{
   await pg`insert into pipeline_stages(id,tenant_id,pipeline_id,name,code,kind,sort_order) values(${early},${tenant},${pipeline},'Start','0e','OPEN',0),(${commit},${tenant},${pipeline},'Commit','4a','OPEN',4),(${won},${tenant},${pipeline},'Won','won','WON',5)`
   for(const [id,q] of [[funnel,quote],[other,quote2]]){
    await pg`insert into funnels(id,tenant_id,opportunity_id,name,account_id,pipeline_id,current_stage_id,owner_member_id,currency,product_type_code,project_natures) values(${id},${tenant},${parent},'Deal',${account},${pipeline},${early},'commit-owner','MYR','L','["L"]')`
-   await pg`insert into quotations(id,tenant_id,funnel_id,quote_number,status,subtotal,tax_total,total,currency) values(${q},${tenant},${id},${q},'approved',100,8,108,'MYR')`
-   await pg`update funnels set primary_quotation_id=${q} where id=${id}`
+   await pg`insert into opportunity_products(tenant_id,funnel_id,description,quantity,unit_price,discount,total_price,sort_order) values(${tenant},${id},'License',1,100,0,100,0)`
+   await pg`insert into quotations(id,tenant_id,funnel_id,quote_number,status,bom_version,subtotal,tax_total,total,currency) values(${q},${tenant},${id},${q},'approved',1,100,8,108,'MYR')`
   }
   runtime.run.mockImplementation(async(_tenant:string,work:(tx:Tx)=>unknown)=>drizzle(pg).transaction(async tx=>work(tx as unknown as Tx)))
  },60000)
@@ -69,18 +69,18 @@ describe.skipIf(!url)('commit setup transaction',()=>{
   await expect(drizzle(pg).transaction(tx=>assignFunnelProjectCode(tx as unknown as Tx,ctx,other,{mode:'existing',code:'NOT-FOUND'}))).rejects.toThrow('under this Funnel’s Account')
  })
  it('preserves product line identities through draft saves, detaches uninvoiced links, and rejects removing an invoiced billed source',async()=>{
-  const lineId=randomUUID()
-  await pg`insert into quotation_line_items(id,tenant_id,quotation_id,description,quantity,unit_price,line_subtotal,line_total) values(${lineId},${tenant},${quote},'License',1,100,100,108)`
+  const lineId=randomUUID(),line2Id=randomUUID(),bom1=randomUUID(),bom2=randomUUID()
+  await pg`insert into opportunity_products(id,tenant_id,funnel_id,description,quantity,unit_price,discount,total_price,sort_order) values(${bom1},${tenant},${funnel},'License',1,100,0,100,0),(${bom2},${tenant},${funnel},'Keep',1,100,0,100,1)`
+  await pg`insert into quotation_line_items(id,tenant_id,quotation_id,opportunity_product_id,description,quantity,unit_price,line_subtotal,line_total) values(${lineId},${tenant},${quote},${bom1},'License',1,100,100,108)`
   await pg`update payment_milestones set quotation_line_item_id=${lineId} where funnel_id=${funnel} and deleted_at is null`
-  const line={lineId,description:'License renewed',quantity:'1',unitPrice:'100',discountAmount:'0'}
+  const line={opportunityProductId:bom1,accountId:null,productId:null,projectNatureCode:null,uom:null,description:'License renewed',quantity:'1',unitPrice:'100',discountAmount:'0'}
   const totals=computeQuotation({lines:[line],ratePercent:8})
   const save=(lines:typeof line[])=>drizzle(pg).transaction(tx=>updateQuotationLines(tx as unknown as Tx,tenant,quote,lines,totals,null))
   expect(await save([line])).toEqual([lineId])
   expect((await pg`select distinct quotation_line_item_id from payment_milestones where funnel_id=${funnel} and deleted_at is null`)[0].quotation_line_item_id).toBe(lineId)
   // Decision 2 Option A+: uninvoiced milestone detaches cleanly when removing its line item; invoiced milestone blocks removal.
-  const line2Id=randomUUID()
-  await pg`insert into quotation_line_items(id,tenant_id,quotation_id,description,quantity,unit_price,line_subtotal,line_total) values(${line2Id},${tenant},${quote},'Keep',1,100,100,108)`
-  await expect(save([{lineId:line2Id,description:'Keep',quantity:'1',unitPrice:'100',discountAmount:'0'}])).resolves.toEqual([line2Id])
+  await pg`insert into quotation_line_items(id,tenant_id,quotation_id,opportunity_product_id,description,quantity,unit_price,line_subtotal,line_total) values(${line2Id},${tenant},${quote},${bom2},'Keep',1,100,100,108)`
+  await expect(save([{...line,opportunityProductId:bom2,description:'Keep'}])).resolves.toEqual([line2Id])
   expect((await pg`select distinct quotation_line_item_id from payment_milestones where funnel_id=${funnel} and deleted_at is null`)[0].quotation_line_item_id).toBeNull()
   await pg`update payment_milestones set quotation_line_item_id=${line2Id}, status='invoiced' where funnel_id=${funnel} and deleted_at is null`
   await expect(save([])).rejects.toThrow('invoiced or finance-locked')

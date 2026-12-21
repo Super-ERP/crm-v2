@@ -18,12 +18,12 @@ it("requires an explicit Funnel choice and links the chosen record rather than r
   act(() => select.props.onChange({target:{value:"chosen"}}))
   expect(view.root.findByType("a").props.href).toBe("/quotations/new?funnelId=chosen")
 })
-it("shows actual amount over estimate when present and falls back to explicit zero estimate when amount is null", () => {
-  act(() => { view=create(createElement(DealValue,{row:{estimatedAmount:"0",amount:"120",currency:"USD",primaryQuotationId:"q",primaryQuotationNumber:"Q100-2"}})) })
+it("shows actual BOM amount over estimate when present and falls back to explicit zero estimate when amount is null", () => {
+  act(() => { view=create(createElement(DealValue,{row:{estimatedAmount:"0",amount:"120",currency:"USD"}})) })
   expect(JSON.stringify(view.toJSON())).toContain("US$120.00")
-  expect(view.root.findByType("a").props.href).toBe("/quotations/q")
-  expect(view.root.findByType("a").children.join("")).toBe("From Q100-2")
-  act(() => view.update(createElement(DealValue,{row:{estimatedAmount:"0",amount:null,currency:"USD",primaryQuotationId:"q",primaryQuotationNumber:"Q100-2"}})))
+  expect(JSON.stringify(view.toJSON())).toContain("BOM")
+  expect(view.root.findAllByType("a")).toHaveLength(0)
+  act(() => view.update(createElement(DealValue,{row:{estimatedAmount:"0",amount:null,currency:"USD"}})))
   expect(JSON.stringify(view.toJSON())).toContain("US$0.00")
   expect(JSON.stringify(view.toJSON())).toContain("Estimated")
   expect(view.root.findAllByType("a")).toHaveLength(0)

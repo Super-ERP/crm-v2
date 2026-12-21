@@ -121,10 +121,9 @@ const group=(...children:unknown[])=>({kind:'group',id:randomUUID(),logic:'and',
    expect(one).toEqual({})
    const foreign=await projectRelationships(tx,{...ctx,tenantId:'other'},'accounts',[accountA],['related.milestones.count'],group())
    expect(foreign).toEqual({})
-   // A dated approved primary-quote plan is visible consistently before 4a; drafts are excluded.
+   // A dated approved quotation plan is visible consistently before 4a; drafts are excluded.
    await client`update pipeline_stages set code='3b' where id=${stage}`
    await client`update quotations set status='draft' where id=${quoteB}`
-   await client`update funnels set primary_quotation_id=${quoteB} where id=${funnelB}`
    await client`update payment_milestones set expected_invoice_month='December',expected_invoice_year=2026 where funnel_id=${funnelB}`
    const draftPrepared=await projectRelationships(tx,ctx,'accounts',[accountB],['related.milestones.count'],group())
    expect(draftPrepared[accountB]['related.milestones.count']).toBe(0)

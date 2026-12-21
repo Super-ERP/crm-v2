@@ -459,8 +459,7 @@ async function main() {
     k: string
     opp: string
     number: string
-    status: "draft" | "sent" | "won" | "rejected" | "expired" | "void"
-    isPrimary: boolean
+    status: "draft" | "approved" | "won" | "rejected" | "expired" | "void"
     sent?: boolean
     accepted?: boolean
     lines: QLine[]
@@ -470,7 +469,6 @@ async function main() {
       opp: "initech-audit",
       number: "Q-SMP-0001",
       status: "draft",
-      isPrimary: true,
       lines: [
         { description: "Security audit — discovery & scoping", quantity: 1, unitPrice: 12000 },
         { description: "Penetration testing", quantity: 1, unitPrice: 9000 },
@@ -480,8 +478,7 @@ async function main() {
       k: "umbrella-sent",
       opp: "umbrella-crm",
       number: "Q-SMP-0002",
-      status: "sent",
-      isPrimary: true,
+      status: "approved",
       sent: true,
       lines: [
         { description: "CRM platform licence (per seat / yr)", quantity: 50, unitPrice: 600 },
@@ -493,7 +490,6 @@ async function main() {
       opp: "stark-msp",
       number: "Q-SMP-0003",
       status: "won",
-      isPrimary: true,
       sent: true,
       accepted: true,
       lines: [
@@ -501,13 +497,11 @@ async function main() {
         { description: "Onboarding & environment setup", quantity: 1, unitPrice: 8000 },
       ],
     },
-    // accepted primary on the second Won deal
     {
       k: "initech-mssp-accepted",
       opp: "initech-mssp",
       number: "Q-SMP-0004",
       status: "won",
-      isPrimary: true,
       sent: true,
       accepted: true,
       lines: [
@@ -515,52 +509,44 @@ async function main() {
         { description: "SIEM onboarding & tuning", quantity: 1, unitPrice: 16000 },
       ],
     },
-    // sent, awaiting decision
     {
       k: "wayne-sent",
       opp: "wayne-analytics",
       number: "Q-SMP-0005",
-      status: "sent",
-      isPrimary: true,
+      status: "approved",
       sent: true,
       lines: [
         { description: "Analytics platform — build & deploy", quantity: 1, unitPrice: 78000 },
         { description: "Data pipeline integration", quantity: 1, unitPrice: 17000 },
       ],
     },
-    // rejected by the customer
     {
       k: "soylent-rejected",
       opp: "soylent-bi",
       number: "Q-SMP-0006",
       status: "rejected",
-      isPrimary: true,
       sent: true,
       lines: [
         { description: "BI dashboards — design & build", quantity: 1, unitPrice: 52000 },
         { description: "Training & handover", quantity: 2, unitPrice: 8000 },
       ],
     },
-    // lapsed past validity
     {
       k: "globex-expired",
       opp: "globex-expansion",
       number: "Q-SMP-0007",
       status: "expired",
-      isPrimary: true,
       sent: true,
       lines: [
         { description: "Platform expansion — additional modules", quantity: 1, unitPrice: 110000 },
         { description: "Capacity upgrade", quantity: 1, unitPrice: 20000 },
       ],
     },
-    // a superseded revision sitting alongside the SENT primary on Umbrella (non-primary)
     {
       k: "umbrella-revised",
       opp: "umbrella-crm",
       number: "Q-SMP-0008",
       status: "void",
-      isPrimary: false,
       lines: [
         { description: "CRM platform licence (revised seat count)", quantity: 40, unitPrice: 600 },
       ],
@@ -576,7 +562,7 @@ async function main() {
         funnelId: oppId(q.opp),
         quoteNumber: q.number,
         version: 1,
-        isPrimary: q.isPrimary,
+        bomVersion: 1,
         // Seed void quotes as draft first so guard_inactive_record_parent allows line items.
         status: q.status === "void" ? "draft" : q.status,
         currency: DEMO_CURRENCY,
@@ -628,15 +614,7 @@ async function main() {
       }
     }
   }
-  // point each won opportunity at its accepted primary quote
-  await db
-    .update(funnels)
-    .set({ primaryQuotationId: quoteId("stark-accepted") })
-    .where(eq(funnels.id, oppId("stark-msp")))
-  await db
-    .update(funnels)
-    .set({ primaryQuotationId: quoteId("initech-mssp-accepted") })
-    .where(eq(funnels.id, oppId("initech-mssp")))
+  // BOM-driven seed: no primary_quotation_id pointer needed.
 
   // ── 6. project off the accepted quote (won deal) ───────────────────────────
   // Only when the projects plugin is enabled — otherwise a core-only seed would

@@ -275,7 +275,8 @@ describe.skipIf(!url)("0116 -> 0129 migration upgrade & reseller attribution fix
     ])
   })
 
-  it("keeps out-of-family Reseller billTo off Partial/Addendum milestones & BOM while preserving in-family Subaccount attribution", async () => {
+  it("keeps out-of-family Reseller billTo off Partial/Addendum milestones while preserving in-family Subaccount attribution", async () => {
+    await runMigrationsRange(130, 133)
     const today = toDateString()
     const funnelId = randomUUID()
     const qBaseId = randomUUID()
@@ -286,13 +287,11 @@ describe.skipIf(!url)("0116 -> 0129 migration upgrade & reseller attribution fix
     await pg`INSERT INTO funnels(id, tenant_id, opportunity_id, account_id, pipeline_id, current_stage_id, owner_member_id, name, status, amount, currency, product_type_code, project_natures, project_code)
       VALUES (${funnelId}, ${tenant}, ${oppId}, ${zurichId}, ${pipelineId}, ${st4aId}, ${memberId}, 'Multi-Realised Reseller Test', 'open', 10000, 'MYR', 'L', '["L"]'::jsonb, 'ZUR-L-26-001')`
 
-    await pg`INSERT INTO quotations(id, tenant_id, funnel_id, quote_number, version, is_primary, status, currency, quote_date, subtotal, discount_total, tax_total, total, bill_to_account_id) VALUES
-      (${qBaseId}, ${tenant}, ${funnelId}, 'Q10500-1', 1, true, 'sent', 'MYR', ${today}, 10000, 0, 0, 10000, ${zurichId}),
-      (${qPartialResellerId}, ${tenant}, ${funnelId}, 'Q10501-1', 1, false, 'sent', 'MYR', ${today}, 4000, 0, 0, 4000, ${psmbId}),
-      (${qAddendumResellerId}, ${tenant}, ${funnelId}, 'Q10502-1', 1, false, 'sent', 'MYR', ${today}, 2500, 0, 0, 2500, ${psmbId}),
-      (${qAddendumBranchId}, ${tenant}, ${funnelId}, 'Q10503-1', 1, false, 'sent', 'MYR', ${today}, 3000, 0, 0, 3000, ${zurichBranchId})`
-
-    await pg`UPDATE funnels SET primary_quotation_id = ${qBaseId} WHERE id = ${funnelId}`
+    await pg`INSERT INTO quotations(id, tenant_id, funnel_id, quote_number, version, status, currency, quote_date, subtotal, discount_total, tax_total, total, bill_to_account_id) VALUES
+      (${qBaseId}, ${tenant}, ${funnelId}, 'Q10500-1', 1, 'approved', 'MYR', ${today}, 10000, 0, 0, 10000, ${zurichId}),
+      (${qPartialResellerId}, ${tenant}, ${funnelId}, 'Q10501-1', 1, 'approved', 'MYR', ${today}, 4000, 0, 0, 4000, ${psmbId}),
+      (${qAddendumResellerId}, ${tenant}, ${funnelId}, 'Q10502-1', 1, 'approved', 'MYR', ${today}, 2500, 0, 0, 2500, ${psmbId}),
+      (${qAddendumBranchId}, ${tenant}, ${funnelId}, 'Q10503-1', 1, 'approved', 'MYR', ${today}, 3000, 0, 0, 3000, ${zurichBranchId})`
 
     await pg`INSERT INTO opportunity_products(tenant_id, funnel_id, product_id, description, quantity, unit_price, total_price, sort_order)
       VALUES (${tenant}, ${funnelId}, ${prodId}, 'Baseline BOM', 10, 1000, 10000, 0)`
@@ -341,7 +340,7 @@ describe.skipIf(!url)("0116 -> 0129 migration upgrade & reseller attribution fix
       })
     })
 
-    // 2. Mark Reseller Addendum quote Won -> appended opportunity_products and seeded milestone keep account_id = NULL
+    // 2. Mark Reseller Addendum quote Won -> seeded milestone keeps account_id = NULL (never PSMB)
     await runtime.run(tenant, async (tx: Tx) => {
       await markQuotationWon(tx, fullCtx, {
         quotationId: qAddendumResellerId,
@@ -353,11 +352,6 @@ describe.skipIf(!url)("0116 -> 0129 migration upgrade & reseller attribution fix
         source: "manual",
       })
     })
-
-    const [resellerProd] = await pg<{ account_id: string | null }[]>`
-      SELECT account_id FROM opportunity_products WHERE funnel_id = ${funnelId} AND quotation_id = ${qAddendumResellerId}
-    `
-    expect(resellerProd.account_id).toBeNull()
 
     const [resellerMs] = await pg<{ account_id: string | null }[]>`
       SELECT account_id FROM payment_milestones WHERE funnel_id = ${funnelId} AND quotation_id = ${qAddendumResellerId} AND deleted_at IS NULL
@@ -377,17 +371,12 @@ describe.skipIf(!url)("0116 -> 0129 migration upgrade & reseller attribution fix
       })
     })
 
-    const [branchProd] = await pg<{ account_id: string | null }[]>`
-      SELECT account_id FROM opportunity_products WHERE funnel_id = ${funnelId} AND quotation_id = ${qAddendumBranchId}
-    `
-    expect(branchProd.account_id).toBe(zurichBranchId)
-
     const [branchMs] = await pg<{ account_id: string | null }[]>`
       SELECT account_id FROM payment_milestones WHERE funnel_id = ${funnelId} AND quotation_id = ${qAddendumBranchId} AND deleted_at IS NULL
     `
     expect(branchMs.account_id).toBe(zurichBranchId)
 
-    // 4. Subsequent BOM save & Billing Schedule save with all rows must succeed without throwing
+    // 4. Subsequent BOM save & Billing Schedule save matching BOM total succeed cleanly
     const allProds = await pg<{
       id: string
       account_id: string | null
@@ -408,18 +397,22 @@ describe.skipIf(!url)("0116 -> 0129 migration upgrade & reseller attribution fix
         tx,
         fullCtx,
         funnelId,
-        allProds.map((p) => ({
-          id: p.id,
-          accountId: p.account_id,
-          productId: p.product_id,
-          projectNatureCode: p.project_nature_code,
-          description: p.description,
-          uom: p.uom,
-          quantity: p.quantity,
-          unitPrice: p.unit_price,
-          discount: p.discount,
-          totalPrice: p.total_price,
-        }))
+        [
+          ...allProds.map((p) => ({
+            id: p.id,
+            accountId: p.account_id,
+            productId: p.product_id,
+            projectNatureCode: p.project_nature_code,
+            description: p.description,
+            uom: p.uom,
+            quantity: p.quantity,
+            unitPrice: p.unit_price,
+            discount: p.discount,
+            totalPrice: p.total_price,
+          })),
+          { accountId: null, productId: prodId, description: "Reseller Addendum Scope", quantity: "1", unitPrice: "2500.00", discount: "0" },
+          { accountId: zurichBranchId, productId: prodId, description: "Branch Addendum Scope", quantity: "1", unitPrice: "3000.00", discount: "0" },
+        ]
       )
     })
 
