@@ -1,11 +1,9 @@
-import { randomBytes, randomUUID } from "node:crypto"
-import { resolve } from "node:path"
-import postgres from "postgres"
+import { randomUUID } from "node:crypto"
 import { drizzle } from "drizzle-orm/postgres-js"
-import { migrate } from "drizzle-orm/postgres-js/migrator"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import type { Tx } from "@/db"
 import type { ServerContext } from "@/lib/server-context"
+import { createIsolatedMigratedDb, type IsolatedMigratedDb } from "./_helpers/pg-test"
 
 vi.mock("@/server/audit", () => ({ writeAudit: vi.fn() }))
 vi.mock("@/server/services/activity", () => ({ logActivity: vi.fn() }))
@@ -15,9 +13,8 @@ import { saveFunnelProducts, type FunnelProductInput } from "@/server/services/f
 const url = process.env.TEST_DATABASE_ADMIN_URL
 
 describe.skipIf(!url)("BOM save smart quotation auto-revision in PostgreSQL", () => {
-  let admin: ReturnType<typeof postgres>
-  let pg: ReturnType<typeof postgres>
-  let dbName: string
+  let dbHandle: IsolatedMigratedDb
+  let pg: IsolatedMigratedDb["pg"]
   const tenant = randomUUID()
   const parentId = randomUUID()
   const subAId = randomUUID()
@@ -69,14 +66,8 @@ describe.skipIf(!url)("BOM save smart quotation auto-revision in PostgreSQL", ()
   }
 
   beforeAll(async () => {
-    const uri = new URL(url!)
-    uri.pathname = "/postgres"
-    admin = postgres(uri.toString(), { max: 1 })
-    dbName = "crm_bom_rev_" + randomBytes(5).toString("hex")
-    await admin.unsafe(`CREATE DATABASE "${dbName}"`)
-    uri.pathname = "/" + dbName
-    pg = postgres(uri.toString(), { max: 2 })
-    await migrate(drizzle(pg), { migrationsFolder: resolve(process.cwd(), "db/migrations") })
+    dbHandle = await createIsolatedMigratedDb("bom_rev", { max: 2 })
+    pg = dbHandle.pg
     await pg`INSERT INTO organization(id, name, slug) VALUES (${tenant}, 'BOM Rev Org', ${tenant})`
     await pg`INSERT INTO "user"(id, name, email) VALUES ('rep-user', 'Rep', 'rep@bomrev.invalid')`
     await pg`INSERT INTO member(id, organization_id, user_id) VALUES ('rep', ${tenant}, 'rep-user')`
@@ -93,11 +84,7 @@ describe.skipIf(!url)("BOM save smart quotation auto-revision in PostgreSQL", ()
     await pg`INSERT INTO products(id, tenant_id, name, product_code) VALUES (${prodA}, ${tenant}, 'Training', 'TRN'), (${prodB}, ${tenant}, 'PS', 'PS')`
   }, 60000)
 
-  afterAll(async () => {
-    await pg?.end()
-    if (dbName) await admin.unsafe(`DROP DATABASE "${dbName}" WITH (FORCE)`)
-    await admin?.end()
-  })
+  afterAll(() => dbHandle?.cleanup())
 
   it("revises only the affected split approved quote, preserves the untouched quote, and keeps old status approved", async () => {
     const funnelId = await makeFunnel()

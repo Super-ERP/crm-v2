@@ -1,13 +1,11 @@
-import { randomUUID, randomBytes } from "node:crypto"
-import { resolve } from "node:path"
-import postgres from "postgres"
+import { randomUUID } from "node:crypto"
 import { drizzle } from "drizzle-orm/postgres-js"
-import { migrate } from "drizzle-orm/postgres-js/migrator"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { and, eq } from "drizzle-orm"
 import type { Tx } from "@/db"
 import type { ServerContext } from "@/lib/server-context"
 import { accounts, paymentMilestones } from "@/db/schema"
+import { createIsolatedMigratedDb, type IsolatedMigratedDb } from "./_helpers/pg-test"
 
 const runtime = vi.hoisted(() => ({ tx: null as unknown as Tx, ctx: null as unknown as ServerContext, run: vi.fn() }))
 vi.mock("@/db", () => ({ db: {}, runInTenant: runtime.run }))
@@ -39,9 +37,8 @@ import { requestStageAdvance } from "@/server/services/stage"
 const url = process.env.TEST_DATABASE_ADMIN_URL
 
 describe.skipIf(!url)("quotation subaccounts, JIE-18 numbering & family attribution in PostgreSQL", () => {
-  let admin: ReturnType<typeof postgres>
-  let pg: ReturnType<typeof postgres>
-  let dbName: string
+  let dbHandle: IsolatedMigratedDb
+  let pg: IsolatedMigratedDb["pg"]
 
   const tenant = randomUUID()
   const parentId = randomUUID()
@@ -66,14 +63,8 @@ describe.skipIf(!url)("quotation subaccounts, JIE-18 numbering & family attribut
   } as unknown as ServerContext
 
   beforeAll(async () => {
-    const uri = new URL(url!)
-    uri.pathname = "/postgres"
-    admin = postgres(uri.toString(), { max: 1 })
-    dbName = "crm_qsub_" + randomBytes(5).toString("hex")
-    await admin.unsafe(`CREATE DATABASE "${dbName}"`)
-    uri.pathname = "/" + dbName
-    pg = postgres(uri.toString(), { max: 2 })
-    await migrate(drizzle(pg), { migrationsFolder: resolve(process.cwd(), "db/migrations") })
+    dbHandle = await createIsolatedMigratedDb("qsub", { max: 2 })
+    pg = dbHandle.pg
 
     await pg`INSERT INTO organization(id, name, slug) VALUES (${tenant}, 'QSub Org', ${tenant})`
     await pg`INSERT INTO "user"(id, name, email) VALUES ('rep-user', 'Rep', 'rep@example.invalid')`
@@ -110,11 +101,7 @@ describe.skipIf(!url)("quotation subaccounts, JIE-18 numbering & family attribut
     )
   }, 60000)
 
-  afterAll(async () => {
-    await pg?.end()
-    if (dbName) await admin.unsafe(`DROP DATABASE "${dbName}" WITH (FORCE)`)
-    await admin?.end()
-  })
+  afterAll(() => dbHandle?.cleanup())
 
   it("allocates JIE-18 suffixes via billToAccountId or attentionContactId and enforces family line subaccounts & Won customer sync", async () => {
     const db = drizzle(pg)

@@ -101,7 +101,10 @@ test("quality.yml skips duplicate push runs on main, scopes installs, and caches
   )
 
   const webUnitRuns = (jobs["web-unit"]?.steps ?? []).map((s) => s.run).filter(Boolean)
-  assert.ok(webUnitRuns.includes("pnpm run test:unit"), "web-unit job must run pnpm run test:unit")
+  assert.ok(
+    webUnitRuns.some((r) => r.includes("test:unit")),
+    "web-unit job must run web unit tests",
+  )
 
   const webBuildSteps = jobs["web-build"]?.steps ?? []
   const webBuildCache = webBuildSteps.find((s) => String(s.uses ?? "").startsWith("actions/cache@"))

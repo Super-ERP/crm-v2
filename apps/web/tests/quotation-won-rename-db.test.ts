@@ -1,40 +1,27 @@
 import { readFileSync } from "node:fs"
-import { randomBytes, randomUUID } from "node:crypto"
+import { randomUUID } from "node:crypto"
 import { resolve } from "node:path"
-import postgres from "postgres"
-import { drizzle } from "drizzle-orm/postgres-js"
-import { migrate } from "drizzle-orm/postgres-js/migrator"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { createIsolatedMigratedDb, type IsolatedMigratedDb } from "./_helpers/pg-test"
 
 const url = process.env.TEST_DATABASE_ADMIN_URL
 
 // JIE-113: quotation status "accepted" becomes "won". intercompany_response
 // keeps its own accepted/declined values.
 describe.skipIf(!url)("0122 quotation won rename migration in PostgreSQL", () => {
-  let admin: ReturnType<typeof postgres>
-  let pg: ReturnType<typeof postgres>
-  let dbName: string
+  let dbHandle: IsolatedMigratedDb
+  let pg: IsolatedMigratedDb["pg"]
   const tenant = randomUUID()
 
   beforeAll(async () => {
-    const uri = new URL(url!)
-    uri.pathname = "/postgres"
-    admin = postgres(uri.toString(), { max: 1 })
-    dbName = "crm_won_" + randomBytes(5).toString("hex")
-    await admin.unsafe(`CREATE DATABASE "${dbName}"`)
-    uri.pathname = "/" + dbName
-    pg = postgres(uri.toString(), { max: 1 })
-    await migrate(drizzle(pg), { migrationsFolder: resolve(process.cwd(), "db/migrations") })
+    dbHandle = await createIsolatedMigratedDb("won_rename", { max: 1 })
+    pg = dbHandle.pg
     await pg`INSERT INTO organization(id, name, slug) VALUES (${tenant}, 'Won Org', ${tenant})`
     await pg`INSERT INTO "user"(id, name, email) VALUES ('won-user', 'Rep', 'rep@won.invalid')`
     await pg`INSERT INTO member(id, organization_id, user_id) VALUES ('won-rep', ${tenant}, 'won-user')`
   }, 60000)
 
-  afterAll(async () => {
-    await pg?.end()
-    if (dbName) await admin.unsafe(`DROP DATABASE "${dbName}" WITH (FORCE)`)
-    await admin?.end()
-  })
+  afterAll(() => dbHandle?.cleanup())
 
   it("renames quotation_status accepted to won and keeps the rows", async () => {
     const [{ r }] = await pg<{ r: string }[]>`select enum_range(null::quotation_status)::text as r`
