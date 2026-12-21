@@ -170,7 +170,7 @@ export function PaymentMilestoneDetailBody({
               </div>
             )}
             {canViewQuote && milestone.quotationId ? <Link className="link text-sm" href={`/quotations/${milestone.quotationId}?tab=milestones`}>Edit payment plan</Link> : null}
-            {historyLocked ? <p className="text-xs text-muted-foreground">Finance history is locked. Expected invoice month/year and Deal Scope item can still be updated.</p> : null}
+            {historyLocked ? <p className="text-xs text-muted-foreground">Finance history is locked. Expected invoice month/year and BOM item can still be updated.</p> : null}
           </CardContent>
         </Card>
 
@@ -326,7 +326,7 @@ export function PaymentMilestoneDetailBody({
                   <FieldRow label="Expected invoice year">
                     {canEditPeriod ? <InlineValue type="number" value={String(milestone.expectedInvoiceYear ?? "")} display={milestone.expectedInvoiceYear ?? "Not set"} onSave={year => saveField({ expectedInvoiceYear: Number(year) })} /> : milestone.expectedInvoiceYear || "Not set"}
                   </FieldRow>
-                  <FieldRow label="Deal Scope item">
+                  <FieldRow label="BOM item">
                     {canManage && editor.editing && productOptions.length > 0 ? (
                       <Select
                         value={milestone.opportunityProductId || "__none__"}
@@ -336,7 +336,7 @@ export function PaymentMilestoneDetailBody({
                           ...productOptions.map((prod) => ({ value: prod.id, label: prod.description })),
                         ]}
                       >
-                        <SelectTrigger width="full" aria-label="Deal Scope item">
+                        <SelectTrigger width="full" aria-label="BOM item">
                           <SelectValue placeholder="Whole deal (flexible)" />
                         </SelectTrigger>
                         <SelectContent alignItemWithTrigger={false}>

@@ -123,6 +123,7 @@ export function OpportunitiesTable({
   filterOptions,
   leading,
   toolbar,
+  scopedOwnerId,
   renderBoard,
 }: {
   initialPage: { rows: OpportunityListRow[]; total: number }
@@ -135,13 +136,27 @@ export function OpportunitiesTable({
   }
   leading?: React.ReactNode
   toolbar?: React.ReactNode
+  scopedOwnerId?: string | null
   renderBoard?: (rows: OpportunityListRow[], query: ServerTableQuery) => React.ReactNode
 }) {
+  const loadPage = (query: ServerTableQuery) =>
+    listFunnelPage(
+      scopedOwnerId
+        ? {
+            ...query,
+            filters: [
+              ...(query.filters ?? []).filter((f) => f.id !== "ownerMemberId"),
+              { id: "ownerMemberId", value: { type: "relation", value: [scopedOwnerId] } },
+            ],
+          }
+        : query
+    )
+
   return (
     <DataTable
       columns={columns}
       data={initialPage.rows}
-      server={{ total: initialPage.total, loadPage: listFunnelPage }}
+      server={{ total: initialPage.total, loadPage }}
       emptyMessage="No deals yet."
       leading={leading}
       toolbar={toolbar}

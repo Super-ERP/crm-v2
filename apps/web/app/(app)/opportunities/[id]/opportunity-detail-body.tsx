@@ -371,7 +371,7 @@ export function OpportunityDetailBody({
             <FieldRow inline label="Deal value total (excl. tax)">
               <span className="font-semibold tabular-nums">
                 {formatOpportunityEstimatedTotals(o.estimatedTotalsByCurrency, o.currency)}
-                <span className="mt-1 block text-xs font-normal text-muted-foreground">All Funnels in this Opportunity, by currency: Deal Scope or primary quotation net; manual estimate if neither exists. Includes Won, excludes Lost.</span>
+                <span className="mt-1 block text-xs font-normal text-muted-foreground">All Funnels in this Opportunity, by currency: BOM or primary quotation net; manual estimate if neither exists. Includes Won, excludes Lost.</span>
               </span>
             </FieldRow>
           </CardContent>

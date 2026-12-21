@@ -133,6 +133,32 @@ function DraggableCard({
   )
 }
 
+function kindTopBorder(kind: string) {
+  switch (kind) {
+    case "WON":
+      return "border-t-2 border-t-success"
+    case "LOST":
+      return "border-t-2 border-t-destructive/60"
+    case "PARKED":
+      return "border-t-2 border-t-warning/70"
+    default:
+      return "border-t-2 border-t-primary/60"
+  }
+}
+
+/** Order Kanban columns with Closed Won first, then open stages descending (4a → 0e), then KIV & Closed Lost. */
+export function orderBoardStages<T extends { kind: string; sortOrder: number }>(stages: readonly T[]): T[] {
+  const rank = (kind: string) =>
+    kind === "WON" ? 0 : kind === "OPEN" ? 1 : kind === "PARKED" ? 2 : 3
+  return [...stages].sort((a, b) => {
+    const ra = rank(a.kind)
+    const rb = rank(b.kind)
+    if (ra !== rb) return ra - rb
+    if (a.kind === "OPEN" && b.kind === "OPEN") return b.sortOrder - a.sortOrder
+    return a.sortOrder - b.sortOrder
+  })
+}
+
 function StageColumn({
   stage,
   cards,
@@ -166,26 +192,29 @@ function StageColumn({
     <div
       ref={setNodeRef}
       className={cn(
-        "flex w-72 shrink-0 flex-col gap-3 rounded-lg bg-muted/40 p-3 transition-colors",
+        "flex w-72 shrink-0 flex-col gap-2.5 rounded-lg border bg-muted/35 p-3 transition-colors",
+        kindTopBorder(stage.kind),
         isOver && "bg-primary/10 ring-2 ring-primary/40"
       )}
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className={cn("size-2 shrink-0 rounded-full", kindAccent(stage.kind))} />
-          <span className="min-w-0 truncate text-sm font-medium" title={stage.name}>{stage.name}</span>
+          <span className="min-w-0 truncate text-sm font-semibold" title={stage.name}>{stage.name}</span>
           <span className="shrink-0 text-xs text-muted-foreground">
             {formatPercent(stage.probability)}
           </span>
         </div>
-        <span className="rounded-full bg-background px-2 py-0.5 text-xs text-muted-foreground tabular-nums">
+        <span className="rounded-full bg-background px-2 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
           {total}
         </span>
       </div>
 
-      <div className="text-xs text-muted-foreground tabular-nums">
-        <p title="Deal value (excl. tax) across all matching deals in this stage">Total (excl. tax)</p>
-        {valueTotalsByCurrency.length ? valueTotalsByCurrency.map(bucket => <p key={bucket.currency}>{formatMoney(bucket.total, bucket.currency)}</p>) : <p>—</p>}
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 border-b border-border/50 pb-2 text-xs text-muted-foreground tabular-nums">
+        <span title="Deal value (excl. tax) across all matching deals in this stage">Total (excl. tax)</span>
+        <div className="text-right font-medium text-foreground/85">
+          {valueTotalsByCurrency.length ? valueTotalsByCurrency.map(bucket => <p key={bucket.currency}>{formatMoney(bucket.total, bucket.currency)}</p>) : <p className="text-muted-foreground">—</p>}
+        </div>
       </div>
 
       <div className="flex min-h-2 flex-col gap-2">
@@ -275,10 +304,7 @@ export function OpportunitiesBoard({
     null
 
   const stages = React.useMemo(
-    () =>
-      defaultFunnel
-        ? [...defaultFunnel.stages].sort((a, b) => a.sortOrder - b.sortOrder)
-        : [],
+    () => (defaultFunnel ? orderBoardStages(defaultFunnel.stages) : []),
     [defaultFunnel]
   )
   const activeSortId = query.sorting[0]?.id

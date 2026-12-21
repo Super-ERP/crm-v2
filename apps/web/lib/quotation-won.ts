@@ -203,7 +203,7 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
       add(
         "warning",
         "existing_realised",
-        `${hasFull.quoteNumber} is already marked Full Realised on this Funnel. Confirm this quotation is part of that Deal Scope (or Undo Won on ${hasFull.quoteNumber} if it was only an estimation).`
+        `${hasFull.quoteNumber} is already marked Full Realised on this Funnel. Confirm this quotation is part of that BOM (or Undo Won on ${hasFull.quoteNumber} if it was only an estimation).`
       )
     } else {
       add(
@@ -213,7 +213,7 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
       )
     }
   } else if (realisationKind === "addendum" && !funnelOnly) {
-    add("info", "existing_realised", "Adds this quotation’s line items to Deal Scope and grows the Funnel value.")
+    add("info", "existing_realised", "Adds this quotation’s line items to BOM and grows the Funnel value.")
   }
 
   // Only an open Funnel moves; an already Closed Won one needs neither the stage nor the right.
@@ -235,11 +235,11 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
     add("blocker", "billing_mismatch", i.milestones.plannedAgainst
       ? `Payment milestones are planned against ${i.milestones.plannedAgainst}. Adjust the milestones first.`
       : realisationKind === "addendum"
-        ? "Plan the baseline payment milestones so they match Deal Scope before closing this open Funnel with an addendum."
-        : "The billing schedule total doesn’t match Deal Scope. Adjust the payment milestones so they add up.")
+        ? "Plan the baseline payment milestones so they match BOM before closing this open Funnel with an addendum."
+        : "The billing schedule total doesn’t match BOM. Adjust the payment milestones so they add up.")
   }
   if (realisationKind === "full" && i.productsFollowQuoteNumber) {
-    add("blocker", "billing_mismatch", `Deal Scope follows ${i.productsFollowQuoteNumber} and doesn’t add up to this quotation. Adjust Deal Scope first.`)
+    add("blocker", "billing_mismatch", `BOM follows ${i.productsFollowQuoteNumber} and doesn’t add up to this quotation. Adjust BOM first.`)
   }
 
   if (lapsed && i.manageAny) {

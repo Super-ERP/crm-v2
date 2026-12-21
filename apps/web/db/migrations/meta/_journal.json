@@ -925,6 +925,13 @@
 			"when": 1795219270000,
 			"tag": "0131_rep_quotation_send",
 			"breakpoints": true
+		},
+		{
+			"idx": 132,
+			"version": "7",
+			"when": 1795219280000,
+			"tag": "0132_stage_4a_invoice_requirement",
+			"breakpoints": true
 		}
 	]
 }

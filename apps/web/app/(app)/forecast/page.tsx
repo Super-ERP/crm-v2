@@ -38,7 +38,7 @@ export default async function ForecastPage() {
         </div>
         <p className="text-xs text-muted-foreground">
           Report — derived, read-only. Figures are computed from
-          own deal values (Deal Scope or primary quotation net excl. tax; manual
+          own deal values (BOM or primary quotation net excl. tax; manual
           estimate if neither exists) and inbound allocations (quoted basis, falling back to estimate); nothing
           here is editable. Stages included in the forecast are configured in
           Settings → Funnel Stages.

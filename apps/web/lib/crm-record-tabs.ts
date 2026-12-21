@@ -2,9 +2,9 @@
 export function funnelRecordTabs({milestoneVisible, projectsEnabled, financeEnabled, contractEnabled}: {
   milestoneVisible: boolean; projectsEnabled: boolean; financeEnabled: boolean; contractEnabled: boolean
 }): string[] {
-  return ["activity", "quotations", "products", ...(milestoneVisible ? ["milestones"] : []),
+  return ["products", "quotations", ...(milestoneVisible ? ["milestones"] : []),
     ...(projectsEnabled ? ["projects"] : []), ...(financeEnabled ? ["costs"] : []),
-    ...(contractEnabled ? ["contract"] : []), "documents"]
+    ...(contractEnabled ? ["contract"] : []), "activity", "documents"]
 }
 export function accountRecordTabs(projectsEnabled: boolean, hasProjectCodes: boolean): string[] {
   return ["contacts", "opportunities", "pipelines", ...(projectsEnabled ? ["projects"] : []),

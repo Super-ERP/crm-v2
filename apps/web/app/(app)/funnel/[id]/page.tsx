@@ -7,7 +7,10 @@ import { sql } from "drizzle-orm"
 import { withTenant } from "@/lib/actions"
 import Link from "next/link"
 import { notFound } from "next/navigation"
-import { FolderPlusIcon, ClockIcon, FileTextIcon } from "lucide-react"
+import { FolderPlusIcon, ClockIcon, FileTextIcon, ChevronRightIcon } from "lucide-react"
+import { StageBadge } from "../stage-badge"
+import { StatusBadge } from "@/components/status-badge"
+import { ProjectCodeLink } from "@/components/project-code-link"
 
 import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
@@ -350,8 +353,7 @@ export default async function OpportunityDetailPage({
       ownsOrManages(manageableForClone, opp.ownerMemberId))
 
   const workflowActions = (
-        <div className="flex flex-wrap items-center justify-end gap-2" aria-label="Workflow actions">
-            <span className="mr-auto text-sm font-semibold">Workflow actions</span>
+        <div className="flex flex-wrap items-center gap-2" aria-label="Workflow actions">
             {canCloneFunnel ? (
               <CloneFunnelDialog sourceFunnelId={opp.id} sourceFunnelName={opp.name} />
             ) : null}
@@ -429,7 +431,47 @@ export default async function OpportunityDetailPage({
   return (
     <>
       <PageBody>
-        <h1 className="text-xl font-semibold tracking-tight break-words">{opp.name}</h1>
+        <div className="flex flex-col gap-3 border-b pb-4">
+          <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            <Link href="/funnel" className="hover:text-foreground hover:underline">
+              Funnel
+            </Link>
+            {container ? (
+              <>
+                <ChevronRightIcon className="size-3.5 shrink-0" aria-hidden />
+                <Link href={`/opportunities/${container.id}`} className="truncate hover:text-foreground hover:underline">
+                  {container.name}
+                </Link>
+              </>
+            ) : null}
+          </nav>
+
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-xl font-semibold tracking-tight break-words">{opp.name}</h1>
+                <StageBadge
+                  name={stage.name}
+                  kind={stage.kind}
+                  probability={stage.probability}
+                />
+                {opp.status !== "open" ? <StatusBadge status={opp.status} /> : null}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                {accountName ? (
+                  <Link href={`/accounts/${opp.accountId}`} className="font-medium text-foreground/80 hover:underline">
+                    {accountName}
+                  </Link>
+                ) : null}
+                {opp.projectCode || detail.container?.projectCode ? (
+                  <ProjectCodeLink code={opp.projectCode || detail.container?.projectCode} />
+                ) : null}
+                {ownerName ? <span>Owner: {ownerName}</span> : null}
+              </div>
+            </div>
+            <div className="shrink-0">{workflowActions}</div>
+          </div>
+        </div>
 
 
         {pendingApproval ? (
@@ -549,16 +591,6 @@ export default async function OpportunityDetailPage({
           dealScopeMode={dealScopeMode}
           canViewMilestones={ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW)}
         />
-
-        <div>
-          <Button
-            variant="outline"
-            nativeButton={false}
-            render={<Link href="/funnel" />}
-          >
-            Back to funnel
-          </Button>
-        </div>
       </PageBody>
     </>
   )

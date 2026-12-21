@@ -185,8 +185,8 @@ export function FunnelProductsPanel({
     setEditing(false)
     toast.success(
       nextMode === "independent"
-        ? "Deal Scope unlocked — Funnel Contract Amount now follows Deal Scope"
-        : "Deal Scope re-synced to Primary quotation"
+        ? "BOM unlocked — Funnel Contract Amount now follows BOM"
+        : "BOM re-synced to Primary quotation"
     )
   }
 
@@ -252,7 +252,7 @@ export function FunnelProductsPanel({
 
   async function handleSave() {
     if (!sumMatched && !autoUnlockOnSave) {
-      toast.error("Deal Scope total must match the primary quotation net amount excluding tax.")
+      toast.error("BOM total must match the primary quotation net amount excluding tax.")
       return
     }
     if (draft.some((r) => !r.description.trim())) {
@@ -284,7 +284,7 @@ export function FunnelProductsPanel({
     setSavedRows(res.data)
     setDraft(toDraftRows(res.data, unitPriceTaxInclusive))
     setEditing(false)
-    toast.success("Deal Scope saved")
+    toast.success("BOM saved")
   }
 
   const syncQuoteLabel = primaryQuoteNumber ?? "Primary"
@@ -390,8 +390,8 @@ export function FunnelProductsPanel({
       {activeRows.length === 0 ? (
         <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
           {primaryQuotationId && !isIndependent
-            ? "No products on this Deal Scope yet."
-            : "No products listed yet. Build the Deal Scope here to track deliverables or import into quotations later."}
+            ? "No products on this BOM yet."
+            : "No products listed yet. Build the BOM here to track deliverables or import into quotations later."}
         </p>
       ) : editing ? (
         <div className="overflow-x-auto rounded-lg border">

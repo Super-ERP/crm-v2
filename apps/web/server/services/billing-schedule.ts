@@ -26,7 +26,7 @@ function toCents(amount: string | number | null | undefined): number {
 }
 
 /**
- * In `synced` mode Deal Scope is a copy of the primary quotation. Rows written
+ * In `synced` mode BOM is a copy of the primary quotation. Rows written
  * before amounts were stored excl. tax hold the tax-inclusive total, so refresh
  * the copy before refusing the plan. A quotation without lines has nothing to
  * copy from, so its rows are left alone.
@@ -36,9 +36,9 @@ async function assertProductSumMatchesQuote(
   tenantId: string,
   funnelId: string,
   targetCents: number,
-  /** The primary quotation Deal Scope copies, or null when checking another quotation. */
+  /** The primary quotation BOM copies, or null when checking another quotation. */
   syncedQuotationId: string | null,
-  message = "Deal Scope total must equal the primary quotation net amount (excl. tax). On the Deal Scope tab, unlock it and choose Re-sync from Primary, or adjust its items."
+  message = "BOM total must equal the primary quotation net amount (excl. tax). On the BOM tab, unlock it and choose Re-sync from Primary, or adjust its items."
 ): Promise<void> {
   const matches = async () => {
     const scope = await loadDealScopeTotalCents(tx, tenantId, funnelId)
@@ -72,7 +72,7 @@ async function loadDealScopeTotalCents(
   return { count, totalCents: count > 0 ? toCents(agg?.total) : 0 }
 }
 
-/** The Funnel's Product List (Deal Scope) with totals, in display order. */
+/** The Funnel's Product List (BOM) with totals, in display order. */
 export async function loadFunnelProductTotals(tx: Tx, tenantId: string, funnelId: string): Promise<ProductTotal[]> {
   const rows = await tx
     .select({ id: opportunityProducts.id, description: opportunityProducts.description, totalPrice: opportunityProducts.totalPrice })
@@ -172,7 +172,7 @@ export async function saveBillingSchedule(
     if (dealScope.count > 0) {
       targetCents = dealScope.totalCents
     } else if (!quote && !amountsUnchanged) {
-      throw new Error("Add Deal Scope items or a Primary quotation before preparing the billing schedule.")
+      throw new Error("Add BOM items or a Primary quotation before preparing the billing schedule.")
     }
   }
 
@@ -211,14 +211,14 @@ export async function saveBillingSchedule(
     if (total > targetCents) {
       throw new Error(
         independentMode
-          ? "Billing schedule exceeds Deal Scope total excluding tax."
+          ? "Billing schedule exceeds BOM total excluding tax."
           : "Billing schedule exceeds the quoted amount excluding tax."
       )
     }
     if (total !== targetCents) {
       throw new Error(
         independentMode
-          ? "Payment milestones must equal the Deal Scope total excluding tax. Allocate the full amount before saving."
+          ? "Payment milestones must equal the BOM total excluding tax. Allocate the full amount before saving."
           : "Payment milestones must equal the quotation net amount excluding tax. Allocate the full amount before saving."
       )
     }
@@ -565,21 +565,21 @@ export async function assertBillingScheduleForFunnel(
   if (total > targetCents) {
     throw new Error(
       independentMode
-        ? "Billing schedule exceeds Deal Scope total excluding tax."
+        ? "Billing schedule exceeds BOM total excluding tax."
         : "Billing schedule exceeds the quoted amount excluding tax."
     )
   }
   if (total !== targetCents) {
     throw new Error(
       independentMode
-        ? "Payment milestones must equal Deal Scope total excluding tax. Allocate the full amount before saving."
+        ? "Payment milestones must equal BOM total excluding tax. Allocate the full amount before saving."
         : "Payment milestones must equal the quotation net amount excluding tax. Allocate the full amount before saving."
     )
   }
 
   if (!independentMode) {
     await assertProductSumMatchesQuote(tx, funnel.tenantId, funnelId, targetCents, quote?.id === funnel.primaryQuotationId ? quote?.id ?? null : null, override
-      ? "Deal Scope total must equal this quotation’s net amount. Adjust Deal Scope first."
+      ? "BOM total must equal this quotation’s net amount. Adjust BOM first."
       : undefined)
   }
 }

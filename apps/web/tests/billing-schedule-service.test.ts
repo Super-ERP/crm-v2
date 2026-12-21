@@ -37,7 +37,7 @@ function database({
         where: () => query,
         orderBy: () => query,
         for: async () => result,
-        limit: async () => [], // no quotation lines to refresh Deal Scope from
+        limit: async () => [], // no quotation lines to refresh BOM from
         then: (resolve: (value: unknown) => unknown) => Promise.resolve(result).then(resolve),
       }
       return query
@@ -127,7 +127,7 @@ describe("transactional billing schedule preparation", () => {
         funnelId: "funnel",
         rows: [{ ...row, quotationLineItemId: null, amount: "100.00" }],
       })
-    ).rejects.toThrow("Deal Scope total must equal")
+    ).rejects.toThrow("BOM total must equal")
     expect(db.update).not.toHaveBeenCalled()
     expect(db.inserted).not.toHaveBeenCalled()
   })

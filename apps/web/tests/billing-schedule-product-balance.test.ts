@@ -16,7 +16,7 @@ const render = (rows: ReturnType<typeof row>[], currency = "MYR") =>
   renderToStaticMarkup(createElement(BillingScheduleEditor, { rows, onChange: () => {}, products, currency, targetNet: "110000.00" }))
 
 describe("payment plan editor optional product link", () => {
-  it('reconciles each linked product against Deal Scope in the funnel currency, as a guide and not an error', () => {
+  it('reconciles each linked product against BOM in the funnel currency, as a guide and not an error', () => {
     const html = render([row("m1", "Training", "20000.00", "training"), row("m2", "PS", "90000.00", "ps")])
     expect(html).toContain("Per-Product Balance (excl. tax)")
     const ps = html.match(/<tr[^>]*data-product-balance="ps"[\s\S]*?<\/tr>/)?.[0] ?? ""
@@ -27,7 +27,7 @@ describe("payment plan editor optional product link", () => {
     expect(ps).not.toContain("destructive")
 
     const usd = render([row("m1", "Training", "10000.00", "training"), row("m2", "PS", "100000.00", "ps")], "USD")
-    expect(usd).toContain("Deal Scope (USD)")
+    expect(usd).toContain("BOM (USD)")
     expect(usd).not.toContain("RM")
   })
 
