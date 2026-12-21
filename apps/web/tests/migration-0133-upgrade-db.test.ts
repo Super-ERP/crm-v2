@@ -21,6 +21,7 @@ describe.skipIf(!url)("0132 -> 0133 BOM-driven quotations migration upgrade", ()
   const contactId = randomUUID()
   const oppId = randomUUID()
   const pipelineId = randomUUID()
+  const pipeline2Id = randomUUID()
   const st4aId = randomUUID()
   const st4aAlreadyQuotedId = randomUUID()
   const stWonId = randomUUID()
@@ -71,10 +72,12 @@ describe.skipIf(!url)("0132 -> 0133 BOM-driven quotations migration upgrade", ()
       VALUES (${accountId}, ${tenant}, 'Acme Bhd', 'ACME', ${memberId}, 'MYR', true)`
     await pg`INSERT INTO persons(id, tenant_id, account_id, first_name, owner_member_id, is_primary)
       VALUES (${contactId}, ${tenant}, ${accountId}, 'Primary Contact', ${memberId}, true)`
-    await pg`INSERT INTO pipelines(id, tenant_id, name, is_default) VALUES (${pipelineId}, ${tenant}, 'Sales', true)`
+    await pg`INSERT INTO pipelines(id, tenant_id, name, is_default) VALUES
+      (${pipelineId}, ${tenant}, 'Sales', true),
+      (${pipeline2Id}, ${tenant}, 'Sales 2', false)`
     await pg`INSERT INTO pipeline_stages(id, tenant_id, pipeline_id, name, code, kind, probability, sort_order, required_fields) VALUES
       (${st4aId}, ${tenant}, ${pipelineId}, '4A Commit', '4a', 'OPEN', 90, 4, '["estimate"]'::jsonb),
-      (${st4aAlreadyQuotedId}, ${tenant}, ${pipelineId}, '4A Quoted', '4A', 'OPEN', 90, 5, '["estimate","quote"]'::jsonb),
+      (${st4aAlreadyQuotedId}, ${tenant}, ${pipeline2Id}, '4A Quoted', '4a', 'OPEN', 90, 5, '["estimate","quote"]'::jsonb),
       (${stWonId}, ${tenant}, ${pipelineId}, 'Won', 'won', 'WON', 100, 6, '[]'::jsonb)`
     await pg`INSERT INTO opportunities(id, tenant_id, account_id, owner_member_id, opportunity_year, opportunity_number, code, name, currency)
       VALUES (${oppId}, ${tenant}, ${accountId}, ${memberId}, 2026, 1, 'OPP-0133', 'Upgrade Deal', 'MYR')`
@@ -98,16 +101,16 @@ describe.skipIf(!url)("0132 -> 0133 BOM-driven quotations migration upgrade", ()
       (${fVoided}, ${tenant}, ${oppId}, ${accountId}, ${pipelineId}, ${st4aId}, ${memberId}, 'Voided Deal', 'open', 'MYR', 500, 'independent'),
       (${fNoPrimary}, ${tenant}, ${oppId}, ${accountId}, ${pipelineId}, ${stWonId}, ${memberId}, 'Won Deal No Primary', 'won', 'MYR', 100, 'synced')`
 
-    await pg`INSERT INTO quotations(id, tenant_id, funnel_id, quote_number, version, is_primary, status, currency, subtotal, discount_total, tax_total, total, created_at) VALUES
-      (${qPrimarySent}, ${tenant}, ${fPrimary}, 'Q-P-1', 1, true, 'sent', 'MYR', 1200, 0, 0, 1200, now() - interval '2 days'),
-      (${qNewerApproved}, ${tenant}, ${fPrimary}, 'Q-P-2', 1, false, 'approved', 'MYR', 9999, 0, 0, 9999, now() - interval '1 day'),
-      (${qVoidedSent}, ${tenant}, ${fVoided}, 'Q-V-1', 1, true, 'sent', 'MYR', 500, 0, 0, 500, now() - interval '2 days'),
-      (${qLatestWon}, ${tenant}, ${fNoPrimary}, 'Q-W-1', 1, false, 'won', 'MYR', 2500, 0, 0, 2500, now() - interval '1 day')`
+    await pg`INSERT INTO quotations(id, tenant_id, funnel_id, quote_number, series_key, version, is_primary, status, currency, subtotal, discount_total, tax_total, total, created_at) VALUES
+      (${qPrimarySent}, ${tenant}, ${fPrimary}, 'Q-P-1', 'Q-P-1', 1, true, 'sent', 'MYR', 1200, 0, 0, 1200, now() - interval '2 days'),
+      (${qNewerApproved}, ${tenant}, ${fPrimary}, 'Q-P-2', 'Q-P-2', 1, false, 'approved', 'MYR', 9999, 0, 0, 9999, now() - interval '1 day'),
+      (${qVoidedSent}, ${tenant}, ${fVoided}, 'Q-V-1', 'Q-V-1', 1, true, 'sent', 'MYR', 500, 0, 0, 500, now() - interval '2 days'),
+      (${qLatestWon}, ${tenant}, ${fNoPrimary}, 'Q-W-1', 'Q-W-1', 1, false, 'won', 'MYR', 2500, 0, 0, 2500, now() - interval '1 day')`
 
     await pg`UPDATE funnels SET primary_quotation_id = ${qPrimarySent} WHERE id = ${fPrimary}`
     await pg`UPDATE funnels SET primary_quotation_id = ${qVoidedSent} WHERE id = ${fVoided}`
 
-    await pg`INSERT INTO quotation_line_items(id, tenant_id, quotation_id, description, quantity, unit_price, discount_amount, line_subtotal, line_total, sort_order) VALUES
+    await pg`INSERT INTO quotation_line_items(id, tenant_id, quotation_id, description, quantity, unit_price, discount_percent, line_subtotal, line_total, sort_order) VALUES
       (${qLinePrimary}, ${tenant}, ${qPrimarySent}, 'Legacy Primary Line', 2, 600, 0, 1200, 1200, 0),
       (${qLineNewer}, ${tenant}, ${qNewerApproved}, 'Ignored Newer Line', 1, 9999, 0, 9999, 9999, 0),
       (${qLineVoided}, ${tenant}, ${qVoidedSent}, 'Voided Line', 1, 500, 0, 500, 500, 0),
@@ -151,7 +154,7 @@ describe.skipIf(!url)("0132 -> 0133 BOM-driven quotations migration upgrade", ()
       amount: "2500.00",
       estimated_amount: "2500.00",
     })
-    expect((await pg`SELECT amount::text FROM funnels WHERE id = ${fVoided}`)[0].amount).toBe("500")
+    expect((await pg`SELECT amount::text FROM funnels WHERE id = ${fVoided}`)[0].amount).toBe("500.00")
 
     // 4. Stage 4a requires 'quote' without duplicating an existing 'quote'.
     const [s4a] = await pg`SELECT required_fields FROM pipeline_stages WHERE id = ${st4aId}`

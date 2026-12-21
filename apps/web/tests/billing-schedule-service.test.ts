@@ -32,7 +32,7 @@ function database({
     [{ id: "funnel", tenantId: "tenant", accountId: "acc-parent" }],
     [{ id: "quote", status: "approved", subtotal, discountTotal: "0" }],
     existing,
-    lines.map(id => ({ id })),
+    lines.map(id => ({ id, quotationId: "quote" })),
   ]
   const inserted = vi.fn((_rows: unknown) => ({ returning: async () => [] }))
   const update = vi.fn(() => ({ set: () => ({ where: async () => [], returning: async () => [] }) }))
@@ -42,6 +42,7 @@ function database({
       const result = results.shift() ?? []
       const query = {
         from: () => query,
+        innerJoin: () => query,
         where: () => query,
         orderBy: () => query,
         for: async () => result,

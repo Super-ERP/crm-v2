@@ -17,7 +17,7 @@ describe.skipIf(!databaseUrl)("billing schedule writes", () => {
    await client.unsafe(`
     CREATE TABLE funnels(id uuid PRIMARY KEY, tenant_id text, account_id uuid, expected_invoice_month text, expected_invoice_year integer, amount numeric, updated_at timestamptz, deleted_at timestamptz);
     CREATE TABLE quotations(id uuid PRIMARY KEY, tenant_id text, funnel_id uuid, status text, subtotal numeric, discount_total numeric, deleted_at timestamptz);
-    CREATE TABLE quotation_line_items(id uuid PRIMARY KEY, quotation_id uuid, description text, line_subtotal numeric);
+    CREATE TABLE quotation_line_items(id uuid PRIMARY KEY, tenant_id text, quotation_id uuid, description text, line_subtotal numeric);
     CREATE TABLE opportunity_products(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id text, funnel_id uuid, account_id uuid, description text, sort_order integer NOT NULL DEFAULT 0, total_price numeric);
     CREATE TABLE accounts(id uuid PRIMARY KEY, tenant_id text, parent_account_id uuid, deleted_at timestamptz);
     CREATE TABLE finance_docs(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),milestone_id uuid,tenant_id text,status text NOT NULL DEFAULT 'issued');
@@ -25,7 +25,7 @@ describe.skipIf(!databaseUrl)("billing schedule writes", () => {
    `)
    await client`INSERT INTO funnels VALUES (${funnelId},'tenant',null,null,null,100,null,null)`
    await client`INSERT INTO quotations VALUES (${quoteId},'tenant',${funnelId},'approved',100,0,null)`
-   await client`INSERT INTO quotation_line_items VALUES (${lineId},${quoteId},'Delivery',100)`
+   await client`INSERT INTO quotation_line_items VALUES (${lineId},'tenant',${quoteId},'Delivery',100)`
    await client`INSERT INTO opportunity_products(tenant_id,funnel_id,description,total_price) VALUES ('tenant',${funnelId},'Delivery',100)`
    const db=drizzle(client,{schema})
    const row={title:"Delivery",amount:"100.00",expectedInvoiceMonth:"January",expectedInvoiceYear:2027,quotationLineItemId:lineId}

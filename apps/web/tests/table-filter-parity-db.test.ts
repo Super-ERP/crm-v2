@@ -11,7 +11,7 @@ const url=process.env.TEST_DATABASE_ADMIN_URL
 ;(url?describe:describe.skip)('filter SQL/client parity',()=>{
  it('keeps access scope outside nested OR and matches money, dates, empty and literal wildcards',async()=>{
   const client=postgres(url!,{max:1})
-  const fields=[...getTableFields('project-code-funnels',['name','estimatedAmount','expectedCloseDate','status']),...getTableFields('accounts',['createdAt']),...getTableFields('quotations',['primary'])]
+  const fields=[...getTableFields('project-code-funnels',['name','estimatedAmount','expectedCloseDate','status']),...getTableFields('accounts',['createdAt']),...getTableFields('account-contacts',['primary'])]
   const context={now:new Date('2026-10-15T10:00:00Z'),timezone:'Asia/Kuala_Lumpur'}
   const rows=[
    {id:'a',tenant:'qm',owner:'me',name:"literal %_\\'",estimatedAmount:'0',currency:'MYR',expectedCloseDate:'2026-01-01',status:'won'},

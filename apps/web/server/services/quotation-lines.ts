@@ -1,5 +1,5 @@
 import "server-only"
-import { and, eq, inArray, isNull, sql } from "drizzle-orm"
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm"
 import type { Tx } from "@/db"
 import { quotationLineItems, paymentMilestones } from "@/db/schema"
 import type { computeQuotation } from "./quotation-math"
@@ -48,6 +48,7 @@ export async function updateQuotationLines(
     return { line, existingId: match?.id }
   })
 
+  const storedIds = stored.map((line) => line.id)
   const schedule = await tx
     .select({
       id: paymentMilestones.id,
@@ -59,9 +60,14 @@ export async function updateQuotationLines(
     .from(paymentMilestones)
     .where(
       and(
-        eq(paymentMilestones.quotationId, quotationId),
         eq(paymentMilestones.tenantId, tenantId),
-        isNull(paymentMilestones.deletedAt)
+        isNull(paymentMilestones.deletedAt),
+        storedIds.length > 0
+          ? or(
+              eq(paymentMilestones.quotationId, quotationId),
+              inArray(paymentMilestones.quotationLineItemId, storedIds)
+            )
+          : eq(paymentMilestones.quotationId, quotationId)
       )
     )
 

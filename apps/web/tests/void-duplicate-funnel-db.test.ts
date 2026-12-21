@@ -60,7 +60,7 @@ integration("void duplicate PostgreSQL boundary", () => {
       create unique index funnel_void_one_pending on funnel_void_requests(tenant_id,funnel_id) where status='pending';
       create table pipeline_stages(id uuid primary key,tenant_id text,kind text,code text default 'won');
       create table funnels(id uuid primary key,tenant_id text,name text,account_id uuid,currency text,opportunity_id uuid,owner_member_id text,status text,current_stage_id uuid,amount numeric,estimated_amount numeric,deleted_at timestamptz,updated_at timestamptz);
-      create table quotations(id uuid primary key,tenant_id text,funnel_id uuid,status text,deleted_at timestamptz,updated_at timestamptz);
+      create table quotations(id uuid primary key,tenant_id text,funnel_id uuid,status text,bom_superseded_at timestamptz,deleted_at timestamptz,updated_at timestamptz);
       create table projects(id uuid primary key,tenant_id text,funnel_id uuid,quotation_id uuid,deleted_at timestamptz,owner_member_id text);
       create table payment_milestones(id uuid primary key,tenant_id text,funnel_id uuid,quotation_id uuid,project_id uuid,expected_invoice_month text,expected_invoice_year integer,status text,invoice_number text,invoice_date date,so_number text,deleted_at timestamptz);
       create table finance_docs(id uuid,tenant_id text,milestone_id uuid);

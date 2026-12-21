@@ -232,30 +232,52 @@ export async function saveBillingSchedule(
   const requestedLineIds = [
     ...new Set(unlockedRows.flatMap(row => (row.quotationLineItemId ? [row.quotationLineItemId] : []))),
   ]
+  const lineQuoteById = new Map<string, string>()
   if (requestedLineIds.length > 0) {
-    const allowedLineQuoteIds = [
-      ...new Set([
-        ...(quote ? [quote.id] : []),
-        ...requestedQuoteIds,
-        ...unlockedRows.flatMap(row => {
-          const prev = row.id ? existingMap.get(row.id) : undefined
-          return prev?.quotationId ? [prev.quotationId] : []
-        }),
-      ]),
-    ]
-    const lines = allowedLineQuoteIds.length > 0
-      ? await tx
-          .select({ id: quotationLineItems.id })
-          .from(quotationLineItems)
-          .where(
-            and(
-              inArray(quotationLineItems.quotationId, allowedLineQuoteIds),
-              inArray(quotationLineItems.id, requestedLineIds)
-            )
-          )
-      : []
-    if (lines.length !== requestedLineIds.length) {
-      throw new Error("Billing quotation item does not belong to this quotation.")
+    const lines = await tx
+      .select({
+        id: quotationLineItems.id,
+        quotationId: quotationLineItems.quotationId,
+      })
+      .from(quotationLineItems)
+      .innerJoin(
+        quotations,
+        and(
+          eq(quotations.id, quotationLineItems.quotationId),
+          eq(quotations.tenantId, funnel.tenantId),
+          eq(quotations.funnelId, funnel.id),
+          isNull(quotations.deletedAt)
+        )
+      )
+      .where(
+        and(
+          eq(quotationLineItems.tenantId, funnel.tenantId),
+          inArray(quotationLineItems.id, requestedLineIds)
+        )
+      )
+    for (const line of lines) {
+      lineQuoteById.set(line.id, line.quotationId)
+    }
+    for (const row of unlockedRows) {
+      if (!row.quotationLineItemId) continue
+      const existingRow = row.id ? existingMap.get(row.id) : undefined
+      const resolvedRowQuoteId =
+        row.quotationId !== undefined
+          ? (row.quotationId || null)
+          : (existingRow?.quotationId ?? quote?.id ?? null)
+      const clearingLineItem =
+        row.quotationId !== undefined &&
+        existingRow &&
+        resolvedRowQuoteId !== existingRow.quotationId &&
+        row.quotationLineItemId === existingRow.quotationLineItemId
+      if (clearingLineItem) continue
+      const lineQuoteId = lineQuoteById.get(row.quotationLineItemId)
+      if (!lineQuoteId) {
+        throw new Error("Billing quotation item does not belong to this quotation.")
+      }
+      if (resolvedRowQuoteId && lineQuoteId !== resolvedRowQuoteId) {
+        throw new Error("Billing quotation item does not belong to this quotation.")
+      }
     }
   }
 
@@ -339,7 +361,9 @@ export async function saveBillingSchedule(
     const resolvedRowQuoteId =
       row.quotationId !== undefined
         ? (row.quotationId || null)
-        : (existingRow?.quotationId ?? quote?.id ?? null)
+        : (existingRow?.quotationId ??
+          quote?.id ??
+          (row.quotationLineItemId ? lineQuoteById.get(row.quotationLineItemId) ?? null : null))
     const clearingLineItem =
       row.quotationId !== undefined &&
       existingRow &&

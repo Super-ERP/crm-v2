@@ -62,7 +62,7 @@ describe.skipIf(!url)("BOM save smart quotation auto-revision in PostgreSQL", ()
     await pg`INSERT INTO quotations(id, tenant_id, funnel_id, quote_number, series_key, version, status, bom_version, currency, subtotal, header_discount, discount_total, tax_total, total, bill_to_account_id)
       VALUES (${id}, ${tenant}, ${funnelId}, ${opts.quoteNumber}, ${opts.quoteNumber}, 1, ${opts.status}, 1, 'MYR', ${net}, 0, 0, 0, ${net}, ${opts.billToAccountId ?? parentId})`
     for (const [i, r] of bomRows.entries()) {
-      await pg`INSERT INTO quotation_line_items(tenant_id, quotation_id, opportunity_product_id, account_id, product_id, description, quantity, unit_price, discount_amount, line_subtotal, line_tax, line_total, sort_order)
+      await pg`INSERT INTO quotation_line_items(tenant_id, quotation_id, opportunity_product_id, account_id, product_id, description, quantity, unit_price, discount_percent, line_subtotal, line_tax, line_total, sort_order)
         VALUES (${tenant}, ${id}, ${r.id}, ${r.account_id}, ${r.product_id}, ${r.description}, ${r.quantity}, ${r.unit_price}, ${r.discount}, ${r.total_price}, 0, ${r.total_price}, ${i})`
     }
     return id
@@ -114,7 +114,7 @@ describe.skipIf(!url)("BOM save smart quotation auto-revision in PostgreSQL", ()
       { id: rowA.id, accountId: subAId, productId: prodA, description: "Sub A Training", quantity: "1", unitPrice: "1500.00", discount: "0" },
       { id: rowB.id, accountId: subBId, productId: prodB, description: "Sub B PS", quantity: "1", unitPrice: "2000.00", discount: "0" },
     ])
-    expect(edited.bomVersion).toBe(2)
+    expect(edited.bomVersion).toBe(3)
     expect(edited.triggeredQuotations).toHaveLength(1)
     const revId = edited.triggeredQuotations[0].id
 
@@ -134,7 +134,7 @@ describe.skipIf(!url)("BOM save smart quotation auto-revision in PostgreSQL", ()
       { id: rowA.id, accountId: subAId, productId: prodA, description: "Sub A Training", quantity: "1", unitPrice: "1500.00", discount: "0" },
       { id: rowB.id, accountId: subBId, productId: prodB, description: "Sub B PS", quantity: "1", unitPrice: "2000.00", discount: "0" },
     ])
-    expect(noop.bomVersion).toBe(2)
+    expect(noop.bomVersion).toBe(3)
     expect(noop.triggeredQuotations).toHaveLength(0)
   })
 

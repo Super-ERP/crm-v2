@@ -106,8 +106,8 @@ SELECT
   qli."description",
   qli."quantity",
   qli."unit_price",
-  COALESCE(qli."discount_amount", 0),
-  GREATEST(0, ROUND(qli."quantity" * qli."unit_price" - COALESCE(qli."discount_amount", 0), 2)),
+  COALESCE(qli."discount_percent", 0),
+  GREATEST(0, ROUND(qli."quantity" * qli."unit_price" - COALESCE(qli."discount_percent", 0), 2)),
   p."product_code",
   qli."uom",
   qli."sort_order"
@@ -175,7 +175,7 @@ SET "required_fields" = CASE
     THEN COALESCE("required_fields", '[]'::jsonb)
   ELSE COALESCE("required_fields", '[]'::jsonb) || '["quote"]'::jsonb
 END
-WHERE lower("code") = '4a';
+WHERE lower("code"::text) = '4a';
 --> statement-breakpoint
 DROP INDEX IF EXISTS "quotations_primary_uq";
 --> statement-breakpoint
