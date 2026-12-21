@@ -160,4 +160,84 @@ describe("FunnelProductsPanel direct UX", () => {
     expect(html).not.toContain("<table")
     expect(html).not.toContain("<select")
   })
+
+  it("renders resolved product name, Nature label, and Subaccount label instead of UUIDs or __none__", () => {
+    const rawProductId = "1542ebbf-f306-5713-96de-b037d978cc67"
+    const rawAccountId = "aa00bb11-cc22-dd33-ee44-ff5566778899"
+    const html = renderPanel(
+      [
+        makeRow({
+          id: "row-1",
+          productId: rawProductId,
+          productName: "Coaching - Business Intelligence",
+          productCode: "COACHING",
+          projectNatureCode: "H",
+          accountId: null,
+          description: "Coaching - Business Intelligence",
+          quantity: "1.000",
+          unitPrice: "15000.00",
+          discount: "0.00",
+          totalPrice: "15000.00",
+        }),
+        makeRow({
+          id: "row-2",
+          productId: "prod-2",
+          productName: "Implementation - CRM Rollout",
+          productCode: "PS",
+          projectNatureCode: null,
+          accountId: rawAccountId,
+          description: "Implementation - CRM Rollout",
+          quantity: "1.000",
+          unitPrice: "45000.00",
+          discount: "0.00",
+          totalPrice: "45000.00",
+        }),
+      ],
+      {
+        initialEditing: true,
+        currency: "USD",
+        catalogProducts: [
+          {
+            id: rawProductId,
+            name: "Coaching - Business Intelligence",
+            description: "BI coaching",
+            standardPrice: "15000.00",
+            currency: "USD",
+            uom: "Day",
+            productCode: "COACHING",
+            subcategory: "DATA_ANALYTICS",
+          },
+        ],
+        productCategories: [
+          {
+            code: "COACHING",
+            name: "Coaching",
+            subcategories: [{ code: "DATA_ANALYTICS", name: "Data Analytics" }],
+          },
+        ],
+        projectNatures: [
+          { code: "H", name: "Hardware" },
+          { code: "L", name: "License" },
+        ],
+        accountFamily: [
+          { id: rawAccountId, name: "Acme HQ", label: "Acme HQ (HQ)" },
+          { id: "sub-2", name: "Acme APAC", label: "Acme APAC (APAC)" },
+        ],
+      }
+    )
+
+    expect(html).toContain("Coaching - Business Intelligence")
+    expect(html).toContain("Hardware")
+    expect(html).toContain("Inherit")
+    expect(html).toContain("Default")
+    expect(html).toContain("Acme HQ (HQ)")
+    expect(html).toContain("Add from catalog")
+    expect(html).toContain("Custom item")
+
+    // Strip Base UI's aria-hidden form submission inputs before checking visible text/labels.
+    const visibleHtml = html.replace(/<input[^>]*aria-hidden="true"[^>]*\/>/g, "")
+    expect(visibleHtml).not.toContain(rawProductId)
+    expect(visibleHtml).not.toContain(rawAccountId)
+    expect(visibleHtml).not.toContain("__none__")
+  })
 })

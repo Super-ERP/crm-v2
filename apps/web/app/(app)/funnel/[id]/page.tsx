@@ -20,7 +20,8 @@ import { getEntitledModuleMap } from "@/lib/modules.server"
 import {
   listAccountOptions,
   listFunnelsWithStages,
-  listProductOptions,
+  searchCatalogProducts,
+  listProductCodes,
   listProjectNatures,
   listCustomFunnelFields,
   listEntities,
@@ -70,7 +71,8 @@ export default async function OpportunityDetailPage({
     documents,
     relatedProjects,
     relatedProducts,
-    catalogProducts,
+    initialCatalog,
+    productCodes,
     productAccountFamily,
     dealCosts,
     contractYears,
@@ -90,7 +92,8 @@ export default async function OpportunityDetailPage({
     listOpportunityDocuments(id),
     listOpportunityProjects(id),
     listOpportunityProducts(id),
-    listProductOptions(),
+    searchCatalogProducts({ limit: 100 }),
+    listProductCodes(),
     listFunnelAccountFamily(id),
     listDealCosts(id),
     listContractYears(id),
@@ -527,7 +530,9 @@ export default async function OpportunityDetailPage({
           quotations={detail.quotations}
           projects={relatedProjects}
           products={relatedProducts}
-          catalogProducts={catalogProducts}
+          catalogProducts={initialCatalog.items}
+          catalogTotal={initialCatalog.total}
+          productCategories={productCodes}
           productAccountFamily={productAccountFamily.map((m) => ({
             id: m.id,
             name: m.name,

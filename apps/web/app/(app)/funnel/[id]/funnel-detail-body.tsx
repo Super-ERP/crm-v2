@@ -74,6 +74,8 @@ import { updateOpportunity, saveFunnelProductsAction } from "../actions"
 import {
   type OpportunityContainerUpdateInput,
 } from "@/app/(app)/opportunities/actions"
+import { searchCatalogProductsAction } from "@/app/(app)/_shared/lookup-actions"
+import type { ProductCategory } from "@/app/(app)/settings/constants"
 import { createQuotationRevision } from "@/app/(app)/quotations/actions"
 import { showActionError } from "@/lib/show-action-error"
 import type {
@@ -210,6 +212,8 @@ export type FunnelDetailData = {
   projects: OpportunityProjectRow[]
   products: OpportunityProductRow[]
   catalogProducts?: ProductOption[]
+  catalogTotal?: number
+  productCategories?: ProductCategory[]
   productAccountFamily?: { id: string; name: string; label?: string }[]
   costs: DealCostRow[]
   /** Quoted revenue (base currency) margin is computed against. */
@@ -850,22 +854,26 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         )
       case "procurementStage": {
         const procOptions = procurementStageOptions(procurementStage)
+        const procItems = [
+          { value: "__none__", label: "—" },
+          ...procOptions.map((opt) => ({ value: opt, label: opt })),
+        ]
         return value(
           fieldCanEdit ? (
             <Select
               value={procurementStage ?? "__none__"}
+              items={procItems}
               onValueChange={(next) =>
                 fieldSave({ procurementStage: !next || next === "__none__" ? null : next })
               }
             >
               <SelectTrigger aria-label="Procurement Process Stage" className="h-8 w-full max-w-[14rem]">
-                <SelectValue placeholder="Select stage" />
+                <SelectValue>{procurementStage || "Select stage"}</SelectValue>
               </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__none__">—</SelectItem>
-                {procOptions.map((opt) => (
-                  <SelectItem key={opt} value={opt}>
-                    {opt}
+              <SelectContent alignItemWithTrigger={false}>
+                {procItems.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value}>
+                    {opt.label}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -903,22 +911,27 @@ export function FunnelDetailBody(props: FunnelDetailData) {
       case "expectedInvoice": {
         if (milestones.length) return <FieldRow label="Invoice plan" inline><button type="button" className="link text-left" onClick={()=>setTab("milestones")}>{milestones.length} payment milestones — view invoice periods</button></FieldRow>
         const yearOpts = invoiceYearOptions(expectedInvoiceYear)
+        const monthItems = [{ value: "__none__", label: "Month" }, ...INVOICE_MONTHS]
+        const yearItems = [
+          { value: "__none__", label: "Year" },
+          ...yearOpts.map((y) => ({ value: y, label: y })),
+        ]
         return (
           <FieldRow label="Expected Invoice" inline>
             {fieldCanEdit ? (
               <div className="flex flex-wrap items-center gap-2">
                 <Select
                   value={expectedInvoiceMonth ?? "__none__"}
+                  items={monthItems}
                   onValueChange={(next) =>
                     fieldSave({ expectedInvoiceMonth: !next || next === "__none__" ? null : next })
                   }
                 >
                   <SelectTrigger aria-label="Expected invoice month" className="h-8 w-[9.5rem]">
-                    <SelectValue placeholder="Month" />
+                    <SelectValue>{expectedInvoiceMonth || "Month"}</SelectValue>
                   </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">Month</SelectItem>
-                    {INVOICE_MONTHS.map((m) => (
+                  <SelectContent alignItemWithTrigger={false}>
+                    {monthItems.map((m) => (
                       <SelectItem key={m.value} value={m.value}>
                         {m.label}
                       </SelectItem>
@@ -927,6 +940,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                 </Select>
                 <Select
                   value={expectedInvoiceYear != null ? String(expectedInvoiceYear) : "__none__"}
+                  items={yearItems}
                   onValueChange={(next) =>
                     fieldSave({
                       expectedInvoiceYear: !next || next === "__none__" ? null : Number(next),
@@ -934,13 +948,14 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   }
                 >
                   <SelectTrigger aria-label="Expected invoice year" className="h-8 w-[6.5rem]">
-                    <SelectValue placeholder="Year" />
+                    <SelectValue>
+                      {expectedInvoiceYear != null ? String(expectedInvoiceYear) : "Year"}
+                    </SelectValue>
                   </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">Year</SelectItem>
-                    {yearOpts.map((y) => (
-                      <SelectItem key={y} value={y}>
-                        {y}
+                  <SelectContent alignItemWithTrigger={false}>
+                    {yearItems.map((y) => (
+                      <SelectItem key={y.value} value={y.value}>
+                        {y.label}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -1019,11 +1034,6 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     }
   }
 
-  const bomTotalValue = (
-    (products.length > 0
-      ? products.reduce((sum, p) => sum + Math.round(Number(p.totalPrice || 0) * 100), 0)
-      : Math.round(Number(quotedAmount ?? 0) * 100)) / 100
-  ).toFixed(2)
   const realisedTotalValue = (
     quotations
       .filter((q) => !q.deletedAt && q.status === "won")
@@ -1352,14 +1362,18 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               {canDirectEdit ? (
                 <Select
                   value={procurementStage ?? "__none__"}
+                  items={[
+                    { value: "__none__", label: "—" },
+                    ...procOptions.map((opt) => ({ value: opt, label: opt })),
+                  ]}
                   onValueChange={(next) =>
                     saveFieldDirect({ procurementStage: !next || next === "__none__" ? null : next })
                   }
                 >
                   <SelectTrigger aria-label="Procurement Process Stage" className="h-8 w-full">
-                    <SelectValue placeholder="Select stage" />
+                    <SelectValue>{procurementStage || "Select stage"}</SelectValue>
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent alignItemWithTrigger={false}>
                     <SelectItem value="__none__">—</SelectItem>
                     {procOptions.map((opt) => (
                       <SelectItem key={opt} value={opt}>
@@ -1404,14 +1418,15 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   <div className="flex flex-wrap items-center gap-2">
                     <Select
                       value={expectedInvoiceMonth ?? "__none__"}
+                      items={[{ value: "__none__", label: "Month" }, ...INVOICE_MONTHS]}
                       onValueChange={(next) =>
                         saveFieldDirect({ expectedInvoiceMonth: !next || next === "__none__" ? null : next })
                       }
                     >
                       <SelectTrigger aria-label="Expected invoice month" className="h-8 w-[8.5rem]">
-                        <SelectValue placeholder="Month" />
+                        <SelectValue>{expectedInvoiceMonth || "Month"}</SelectValue>
                       </SelectTrigger>
-                      <SelectContent>
+                      <SelectContent alignItemWithTrigger={false}>
                         <SelectItem value="__none__">Month</SelectItem>
                         {INVOICE_MONTHS.map((m) => (
                           <SelectItem key={m.value} value={m.value}>
@@ -1422,6 +1437,10 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                     </Select>
                     <Select
                       value={expectedInvoiceYear != null ? String(expectedInvoiceYear) : "__none__"}
+                      items={[
+                        { value: "__none__", label: "Year" },
+                        ...yearOpts.map((y) => ({ value: y, label: y })),
+                      ]}
                       onValueChange={(next) =>
                         saveFieldDirect({
                           expectedInvoiceYear: !next || next === "__none__" ? null : Number(next),
@@ -1429,9 +1448,11 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                       }
                     >
                       <SelectTrigger aria-label="Expected invoice year" className="h-8 w-[6rem]">
-                        <SelectValue placeholder="Year" />
+                        <SelectValue>
+                          {expectedInvoiceYear != null ? String(expectedInvoiceYear) : "Year"}
+                        </SelectValue>
                       </SelectTrigger>
-                      <SelectContent>
+                      <SelectContent alignItemWithTrigger={false}>
                         <SelectItem value="__none__">Year</SelectItem>
                         {yearOpts.map((y) => (
                           <SelectItem key={y} value={y}>
@@ -1686,15 +1707,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                 />
               </TabsContent>
 
-              <TabsContent value="products" className="mt-4 grid gap-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                  <span>
-                    BOM total (excl. tax):{" "}
-                    <strong className="font-semibold text-foreground tabular-nums">
-                      {formatMoney(bomTotalValue, currency)}
-                    </strong>
-                  </span>
-                </div>
+              <TabsContent value="products" className="mt-4">
                 <FunnelProductsPanel
                   key={products.map((p) => `${p.id}:${p.totalPrice}`).join(",")}
                   funnelId={funnelId}
@@ -1703,8 +1716,11 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   currency={currency}
                   canEdit={(props.canManageDealScope ?? props.canEdit) && status !== "lost"}
                   catalogProducts={props.catalogProducts ?? []}
+                  catalogTotal={props.catalogTotal}
+                  productCategories={props.productCategories}
                   projectNatures={props.projectNatureCatalog}
                   accountFamily={props.productAccountFamily ?? []}
+                  onSearchCatalog={searchCatalogProductsAction}
                   onSave={async (id, rows) => {
                     const res = await saveFunnelProductsAction(id, rows)
                     if (res.ok) router.refresh()
