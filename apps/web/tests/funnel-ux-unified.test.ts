@@ -9,6 +9,8 @@ vi.mock("@/app/(app)/approvals/actions", () => ({
 
 import { shouldShowFunnelStatusBadge } from "@/app/(app)/funnel/stage-badge"
 import { InlineApprovalBar } from "@/app/(app)/funnel/[id]/inline-approval-bar"
+import { ProjectCodeLink } from "@/components/project-code-link"
+import { funnelRecordTabs } from "@/lib/crm-record-tabs"
 
 describe("Funnel header status badge deduplication", () => {
   it("suppresses duplicate status badge when stage kind already represents terminal state", () => {
@@ -66,5 +68,34 @@ describe("InlineApprovalBar", () => {
     expect(html).not.toContain(">Approve<")
     expect(html).not.toContain(">Reject<")
     expect(html).toContain("View in Approvals")
+  })
+})
+
+describe("ProjectCodeLink and Funnel qualification tab", () => {
+  it("keeps project codes on a single line without mid-code wrapping", () => {
+    const html = renderToStaticMarkup(createElement(ProjectCodeLink, { code: "2026-DEMO-ACME-L-002" }))
+    expect(html).toContain("whitespace-nowrap")
+    expect(html).not.toContain("break-all")
+    expect(html).toContain("2026-DEMO-ACME-L-002")
+  })
+
+  it("includes qualification tab only when enabled", () => {
+    expect(
+      funnelRecordTabs({
+        milestoneVisible: true,
+        projectsEnabled: false,
+        financeEnabled: false,
+        contractEnabled: false,
+        qualificationEnabled: true,
+      })
+    ).toContain("qualification")
+    expect(
+      funnelRecordTabs({
+        milestoneVisible: true,
+        projectsEnabled: false,
+        financeEnabled: false,
+        contractEnabled: false,
+      })
+    ).not.toContain("qualification")
   })
 })

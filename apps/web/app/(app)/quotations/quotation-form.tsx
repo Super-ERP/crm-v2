@@ -1161,10 +1161,10 @@ export function QuotationForm({
             <RelatedQuickLinks
               items={[
                 ...(canOpenRecord(links, "funnel", quotation.funnelId)
-                  ? [{ kind: "funnel" as const, label: opportunityName ?? "Funnel", href: `/funnel/${quotation.funnelId}` }]
+                  ? [{ kind: "funnel" as const, label: opportunityName && detail.container?.name === opportunityName ? `Funnel: ${opportunityName}` : (opportunityName ?? "Funnel"), href: `/funnel/${quotation.funnelId}` }]
                   : []),
                 ...(detail.container && canOpenRecord(links, "opportunity", detail.container.id)
-                  ? [{ kind: "opportunity" as const, label: detail.container.name, href: `/opportunities/${detail.container.id}` }]
+                  ? [{ kind: "opportunity" as const, label: detail.container.name === opportunityName ? `Opportunity: ${detail.container.name}` : detail.container.name, href: `/opportunities/${detail.container.id}` }]
                   : []),
                 ...(detail.accountId && canOpenRecord(links, "account", detail.accountId)
                   ? [

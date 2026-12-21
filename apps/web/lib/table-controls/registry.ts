@@ -14,6 +14,7 @@ export const DEFAULT_HIDDEN_COLUMNS: Record<string, readonly string[]> = {
   funnel: ["accountOwnerMemberId", "awardDate"],
   accounts: ["currency", "createdAt"],
   leads: ["phone", "converted"],
+  "project-codes": ["relationship", "funnelCount", "expectedCloseDate"],
   "project-code-funnels": ["relationship", "account", "opportunity"],
 }
 const REQUIRED_IDENTIFIERS:Record<string,string>={'account-quotations':'quoteNumber','opp-quotations':'quoteNumber','funnel-quotes':'quoteNumber','opp-products':'description','product-usage':'quoteNumber','product-deals':'opportunityName','so-milestones':'title','so-finance-docs':'number','funnel-costs':'supplierName','settings-funnel-stages':'name'}
