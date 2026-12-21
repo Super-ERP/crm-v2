@@ -954,7 +954,7 @@ export function QuotationForm({
                           return
                         }
                         if (res.data.length === 0) {
-                          toast.info("Deal Scope is empty.")
+                          toast.info("BOM is empty.")
                           return
                         }
                         append(
@@ -970,11 +970,11 @@ export function QuotationForm({
                           }))
                         )
                         toast.success(
-                          `Imported ${res.data.length} item${res.data.length === 1 ? "" : "s"} from Deal Scope`
+                          `Imported ${res.data.length} item${res.data.length === 1 ? "" : "s"} from BOM`
                         )
                       }}
                     >
-                      Import from Deal Scope
+                      Import from BOM
                     </Button>
                     <Button
                       type="button"
@@ -1252,7 +1252,7 @@ export function QuotationForm({
                     </Badge>
                     <InfoHint label="What is the primary quotation?">
                       The primary quotation supplies the Funnel’s quoted net value.
-                      Deal value and forecast use Deal Scope or primary quotation net; manual estimate if neither exists.
+                      Deal value and forecast use BOM or primary quotation net; manual estimate if neither exists.
                     </InfoHint>
                   </>
                 ) : null}

@@ -23,7 +23,7 @@ function BalanceTable({ title, subject, lines, currency, showScope }: {
           <TableHeader>
             <TableRow>
               <TableHead className="h-8 w-2/5">{subject}</TableHead>
-              {showScope ? <TableHead className="h-8 text-right whitespace-nowrap">Deal Scope ({currency})</TableHead> : null}
+              {showScope ? <TableHead className="h-8 text-right whitespace-nowrap">BOM ({currency})</TableHead> : null}
               <TableHead className="h-8 text-right whitespace-nowrap">Scheduled ({currency})</TableHead>
               {showScope ? <TableHead className="h-8 text-right whitespace-nowrap">Difference</TableHead> : null}
             </TableRow>

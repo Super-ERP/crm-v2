@@ -150,7 +150,7 @@ describe("evaluateWonChecks", () => {
   it("names the cause when a Won request can't take over the milestones or products", () => {
     const m = find({ milestones: { count: 1, relinkable: 1, totalMatches: false, plannedAgainst: "QM-7" } }, "billing_mismatch")
     expect(m).toMatchObject({ level: "blocker", message: "Payment milestones are planned against QM-7. Adjust the milestones first." })
-    expect(find({ productsFollowQuoteNumber: "QM-7" }, "billing_mismatch")?.message).toContain("Deal Scope follows QM-7")
+    expect(find({ productsFollowQuoteNumber: "QM-7" }, "billing_mismatch")?.message).toContain("BOM follows QM-7")
     expect(find({ becomesPrimaryQuoteNumber: "QM-8" }, "becomes_primary")).toMatchObject({ level: "info", message: "QM-8 becomes the Primary quotation now." })
   })
   it("blocks when the pipeline has no Closed Won stage", () => {

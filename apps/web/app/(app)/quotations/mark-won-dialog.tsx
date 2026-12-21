@@ -46,14 +46,14 @@ export function wonEffects(pre: WonPreflight): string[] {
           kind === "addendum"
             ? "Create an additional payment milestone for this addendum."
             : kind === "partial"
-              ? "Link or create payment milestones preserving Deal Scope total."
+              ? "Link or create payment milestones preserving BOM total."
               : "Create a single 100% payment milestone.",
         ]
       : []),
   ]
   const wonActionLine =
     kind === "partial"
-      ? `Mark ${quote} as Realised (subsidiary / partial), keeping the existing Primary quotation and Deal Scope total.`
+      ? `Mark ${quote} as Realised (subsidiary / partial), keeping the existing Primary quotation and BOM total.`
       : kind === "addendum"
         ? `Mark ${quote} as Realised (Addendum) and add its scope to the Funnel total.`
         : `Mark ${quote} as Won and make it the Primary quotation.`
@@ -343,8 +343,8 @@ export function MarkWonDialog({
                       ...(preflight.otherRealised.length === 0
                         ? [{ value: "full", label: "Full deal — replace Primary and close full Funnel" }]
                         : []),
-                      { value: "partial", label: "Subsidiary / partial realisation — keep Primary & Deal Scope" },
-                      { value: "addendum", label: "Additional scope (Addendum) — add to Deal Scope" },
+                      { value: "partial", label: "Subsidiary / partial realisation — keep Primary & BOM" },
+                      { value: "addendum", label: "Additional scope (Addendum) — add to BOM" },
                     ]}
                   >
                     <SelectTrigger id="won-realisation-kind" width="full">
@@ -354,8 +354,8 @@ export function MarkWonDialog({
                       {preflight.otherRealised.length === 0 ? (
                         <SelectItem value="full">Full deal — replace Primary and close full Funnel</SelectItem>
                       ) : null}
-                      <SelectItem value="partial">Subsidiary / partial realisation — keep Primary &amp; Deal Scope</SelectItem>
-                      <SelectItem value="addendum">Additional scope (Addendum) — add to Deal Scope</SelectItem>
+                      <SelectItem value="partial">Subsidiary / partial realisation — keep Primary &amp; BOM</SelectItem>
+                      <SelectItem value="addendum">Additional scope (Addendum) — add to BOM</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>

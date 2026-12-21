@@ -72,14 +72,14 @@ describe.skipIf(!process.env.TEST_DATABASE_ADMIN_URL)("process locks leave a way
   }, 60000)
   afterAll(() => handle?.cleanup())
 
-  it("refreshes a synced Deal Scope that still holds tax-inclusive amounts", async () => {
+  it("refreshes a synced BOM that still holds tax-inclusive amounts", async () => {
     const { funnel, product } = await deal({ scope: "108" })
     await inTx((tx) => assertBillingScheduleForFunnel(tx, funnel))
     expect(await pg`select id, total_price::text from opportunity_products where funnel_id=${funnel}`).toEqual([{ id: product, total_price: "100.00" }])
     expect((await pg`select opportunity_product_id from payment_milestones where funnel_id=${funnel}`)[0].opportunity_product_id).toBe(product)
   })
 
-  it("leaves an unlocked Deal Scope alone", async () => {
+  it("leaves an unlocked BOM alone", async () => {
     const { funnel } = await deal({ mode: "independent", scope: "150", milestones: [{ amount: "150" }] })
     await inTx((tx) => assertBillingScheduleForFunnel(tx, funnel))
     expect((await pg`select total_price::text from opportunity_products where funnel_id=${funnel}`)[0].total_price).toBe("150.00")
@@ -105,7 +105,7 @@ describe.skipIf(!process.env.TEST_DATABASE_ADMIN_URL)("process locks leave a way
     await inTx((tx) => assertBillingScheduleForFunnel(tx, funnel))
   })
 
-  it("seeds the default milestone from an unlocked Deal Scope total", async () => {
+  it("seeds the default milestone from an unlocked BOM total", async () => {
     const { funnel, quote } = await deal({ mode: "independent", scope: "150", milestones: [] })
     await inTx((tx) => seedDefaultMilestone(tx, ctx, funnel, { id: quote, subtotal: "100", discountTotal: "0" }, "2026-12-01", "independent"))
     expect((await pg`select amount::text from payment_milestones where funnel_id=${funnel}`)[0].amount).toBe("150.00")

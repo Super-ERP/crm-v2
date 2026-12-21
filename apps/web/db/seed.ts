@@ -175,8 +175,8 @@ async function main() {
     "0e": ["vision", "oppEstimatedCloseDate"],
     "1d": ["objective", "oppEstimatedBudget", "oppEstimatedCloseDate"],
     "2c": ["value", "procurementStage"],
-    "3b": ["powerSponsorContact", "powerSponsorBudgetLimit", "procurementStage", "expectedInvoice"],
-    "4a": ["negotiationDone", "negotiationDate", "projectYear", "expectedInvoice"],
+    "3b": ["powerSponsorContact", "powerSponsorBudgetLimit", "procurementStage"],
+    "4a": ["negotiationDone", "negotiationDate", "expectedInvoice"],
     "won": ["awardDate", "purchaseOrderNumber", "contract"],
   }
   const existingStages = await db

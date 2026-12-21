@@ -118,7 +118,7 @@ export function QuotationBillingSchedule({
   const scheduled = displayed.reduce((sum, row) => sum + Math.round(Number(row.amount || 0) * 100), 0) / 100
   const remaining = (Math.round(Number(netValue) * 100) - Math.round(scheduled * 100)) / 100
 
-  const netLabel = dealScopeMode === "independent" ? "Deal Scope total" : "Quotation net"
+  const netLabel = dealScopeMode === "independent" ? "BOM total" : "Quotation net"
   const items = quotationItemAllocations(lines, netValue)
   const showQuotations = quotations.length > 0 && (quotations.length > 1 || dealScopeMode === "independent")
   const order = initial.flatMap(row => (row.id ? [row.id] : []))
@@ -238,7 +238,7 @@ export function QuotationBillingSchedule({
       })
       if (remaining !== 0 && !amountsUnchanged) {
         throw new Error(
-          `Milestones must equal ${dealScopeMode === "independent" ? "the Deal Scope total" : "the quotation net"}. ${formatMoney(Math.abs(remaining), currency)} is ${
+          `Milestones must equal ${dealScopeMode === "independent" ? "the BOM total" : "the quotation net"}. ${formatMoney(Math.abs(remaining), currency)} is ${
             remaining > 0 ? "still unallocated" : "over allocated"
           }.`
         )
@@ -321,8 +321,8 @@ export function QuotationBillingSchedule({
           className="rounded-md border border-amber-300/60 bg-amber-50/70 px-3 py-2 text-sm text-amber-900 dark:border-amber-700/50 dark:bg-amber-950/30 dark:text-amber-200"
         >
           {remaining > 0
-            ? `Payment milestones are short by ${formatMoney(remaining, currency)} against ${dealScopeMode === "independent" ? "Deal Scope" : "the quotation net"}. Edit the payment plan to allocate the difference.`
-            : `Payment milestones exceed ${dealScopeMode === "independent" ? "Deal Scope" : "the quotation net"} by ${formatMoney(Math.abs(remaining), currency)}. Edit the payment plan or unlock Deal Scope to align.`}
+            ? `Payment milestones are short by ${formatMoney(remaining, currency)} against ${dealScopeMode === "independent" ? "BOM" : "the quotation net"}. Edit the payment plan to allocate the difference.`
+            : `Payment milestones exceed ${dealScopeMode === "independent" ? "BOM" : "the quotation net"} by ${formatMoney(Math.abs(remaining), currency)}. Edit the payment plan or unlock BOM to align.`}
         </p>
       ) : null}
       {editing && remaining !== 0 ? (

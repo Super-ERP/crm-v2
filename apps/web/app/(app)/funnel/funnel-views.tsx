@@ -1,6 +1,8 @@
 "use client"
 
 import * as React from "react"
+import { UserIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { FunnelWithStages } from "@/lib/lookups"
@@ -10,7 +12,7 @@ import type { ServerTableQuery } from "@/lib/table-pagination"
 import { OpportunitiesBoard } from "./funnels-board"
 import { OpportunitiesTable } from "./funnels-table"
 
-export function FunnelViews({ initialPage, filterOptions, pipelines, canAdvance, customFieldDefs, newButton }: {
+export function FunnelViews({ initialPage, filterOptions, pipelines, canAdvance, customFieldDefs, memberId, newButton }: {
   initialPage: { rows: OpportunityListRow[]; total: number }
   filterOptions: {
     expectedCloseYears: Array<{ value: string; label: string }>;
@@ -26,9 +28,12 @@ export function FunnelViews({ initialPage, filterOptions, pipelines, canAdvance,
   newButton?: React.ReactNode
 }) {
   const [view, setView] = React.useState("board")
+  const [myDealsOnly, setMyDealsOnly] = React.useState(false)
   const [selectedPipelineId, setSelectedPipelineId] = React.useState(
     () => pipelines.find((pipeline) => pipeline.isDefault)?.id ?? pipelines[0]?.id ?? ""
   )
+  const showMyDealsToggle = Boolean(memberId && filterOptions.owners.length > 1)
+  const scopedOwnerId = myDealsOnly && memberId ? memberId : null
 
   const leading = (
     <>
@@ -38,6 +43,19 @@ export function FunnelViews({ initialPage, filterOptions, pipelines, canAdvance,
           <TabsTrigger value="list">List</TabsTrigger>
         </TabsList>
       </Tabs>
+      {showMyDealsToggle ? (
+        <Button
+          type="button"
+          size="sm"
+          variant={myDealsOnly ? "default" : "outline"}
+          className="h-8"
+          aria-pressed={myDealsOnly}
+          onClick={() => setMyDealsOnly((v) => !v)}
+        >
+          <UserIcon className="size-3.5" />
+          My deals
+        </Button>
+      ) : null}
       {view === "board" && pipelines.length > 1 ? (
         <Select
           value={selectedPipelineId}
@@ -61,20 +79,33 @@ export function FunnelViews({ initialPage, filterOptions, pipelines, canAdvance,
 
   return (
     <OpportunitiesTable
+      key={scopedOwnerId ?? "all"}
       initialPage={initialPage}
       filterOptions={filterOptions}
       leading={leading}
       toolbar={newButton}
-      renderBoard={view === "board" ? (_filteredRows, query: ServerTableQuery) => (
-        <OpportunitiesBoard
-          key={JSON.stringify({ pipeline: selectedPipelineId, search: query.search, sorting: query.sorting, filters: query.filters, filterTree: query.filterTree })}
-          query={query}
-          pipelines={pipelines}
-          selectedPipelineId={selectedPipelineId}
-          canAdvance={canAdvance}
-          customFieldDefs={customFieldDefs}
-        />
-      ) : undefined}
+      scopedOwnerId={scopedOwnerId}
+      renderBoard={view === "board" ? (_filteredRows, query: ServerTableQuery) => {
+        const effectiveQuery: ServerTableQuery = scopedOwnerId
+          ? {
+              ...query,
+              filters: [
+                ...(query.filters ?? []).filter((f) => f.id !== "ownerMemberId"),
+                { id: "ownerMemberId", value: { type: "relation", value: [scopedOwnerId] } },
+              ],
+            }
+          : query
+        return (
+          <OpportunitiesBoard
+            key={JSON.stringify({ pipeline: selectedPipelineId, search: effectiveQuery.search, sorting: effectiveQuery.sorting, filters: effectiveQuery.filters, filterTree: effectiveQuery.filterTree })}
+            query={effectiveQuery}
+            pipelines={pipelines}
+            selectedPipelineId={selectedPipelineId}
+            canAdvance={canAdvance}
+            customFieldDefs={customFieldDefs}
+          />
+        )
+      } : undefined}
     />
   )
 }

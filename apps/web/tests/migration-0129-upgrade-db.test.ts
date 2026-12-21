@@ -275,7 +275,7 @@ describe.skipIf(!url)("0116 -> 0129 migration upgrade & reseller attribution fix
     ])
   })
 
-  it("keeps out-of-family Reseller billTo off Partial/Addendum milestones & Deal Scope while preserving in-family Subaccount attribution", async () => {
+  it("keeps out-of-family Reseller billTo off Partial/Addendum milestones & BOM while preserving in-family Subaccount attribution", async () => {
     const today = toDateString()
     const funnelId = randomUUID()
     const qBaseId = randomUUID()
@@ -295,7 +295,7 @@ describe.skipIf(!url)("0116 -> 0129 migration upgrade & reseller attribution fix
     await pg`UPDATE funnels SET primary_quotation_id = ${qBaseId} WHERE id = ${funnelId}`
 
     await pg`INSERT INTO opportunity_products(tenant_id, funnel_id, product_id, description, quantity, unit_price, total_price, sort_order)
-      VALUES (${tenant}, ${funnelId}, ${prodId}, 'Baseline Deal Scope', 10, 1000, 10000, 0)`
+      VALUES (${tenant}, ${funnelId}, ${prodId}, 'Baseline BOM', 10, 1000, 10000, 0)`
 
     await pg`INSERT INTO quotation_line_items(tenant_id, quotation_id, product_id, description, quantity, unit_price, line_subtotal, line_total, sort_order) VALUES
       (${tenant}, ${qAddendumResellerId}, ${prodId}, 'Reseller Addendum Scope', 1, 2500, 2500, 2500, 0),
@@ -322,7 +322,7 @@ describe.skipIf(!url)("0116 -> 0129 migration upgrade & reseller attribution fix
     `
     expect(partialMilestones.map((m) => ({ title: m.title, accountId: m.account_id }))).toEqual([
       { title: "Q10501-1 (Realised)", accountId: null },
-      { title: "Remaining Deal Scope (planned)", accountId: null },
+      { title: "Remaining BOM (planned)", accountId: null },
     ])
 
     // Saving billing schedule with those rows succeeds
@@ -387,7 +387,7 @@ describe.skipIf(!url)("0116 -> 0129 migration upgrade & reseller attribution fix
     `
     expect(branchMs.account_id).toBe(zurichBranchId)
 
-    // 4. Subsequent Deal Scope save & Billing Schedule save with all rows must succeed without throwing
+    // 4. Subsequent BOM save & Billing Schedule save with all rows must succeed without throwing
     const allProds = await pg<{
       id: string
       account_id: string | null

@@ -317,7 +317,7 @@ export function StageAdvanceDialog({
             allowEmpty: (!!setup.quote || setup.independentScope) && Math.round(Number(setup.targetNet) * 100) === 0,
             lockedZeroIds: new Set(planRows.filter(row => row.id && setup.lockedIds.includes(row.id) && Number(row.amount) === 0).map(row => row.id!)),
           })
-          if((setup.quote || setup.independentScope) && planRows.reduce((sum,row)=>sum+Math.round(Number(row.amount)*100),0)!==Math.round(Number(setup.targetNet)*100)) throw new Error(`Payment milestones must equal the ${setup.independentScope ? "Deal Scope total" : "quotation net amount"} excluding tax.`)
+          if((setup.quote || setup.independentScope) && planRows.reduce((sum,row)=>sum+Math.round(Number(row.amount)*100),0)!==Math.round(Number(setup.targetNet)*100)) throw new Error(`Payment milestones must equal the ${setup.independentScope ? "BOM total" : "quotation net amount"} excluding tax.`)
         } catch(error) { setValidationError(error instanceof Error?error.message:'Check the payment plan.'); focusError(); return }
       }
     }
@@ -467,7 +467,7 @@ export function StageAdvanceDialog({
               <section className="grid min-w-0 gap-3 rounded-lg border p-4" aria-labelledby="commit-plan-title">
                 <div className="flex flex-wrap items-center justify-between gap-2"><h3 id="commit-plan-title" className="text-sm font-semibold">Payment Milestones <span className="text-destructive">*</span></h3>{setup?.quote ? <Link className="link text-sm" href={`/quotations/${setup.quote.id}?tab=milestones`} target="_blank">{setup.quote.number} — open payment plan ↗</Link> : null}</div>
                 {setupError ? <p role="alert" className="text-sm text-destructive">{setupError}</p> : !setup ? <p role="status" className="text-sm text-muted-foreground">Loading payment plan…</p> : <>
-                  {setup.quote || setup.independentScope ? <MilestoneAllocation total={setup.targetNet} scheduled={planRows.reduce((sum,row)=>sum+Math.round(Number(row.amount||0)*100),0)/100} currency={setup.currency} totalLabel={setup.independentScope ? "Deal Scope" : "Quotation net"}/> : <p className="text-sm text-muted-foreground">Select a primary quotation to prepare payment milestones.</p>}
+                  {setup.quote || setup.independentScope ? <MilestoneAllocation total={setup.targetNet} scheduled={planRows.reduce((sum,row)=>sum+Math.round(Number(row.amount||0)*100),0)/100} currency={setup.currency} totalLabel={setup.independentScope ? "BOM" : "Quotation net"}/> : <p className="text-sm text-muted-foreground">Select a primary quotation to prepare payment milestones.</p>}
                   <BillingScheduleEditor currency={setup.currency} disabled={submitting} readOnly={!setup.canManageSchedule} quotationId={setup.quote?.id} lockedIds={setup.lockedIds} targetNet={setup.quote || setup.independentScope ? setup.targetNet : null} products={setup.funnelProducts} accounts={setup.familyAccounts} rows={planRows} phases={Object.fromEntries(setup.invoicedIds.map(id => [id, "invoiced" as const]))} onChange={setBillingSchedule} lines={setup.lines} errors={fieldErrors}/>
                 </>}
               </section>

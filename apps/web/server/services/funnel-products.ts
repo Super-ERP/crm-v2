@@ -207,10 +207,10 @@ export async function saveFunnelProducts(
     throw new Error("FORBIDDEN: not permitted on this Funnel")
   }
   if (funnel.status === "lost") {
-    throw new Error("Closed Lost Funnels cannot modify Deal Scope.")
+    throw new Error("Closed Lost Funnels cannot modify BOM.")
   }
   if (funnel.status === "won" && funnel.dealScopeMode !== "independent" && !opts?.autoUnlock) {
-    throw new Error("Unlock Deal Scope first before editing line items on a Closed Won Funnel.")
+    throw new Error("Unlock BOM first before editing line items on a Closed Won Funnel.")
   }
 
   const normalized = rows.map((row, index) => {
@@ -297,7 +297,7 @@ export async function saveFunnelProducts(
   const invoicedCents = toCents(lockedAgg?.total ?? "0")
   if (sumCents < invoicedCents) {
     throw new Error(
-      `Deal Scope total (${formatCents(sumCents)}) cannot be less than already invoiced milestones (${formatCents(invoicedCents)}).`
+      `BOM total (${formatCents(sumCents)}) cannot be less than already invoiced milestones (${formatCents(invoicedCents)}).`
     )
   }
 
@@ -344,7 +344,7 @@ export async function saveFunnelProducts(
       effectiveMode = "independent"
     } else if (primaryMismatch) {
       throw new Error(
-        `Deal Scope total (${formatCents(sumCents)}) must equal the primary quotation net amount (${formatCents(targetCents)} excluding tax).`
+        `BOM total (${formatCents(sumCents)}) must equal the primary quotation net amount (${formatCents(targetCents)} excluding tax).`
       )
     }
   }
@@ -467,7 +467,7 @@ export async function saveFunnelProducts(
     entityType: "opportunity",
     entityId: funnel.id,
     type: "system",
-    subject: `Deal Scope updated (${normalized.length} item${normalized.length === 1 ? "" : "s"})`,
+    subject: `BOM updated (${normalized.length} item${normalized.length === 1 ? "" : "s"})`,
   })
 
   await writeAudit(tx, ctx, {
@@ -511,19 +511,19 @@ export async function setFunnelDealScopeMode(
     canManageAllRecords(ctx) ||
     ownsOrManages(manageable, funnel.ownerMemberId)
   if (!allowed) throw new Error("FORBIDDEN: not permitted on this Funnel")
-  if (funnel.status === "lost") throw new Error("Closed Lost Funnels cannot change Deal Scope mode.")
+  if (funnel.status === "lost") throw new Error("Closed Lost Funnels cannot change BOM mode.")
   if (funnel.dealScopeMode === mode) return { dealScopeMode: mode }
 
   if (mode === "synced") {
     if (!funnel.primaryQuotationId) {
-      throw new Error("Select a Primary quotation before re-syncing Deal Scope.")
+      throw new Error("Select a Primary quotation before re-syncing BOM.")
     }
     const realisedRows = await tx
       .select({ id: quotations.id })
       .from(quotations)
       .where(and(eq(quotations.tenantId, ctx.tenantId), eq(quotations.funnelId, funnel.id), eq(quotations.status, "won"), isNull(quotations.deletedAt)))
     if (realisedRows.length > 1) {
-      throw new Error("Multiple Realised quotations exist on this Funnel, so Deal Scope must stay independent.")
+      throw new Error("Multiple Realised quotations exist on this Funnel, so BOM must stay independent.")
     }
     const [pq] = await tx
       .select({
@@ -536,7 +536,7 @@ export async function setFunnelDealScopeMode(
       .limit(1)
     if (!pq) throw new Error("Primary quotation not found.")
     if (!isPrimaryEligibleStatus(pq.status)) {
-      throw new Error("Primary quotation must be approved, sent, or Won before re-syncing Deal Scope.")
+      throw new Error("Primary quotation must be approved, sent, or Won before re-syncing BOM.")
     }
     const [lockedAgg] = await tx.execute<{ total: string }>(sql`
       select coalesce(sum(m.amount), 0)::text as total
@@ -545,7 +545,7 @@ export async function setFunnelDealScopeMode(
         and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))
     `)
     if (toCents(quoteNet(pq)) < toCents(lockedAgg?.total ?? "0")) {
-      throw new Error("Primary quotation net is below already invoiced milestones, so Deal Scope must stay independent.")
+      throw new Error("Primary quotation net is below already invoiced milestones, so BOM must stay independent.")
     }
     await tx
       .update(funnels)

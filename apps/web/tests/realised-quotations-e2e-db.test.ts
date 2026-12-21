@@ -79,7 +79,7 @@ function makeCtx(
   } as unknown as ServerContext
 }
 
-describe.skipIf(!url)("Realised Quotations, Deal Scope & Cycle 1 Fixes E2E (PostgreSQL)", () => {
+describe.skipIf(!url)("Realised Quotations, BOM & Cycle 1 Fixes E2E (PostgreSQL)", () => {
   let dbHandle: IsolatedMigratedDb
   let pg: IsolatedMigratedDb["pg"]
 
@@ -335,7 +335,7 @@ describe.skipIf(!url)("Realised Quotations, Deal Scope & Cycle 1 Fixes E2E (Post
 
   afterAll(() => dbHandle?.cleanup())
 
-  it("E2E 1: Normal 1-PO deal keeps synced Deal Scope, Full realisation, and Undo reopens at 4a", async () => {
+  it("E2E 1: Normal 1-PO deal keeps synced BOM, Full realisation, and Undo reopens at 4a", async () => {
     const { funnelId } = await createFreshDeal({ stageId: s4aId, estimatedAmount: "10000.00" })
     const q1 = await buildSentQuotation(
       repACtx,
@@ -390,7 +390,7 @@ describe.skipIf(!url)("Realised Quotations, Deal Scope & Cycle 1 Fixes E2E (Post
     expect(fAfter).toEqual({ status: "open", current_stage_id: s4aId })
   })
 
-  it("E2E 2: 5-Subsidiary progressive rollout keeps baseline Primary + RM 500k Deal Scope and supports multi-Realised + staged Undo", async () => {
+  it("E2E 2: 5-Subsidiary progressive rollout keeps baseline Primary + RM 500k BOM and supports multi-Realised + staged Undo", async () => {
     const { funnelId } = await createFreshDeal({ stageId: s4aId, estimatedAmount: "500000.00" })
     const masterQ = await buildSentQuotation(
       repACtx,
@@ -503,7 +503,7 @@ describe.skipIf(!url)("Realised Quotations, Deal Scope & Cycle 1 Fixes E2E (Post
     })
   })
 
-  it("E2E 3: 5-Year contract mid-term cut (Unlock Deal Scope) + Addendum + Undo", async () => {
+  it("E2E 3: 5-Year contract mid-term cut (Unlock BOM) + Addendum + Undo", async () => {
     const { funnelId } = await createFreshDeal({ stageId: s4aId, estimatedAmount: "500000.00" })
     const q5y = await buildSentQuotation(
       repACtx,
@@ -550,19 +550,19 @@ describe.skipIf(!url)("Realised Quotations, Deal Scope & Cycle 1 Fixes E2E (Post
       WHERE id IN (${savedSchedule[0].id}, ${savedSchedule[1].id})
     `
 
-    // Synced Closed Won Funnel blocks editing Deal Scope before Unlock.
+    // Synced Closed Won Funnel blocks editing BOM before Unlock.
     await expect(
       inTx((tx) =>
         saveFunnelProducts(tx, saCtx, funnelId, [
           { description: "Y1", quantity: "1", unitPrice: "100000.00", discount: "0" },
         ])
       )
-    ).rejects.toThrow("Unlock Deal Scope first")
+    ).rejects.toThrow("Unlock BOM first")
 
-    // Unlock Deal Scope -> switch to independent.
+    // Unlock BOM -> switch to independent.
     await inTx((tx) => setFunnelDealScopeMode(tx, saCtx, funnelId, "independent"))
 
-    // Reducing Deal Scope below invoiced RM 200k is blocked.
+    // Reducing BOM below invoiced RM 200k is blocked.
     await expect(
       inTx((tx) =>
         saveFunnelProducts(tx, saCtx, funnelId, [
@@ -571,7 +571,7 @@ describe.skipIf(!url)("Realised Quotations, Deal Scope & Cycle 1 Fixes E2E (Post
       )
     ).rejects.toThrow("cannot be less than already invoiced milestones")
 
-    // Edit Y3..Y5 down to RM 80k each -> Deal Scope RM 440k.
+    // Edit Y3..Y5 down to RM 80k each -> BOM RM 440k.
     const existingRows = await pg`
       SELECT id, description, quotation_id FROM opportunity_products
       WHERE funnel_id = ${funnelId} ORDER BY sort_order
@@ -603,7 +603,7 @@ describe.skipIf(!url)("Realised Quotations, Deal Scope & Cycle 1 Fixes E2E (Post
     ])
     expect(scheduleRes.ok).toBe(true)
 
-    // Realise Addendum RM 30k -> appends Deal Scope + Addendum milestone -> RM 470k total.
+    // Realise Addendum RM 30k -> appends BOM + Addendum milestone -> RM 470k total.
     const qAdd = await buildSentQuotation(repACtx, funnelId, [
       { description: "Extra Managed Services", unitPrice: "30000.00" },
     ])

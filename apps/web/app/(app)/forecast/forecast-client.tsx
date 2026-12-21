@@ -374,7 +374,7 @@ function ForecastClient({
             </div>
           )}
           <p className="mt-2 text-xs text-muted-foreground">
-            Own rows use deal value (excl. tax): Deal Scope or primary quotation net; manual estimate if neither exists. Inbound rows use our allocated deal basis. These are forecasts, not invoices, receipts or accounting recognition. Stages included in the forecast are configured in Settings → Funnel
+            Own rows use deal value (excl. tax): BOM or primary quotation net; manual estimate if neither exists. Inbound rows use our allocated deal basis. These are forecasts, not invoices, receipts or accounting recognition. Stages included in the forecast are configured in Settings → Funnel
             Stages. Inbound rows are this entity&apos;s share of sibling
             entities&apos; intercompany deals.
           </p>

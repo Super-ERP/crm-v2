@@ -281,7 +281,7 @@ async function seedPartialMilestones(
       funnelId,
       quotationId: null,
       accountId: null,
-      title: "Remaining Deal Scope (planned)",
+      title: "Remaining BOM (planned)",
       amount: ((dealScopeCents - quoteCents) / 100).toFixed(2),
       expectedInvoiceMonth: invMonth,
       expectedInvoiceYear: year,

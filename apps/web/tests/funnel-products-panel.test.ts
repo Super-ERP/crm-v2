@@ -90,8 +90,8 @@ describe("FunnelProductsPanel direct UX", () => {
     // Single-quote chip appears once at the top; per-row Q-0635 badges are hidden.
     expect(html.match(/Q-0635/g)).toHaveLength(1)
     expect(html).toContain("Synced ·")
-    expect(html).not.toContain("Unlock Deal Scope")
-    expect(html).not.toContain("Deal Scope total (excl. tax)")
+    expect(html).not.toContain("Unlock BOM")
+    expect(html).not.toContain("BOM total (excl. tax)")
     expect(html).toContain("Edit list")
   })
 
@@ -124,7 +124,7 @@ describe("FunnelProductsPanel direct UX", () => {
     expect(taxIncl).not.toContain("Discount (MYR)")
   })
 
-  it("shows row quotation badges when multiple quotations contribute to Deal Scope, and shows Sync button in Custom scope", () => {
+  it("shows row quotation badges when multiple quotations contribute to BOM, and shows Sync button in Custom scope", () => {
     const html = renderPanel(
       [
         makeRow({

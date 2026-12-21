@@ -152,7 +152,7 @@ describe.skipIf(!url)("stage advance inside a caller transaction (JIE-113)", () 
     const product = randomUUID()
     await pg`insert into opportunity_products(id,tenant_id,funnel_id,total_price) values(${product},${tenant},${funnel},90)`
     await expect(db.transaction((tx) => assertBillingScheduleForFunnel(tx as unknown as Tx, funnel, { quotationId: quote })))
-      .rejects.toThrow("Deal Scope total must equal this quotation’s net amount.")
+      .rejects.toThrow("BOM total must equal this quotation’s net amount.")
     await pg`delete from opportunity_products where id=${product}`
     await pg`update funnels set primary_quotation_id=${quote} where id=${funnel}`
 

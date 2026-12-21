@@ -400,7 +400,7 @@ describe.skipIf(!url)("Cycle 1 deadlock regressions D2–D10 (PostgreSQL)", () =
     expect(rowsAfter[2]).toMatchObject({ title: "Balance milestone", amount: "8495.50", status: "pending_invoicing" })
   })
 
-  it("D3 & D4: lets Sales Admin without OPPORTUNITY_UPDATE manage Deal Scope, rejects syncing to draft primary, and relinks open milestones on sync", async () => {
+  it("D3 & D4: lets Sales Admin without OPPORTUNITY_UPDATE manage BOM, rejects syncing to draft primary, and relinks open milestones on sync", async () => {
     const oppId = randomUUID()
     const funnelId = randomUUID()
     const quoteId = randomUUID()
@@ -613,18 +613,18 @@ describe.skipIf(!url)("Cycle 1 deadlock regressions D2–D10 (PostgreSQL)", () =
     expect(impactMultiple.blockers.some((b) => b.code === "primary_contact")).toBe(true)
   })
 
-  it("Option A UX: records allocated header discounts on quote sync and supports atomic autoUnlock on Closed Won Deal Scope edits", async () => {
+  it("Option A UX: records allocated header discounts on quote sync and supports atomic autoUnlock on Closed Won BOM edits", async () => {
     const oppId = randomUUID()
     const funnelId = randomUUID()
     const quoteId = randomUUID()
 
     await pg`
       INSERT INTO opportunities (id, tenant_id, account_id, owner_member_id, opportunity_year, opportunity_number, code, name, project_nature_code, project_natures)
-      VALUES (${oppId}, ${tenant}, ${endUserAId}, 'rep-a', 2026, 806, 'OPP-26-0806', 'Option A Deal Scope Opp', 'L', '["L"]'::jsonb)
+      VALUES (${oppId}, ${tenant}, ${endUserAId}, 'rep-a', 2026, 806, 'OPP-26-0806', 'Option A BOM Opp', 'L', '["L"]'::jsonb)
     `
     await pg`
       INSERT INTO funnels (id, tenant_id, opportunity_id, name, account_id, pipeline_id, current_stage_id, owner_member_id, currency, primary_quotation_id, deal_scope_mode, status, amount)
-      VALUES (${funnelId}, ${tenant}, ${oppId}, 'Option A Deal Scope Funnel', ${endUserAId}, ${pipelineId}, ${stageWonId}, 'rep-a', 'MYR', null, 'synced', 'won', 900.00)
+      VALUES (${funnelId}, ${tenant}, ${oppId}, 'Option A BOM Funnel', ${endUserAId}, ${pipelineId}, ${stageWonId}, 'rep-a', 'MYR', null, 'synced', 'won', 900.00)
     `
     await pg`
       INSERT INTO quotations (id, tenant_id, funnel_id, quote_number, series_key, version, is_primary, status, currency, subtotal, discount_total, tax_inclusive, total)
@@ -646,7 +646,7 @@ describe.skipIf(!url)("Cycle 1 deadlock regressions D2–D10 (PostgreSQL)", () =
     expect(syncedRows[0]).toMatchObject({ unit_price: "800.00", discount: "80.00", total_price: "720.00" })
     expect(syncedRows[1]).toMatchObject({ unit_price: "200.00", discount: "20.00", total_price: "180.00" })
 
-    // Without autoUnlock, editing Closed Won synced Deal Scope remains blocked.
+    // Without autoUnlock, editing Closed Won synced BOM remains blocked.
     runtime.ctx = saCtx
     const blocked = await saveFunnelProductsAction(funnelId, [
       { id: syncedRows[0].id, description: "Core Server", quantity: "1", unitPrice: "800.00", discount: "80.00", totalPrice: "720.00" },

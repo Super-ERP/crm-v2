@@ -1401,7 +1401,7 @@ export async function saveFunnelProductsAction(
   return runAction(async () => {
     const saved = await withTenant(PERMISSIONS.OPPORTUNITY_VIEW, (tx, ctx) => {
       if (!ctx.can(PERMISSIONS.OPPORTUNITY_UPDATE) && !ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY)) {
-        throw new Error("FORBIDDEN: not permitted to manage Deal Scope")
+        throw new Error("FORBIDDEN: not permitted to manage BOM")
       }
       return saveFunnelProducts(tx, ctx, funnelId, rows, opts)
     })
@@ -1420,7 +1420,7 @@ export async function setFunnelDealScopeModeAction(
   return runAction(async () => {
     const updated = await withTenant(PERMISSIONS.OPPORTUNITY_VIEW, (tx, ctx) => {
       if (!ctx.can(PERMISSIONS.OPPORTUNITY_UPDATE) && !ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY)) {
-        throw new Error("FORBIDDEN: not permitted to manage Deal Scope")
+        throw new Error("FORBIDDEN: not permitted to manage BOM")
       }
       return setFunnelDealScopeMode(tx, ctx, funnelId, mode)
     })

@@ -43,7 +43,7 @@ export function OpportunitiesTable({ initialPage, filterOptions }: {
         header: "Deal value total (excl. tax)",
         enableSorting: false,
         cell: ({ row }) => (
-          <span className="tabular-nums" title="All Funnels in this Opportunity, by currency: Deal Scope or primary quotation net; manual estimate if neither exists. Includes Won, excludes Lost. List filters do not change it.">
+          <span className="tabular-nums" title="All Funnels in this Opportunity, by currency: BOM or primary quotation net; manual estimate if neither exists. Includes Won, excludes Lost. List filters do not change it.">
             {formatOpportunityEstimatedTotals(row.original.estimatedTotalsByCurrency, row.original.currency)}
           </span>
         ),

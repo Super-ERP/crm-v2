@@ -1,4 +1,4 @@
-/** Unified Funnel deal value: actual Deal Scope / Primary quotation net (`amount`) takes precedence over rep's manual estimate. */
+/** Unified Funnel deal value: actual BOM / Primary quotation net (`amount`) takes precedence over rep's manual estimate. */
 export function dealValue(row: {
   estimatedAmount: string | null
   amount: string | null
@@ -12,7 +12,7 @@ export function dealValue(row: {
         ? row.primaryQuotationNumber
           ? `From ${row.primaryQuotationNumber}`
           : "Primary quotation net"
-        : "Deal Scope",
+        : "BOM",
     }
   }
   if (row.estimatedAmount !== null) return { amount: row.estimatedAmount, source: "Estimated" }
