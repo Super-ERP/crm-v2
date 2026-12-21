@@ -9,6 +9,18 @@ const KIND_TONE: Record<string, StatusTone> = {
   PARKED: "warning",
 }
 
+/**
+ * Whether to show a separate `<StatusBadge status={status} />` alongside `<StageBadge />`.
+ * Terminal stages (`WON`, `LOST`, `PARKED`) already express the funnel's closed status in
+ * `<StageBadge>`, so only render the secondary status pill if an open stage has a non-open status.
+ */
+export function shouldShowFunnelStatusBadge(
+  status: string,
+  stageKind: string | null | undefined
+): boolean {
+  return status !== "open" && stageKind === "OPEN"
+}
+
 export function StageBadge({
   name,
   kind,

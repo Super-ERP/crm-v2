@@ -382,7 +382,14 @@ export type OpportunityDetail = {
   /** True when opportunity.amount is synced from a primary quotation (net). */
   amountFromQuote: boolean
   /** A pending stage-advance approval for this opportunity, if one is in flight. */
-  pendingApproval: { id: string; targetStageName: string; requesterMemberId: string } | null
+  pendingApproval: {
+    id: string
+    targetStageName: string
+    requesterMemberId: string
+    requesterName: string | null
+    reason: string
+    canDecide: boolean
+  } | null
   quotations: {
     id: string
     quoteNumber: string

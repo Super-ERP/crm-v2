@@ -7,7 +7,8 @@ import { withTenant } from "@/lib/actions"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 import { FolderPlusIcon, ClockIcon, FileTextIcon, ChevronRightIcon } from "lucide-react"
-import { StageBadge } from "../stage-badge"
+import { StageBadge, shouldShowFunnelStatusBadge } from "../stage-badge"
+import { InlineApprovalBar } from "./inline-approval-bar"
 import { StatusBadge } from "@/components/status-badge"
 import { ProjectCodeLink } from "@/components/project-code-link"
 
@@ -15,7 +16,6 @@ import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
 import { canManageAllRecords, ownsOrManages } from "@/lib/access-scope"
 import { manageableMemberIds } from "@/lib/write-scope"
-import { CancelPendingStageButton } from "../cancel-pending-stage-button"
 import { getEntitledModuleMap } from "@/lib/modules.server"
 import {
   listAccountOptions,
@@ -27,7 +27,6 @@ import {
   listCurrencies,
 } from "@/lib/lookups"
 import { PageBody } from "@/components/page-header"
-import { StatusCallout } from "@/components/status-callout"
 import { Button } from "@/components/ui/button"
 import { listActivities, type ActivityRow } from "@/app/(app)/_shared/activity-actions"
 import { listOpportunityDocuments } from "@/app/(app)/_shared/attachment-actions"
@@ -427,7 +426,9 @@ export default async function OpportunityDetailPage({
                   kind={stage.kind}
                   probability={stage.probability}
                 />
-                {opp.status !== "open" ? <StatusBadge status={opp.status} /> : null}
+                {shouldShowFunnelStatusBadge(opp.status, stage.kind) ? (
+                  <StatusBadge status={opp.status} />
+                ) : null}
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                 {accountName ? (
@@ -447,26 +448,31 @@ export default async function OpportunityDetailPage({
 
 
         {pendingApproval ? (
-          <StatusCallout tone="warning" className="flex flex-wrap items-center gap-2 p-3">
-            <ClockIcon className="size-4 shrink-0 text-warning" />
-            <span>
-              Pending approval{" "}
-              <span className="text-muted-foreground">→</span>{" "}
-              <span className="font-medium">
-                {pendingApproval.targetStageName}
-              </span>
-              . This Funnel can&apos;t advance until the request is decided.
-            </span>
-            <Link href={pendingApprovalHref} className="font-medium underline">
-              View in Approvals
-            </Link>
-            {pendingApproval.requesterMemberId === ctx.memberId || canManageAllRecords(ctx) || ctx.isSuperadmin ? (
-              <CancelPendingStageButton
-                requestId={pendingApproval.id}
-                targetStageName={pendingApproval.targetStageName}
-              />
-            ) : null}
-          </StatusCallout>
+          <InlineApprovalBar
+            requestId={pendingApproval.id}
+            fromStageName={stage.name}
+            targetStageName={pendingApproval.targetStageName}
+            requesterName={pendingApproval.requesterName}
+            reason={pendingApproval.reason}
+            summaryItems={[
+              ...(dealScopeTotal
+                ? [`BOM ${opp.currency} ${Number(dealScopeTotal).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]
+                : []),
+              ...(detail.quotations.filter((q) => !q.deletedAt).length > 0
+                ? [`${detail.quotations.filter((q) => !q.deletedAt).length} quotation${detail.quotations.filter((q) => !q.deletedAt).length === 1 ? "" : "s"}`]
+                : []),
+              ...(milestones.length > 0
+                ? [`${milestones.length} payment milestone${milestones.length === 1 ? "" : "s"}`]
+                : []),
+            ]}
+            approvalsHref={pendingApprovalHref}
+            canDecide={pendingApproval.canDecide}
+            canCancel={
+              pendingApproval.requesterMemberId === ctx.memberId ||
+              canManageAllRecords(ctx) ||
+              ctx.isSuperadmin
+            }
+          />
         ) : null}
 
         <FunnelDetailBody
