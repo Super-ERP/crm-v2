@@ -23,18 +23,14 @@ COPY apps/web/package.json ./apps/web/package.json
 RUN pnpm install --filter web... --frozen-lockfile
 
 # ---- build the standalone Next.js server ----
-FROM base AS build
-COPY --from=deps /app/node_modules ./node_modules
-COPY --from=deps /app/apps/web/node_modules ./apps/web/node_modules
+FROM deps AS build
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1 SKIP_TYPECHECK=1 DISABLE_TURBOPACK_FS_CACHE=1
 RUN --mount=type=cache,id=nextjs-web-cache,target=/app/apps/web/.next/cache \
     pnpm --filter web run build --turbopack
 
 # ---- compile migrate/seed assets reusing the shared web dependency layer ----
-FROM base AS migrator-build
-COPY --from=deps /app/node_modules ./node_modules
-COPY --from=deps /app/apps/web/node_modules ./apps/web/node_modules
+FROM deps AS migrator-build
 COPY . .
 RUN pnpm --filter web run build:migrator
 

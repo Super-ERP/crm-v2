@@ -2,13 +2,26 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
+const QUOTATION_PAGINATION_RE = new RegExp([
+  '^apps/web/app/\\(app\\)/quotations/',
+  '^apps/web/app/globals\\.css$',
+  '^apps/web/public/(qa-academy|qm-quandatics)-logo\\.png$',
+  '^apps/web/components/quotation-',
+  '^apps/web/lib/quotation-',
+  '^scripts/quotation-pagination/',
+  '^apps/web/tests/fixtures/qa-qm-pagination\\.tsx$',
+  '^(package\\.json|pnpm-lock\\.yaml|apps/web/package\\.json|\\.github/workflows/quality\\.yml|\\.github/workflows/scripts/release-scope\\.mjs)$',
+].join('|'))
+
 export function releaseScope(files, { includeTests = false } = {}) {
   let erp = false
+  let quotation_pagination = false
   for (const file of files) {
+    if (QUOTATION_PAGINATION_RE.test(file)) quotation_pagination = true
     if (/^(docs\/|README(?:\.[^/]*)?$)/i.test(file) || (!includeTests && /(^|\/)(tests\/|[^/]+\.(test|spec)\.[^/]+$)/.test(file))) continue
     erp = true
   }
-  return { erp }
+  return includeTests ? { erp, quotation_pagination } : { erp }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

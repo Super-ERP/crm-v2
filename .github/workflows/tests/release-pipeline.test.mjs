@@ -17,7 +17,7 @@ test("unified release workflow triggers on main push and auto-chains staging", (
 
   const releaseJob = releaseWorkflow.jobs?.release
   assert.ok(releaseJob)
-  assert.match(String(releaseJob["runs-on"]), /^ubuntu-/)
+  assert.equal(releaseJob["runs-on"], "self-hosted")
   assert.equal(releaseJob.permissions?.contents, "write")
   assert.equal(releaseJob.permissions?.packages, "write")
 
@@ -44,9 +44,11 @@ test("release workflow handles SemVer labels, conditional backup reuse, and sing
   const webStep = releaseWorkflow.jobs.release.steps.find((s) => s.id === "build-web")
   const migratorStep = releaseWorkflow.jobs.release.steps.find((s) => s.id === "build-migrator")
   assert.equal(webStep?.with?.target, "runner")
+  assert.equal(webStep?.with?.builder, "crm-builder")
   assert.equal(webStep?.with?.provenance, false)
   assert.equal(webStep?.with?.sbom, false)
   assert.equal(migratorStep?.with?.target, "migrator")
+  assert.equal(migratorStep?.with?.builder, "crm-builder")
   assert.equal(migratorStep?.with?.provenance, false)
   assert.equal(migratorStep?.with?.sbom, false)
 

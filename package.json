@@ -16,6 +16,8 @@
     "test:db": "pnpm --filter web run test:db",
     "test:all": "pnpm --filter web run test && pnpm run test:workflows",
     "check": "pnpm run typecheck:all && pnpm run lint && pnpm run test:unit && pnpm run test:workflows",
+    "check:db": "pnpm --filter web exec tsx scripts/check-db.ts",
+    "check:ci": "pnpm run check && pnpm run check:db",
     "test:workflows": "node --test .github/workflows/tests/*.test.mjs",
     "db:migrate": "pnpm --filter web run db:migrate",
     "db:setup": "pnpm --filter web run db:setup",

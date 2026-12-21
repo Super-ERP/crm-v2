@@ -4,6 +4,7 @@
 Requires pnpm, Chrome (CHROME_BIN or google-chrome), and Poppler pdftotext.
 Run from the repository root: python3 scripts/quotation-pagination/check.py
 """
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import shutil
@@ -63,6 +64,13 @@ def check_pdf(pdf):
     return failures, len(pages)
 
 
+def render_and_check(chrome, html):
+    pdf = html.with_suffix(".pdf")
+    subprocess.run([chrome, "--headless", "--no-sandbox", "--disable-gpu", "--no-pdf-header-footer", f"--print-to-pdf={pdf}", html.as_uri()], check=True, capture_output=True)
+    issues, pages = check_pdf(pdf)
+    return pdf.name, issues, pages
+
+
 def main():
     chrome = os.environ.get("CHROME_BIN") or shutil.which("google-chrome") or shutil.which("chromium")
     if not chrome or not shutil.which("pdftotext"):
@@ -72,13 +80,14 @@ def main():
     directory = Path(output or temp.name).resolve()
     directory.mkdir(parents=True, exist_ok=True)
     subprocess.run(["pnpm", "--filter", "web", "exec", "tsx", "tests/fixtures/qa-qm-pagination.tsx", str(directory)], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+    html_files = sorted(directory.glob("*.html"))
+    workers = min(4, os.cpu_count() or 2)
     failures = []
-    for html in sorted(directory.glob("*.html")):
-        pdf = html.with_suffix(".pdf")
-        subprocess.run([chrome, "--headless", "--no-sandbox", "--disable-gpu", "--no-pdf-header-footer", f"--print-to-pdf={pdf}", html.as_uri()], check=True, capture_output=True)
-        issues, pages = check_pdf(pdf)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(lambda html: render_and_check(chrome, html), html_files))
+    for name, issues, pages in results:
         failures.extend(issues)
-        print(f"{'FAIL' if issues else 'PASS'} {pdf.name}: {pages} pages")
+        print(f"{'FAIL' if issues else 'PASS'} {name}: {pages} pages")
     if failures:
         print("\n".join(failures[:20]))
         raise SystemExit(1)

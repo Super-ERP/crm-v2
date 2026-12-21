@@ -27,7 +27,7 @@ env:
 
 jobs:
   release:
-    runs-on: ubuntu-24.04
+    runs-on: self-hosted
     timeout-minutes: 25
     permissions:
       contents: write
@@ -149,11 +149,34 @@ jobs:
             echo "migration_version=$MIGRATION_VERSION"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Set up Docker Buildx
+      - name: Ensure persistent BuildKit builder
         if: steps.plan.outputs.release == 'true'
-        uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
-        with:
-          version: v0.34.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! docker buildx inspect crm-builder >/dev/null 2>&1; then
+            mkdir -p "$HOME/.config/buildkit"
+            if [ ! -f "$HOME/.config/buildkit/crm-builder.toml" ]; then
+              cat > "$HOME/.config/buildkit/crm-builder.toml" <<'EOF'
+          [worker.oci]
+            gc = true
+            max-parallelism = 2
+            [[worker.oci.gcpolicy]]
+              keepDuration = "336h"
+              reservedSpace = "2GB"
+              maxUsedSpace = "10GB"
+              filters = ["type==source.local", "type==exec.cachemount", "type==source.git.checkout"]
+            [[worker.oci.gcpolicy]]
+              all = true
+              reservedSpace = "2GB"
+              maxUsedSpace = "10GB"
+          EOF
+            fi
+            docker buildx create --name crm-builder --driver docker-container --config "$HOME/.config/buildkit/crm-builder.toml" --bootstrap
+            docker update --cpus=2 --memory=3584m --memory-swap=4096m --restart=unless-stopped buildx_buildkit_crm-builder0 >/dev/null
+          else
+            docker buildx inspect crm-builder --bootstrap >/dev/null
+          fi
 
       - name: Log in to GHCR
         if: steps.plan.outputs.release == 'true'
@@ -171,6 +194,7 @@ jobs:
           context: .
           file: Dockerfile
           target: runner
+          builder: crm-builder
           platforms: linux/amd64
           push: true
           provenance: false
@@ -187,6 +211,7 @@ jobs:
           context: .
           file: Dockerfile
           target: migrator
+          builder: crm-builder
           platforms: linux/amd64
           push: true
           provenance: false
@@ -227,6 +252,7 @@ jobs:
         with:
           context: docker/backup
           file: docker/backup/Dockerfile
+          builder: crm-builder
           platforms: linux/amd64
           push: true
           provenance: false
@@ -367,6 +393,8 @@ jobs:
 
           "$STAGING_DIR/apply-release-manifest.sh" "$STAGING_DIR/.env" "$STAGING_DIR/release-manifest.json" "$RELEASE_TAG"
           "$STAGING_DIR/deploy.sh" "$STAGING_DIR/.env"
+          # Safely reclaim unused images older than 30 days (Docker never removes images used by running/stopped containers).
+          docker image prune -af --filter "until=720h" >/dev/null 2>&1 || true
 
       - name: Publish staging summary
         if: always()

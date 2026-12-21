@@ -24,7 +24,7 @@
     "db:studio": "drizzle-kit studio",
     "test": "pnpm run test:unit && pnpm run test:db",
     "test:unit": "vitest run --project unit --fileParallelism=true",
-    "test:db": "pnpm run test:db:isolated && pnpm run test:db:shared",
+    "test:db": "sh -c 'pnpm run test:db:isolated; s1=$?; pnpm run test:db:shared; s2=$?; exit $((s1 || s2))'",
     "test:db:isolated": "vitest run --project db-isolated --fileParallelism=true --maxWorkers=4",
     "test:db:shared": "vitest run --project db-shared --fileParallelism=false"
   },
