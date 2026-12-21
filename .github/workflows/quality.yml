@@ -10,8 +10,16 @@ on:
         default: true
   pull_request:
     branches: [main, staging]
+    paths-ignore:
+      - "docs/**"
+      - "README.md"
+      - "README.*"
   push:
     branches: [staging]
+    paths-ignore:
+      - "docs/**"
+      - "README.md"
+      - "README.*"
   workflow_call:
     inputs:
       ref:
@@ -34,37 +42,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  scope:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      erp: ${{ steps.scope.outputs.erp }}
-      quotation_pagination: ${{ steps.scope.outputs.quotation_pagination }}
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Determine affected checks
-        id: scope
-        env:
-          SOURCE_SHA: ${{ inputs.ref || github.sha }}
-          CHECK_MODE: "true"
-          GH_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || (github.ref_name == 'staging' && github.event.before) || '' }}
-        run: |
-          export SOURCE_SHA="$(git rev-parse HEAD)"
-          if [[ "$BASE_SHA" =~ ^0+$ ]]; then BASE_SHA=""; fi
-          if [ -z "$BASE_SHA" ] && [ "$GITHUB_REF_NAME" != staging ]; then
-            BASE_SHA="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/quality.yml/runs?status=success&per_page=100" --jq '.workflow_runs | map(select(.head_branch == "main" and (.event == "push" or .event == "workflow_dispatch") and .head_sha != env.SOURCE_SHA)) | .[0].head_sha // empty')"
-            export BASE_SHA
-          fi
-          node .github/workflows/scripts/release-scope.mjs
-
   quality:
-    needs: scope
-    if: needs.scope.outputs.erp == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -105,8 +83,6 @@ jobs:
           TEST_DATABASE_URL: postgres://crm_app:crm_app_test@localhost:5432/crm
 
   web-checks:
-    needs: scope
-    if: needs.scope.outputs.erp == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -142,10 +118,12 @@ jobs:
           fi
 
   web-unit:
-    needs: scope
-    if: needs.scope.outputs.erp == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -154,11 +132,10 @@ jobs:
       - uses: ./.github/actions/setup-workspace
         with:
           filter: "--filter web..."
-      - run: pnpm run test:unit
+      - run: pnpm --filter web run test:unit -- --shard=${{ matrix.shard }}/2
 
   web-build:
-    needs: scope
-    if: needs.scope.outputs.erp == 'true' && (github.event_name == 'pull_request' || github.ref_name == 'staging' || inputs.run_build == true)
+    if: github.event_name == 'pull_request' || github.ref_name == 'staging' || inputs.run_build == true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -183,19 +160,35 @@ jobs:
         run: pnpm --filter web run build --turbopack
 
   quotation-pagination:
-    needs: scope
-    if: needs.scope.outputs.quotation_pagination == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
+      - name: Check if quotation pagination inputs changed
+        id: scope
+        env:
+          SOURCE_SHA: ${{ inputs.ref || github.sha }}
+          CHECK_MODE: "true"
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || (github.ref_name == 'staging' && github.event.before) || '' }}
+        run: |
+          export SOURCE_SHA="$(git rev-parse HEAD)"
+          if [[ "$BASE_SHA" =~ ^0+$ ]]; then BASE_SHA=""; fi
+          if [ -z "$BASE_SHA" ] && [ "$GITHUB_REF_NAME" != staging ]; then
+            BASE_SHA="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/quality.yml/runs?status=success&per_page=100" --jq '.workflow_runs | map(select(.head_branch == "main" and (.event == "push" or .event == "workflow_dispatch") and .head_sha != env.SOURCE_SHA)) | .[0].head_sha // empty')"
+            export BASE_SHA
+          fi
+          node .github/workflows/scripts/release-scope.mjs
       - uses: ./.github/actions/setup-workspace
+        if: steps.scope.outputs.quotation_pagination == 'true' || github.event_name == 'workflow_dispatch'
         with:
           filter: "--filter web..."
       - name: Check QA/QM quotation page boundaries
+        if: steps.scope.outputs.quotation_pagination == 'true' || github.event_name == 'workflow_dispatch'
         run: |
           if ! command -v pdftotext >/dev/null; then
             sudo apt-get update -qq

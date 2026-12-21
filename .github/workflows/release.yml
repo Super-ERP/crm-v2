@@ -27,7 +27,7 @@ env:
 
 jobs:
   release:
-    runs-on: self-hosted
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
       contents: write
@@ -149,35 +149,6 @@ jobs:
             echo "migration_version=$MIGRATION_VERSION"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Ensure persistent BuildKit builder
-        if: steps.plan.outputs.release == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          if ! docker buildx inspect crm-builder >/dev/null 2>&1; then
-            mkdir -p "$HOME/.config/buildkit"
-            if [ ! -f "$HOME/.config/buildkit/crm-builder.toml" ]; then
-              cat > "$HOME/.config/buildkit/crm-builder.toml" <<'EOF'
-          [worker.oci]
-            gc = true
-            max-parallelism = 2
-            [[worker.oci.gcpolicy]]
-              keepDuration = "336h"
-              reservedSpace = "2GB"
-              maxUsedSpace = "10GB"
-              filters = ["type==source.local", "type==exec.cachemount", "type==source.git.checkout"]
-            [[worker.oci.gcpolicy]]
-              all = true
-              reservedSpace = "2GB"
-              maxUsedSpace = "10GB"
-          EOF
-            fi
-            docker buildx create --name crm-builder --driver docker-container --config "$HOME/.config/buildkit/crm-builder.toml" --bootstrap
-            docker update --cpus=2 --memory=3584m --memory-swap=4096m --restart=unless-stopped buildx_buildkit_crm-builder0 >/dev/null
-          else
-            docker buildx inspect crm-builder --bootstrap >/dev/null
-          fi
-
       - name: Log in to GHCR
         if: steps.plan.outputs.release == 'true'
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
@@ -194,7 +165,6 @@ jobs:
           context: .
           file: Dockerfile
           target: runner
-          builder: crm-builder
           platforms: linux/amd64
           push: true
           provenance: false
@@ -211,7 +181,6 @@ jobs:
           context: .
           file: Dockerfile
           target: migrator
-          builder: crm-builder
           platforms: linux/amd64
           push: true
           provenance: false
@@ -252,7 +221,6 @@ jobs:
         with:
           context: docker/backup
           file: docker/backup/Dockerfile
-          builder: crm-builder
           platforms: linux/amd64
           push: true
           provenance: false

@@ -1,11 +1,9 @@
-import { randomBytes, randomUUID } from "node:crypto"
-import { resolve } from "node:path"
-import postgres from "postgres"
+import { randomUUID } from "node:crypto"
 import { drizzle } from "drizzle-orm/postgres-js"
-import { migrate } from "drizzle-orm/postgres-js/migrator"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import type { Tx } from "@/db"
 import type { ServerContext } from "@/lib/server-context"
+import { createIsolatedMigratedDb, type IsolatedMigratedDb } from "./_helpers/pg-test"
 
 const runtime = vi.hoisted(() => ({ tx: null as unknown as Tx, ctx: null as unknown as ServerContext, run: vi.fn() }))
 vi.mock("@/db", () => ({ db: {}, runInTenant: runtime.run }))
@@ -24,9 +22,8 @@ import { seedDefaultMilestone } from "@/server/services/quotation-won"
 const url = process.env.TEST_DATABASE_ADMIN_URL
 
 describe.skipIf(!url)("optional milestone product links in PostgreSQL", () => {
-  let admin: ReturnType<typeof postgres>
-  let pg: ReturnType<typeof postgres>
-  let dbName: string
+  let dbHandle: IsolatedMigratedDb
+  let pg: IsolatedMigratedDb["pg"]
   const tenant = randomUUID()
   const accountId = randomUUID()
   const oppId = randomUUID()
@@ -74,14 +71,8 @@ describe.skipIf(!url)("optional milestone product links in PostgreSQL", () => {
     })
 
   beforeAll(async () => {
-    const uri = new URL(url!)
-    uri.pathname = "/postgres"
-    admin = postgres(uri.toString(), { max: 1 })
-    dbName = "crm_product_totals_" + randomBytes(5).toString("hex")
-    await admin.unsafe(`CREATE DATABASE "${dbName}"`)
-    uri.pathname = "/" + dbName
-    pg = postgres(uri.toString(), { max: 2 })
-    await migrate(drizzle(pg), { migrationsFolder: resolve(process.cwd(), "db/migrations") })
+    dbHandle = await createIsolatedMigratedDb("product_totals", { max: 2 })
+    pg = dbHandle.pg
     await pg`INSERT INTO organization(id, name, slug) VALUES (${tenant}, 'Totals Org', ${tenant})`
     await pg`INSERT INTO "user"(id, name, email) VALUES ('rep-user', 'Rep', 'rep@totals.invalid')`
     await pg`INSERT INTO member(id, organization_id, user_id) VALUES ('rep', ${tenant}, 'rep-user')`
@@ -93,11 +84,7 @@ describe.skipIf(!url)("optional milestone product links in PostgreSQL", () => {
     runtime.ctx = ctx
   }, 60000)
 
-  afterAll(async () => {
-    await pg?.end()
-    if (dbName) await admin.unsafe(`DROP DATABASE "${dbName}" WITH (FORCE)`)
-    await admin?.end()
-  })
+  afterAll(() => dbHandle?.cleanup())
 
   it("saveBillingSchedule accepts products that don't balance when the deal total matches", async () => {
     const { funnelId, productIds: [training, ps] } = await deal()
