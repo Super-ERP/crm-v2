@@ -144,7 +144,7 @@ export function accountReadScope(visible: string[] | null): SQL | undefined {
   return or(
     eq(accounts.accountType, "reseller"),
     ownerScope(accounts.ownerMemberId, visible),
-    sql`exists (select 1 from accounts parent_acc where parent_acc.id = ${accounts.parentAccountId} and parent_acc.tenant_id = ${accounts.tenantId} and parent_acc.deleted_at is null and parent_acc.owner_member_id in (${parentOwners}))`
+    sql`exists (select 1 from accounts parent_acc where parent_acc.id = "accounts"."parent_account_id" and parent_acc.tenant_id = "accounts"."tenant_id" and parent_acc.deleted_at is null and parent_acc.owner_member_id in (${parentOwners}))`
   )
 }
 
