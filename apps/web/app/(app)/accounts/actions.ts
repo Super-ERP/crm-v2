@@ -228,7 +228,7 @@ export async function listAccountOpportunities(
       family && family.rootAccount.id !== accountId
         ? [accountId, family.rootAccount.id]
         : [accountId]
-    return tx
+    const rows = await tx
       .select({
         id: opportunities.id,
         code: opportunities.code,
@@ -236,7 +236,6 @@ export async function listAccountOpportunities(
         totalEstimatedFunnelAmount: opportunities.totalEstimatedFunnelAmount,
         estimatedTotalsByCurrency: opportunities.estimatedTotalsByCurrency,
         currency: opportunities.currency,
-        funnelCount: sql<number>`(select count(*)::int from ${funnels} f where f.opportunity_id = ${opportunities.id} and f.deleted_at is null)`,
       })
       .from(opportunities)
       .where(
@@ -247,6 +246,23 @@ export async function listAccountOpportunities(
         )
       )
       .orderBy(desc(opportunities.createdAt))
+    if (rows.length === 0) return []
+    const counts = await tx
+      .select({
+        opportunityId: funnels.opportunityId,
+        n: sql<number>`count(*)::int`,
+      })
+      .from(funnels)
+      .where(
+        and(
+          inArray(funnels.opportunityId, rows.map((r) => r.id)),
+          isNull(funnels.deletedAt),
+          ownerScope(funnels.ownerMemberId, visible)
+        )
+      )
+      .groupBy(funnels.opportunityId)
+    const countByOpp = new Map(counts.map((c) => [c.opportunityId, Number(c.n)]))
+    return rows.map((r) => ({ ...r, funnelCount: countByOpp.get(r.id) ?? 0 }))
   })
 }
 
