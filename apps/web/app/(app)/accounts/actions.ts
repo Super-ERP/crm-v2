@@ -8,7 +8,7 @@ import { getTableFields } from "@/lib/table-controls/registry"
 
 import { validateLocationAddress } from "@/server/services/locations"
 import { revalidatePath } from "next/cache"
-import { and, or, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm"
+import { and, or, asc, desc, eq, ilike, inArray, isNull, ne, sql, type SQL } from "drizzle-orm"
 import { withTenant } from "@/lib/actions"
 import { PERMISSIONS } from "@/lib/permissions"
 import { canOpenRecord } from "@/lib/record-link-access"
@@ -33,14 +33,17 @@ import { cascadeAccountOwner } from "@/server/services/owner-cascade"
 import { resolveConfiguredCurrency } from "@/server/services/tenant-currency"
 import { runAction, type ActionResult } from "@/lib/action-result"
 import type { Tx, ServerContext } from "@/lib/actions"
+import { recordFilter, recordSort } from "@/server/services/table-controls/record-filter"
 import {
   accounts,
   persons,
   funnels,
   opportunities,
+  pipelineStages,
   projects,
   quotations,
   quotationLineItems,
+  quotationStatus,
   tenantSettings,
   member,
 } from "@/db/schema"
@@ -299,6 +302,294 @@ export type AccountQuotationItem = {
   netValue: string
   total: string
   currency: string
+}
+
+export type AccountOpportunityPageResult = {
+  rows: AccountOpportunityItem[]
+  total: number
+}
+
+export type AccountFunnelPageResult = {
+  rows: AccountFunnelItem[]
+  total: number
+}
+
+export type AccountQuotationPageResult = {
+  rows: AccountQuotationItem[]
+  total: number
+}
+
+const VALID_FUNNEL_STATUSES = ["open", "won", "lost", "on_hold"] as const
+const VALID_QUOTATION_STATUSES = quotationStatus.enumValues
+
+function escapeLike(value: string): string {
+  return `%${value.replace(/[\\%_]/g, "\\$&")}%`
+}
+
+/** Server-paginated Opportunity containers for an account, with funnel counts. */
+export async function listAccountOpportunityPage(
+  accountId: string,
+  query: ServerTableQuery
+): Promise<AccountOpportunityPageResult> {
+  return withTenant(PERMISSIONS.OPPORTUNITY_VIEW, async (tx, ctx) => {
+    const visible = await visibleMemberIds(tx, ctx)
+    const family = await getAccountFamily(tx, ctx.tenantId, accountId)
+    const targetAccountIds =
+      family && family.rootAccount.id !== accountId
+        ? [accountId, family.rootAccount.id]
+        : [accountId]
+    const funnelCountSql = sql<number>`(select count(*)::int from ${funnels} where ${funnels.opportunityId} = ${opportunities.id} and ${funnels.deletedAt} is null and ${ownerScope(funnels.ownerMemberId, visible) ?? sql`true`})`
+    const tableFieldColumns = {
+      name: opportunities.name,
+      code: opportunities.code,
+      funnelCount: funnelCountSql,
+      totalEstimatedFunnelAmount: opportunities.totalEstimatedFunnelAmount,
+    }
+    const { limit, offset, query: normalized } = normalizeRecordListQuery(
+      query,
+      ["name", "code", "funnelCount", "totalEstimatedFunnelAmount", "createdAt"],
+      [],
+      getTableFields("account-opportunities", Object.keys(tableFieldColumns))
+    )
+    const pattern = normalized.search ? escapeLike(normalized.search) : null
+    const where = and(
+      recordFilter("account-opportunities", normalized.filterTree, tableFieldColumns, {
+        currency: opportunities.currency,
+        moneyBuckets: { totalEstimatedFunnelAmount: opportunities.estimatedTotalsByCurrency },
+      }),
+      inArray(opportunities.accountId, targetAccountIds),
+      isNull(opportunities.deletedAt),
+      ownerScope(opportunities.ownerMemberId, visible),
+      pattern ? or(ilike(opportunities.name, pattern), ilike(opportunities.code, pattern)) : undefined
+    )
+    const sortColumns = { ...tableFieldColumns, createdAt: opportunities.createdAt }
+    const explicitSorting = normalized.sorting ?? []
+    const orderExprs: SQL[] = explicitSorting.length
+      ? explicitSorting.map((s) =>
+          s.id === "totalEstimatedFunnelAmount"
+            ? s.desc
+              ? sql`${opportunities.totalEstimatedFunnelAmount} DESC NULLS LAST`
+              : sql`${opportunities.totalEstimatedFunnelAmount} ASC NULLS LAST`
+            : recordSort([s], sortColumns, desc(opportunities.createdAt), "account-opportunities")[0]
+        )
+      : [desc(opportunities.createdAt)]
+
+    const [rows, totalRows] = await Promise.all([
+      tx
+        .select({
+          id: opportunities.id,
+          code: opportunities.code,
+          name: opportunities.name,
+          totalEstimatedFunnelAmount: opportunities.totalEstimatedFunnelAmount,
+          estimatedTotalsByCurrency: opportunities.estimatedTotalsByCurrency,
+          currency: opportunities.currency,
+          funnelCount: funnelCountSql,
+        })
+        .from(opportunities)
+        .where(where)
+        .orderBy(...orderExprs, desc(opportunities.id))
+        .limit(limit)
+        .offset(offset),
+      tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(opportunities)
+        .where(where),
+    ])
+    return {
+      rows: rows.map((r) => ({ ...r, funnelCount: Number(r.funnelCount ?? 0) })),
+      total: Number(totalRows[0]?.count ?? 0),
+    }
+  })
+}
+
+/** Server-paginated Funnels for an account (matches accountsGet scope). */
+export async function listAccountFunnelPage(
+  accountId: string,
+  query: ServerTableQuery
+): Promise<AccountFunnelPageResult> {
+  return withTenant(PERMISSIONS.OPPORTUNITY_VIEW, async (tx, ctx) => {
+    const [account] = await tx
+      .select({ parentAccountId: accounts.parentAccountId })
+      .from(accounts)
+      .where(and(eq(accounts.id, accountId), isNull(accounts.deletedAt)))
+      .limit(1)
+    if (!account) return { rows: [], total: 0 }
+    const visible = await visibleMemberIds(tx, ctx)
+    const family = await getAccountFamily(tx, ctx.tenantId, accountId)
+    const targetAccountIds =
+      account.parentAccountId && family && family.rootAccount.id !== accountId
+        ? [accountId, family.rootAccount.id]
+        : [accountId]
+    const amountExpr = sql`coalesce(${funnels.amount}, ${funnels.estimatedAmount})`
+    const tableFieldColumns = {
+      name: funnels.name,
+      stage: pipelineStages.name,
+      amount: amountExpr,
+      status: funnels.status,
+    }
+    const { limit, offset, query: normalized } = normalizeRecordListQuery(
+      query,
+      ["name", "stage", "amount", "status", "expectedCloseDate", "updatedAt"],
+      ["status", "stage"],
+      getTableFields("account-pipelines", Object.keys(tableFieldColumns))
+    )
+    const pattern = normalized.search ? escapeLike(normalized.search) : null
+    const statuses = normalized.selections.status?.filter(
+      (v): v is (typeof VALID_FUNNEL_STATUSES)[number] =>
+        (VALID_FUNNEL_STATUSES as readonly string[]).includes(v)
+    )
+    const stages = normalized.selections.stage?.length ? normalized.selections.stage : undefined
+    const where = and(
+      recordFilter("account-pipelines", normalized.filterTree, tableFieldColumns, {
+        currency: funnels.currency,
+      }),
+      inArray(funnels.accountId, targetAccountIds),
+      isNull(funnels.deletedAt),
+      ownerScope(funnels.ownerMemberId, visible),
+      pattern
+        ? or(
+            ilike(funnels.name, pattern),
+            ilike(pipelineStages.name, pattern),
+            ilike(pipelineStages.code, pattern)
+          )
+        : undefined,
+      statuses?.length ? inArray(funnels.status, statuses) : undefined,
+      stages ? inArray(pipelineStages.name, stages) : undefined
+    )
+    const sortColumns = {
+      ...tableFieldColumns,
+      expectedCloseDate: funnels.expectedCloseDate,
+      updatedAt: funnels.updatedAt,
+    }
+    const defaultOrder: SQL[] = [
+      asc(pipelineStages.sortOrder),
+      sql`${funnels.expectedCloseDate} DESC NULLS LAST`,
+      desc(funnels.updatedAt),
+      asc(funnels.name),
+    ]
+    const explicitSorting = normalized.sorting ?? []
+    const orderExprs: SQL[] = explicitSorting.length
+      ? explicitSorting.map((s) =>
+          s.id === "amount"
+            ? s.desc
+              ? sql`${amountExpr} DESC NULLS LAST`
+              : sql`${amountExpr} ASC NULLS LAST`
+            : s.id === "expectedCloseDate"
+              ? s.desc
+                ? sql`${funnels.expectedCloseDate} DESC NULLS LAST`
+                : sql`${funnels.expectedCloseDate} ASC NULLS LAST`
+              : recordSort([s], sortColumns, defaultOrder[0], "account-pipelines")[0]
+        )
+      : defaultOrder
+
+    const [rows, totalRows] = await Promise.all([
+      tx
+        .select({
+          funnelId: funnels.id,
+          name: funnels.name,
+          status: funnels.status,
+          amount: funnels.amount,
+          estimatedAmount: funnels.estimatedAmount,
+          currency: funnels.currency,
+          pipelineId: funnels.pipelineId,
+          stageId: pipelineStages.id,
+          stageName: pipelineStages.name,
+          stageCode: pipelineStages.code,
+          stageKind: pipelineStages.kind,
+        })
+        .from(funnels)
+        .innerJoin(pipelineStages, eq(funnels.currentStageId, pipelineStages.id))
+        .where(where)
+        .orderBy(...orderExprs, asc(funnels.id))
+        .limit(limit)
+        .offset(offset),
+      tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(funnels)
+        .innerJoin(pipelineStages, eq(funnels.currentStageId, pipelineStages.id))
+        .where(where),
+    ])
+    return {
+      rows,
+      total: Number(totalRows[0]?.count ?? 0),
+    }
+  })
+}
+
+/** Server-paginated Quotations linked to an account (matches listAccountQuotations scope). */
+export async function listAccountQuotationPage(
+  accountId: string,
+  query: ServerTableQuery
+): Promise<AccountQuotationPageResult> {
+  return withTenant(PERMISSIONS.QUOTATION_VIEW, async (tx, ctx) => {
+    const visible = await visibleMemberIds(tx, ctx)
+    const netValueSql = sql<string>`${quotations.subtotal} - ${quotations.discountTotal}`
+    const tableFieldColumns = {
+      quoteNumber: quotations.quoteNumber,
+      status: quotations.status,
+      subtotal: netValueSql,
+      total: quotations.total,
+    }
+    const { limit, offset, query: normalized } = normalizeRecordListQuery(
+      query,
+      ["quoteNumber", "status", "subtotal", "total", "createdAt"],
+      ["status"],
+      getTableFields("account-quotations", Object.keys(tableFieldColumns))
+    )
+    const pattern = normalized.search ? escapeLike(normalized.search) : null
+    const statuses = normalized.selections.status?.filter(
+      (v): v is (typeof VALID_QUOTATION_STATUSES)[number] =>
+        (VALID_QUOTATION_STATUSES as readonly string[]).includes(v)
+    )
+    const where = and(
+      recordFilter("account-quotations", normalized.filterTree, tableFieldColumns, {
+        currency: quotations.currency,
+      }),
+      or(
+        eq(funnels.accountId, accountId),
+        eq(quotations.billToAccountId, accountId),
+        sql`exists (select 1 from ${quotationLineItems} where ${quotationLineItems.quotationId} = ${quotations.id} and ${quotationLineItems.tenantId} = ${ctx.tenantId} and ${quotationLineItems.accountId} = ${accountId})`
+      ),
+      isNull(quotations.deletedAt),
+      isNull(funnels.deletedAt),
+      ownerScope(funnels.ownerMemberId, visible),
+      pattern ? ilike(quotations.quoteNumber, pattern) : undefined,
+      statuses?.length ? inArray(quotations.status, statuses) : undefined
+    )
+    const sortColumns = { ...tableFieldColumns, createdAt: quotations.createdAt }
+    const orderExprs = recordSort(
+      normalized.sorting,
+      sortColumns,
+      desc(quotations.createdAt),
+      "account-quotations"
+    )
+    const [rows, totalRows] = await Promise.all([
+      tx
+        .select({
+          id: quotations.id,
+          quoteNumber: quotations.quoteNumber,
+          status: quotations.status,
+          netValue: netValueSql,
+          total: quotations.total,
+          currency: quotations.currency,
+        })
+        .from(quotations)
+        .innerJoin(funnels, eq(quotations.funnelId, funnels.id))
+        .where(where)
+        .orderBy(...orderExprs, desc(quotations.id))
+        .limit(limit)
+        .offset(offset),
+      tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(quotations)
+        .innerJoin(funnels, eq(quotations.funnelId, funnels.id))
+        .where(where),
+    ])
+    return {
+      rows,
+      total: Number(totalRows[0]?.count ?? 0),
+    }
+  })
 }
 
 /**

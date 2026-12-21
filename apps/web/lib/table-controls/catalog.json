@@ -44,20 +44,20 @@
     ],
     "adapters": {
       "account-opportunities": {
-        "mode": "complete-client",
-        "loader": "accountsGet + listAccountOpportunities/listAccountProjects/listAccountQuotations"
+        "mode": "server",
+        "loader": "listAccountOpportunityPage"
       },
       "account-pipelines": {
-        "mode": "complete-client",
-        "loader": "accountsGet + listAccountOpportunities/listAccountProjects/listAccountQuotations"
+        "mode": "server",
+        "loader": "listAccountFunnelPage"
       },
       "account-projects": {
         "mode": "complete-client",
         "loader": "accountsGet + listAccountOpportunities/listAccountProjects/listAccountQuotations"
       },
       "account-quotations": {
-        "mode": "complete-client",
-        "loader": "accountsGet + listAccountOpportunities/listAccountProjects/listAccountQuotations"
+        "mode": "server",
+        "loader": "listAccountQuotationPage"
       },
       "account-children": {
         "mode": "complete-client",
@@ -332,12 +332,12 @@
     ],
     "adapters": {
       "opp-funnels": {
-        "mode": "complete-client",
-        "loader": "opportunitiesGet"
+        "mode": "server",
+        "loader": "listOpportunityFunnelPage"
       },
       "opp-quotations": {
-        "mode": "complete-client",
-        "loader": "opportunitiesGet"
+        "mode": "server",
+        "loader": "listOpportunityQuotationPage"
       },
       "opp-products": {
         "mode": "complete-client",

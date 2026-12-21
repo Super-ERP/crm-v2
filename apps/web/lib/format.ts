@@ -3,6 +3,7 @@ export function formatMoney(
   currency = "MYR"
 ): string {
   const n = typeof value === "string" ? Number(value) : (value ?? 0)
+  if (value != null && value !== "" && !Number.isFinite(n)) return "—"
   return new Intl.NumberFormat("en-MY", {
     style: "currency",
     currency: currency || "MYR",

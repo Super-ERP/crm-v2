@@ -34,7 +34,6 @@ export default async function OpportunityDetailPage({
     detail,
     activity,
     attachments,
-    persons,
     projectNatures,
     members,
     pipelines,
@@ -44,7 +43,6 @@ export default async function OpportunityDetailPage({
     getOpportunity(id),
     listEntityTimeline("opportunity_container", id),
     listEntityAttachments("opportunity_container", id),
-    listPersonsWithAccount(),
     listProjectNatures(),
     listMembers(),
     listFunnelsWithStages(),
@@ -52,7 +50,7 @@ export default async function OpportunityDetailPage({
   ])
   if (!detail) notFound()
   const o = detail.opportunity
-  const [sourceLeads, links, accountFamily] = await Promise.all([
+  const [sourceLeads, links, accountFamily, persons] = await Promise.all([
     listSourceLeads({ opportunityId: id }),
     pageLinkAccess({
       account: [detail.accountId],
@@ -60,6 +58,7 @@ export default async function OpportunityDetailPage({
       product: detail.products.map((product) => product.productId),
     }),
     listOpportunityAccountFamily(id),
+    listPersonsWithAccount(detail.accountId),
   ])
   const canUpdate = ctx.can(PERMISSIONS.OPPORTUNITY_UPDATE)
   const canCreateFunnel = ctx.can(PERMISSIONS.OPPORTUNITY_CREATE)

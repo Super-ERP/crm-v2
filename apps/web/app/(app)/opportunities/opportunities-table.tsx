@@ -7,7 +7,7 @@ import Link from "next/link"
 import { Briefcase } from "lucide-react"
 import type { ColumnDef } from "@tanstack/react-table"
 
-import { DataTable, SortableHeader, linkCell } from "@/components/data-table"
+import { DataTable, SortableHeader, linkCell, rightHeader } from "@/components/data-table"
 import { Badge } from "@/components/ui/badge"
 import { formatOpportunityEstimatedTotals } from "@/lib/opportunity-currency"
 import { listOpportunityPage, type OpportunityContainerRow } from "./actions"
@@ -40,12 +40,12 @@ export function OpportunitiesTable({ initialPage, filterOptions }: {
       },
       {
         accessorKey: "totalEstimatedFunnelAmount",
-        header: "Deal value total (excl. tax)",
+        header: rightHeader("Deal value total (excl. tax)"),
         enableSorting: false,
         cell: ({ row }) => (
-          <span className="tabular-nums" title="All Funnels in this Opportunity, by currency: BOM or primary quotation net; manual estimate if neither exists. Includes Won, excludes Lost. List filters do not change it.">
+          <div className="text-right tabular-nums" title="All Funnels in this Opportunity, by currency: BOM or primary quotation net; manual estimate if neither exists. Includes Won, excludes Lost. List filters do not change it.">
             {formatOpportunityEstimatedTotals(row.original.estimatedTotalsByCurrency, row.original.currency)}
-          </span>
+          </div>
         ),
       },
       {
@@ -62,13 +62,15 @@ export function OpportunitiesTable({ initialPage, filterOptions }: {
       },
       {
         accessorKey: "funnelCount",
-        header: ({ column }) => <SortableHeader column={column} title="Funnels" />,
+        header: ({ column }) => <SortableHeader column={column} title="Funnels" align="right" />,
         cell: ({ row }) => (
-          <Link href={`/opportunities/${row.original.id}`} aria-label={`${row.original.name}: ${row.original.funnelCount} funnels`}>
-            <Badge variant="secondary" className="tabular-nums">
-              {row.original.funnelCount}
-            </Badge>
-          </Link>
+          <div className="text-right tabular-nums">
+            <Link href={`/opportunities/${row.original.id}`} aria-label={`${row.original.name}: ${row.original.funnelCount} funnels`}>
+              <Badge variant="secondary" className="tabular-nums">
+                {row.original.funnelCount}
+              </Badge>
+            </Link>
+          </div>
         ),
       },
       {

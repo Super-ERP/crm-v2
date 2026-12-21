@@ -1300,8 +1300,8 @@ export async function updateOpportunity(
   })
 }
 
-/** All persons with their accountId, for client-side filtering in the form. */
-export async function listPersonsWithAccount(): Promise<
+/** Persons with their accountId; pass accountId to scope to one account. */
+export async function listPersonsWithAccount(accountId?: string): Promise<
   { id: string; name: string; accountId: string; designation: string | null; department: string | null }[]
 > {
   return withTenant(PERMISSIONS.OPPORTUNITY_VIEW, async (tx, ctx) => {
@@ -1320,7 +1320,8 @@ export async function listPersonsWithAccount(): Promise<
       .where(
         and(
           isNull(persons.deletedAt),
-          accountReadScope(visible)
+          accountReadScope(visible),
+          accountId ? eq(persons.accountId, accountId) : undefined
         )
       )
       .orderBy(asc(persons.firstName))
