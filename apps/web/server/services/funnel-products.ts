@@ -45,6 +45,7 @@ export type FunnelProductRow = {
   discount: string
   totalPrice: string
   sortOrder: number
+  wonQuoteNumber?: string | null
 }
 
 export type FunnelProductInput = {
@@ -214,6 +215,38 @@ export async function listFunnelProducts(
     )
     .orderBy(asc(opportunityProducts.sortOrder), asc(opportunityProducts.createdAt))
 
+  const wonByBomId = new Map<string, string>()
+  if (rows.length > 0) {
+    const wonLines = await tx
+      .select({
+        opportunityProductId: quotationLineItems.opportunityProductId,
+        quoteNumber: quotations.quoteNumber,
+      })
+      .from(quotationLineItems)
+      .innerJoin(
+        quotations,
+        and(
+          eq(quotationLineItems.quotationId, quotations.id),
+          eq(quotationLineItems.tenantId, quotations.tenantId)
+        )
+      )
+      .where(
+        and(
+          eq(quotations.tenantId, ctx.tenantId),
+          eq(quotations.funnelId, funnelId),
+          eq(quotations.status, "won"),
+          isNull(quotations.deletedAt),
+          sql`${quotationLineItems.opportunityProductId} is not null`
+        )
+      )
+      .orderBy(asc(quotations.createdAt))
+    for (const wl of wonLines) {
+      if (wl.opportunityProductId && !wonByBomId.has(wl.opportunityProductId)) {
+        wonByBomId.set(wl.opportunityProductId, wl.quoteNumber)
+      }
+    }
+  }
+
   return rows.map((r) => ({
     id: r.id,
     funnelId: r.funnelId,
@@ -244,6 +277,7 @@ export async function listFunnelProducts(
         )
       ),
     sortOrder: r.sortOrder,
+    wonQuoteNumber: wonByBomId.get(r.id) ?? null,
   }))
 }
 
@@ -293,6 +327,9 @@ export async function saveFunnelProducts(
     const description = row.description?.trim()
     if (!description) {
       throw new Error(`Product row ${index + 1} needs a description.`)
+    }
+    if (description.length > 10000) {
+      throw new Error(`Product row ${index + 1} description must be 10,000 characters or fewer.`)
     }
     const totalCents = computeLineNetCents(row)
     const qtyNum = Number(row.quantity)

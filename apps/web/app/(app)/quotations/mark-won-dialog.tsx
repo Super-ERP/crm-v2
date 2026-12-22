@@ -183,6 +183,10 @@ export function MarkWonDialog({
   }
 
   const funnelOnly = preflight?.quotation.status === "won"
+  const quoteMatchesBom =
+    preflight?.bomTotal == null ||
+    Math.round(Number(preflight.quotation.net) * 100) === Math.round(Number(preflight.bomTotal) * 100)
+  const allowFullRealisation = !!preflight && preflight.otherRealised.length === 0 && quoteMatchesBom
   const askNature = !!preflight?.ask.nature
   const askCode = !!preflight?.ask.projectCode
   const codeMissing = askCode && (!codeChoice || (codeChoice.mode !== "new" && !codeChoice.code.trim()))
@@ -260,6 +264,8 @@ export function MarkWonDialog({
           </>
         )
       }
+      case "bom_mismatch":
+        return <Link className="link text-sm" href={`${funnelHref}?tab=products`} target="_blank">Open Funnel BOM ↗</Link>
       case "billing_mismatch":
         return <Link className="link text-sm" href={`${funnelHref}?tab=milestones`} target="_blank">Adjust milestones ↗</Link>
       case "stage_fields": {
@@ -315,14 +321,14 @@ export function MarkWonDialog({
 
           {preflight && !funnelOnly ? (
             <>
-              {(preflight.otherRealised.length > 0 || preflight.funnel.status === "won" || (preflight.bomTotal != null && Number(preflight.quotation.net) < Number(preflight.bomTotal))) ? (
+              {(preflight.otherRealised.length > 0 || preflight.funnel.status === "won" || !quoteMatchesBom) ? (
                 <div className="grid gap-2">
                   <Label htmlFor="won-realisation-kind">Realisation type</Label>
                   <Select
                     value={(realisationKind ?? preflight.realisationKind) === "addendum" ? "partial" : (realisationKind ?? preflight.realisationKind)}
                     onValueChange={(value) => setRealisationKind(value as RealisationKind)}
                     items={[
-                      ...(preflight.otherRealised.length === 0
+                      ...(allowFullRealisation
                         ? [{ value: "full", label: "Full deal — close full Funnel" }]
                         : []),
                       { value: "partial", label: "Partial / Additional — keep BOM total" },
@@ -332,7 +338,7 @@ export function MarkWonDialog({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent alignItemWithTrigger={false}>
-                      {preflight.otherRealised.length === 0 ? (
+                      {allowFullRealisation ? (
                         <SelectItem value="full">Full deal — close full Funnel</SelectItem>
                       ) : null}
                       <SelectItem value="partial">Partial / Additional — keep BOM total</SelectItem>

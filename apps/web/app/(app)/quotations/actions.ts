@@ -59,6 +59,7 @@ import { resolveQuotationPdfTemplate } from "@/lib/quotation-pdf-template"
 import {
   assertAttentionContactBelongsToAccount,
   attentionContactChanged,
+  QUOTATION_CONTENT_LIMITS,
   quotationContentAuditSnapshot,
   resolveQuotationContent,
 } from "@/lib/quotation-content"
@@ -922,6 +923,149 @@ async function resolveAuthoritativeBomLines(
   return selected
 }
 
+async function syncDraftLineDescriptionsToBom(
+  tx: Tx,
+  tenantId: string,
+  input: {
+    funnelId: string
+    currentQuotationId: string | null
+    bomRows: Array<{ opportunityProductId: string | null; description: string }>
+    requestedLines?: Array<{ opportunityProductId: string; description?: string }>
+  }
+): Promise<{
+  changed: boolean
+  updatedDescriptions: Map<string, string>
+  approvedQuoteIdsToSupersede: string[]
+}> {
+  const updatedDescriptions = new Map<string, string>()
+  const approvedQuoteIdsToSupersede: string[] = []
+  if (!input.requestedLines?.length) {
+    return { changed: false, updatedDescriptions, approvedQuoteIdsToSupersede }
+  }
+  const currentDescById = new Map<string, string>()
+  for (const row of input.bomRows) {
+    if (row.opportunityProductId) {
+      currentDescById.set(row.opportunityProductId, row.description?.trim() ?? "")
+    }
+  }
+  for (const line of input.requestedLines) {
+    if (line.description === undefined) continue
+    const nextDesc = line.description.trim()
+    if (!nextDesc) {
+      throw new Error("Line item description cannot be empty.")
+    }
+    if (nextDesc.length > QUOTATION_CONTENT_LIMITS.lineDescription) {
+      throw new Error(
+        `Line item description must be ${QUOTATION_CONTENT_LIMITS.lineDescription.toLocaleString()} characters or fewer.`
+      )
+    }
+    const prevDesc = currentDescById.get(line.opportunityProductId)
+    if (prevDesc !== undefined && nextDesc !== prevDesc) {
+      updatedDescriptions.set(line.opportunityProductId, nextDesc)
+    }
+  }
+  if (updatedDescriptions.size === 0) {
+    return { changed: false, updatedDescriptions, approvedQuoteIdsToSupersede }
+  }
+
+  const changedBomIds = [...updatedDescriptions.keys()]
+  const [wonRef] = await tx.execute<{ id: string }>(sql`
+    select l.id from quotation_line_items l
+    join quotations q on q.id = l.quotation_id and q.tenant_id = l.tenant_id
+    where l.tenant_id = ${tenantId}
+      and l.opportunity_product_id in (${sql.join(changedBomIds.map((id) => sql`${id}`), sql`, `)})
+      and q.deleted_at is null
+      and q.status = 'won'
+    limit 1
+  `)
+  if (wonRef) {
+    throw new Error(
+      "A line item being edited is referenced by an active Won quotation. Add a new BOM line for an Add-on Quote, or Undo Won first."
+    )
+  }
+
+  for (const [bomId, nextDesc] of updatedDescriptions) {
+    await tx
+      .update(opportunityProducts)
+      .set({ description: nextDesc, updatedAt: new Date() })
+      .where(and(eq(opportunityProducts.tenantId, tenantId), eq(opportunityProducts.id, bomId)))
+  }
+
+  await tx
+    .update(funnels)
+    .set({ bomVersion: sql`${funnels.bomVersion} + 1`, updatedAt: new Date() })
+    .where(and(eq(funnels.tenantId, tenantId), eq(funnels.id, input.funnelId)))
+
+  const excludeCurrentSql = input.currentQuotationId
+    ? sql`and q.id <> ${input.currentQuotationId}`
+    : sql``
+
+  // Sync descriptions to other active draft & pending_approval quotations (never approved/won).
+  for (const [bomId, nextDesc] of updatedDescriptions) {
+    await tx.execute(sql`
+      update quotation_line_items l
+      set description = ${nextDesc}, updated_at = now()
+      from quotations q
+      where q.id = l.quotation_id
+        and q.tenant_id = l.tenant_id
+        and l.tenant_id = ${tenantId}
+        and q.funnel_id = ${input.funnelId}
+        and q.deleted_at is null
+        and q.bom_superseded_at is null
+        and q.status in ('draft', 'pending_approval')
+        and l.opportunity_product_id = ${bomId}
+        ${excludeCurrentSql}
+    `)
+  }
+
+  // Recall affected pending_approval quotations so managers re-review updated wording.
+  await tx.execute(sql`
+    update quotations q
+    set status = 'draft',
+        approver_member_id = null,
+        approved_at = null,
+        rejection_reason = 'Updated after BOM change — please review and resubmit.',
+        updated_at = now()
+    where q.tenant_id = ${tenantId}
+      and q.funnel_id = ${input.funnelId}
+      and q.deleted_at is null
+      and q.bom_superseded_at is null
+      and q.status = 'pending_approval'
+      and exists (
+        select 1 from quotation_line_items l
+        where l.tenant_id = q.tenant_id
+          and l.quotation_id = q.id
+          and l.opportunity_product_id in (${sql.join(changedBomIds.map((id) => sql`${id}`), sql`, `)})
+      )
+  `)
+
+  // Freeze approved quotations: never mutate their lines, only mark superseded.
+  const supersededRows = await tx.execute<{ id: string }>(sql`
+    update quotations q
+    set bom_superseded_at = now(),
+        bom_superseded_by_id = ${input.currentQuotationId},
+        updated_at = now()
+    where q.tenant_id = ${tenantId}
+      and q.funnel_id = ${input.funnelId}
+      and q.deleted_at is null
+      and q.bom_superseded_at is null
+      and q.status = 'approved'
+      ${excludeCurrentSql}
+      and exists (
+        select 1 from quotation_line_items l
+        where l.tenant_id = q.tenant_id
+          and l.quotation_id = q.id
+          and l.opportunity_product_id in (${sql.join(changedBomIds.map((id) => sql`${id}`), sql`, `)})
+      )
+    returning q.id
+  `)
+  for (const row of supersededRows) {
+    approvedQuoteIdsToSupersede.push(row.id)
+  }
+
+  return { changed: true, updatedDescriptions, approvedQuoteIdsToSupersede }
+}
+
 export async function createQuotation(input: {
   funnelId: string
   currency?: string | null
@@ -963,6 +1107,18 @@ export async function createQuotation(input: {
       ? input.opportunityProductIds
       : (input.lines ?? []).map((l) => l.opportunityProductId)
     const authoritativeLines = await resolveAuthoritativeBomLines(tx, ctx.tenantId, opp.id, requestedBomIds)
+    const descSync = await syncDraftLineDescriptionsToBom(tx, ctx.tenantId, {
+      funnelId: opp.id,
+      currentQuotationId: null,
+      bomRows: authoritativeLines,
+      requestedLines: input.lines,
+    })
+    if (descSync.changed) {
+      for (const line of authoritativeLines) {
+        const updatedDesc = descSync.updatedDescriptions.get(line.opportunityProductId ?? "")
+        if (updatedDesc) line.description = updatedDesc
+      }
+    }
 
     const projectNatureCode =
       (input.projectNatureCode?.trim() || null) ?? opp.projectNatureCode ?? null
@@ -1061,7 +1217,7 @@ export async function createQuotation(input: {
         seriesKey,
         version,
         status: "draft",
-        bomVersion: opp.bomVersion,
+        bomVersion: opp.bomVersion + (descSync.changed ? 1 : 0),
         currency,
         projectNatureCode,
         taxSettingId: input.taxSettingId,
@@ -1084,6 +1240,18 @@ export async function createQuotation(input: {
 
     await insertLines(tx, ctx.tenantId, created.id, authoritativeLines, totals, input.taxSettingId)
 
+    if (descSync.approvedQuoteIdsToSupersede.length > 0) {
+      await tx
+        .update(quotations)
+        .set({ bomSupersededById: created.id, updatedAt: new Date() })
+        .where(
+          and(
+            eq(quotations.tenantId, ctx.tenantId),
+            inArray(quotations.id, descSync.approvedQuoteIdsToSupersede)
+          )
+        )
+    }
+
     await logActivity(tx, ctx, {
       entityType: "opportunity",
       entityId: input.funnelId,
@@ -1097,11 +1265,12 @@ export async function createQuotation(input: {
       entityId: created.id,
       after: { quoteDate: created.quoteDate, billToAccountId: created.billToAccountId, billingSnapshot: created.billingSnapshot, ...quotationContentAuditSnapshot(created) },
     })
-    return created
+    return { created, funnelId: input.funnelId, bomChanged: descSync.changed }
   })
   revalidatePath("/quotations")
   revalidatePath("/approvals")
-  return row
+  if (row.bomChanged) revalidatePath(`/funnel/${row.funnelId}`)
+  return row.created
   })
 }
 
@@ -1145,6 +1314,18 @@ export async function updateQuotation(
 
     const requestedBomIds = (input.lines ?? []).map((l) => l.opportunityProductId)
     const authoritativeLines = await resolveAuthoritativeBomLines(tx, ctx.tenantId, existing.funnelId, requestedBomIds)
+    const descSync = await syncDraftLineDescriptionsToBom(tx, ctx.tenantId, {
+      funnelId: existing.funnelId,
+      currentQuotationId: id,
+      bomRows: authoritativeLines,
+      requestedLines: input.lines,
+    })
+    if (descSync.changed) {
+      for (const line of authoritativeLines) {
+        const updatedDesc = descSync.updatedDescriptions.get(line.opportunityProductId ?? "")
+        if (updatedDesc) line.description = updatedDesc
+      }
+    }
 
     const ratePercent = await resolveTaxRate(tx, input.taxSettingId)
     const taxInclusive = await loadTaxInclusive(tx, ctx.tenantId)
@@ -1197,7 +1378,7 @@ export async function updateQuotation(
       .update(quotations)
       .set({
         currency: resolvedCurrency,
-        bomVersion: opp?.bomVersion ?? existing.bomVersion,
+        bomVersion: (opp?.bomVersion ?? existing.bomVersion) + (descSync.changed ? 1 : 0),
         taxSettingId: input.taxSettingId,
         projectNatureCode: input.projectNatureCode?.trim() || null,
         subtotal: totals.subtotal.toFixed(2),
@@ -1240,13 +1421,14 @@ export async function updateQuotation(
         paymentTerm: content.paymentTerm,
       }) },
     })
-    return { ...updated, lineIds }
+    return { ...updated, lineIds, funnelId: existing.funnelId, bomChanged: descSync.changed }
   })
   revalidatePath("/quotations")
   revalidatePath("/approvals")
   revalidatePath(`/quotations/${id}`)
   revalidatePath(`/quotations/${id}/preview`)
-  return row
+  if (row.bomChanged) revalidatePath(`/funnel/${row.funnelId}`)
+  return { ...row, lineIds: row.lineIds }
   })
 }
 

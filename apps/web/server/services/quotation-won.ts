@@ -118,8 +118,9 @@ async function milestonePlan(
   const [scopeAgg] = await tx.execute<{ n: number; total: string }>(
     sql`select count(*)::int as n, coalesce(sum(total_price), 0)::text as total from opportunity_products where tenant_id = ${ctx.tenantId} and funnel_id = ${funnelId}`
   )
-  const targetCents = scopeAgg && scopeAgg.n > 0 ? cents(scopeAgg.total) : cents(quoteNet(quote))
-  return { count: rows.length, toMove, relinkSafe: rowsSum === targetCents, targetCents }
+  const hasBom = Boolean(scopeAgg && scopeAgg.n > 0)
+  const targetCents = hasBom ? cents(scopeAgg.total) : cents(quoteNet(quote))
+  return { count: rows.length, toMove, relinkSafe: rowsSum === targetCents, targetCents, hasBom }
 }
 
 /**
@@ -423,11 +424,16 @@ async function loadWonContext(
   const alreadyWon = funnelStatus === "won"
   const closing = funnelStatus === "open" && !!wonStage
 
+  const plan = await milestonePlan(tx, ctx, funnel.id, quote)
+  const netCents = cents(quoteNet(quote))
+  const isShortOfBom = plan.hasBom && netCents < plan.targetCents
+  const isOverBom = plan.hasBom && netCents > plan.targetCents
+
   const storedKind = quote.status === "won" ? (quote.realisationKind as RealisationKind | null) : null
   const realisationKind: RealisationKind =
     input.realisationKind ??
     storedKind ??
-    (otherRealised.length > 0 ? "partial" : "full")
+    (otherRealised.length > 0 || isShortOfBom ? "partial" : "full")
 
   const needsApproval = closing ? await wouldNeedStageApproval(tx, ctx, funnel, wonStage!.id) : false
   const outcome: WonPreflight["outcome"] = alreadyWon ? "already_won" : needsApproval ? "approval" : "move"
@@ -435,8 +441,6 @@ async function loadWonContext(
   const [settings] = await tx.select({ natures: tenantSettings.projectNatures }).from(tenantSettings).where(eq(tenantSettings.organizationId, ctx.tenantId)).limit(1)
   const natureConfigured = !!funnel.projectNatureCode?.trim() && !!settings?.natures?.some(type => type.code === funnel.projectNatureCode)
   const [account] = await tx.select({ code: accounts.code }).from(accounts).where(and(eq(accounts.id, funnel.accountId), isNull(accounts.deletedAt))).limit(1)
-  const plan = await milestonePlan(tx, ctx, funnel.id, quote)
-  const netCents = cents(quoteNet(quote))
   const zeroValue = netCents === 0 && plan.targetCents === 0
   const rawMissingEntries = closing
     ? await missingStageEntryFieldEntries(tx, ctx, funnel, wonStage!.id, {
@@ -486,6 +490,14 @@ async function loadWonContext(
     newerQuoteNumber,
     currencyMismatch: quote.currency && funnel.currency && quote.currency !== funnel.currency
       ? { quoteCurrency: quote.currency, funnelCurrency: funnel.currency }
+      : null,
+    bomMismatch: isShortOfBom || isOverBom
+      ? {
+          quoteNet: (netCents / 100).toFixed(2),
+          bomTotal: (plan.targetCents / 100).toFixed(2),
+          currency: quote.currency,
+          direction: isShortOfBom ? "short" : "over",
+        }
       : null,
     otherWonQuoteNumber: otherWon?.quoteNumber ?? null,
     otherRealisedQuotes: otherRealised,
@@ -771,6 +783,14 @@ export async function applyQuotationWon(
   }
 
   const funnelOnly = q.status === "won"
+  if (realisationKind === "full" && !funnelOnly) {
+    const [scopeAgg] = await tx.execute<{ n: number; total: string }>(
+      sql`select count(*)::int as n, coalesce(sum(total_price), 0)::text as total from opportunity_products where tenant_id = ${ctx.tenantId} and funnel_id = ${q.funnelId}`
+    )
+    if (scopeAgg && scopeAgg.n > 0 && cents(quoteNet(q)) !== cents(scopeAgg.total)) {
+      throw new Error("Cannot mark a partial quotation as Full realisation because its net total does not match the Funnel BOM.")
+    }
+  }
   if (!funnelOnly) {
     await tx
       .update(quotations)

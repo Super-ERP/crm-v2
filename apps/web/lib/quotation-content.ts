@@ -10,6 +10,7 @@ export const QUOTATION_CONTENT_LIMITS = {
   notes: 2000,
   delivery: 500,
   paymentTerm: 120,
+  lineDescription: 10000,
 } as const
 
 export function snapshotQuotationLineDescription(input: {

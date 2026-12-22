@@ -88,7 +88,7 @@ export function classifyBackfill(input: {
 }
 
 export type WonCheckCode =
-  | "deleted" | "status" | "pending_approval" | "bom_outdated" | "funnel_closed" | "currency_mismatch" | "lapsed" | "no_proof"
+  | "deleted" | "status" | "pending_approval" | "bom_outdated" | "bom_mismatch" | "funnel_closed" | "currency_mismatch" | "lapsed" | "no_proof"
   | "other_won" | "existing_realised" | "zero_value" | "funnel_already_won" | "needs_approval" | "nature" | "project_code" | "account_code"
   | "stage_fields" | "relink" | "billing_mismatch" | "seed_milestone" | "replace_pending" | "date"
   | "funnel_only" | "no_won_stage" | "stage_permission"
@@ -117,6 +117,8 @@ export type WonCheckInput = {
   newerQuoteNumber?: string | null
   /** Quotation currency mismatches the parent Funnel currency. */
   currencyMismatch?: { quoteCurrency: string; funnelCurrency: string } | null
+  /** Quotation net total does not match the Funnel BOM total. */
+  bomMismatch?: { quoteNet: string; bomTotal: string; currency: string; direction: "short" | "over" } | null
   /** Below 4a and the actor can't move the Funnel directly. */
   needsApproval: boolean
   missingNature: boolean
@@ -211,6 +213,28 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
   }
 
   const realisationKind = i.realisationKind ?? "full"
+  if (!funnelOnly && i.bomMismatch) {
+    const { quoteNet, bomTotal, currency, direction } = i.bomMismatch
+    if (direction === "over") {
+      add(
+        "blocker",
+        "bom_mismatch",
+        `This quotation (${currency} ${quoteNet}) exceeds the Funnel BOM (${currency} ${bomTotal}). Update the Funnel BOM or create a revised quotation so they tally.`
+      )
+    } else if (realisationKind === "full") {
+      add(
+        "blocker",
+        "bom_mismatch",
+        `This quotation (${currency} ${quoteNet}) does not cover the full Funnel BOM (${currency} ${bomTotal}). Choose “Partial / Additional — keep BOM total”, or include all BOM items in a revised quotation.`
+      )
+    } else if (realisationKind === "partial") {
+      add(
+        "info",
+        "bom_mismatch",
+        `Partial BOM realisation: covers ${currency} ${quoteNet} of the ${currency} ${bomTotal} Funnel BOM. Unquoted BOM items stay open for future quotations.`
+      )
+    }
+  }
   const existingRealised = i.otherRealisedQuotes ?? (
     i.otherWonQuoteNumber ? [{ id: "", quoteNumber: i.otherWonQuoteNumber, realisationKind: "full" as const }] : []
   )

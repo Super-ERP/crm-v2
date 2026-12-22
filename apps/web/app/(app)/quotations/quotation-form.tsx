@@ -6,9 +6,11 @@ import { useRouter } from "next/navigation"
 import { useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
-import { ArrowRight, CheckIcon, HelpCircleIcon, XIcon } from "lucide-react"
+import { ArrowRight, HelpCircleIcon } from "lucide-react"
 import { RecordPageHeader } from "@/components/record-page-header"
 import { toast } from "sonner"
+
+import { StagePathView, type PathNote, type PathStep } from "@/components/stage-path-view"
 
 import { StatusCallout } from "@/components/status-callout"
 import { RecordApprovalBanner } from "@/components/record-approval-banner"
@@ -112,6 +114,7 @@ const schema = z.object({
   billToAccountId: z.string(),
   attentionContactId: z.string(),
   selectedBomIds: z.array(z.string()).min(1, "Select at least one BOM item"),
+  bomDescriptions: z.record(z.string(), z.string()),
 })
 
 type FormValues = z.infer<typeof schema>
@@ -295,6 +298,7 @@ export function QuotationForm({
       billToAccountId: quotation.billToAccountId ?? "__funnel__",
       attentionContactId: quotation.attentionContactId ?? NO_CONTACT,
       selectedBomIds: initialSelectedBomIds,
+      bomDescriptions: {},
     },
   })
 
@@ -342,6 +346,7 @@ export function QuotationForm({
 
   const rawSelectedBomIds = useWatch({ control: form.control, name: "selectedBomIds" })
   const watchedSelectedBomIds = React.useMemo(() => rawSelectedBomIds ?? [], [rawSelectedBomIds])
+  const watchedBomDescriptions = useWatch({ control: form.control, name: "bomDescriptions" })
   const selectedBomItems = React.useMemo(() => {
     const selectedSet = new Set(watchedSelectedBomIds)
     return bomItems.filter((item) => selectedSet.has(item.id))
@@ -434,7 +439,7 @@ export function QuotationForm({
           taxSetting: taxOptions.find((t) => t.id === watchedTaxId) ?? null,
           lines: selectedBomItems.map((line, index) => ({
             ...(preview.lines[index] ?? lines[index]),
-            description: line.description,
+            description: watchedBomDescriptions?.[line.id] ?? line.description,
             uom: line.uom,
             quantity: line.quantity,
             unitPrice: line.unitPrice,
@@ -536,9 +541,13 @@ export function QuotationForm({
       billToAccountId: values.billToAccountId === "__funnel__" ? null : values.billToAccountId,
       attentionContactId:
         values.attentionContactId === NO_CONTACT ? null : values.attentionContactId || null,
-      lines: values.selectedBomIds.map((id) => ({
-        opportunityProductId: id,
-      })),
+      lines: values.selectedBomIds.map((id) => {
+        const editedDesc = values.bomDescriptions?.[id]?.trim()
+        return {
+          opportunityProductId: id,
+          ...(editedDesc ? { description: editedDesc } : {}),
+        }
+      }),
     })
     if (!res.ok) {
       showActionError(res)
@@ -822,7 +831,12 @@ export function QuotationForm({
         }
       />
 
-      <QuotationStepper steps={steps} />
+      <QuotationStepper
+        steps={steps}
+        status={quoteStatus}
+        bomOutdated={bomOutdated}
+        newerQuoteNumber={newerQuote?.quoteNumber ?? null}
+      />
 
       {isPendingApproval ? (
         <RecordApprovalBanner
@@ -1289,8 +1303,17 @@ export function QuotationForm({
                       bomItems={bomItems}
                       selectedIds={watchedSelectedBomIds}
                       editable={canEditDraft}
+                      frozen={!isDraft || bomOutdated}
+                      bomOutdated={bomOutdated}
+                      canCreateQuote={perms.canCreateRevision}
                       loading={billingLoading && bomItems.length === 0}
                       error={form.formState.errors.selectedBomIds?.message}
+                      descriptionOverrides={watchedBomDescriptions}
+                      onDescriptionChange={(bomId, description) =>
+                        form.setValue(`bomDescriptions.${bomId}`, description, {
+                          shouldDirty: true,
+                        })
+                      }
                       onToggle={toggleBomItem}
                       onToggleAll={toggleAllBomItems}
                       fallbackLines={preview?.lines ?? lines}
@@ -1805,66 +1828,40 @@ export function QuotationForm({
   )
 }
 
-function QuotationStepper({ steps }: { steps: QuotationStep[] }) {
+function QuotationStepper({
+  steps,
+  status,
+  bomOutdated,
+  newerQuoteNumber,
+}: {
+  steps: QuotationStep[]
+  status: QuotationStatus
+  bomOutdated: boolean
+  newerQuoteNumber: string | null
+}) {
+  const pathSteps: PathStep[] = steps.map((step) => ({
+    id: step.id,
+    label: step.label,
+    state: step.state === "rejected" ? "current" : step.state,
+    tone: step.state === "rejected" ? "danger" : step.id === "won" ? "won" : "default",
+  }))
+  const note: PathNote =
+    status === "rejected"
+      ? { label: "Rejected by customer", tone: "lost" }
+      : status === "void"
+        ? { label: "Voided", tone: "lost" }
+        : bomOutdated
+          ? {
+              label: newerQuoteNumber
+                ? `Superseded by ${newerQuoteNumber}`
+                : "Superseded by BOM update",
+              tone: "parked",
+            }
+          : null
   return (
-    <ol
-      data-quotation-stepper
-      aria-label="Quotation lifecycle"
-      className="flex w-full items-center gap-2 overflow-x-auto py-1"
-    >
-      {steps.map((step, index) => {
-        const last = index === steps.length - 1
-        return (
-          <li
-            key={step.id}
-            aria-current={step.state === "current" ? "step" : undefined}
-            data-step-state={step.state}
-            className={cn("flex min-w-0 items-center gap-2", !last && "flex-1")}
-          >
-            <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium">
-              <span
-                className={cn(
-                  "flex size-5 items-center justify-center rounded-full border text-[11px]",
-                  step.state === "done" && "border-success bg-success text-primary-foreground",
-                  step.state === "current" &&
-                    "border-primary bg-primary text-primary-foreground ring-2 ring-primary/20",
-                  step.state === "rejected" &&
-                    "border-destructive bg-destructive text-destructive-foreground",
-                  step.state === "upcoming" && "border-border bg-muted text-muted-foreground"
-                )}
-              >
-                {step.state === "done" ? (
-                  <CheckIcon className="size-3" aria-hidden />
-                ) : step.state === "rejected" ? (
-                  <XIcon className="size-3" aria-hidden />
-                ) : (
-                  index + 1
-                )}
-              </span>
-              <span
-                className={cn(
-                  step.state === "done" && "text-foreground",
-                  step.state === "current" && "text-foreground",
-                  step.state === "rejected" && "text-destructive",
-                  step.state === "upcoming" && "text-muted-foreground"
-                )}
-              >
-                {step.label}
-              </span>
-            </span>
-            {!last ? (
-              <span
-                aria-hidden
-                className={cn(
-                  "h-px min-w-4 flex-1",
-                  step.state === "done" ? "bg-success/60" : "bg-border"
-                )}
-              />
-            ) : null}
-          </li>
-        )
-      })}
-    </ol>
+    <div data-quotation-stepper aria-label="Quotation lifecycle">
+      <StagePathView steps={pathSteps} note={note} />
+    </div>
   )
 }
 

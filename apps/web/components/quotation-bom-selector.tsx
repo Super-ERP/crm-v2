@@ -1,14 +1,22 @@
 "use client"
 
 import Link from "next/link"
-import { ArrowUpRight } from "lucide-react"
+import { AlertTriangle, ArrowUpRight, Lock } from "lucide-react"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { QuotationDescriptionEditor } from "@/components/quotation-description"
+import { QuotationDescription } from "@/components/quotation-description-view"
+import { conciseProductLabel } from "@/lib/billing-schedule"
 import { formatMoney } from "@/lib/format"
 import { formatQuantity } from "@/lib/quotation-quantity"
 import type { QuotationBomItemOption } from "@/app/(app)/quotations/actions"
+
+function toCents(value: string | number | null | undefined): number {
+  const n = Number(value ?? 0)
+  return Number.isFinite(n) ? Math.round(n * 100) : 0
+}
 
 export function QuotationBomSelector({
   funnelId,
@@ -18,7 +26,12 @@ export function QuotationBomSelector({
   selectedIds,
   editable,
   loading = false,
+  frozen = false,
+  bomOutdated = false,
+  canCreateQuote = false,
   error,
+  descriptionOverrides,
+  onDescriptionChange,
   onToggle,
   onToggleAll,
   fallbackLines,
@@ -30,12 +43,18 @@ export function QuotationBomSelector({
   selectedIds: string[]
   editable: boolean
   loading?: boolean
+  frozen?: boolean
+  bomOutdated?: boolean
+  canCreateQuote?: boolean
   error?: string
+  descriptionOverrides?: Record<string, string>
+  onDescriptionChange?: (bomId: string, description: string) => void
   onToggle?: (id: string, checked: boolean) => void
   onToggleAll?: (checked: boolean) => void
   /** Snapshot lines for read-only views (Won, pending, rejected, revised, historical quotes). */
   fallbackLines?: Array<{
     id: string
+    opportunityProductId?: string | null
     accountName?: string | null
     description: string
     uom: string | null
@@ -61,10 +80,49 @@ export function QuotationBomSelector({
     (item) => Number(item.discountAmount || 0) > 0
   )
 
+  const bomTotalCents = bomItems.reduce((sum, item) => sum + toCents(item.totalPrice), 0)
+  const fallbackTotalCents = (fallbackLines ?? []).reduce(
+    (sum, line) => sum + toCents(line.lineSubtotal),
+    0
+  )
+  const fallbackLinkedIds = new Set(
+    (fallbackLines ?? [])
+      .map((line) => line.opportunityProductId)
+      .filter((v): v is string => Boolean(v))
+  )
+  const missingBomItems =
+    useFallback && bomItems.length > 0
+      ? bomItems.filter((item) => !fallbackLinkedIds.has(item.id))
+      : []
+  const showOutdatedBanner = useFallback && bomItems.length > 0 && bomOutdated
+  const showMismatchBanner =
+    useFallback &&
+    bomItems.length > 0 &&
+    !bomOutdated &&
+    (missingBomItems.length > 0 || fallbackTotalCents !== bomTotalCents)
+  const selectedTotalCents = bomItems
+    .filter((item) => selectedSet.has(item.id))
+    .reduce((sum, item) => sum + toCents(item.totalPrice), 0)
+  const showPartialDraftBanner =
+    !useFallback && !frozen && bomItems.length > 0 && selectedIds.length < bomItems.length
+
   return (
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-        <CardTitle className="text-base">Line items (from BOM)</CardTitle>
+        <div className="flex flex-wrap items-center gap-2">
+          <CardTitle className="text-base">
+            {frozen ? "Line items" : "Line items (from BOM)"}
+          </CardTitle>
+          {frozen ? (
+            <Badge
+              variant="outline"
+              className="h-5 gap-1 px-1.5 text-[10px] font-normal text-muted-foreground"
+            >
+              <Lock className="size-2.5" aria-hidden />
+              Frozen snapshot
+            </Badge>
+          ) : null}
+        </div>
         {funnelId ? (
           <Button
             type="button"
@@ -73,13 +131,114 @@ export function QuotationBomSelector({
             nativeButton={false}
             render={<Link href={`/funnel/${funnelId}?tab=products`} />}
           >
-            Edit BOM
+            {frozen ? "View Funnel BOM" : "Edit BOM"}
             <ArrowUpRight className="ml-1 size-3.5" />
           </Button>
         ) : null}
       </CardHeader>
       <CardContent className="grid gap-3">
         {error ? <p className="text-sm text-destructive">{error}</p> : null}
+
+        {showOutdatedBanner ? (
+          <div
+            data-bom-tally-banner="outdated"
+            className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-xs"
+          >
+            <div className="flex min-w-0 items-start gap-2">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />
+              <p className="text-foreground">
+                Snapshot frozen before BOM update · Current Funnel BOM is{" "}
+                <strong className="font-semibold tabular-nums">
+                  {formatMoney(bomTotalCents / 100, currency)}
+                </strong>{" "}
+                ({bomItems.length} item{bomItems.length === 1 ? "" : "s"}).
+              </p>
+            </div>
+          </div>
+        ) : showMismatchBanner ? (
+          <div
+            data-bom-tally-banner="mismatch"
+            className="grid gap-1.5 rounded-lg border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-medium text-foreground">
+                <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-hidden />
+                <span>Does not match full Funnel BOM</span>
+              </div>
+              {canCreateQuote && funnelId ? (
+                <Link
+                  href={`/quotations/new?funnelId=${funnelId}`}
+                  className="font-medium text-primary hover:underline"
+                >
+                  Quote remaining BOM →
+                </Link>
+              ) : null}
+            </div>
+            <p className="text-muted-foreground">
+              This quotation covers{" "}
+              <strong className="font-medium text-foreground tabular-nums">
+                {fallbackLines!.length} of {bomItems.length}
+              </strong>{" "}
+              BOM item{bomItems.length === 1 ? "" : "s"} (
+              <span className="font-medium text-foreground tabular-nums">
+                {formatMoney(fallbackTotalCents / 100, currency)}
+              </span>{" "}
+              of{" "}
+              <span className="font-medium text-foreground tabular-nums">
+                {formatMoney(bomTotalCents / 100, currency)}
+              </span>
+              ).
+            </p>
+            {missingBomItems.length > 0 ? (
+              <p className="text-muted-foreground">
+                Not included:{" "}
+                {missingBomItems
+                  .slice(0, 3)
+                  .map(
+                    (item) =>
+                      `${conciseProductLabel({ productName: item.productName, description: item.description })} · ${formatMoney(item.totalPrice, currency)}`
+                  )
+                  .join(", ")}
+                {missingBomItems.length > 3 ? ` +${missingBomItems.length - 3} more` : ""}
+              </p>
+            ) : null}
+          </div>
+        ) : showPartialDraftBanner ? (
+          <div
+            data-bom-tally-banner="partial"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-xs"
+          >
+            <div className="flex min-w-0 items-center gap-2 text-foreground">
+              <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-hidden />
+              <span>
+                Partial BOM selected ·{" "}
+                <strong className="font-semibold tabular-nums">
+                  {selectedIds.length} of {bomItems.length}
+                </strong>{" "}
+                item{bomItems.length === 1 ? "" : "s"} (
+                <span className="tabular-nums">
+                  {formatMoney(selectedTotalCents / 100, currency)}
+                </span>{" "}
+                of{" "}
+                <span className="tabular-nums">
+                  {formatMoney(bomTotalCents / 100, currency)}
+                </span>
+                ).
+              </span>
+            </div>
+            {editable && onToggleAll ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 text-xs"
+                onClick={() => onToggleAll(true)}
+              >
+                Select all
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
 
         {loading ? (
           <p className="text-sm text-muted-foreground">Loading BOM items…</p>
@@ -124,7 +283,9 @@ export function QuotationBomSelector({
                 {fallbackLines!.map((line, i) => (
                   <tr key={line.id} className="border-b last:border-0 align-top">
                     <td className="py-2.5 pr-2 pl-3 text-muted-foreground tabular-nums">{i + 1}</td>
-                    <td className="py-2.5 pr-2 whitespace-pre-wrap">{line.description}</td>
+                    <td className="py-2.5 pr-2">
+                      <QuotationDescription value={line.description} className="text-sm" />
+                    </td>
                     {fallbackHasSubaccounts ? (
                       <td className="py-2.5 pr-2 text-muted-foreground">{line.accountName || "—"}</td>
                     ) : null}
@@ -176,6 +337,9 @@ export function QuotationBomSelector({
                   const isChecked = selectedSet.has(item.id)
                   const gross = Number(item.quantity) * Number(item.unitPrice)
                   const net = Math.max(0, gross - Number(item.discountAmount || 0))
+                  const effectiveDescription = descriptionOverrides?.[item.id] ?? item.description
+                  const canEditDescription =
+                    editable && isChecked && Boolean(onDescriptionChange) && !item.wonQuoteNumber
                   return (
                     <tr
                       key={item.id}
@@ -184,7 +348,7 @@ export function QuotationBomSelector({
                       {showCheckboxes ? (
                         <td className="py-2.5 pl-3 pr-1">
                           <Checkbox
-                            aria-label={`Include ${item.description}`}
+                            aria-label={`Include ${conciseProductLabel({ productName: item.productName, description: effectiveDescription })}`}
                             checked={isChecked}
                             onCheckedChange={(checked) => onToggle?.(item.id, checked === true)}
                           />
@@ -192,9 +356,21 @@ export function QuotationBomSelector({
                       ) : null}
                       <td className="py-2.5 pr-2 pl-2 text-muted-foreground tabular-nums">{i + 1}</td>
                       <td className="py-2.5 pr-2">
-                        <div className="font-medium text-foreground whitespace-pre-wrap">{item.description}</div>
+                        {canEditDescription ? (
+                          <div className="min-w-[16rem]">
+                            <QuotationDescriptionEditor
+                              value={effectiveDescription}
+                              onChange={(next) => onDescriptionChange?.(item.id, next)}
+                              label={`Description for item ${i + 1}`}
+                              defaultExpanded={false}
+                              placeholder="Item title & details (supports Markdown)…"
+                            />
+                          </div>
+                        ) : (
+                          <QuotationDescription value={effectiveDescription} className="text-sm font-medium text-foreground" />
+                        )}
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                          {item.productName && item.productName !== item.description ? (
+                          {item.productName && item.productName !== effectiveDescription ? (
                             <span className="text-xs text-muted-foreground">{item.productName}</span>
                           ) : null}
                           {editable && item.wonQuoteNumber ? (

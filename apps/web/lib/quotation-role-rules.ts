@@ -1,20 +1,17 @@
 /**
- * Quotation role rules (JIE-114, signed off 2 Dec 2026, decisions 2, 3 and 5).
- * People with "quotation.manage_any" (Owner, Admin, Sales Admin) edit
- * quotations freely, skip internal approval, and may send or win a quotation
- * past its Valid Until date with a warning. Everyone else edits drafts only
- * (a sent quotation is locked) and is blocked once Valid Until has passed.
+ * Quotation role rules:
+ * Only draft quotations can be edited (including line descriptions). Approved,
+ * pending, won, rejected, and void quotations stay frozen; changes go through
+ * Return to Draft or Create Revision. People with "quotation.manage_any"
+ * (Owner, Admin, Sales Admin) may still skip internal approval, return a
+ * quotation on a Closed Won Funnel to Draft, or win a lapsed quotation.
  */
-const FREELY_EDITABLE = ["draft", "approved"] as const
-
-export function canEditQuotationAtStatus(status: string, manageAny: boolean): boolean {
-  return manageAny ? (FREELY_EDITABLE as readonly string[]).includes(status) : status === "draft"
+export function canEditQuotationAtStatus(status: string, _manageAny: boolean): boolean {
+  return status === "draft"
 }
 
-export function quotationEditBlockedMessage(manageAny: boolean): string {
-  return manageAny
-    ? "Only draft or approved quotations can be edited. Recall a pending approval first."
-    : "Only draft quotations can be edited. Ask Sales Admin to change an approved quotation."
+export function quotationEditBlockedMessage(_manageAny: boolean): string {
+  return "Only draft quotations can be edited. Return an approved quotation to Draft or create a revision first."
 }
 
 /** Valid Until has passed (dates are YYYY-MM-DD in Malaysia time). */

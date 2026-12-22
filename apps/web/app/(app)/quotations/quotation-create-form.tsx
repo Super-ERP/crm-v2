@@ -68,6 +68,8 @@ const schema = z.object({
   billToAccountId: z.string(),
   attentionContactId: z.string(),
   selectedBomIds: z.array(z.string()).min(1, "Select at least one BOM item"),
+  bomDescriptions: z.record(z.string(), z.string()).optional(),
+  knownBomIds: z.array(z.string()).optional(),
 })
 
 type FormValues = z.infer<typeof schema>
@@ -181,6 +183,8 @@ export function QuotationCreateForm({
     billToAccountId: defaultBillToAccountId ?? "__funnel__",
     attentionContactId: defaultAttentionContactId ?? NO_CONTACT,
     selectedBomIds: defaultSelectedBomIds(initialBomItems),
+    bomDescriptions: {},
+    knownBomIds: initialBomItems.map((i) => i.id),
   }
 
   const form = useForm<FormValues>({
@@ -218,6 +222,7 @@ export function QuotationCreateForm({
   const watchedBillToAccountId = useWatch({ control: form.control, name: "billToAccountId" })
   const rawSelectedBomIds = useWatch({ control: form.control, name: "selectedBomIds" })
   const watchedSelectedBomIds = React.useMemo(() => rawSelectedBomIds ?? [], [rawSelectedBomIds])
+  const watchedBomDescriptions = useWatch({ control: form.control, name: "bomDescriptions" })
   const metaQuery = useAppQuery({
     queryKey: ["quotation-create-meta", watchedFunnelId, watchedBillToAccountId],
     queryFn: async () => {
@@ -230,13 +235,21 @@ export function QuotationCreateForm({
           form.setValue("currency", meta.funnelCurrency)
         }
         const currentIds = form.getValues("selectedBomIds")
+        const knownIds = new Set(form.getValues("knownBomIds") ?? [])
         const validSet = new Set(meta.bomItems.map((i) => i.id))
         const retained = currentIds.filter((id) => validSet.has(id))
+        const newlyAddedUnquoted = knownIds.size > 0
+          ? meta.bomItems
+              .filter((i) => !knownIds.has(i.id) && !i.wonQuoteNumber)
+              .map((i) => i.id)
+          : []
+        const merged = [...new Set([...retained, ...newlyAddedUnquoted])]
         form.setValue(
           "selectedBomIds",
-          retained.length > 0 ? retained : defaultSelectedBomIds(meta.bomItems),
+          merged.length > 0 ? merged : defaultSelectedBomIds(meta.bomItems),
           { shouldValidate: true }
         )
+        form.setValue("knownBomIds", meta.bomItems.map((i) => i.id))
         const currentContactId = form.getValues("attentionContactId")
         if (!meta.contacts.some((contact) => contact.id === currentContactId)) {
           form.setValue("attentionContactId", meta.defaultAttentionContactId ?? NO_CONTACT)
@@ -330,6 +343,13 @@ export function QuotationCreateForm({
           ? null
           : values.attentionContactId || null,
       opportunityProductIds: values.selectedBomIds,
+      lines: values.selectedBomIds.map((id) => {
+        const editedDesc = values.bomDescriptions?.[id]?.trim()
+        return {
+          opportunityProductId: id,
+          ...(editedDesc ? { description: editedDesc } : {}),
+        }
+      }),
     })
     if (!res.ok) {
       showActionError(res)
@@ -651,6 +671,10 @@ export function QuotationCreateForm({
             editable
             loading={billingLoading}
             error={form.formState.errors.selectedBomIds?.message}
+            descriptionOverrides={watchedBomDescriptions}
+            onDescriptionChange={(bomId, description) =>
+              form.setValue(`bomDescriptions.${bomId}`, description, { shouldDirty: true })
+            }
             onToggle={toggleBomItem}
             onToggleAll={toggleAllBomItems}
           />

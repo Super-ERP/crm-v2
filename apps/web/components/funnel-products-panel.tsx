@@ -36,6 +36,8 @@ import {
   ProductCatalogPicker,
   type CatalogSelection,
 } from "@/components/product-catalog-picker"
+import { QuotationDescriptionEditor } from "@/components/quotation-description"
+import { QuotationDescription } from "@/components/quotation-description-view"
 import {
   ALL_CATEGORIES,
   UNCATEGORIZED_CATEGORY,
@@ -778,6 +780,7 @@ export function FunnelProductsPanel({
                 const catalogUom = row.productId
                   ? (knownProducts.find((p) => p.id === row.productId)?.uom ?? row.uom)
                   : null
+                const rowLockedByWon = Boolean(row.wonQuoteNumber)
 
                 return (
                   <div
@@ -797,6 +800,7 @@ export function FunnelProductsPanel({
                           <>
                             <button
                               type="button"
+                              disabled={rowLockedByWon || saving}
                               onClick={() =>
                                 setPickerState({
                                   open: true,
@@ -805,7 +809,7 @@ export function FunnelProductsPanel({
                                 })
                               }
                               aria-label={`Change catalog product for row ${idx + 1}`}
-                              className="inline-flex max-w-full items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
+                              className="inline-flex max-w-full items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
                             >
                               <Package className="size-3 shrink-0 text-muted-foreground" />
                               <span className="truncate">
@@ -823,10 +827,11 @@ export function FunnelProductsPanel({
                             ) : null}
                             <button
                               type="button"
+                              disabled={rowLockedByWon || saving}
                               aria-label="Unlink catalog product"
                               title="Unlink catalog product"
                               onClick={() => selectProduct(idx, null)}
-                              className="inline-flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                              className="inline-flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
                             >
                               <X className="size-3" />
                             </button>
@@ -841,6 +846,7 @@ export function FunnelProductsPanel({
                             </Badge>
                             <button
                               type="button"
+                              disabled={rowLockedByWon || saving}
                               onClick={() =>
                                 setPickerState({
                                   open: true,
@@ -848,7 +854,7 @@ export function FunnelProductsPanel({
                                   rowIndex: idx,
                                 })
                               }
-                              className="text-[11px] font-medium text-primary hover:underline"
+                              className="text-[11px] font-medium text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-40"
                             >
                               Link catalog product
                             </button>
@@ -871,6 +877,7 @@ export function FunnelProductsPanel({
                         type="button"
                         size="icon-sm"
                         variant="ghost"
+                        disabled={rowLockedByWon || saving}
                         className="h-7 w-7 shrink-0 text-muted-foreground hover:text-destructive"
                         aria-label={`Remove product ${idx + 1}`}
                         onClick={() =>
@@ -881,17 +888,17 @@ export function FunnelProductsPanel({
                       </Button>
                     </div>
 
-                    {/* Row 2: Full-width line description */}
+                    {/* Row 2: Full-width Markdown line description */}
                     <div className="sm:pl-6.5">
-                      <Input
-                        id={`bom-desc-${row.localKey}`}
-                        aria-label={`Description for item ${idx + 1}`}
-                        className="h-8 w-full text-xs font-medium"
+                      <QuotationDescriptionEditor
                         value={row.description}
-                        onChange={(e) =>
-                          updateRow(idx, { description: e.target.value })
+                        onChange={(next) =>
+                          updateRow(idx, { description: next })
                         }
-                        placeholder="Item description…"
+                        label={`Description for item ${idx + 1}`}
+                        disabled={rowLockedByWon || saving}
+                        defaultExpanded={!row.description.trim()}
+                        placeholder="Item title & details (supports Markdown: # Heading, **bold**, ++underline++, lists…)"
                       />
                     </div>
 
@@ -909,6 +916,7 @@ export function FunnelProductsPanel({
                           type="number"
                           step="0.001"
                           min="0.001"
+                          disabled={rowLockedByWon || saving}
                           className="h-8 text-right text-xs tabular-nums"
                           value={row.quantity}
                           onChange={(e) =>
@@ -936,6 +944,7 @@ export function FunnelProductsPanel({
                           type="number"
                           step="0.01"
                           min="0"
+                          disabled={rowLockedByWon || saving}
                           className="h-8 text-right text-xs tabular-nums"
                           value={row.unitPrice}
                           onChange={(e) =>
@@ -963,6 +972,7 @@ export function FunnelProductsPanel({
                           type="number"
                           step="0.01"
                           min="0"
+                          disabled={rowLockedByWon || saving}
                           className="h-8 text-right text-xs tabular-nums"
                           value={row.discount}
                           onChange={(e) =>
@@ -981,6 +991,7 @@ export function FunnelProductsPanel({
                           </label>
                           <Input
                             id={`bom-uom-${row.localKey}`}
+                            disabled={rowLockedByWon || saving}
                             className="h-8 text-xs"
                             value={row.uom}
                             onChange={(e) =>
@@ -1002,6 +1013,7 @@ export function FunnelProductsPanel({
                           <Select
                             value={row.accountId || "__none__"}
                             items={subaccountItems}
+                            disabled={rowLockedByWon || saving}
                             onValueChange={(next) =>
                               updateRow(idx, {
                                 accountId: !next || next === "__none__" ? "" : next,
@@ -1102,7 +1114,10 @@ export function FunnelProductsPanel({
                 filteredSavedRows.map((row) => {
                   const title = conciseProductLabel({ productName: row.productName, description: row.description })
                   const trimmedDesc = row.description.trim()
-                  const hasDetailDesc = trimmedDesc.length > 0 && trimmedDesc.toLowerCase() !== title.toLowerCase()
+                  const hasMarkdownOrMultiline = trimmedDesc.includes("\n") || /[*_`#+~]/.test(trimmedDesc)
+                  const hasDetailDesc =
+                    trimmedDesc.length > 0 &&
+                    (trimmedDesc.toLowerCase() !== title.toLowerCase() || hasMarkdownOrMultiline)
                   const canToggleExpand = hasDetailDesc && (trimmedDesc.length > 140 || trimmedDesc.includes("\n"))
                   const expanded = expandedIds.has(row.id)
                   const rowDiscountCents = effectiveRowDiscountCents(row, unitPriceTaxInclusive)
@@ -1140,9 +1155,10 @@ export function FunnelProductsPanel({
                         </div>
                         {hasDetailDesc ? (
                           <div className="mt-1">
-                            <p className={`text-xs whitespace-pre-line text-muted-foreground ${expanded ? "" : "line-clamp-2"}`}>
-                              {trimmedDesc}
-                            </p>
+                            <QuotationDescription
+                              value={trimmedDesc}
+                              className={cn("text-xs text-muted-foreground", !expanded && "line-clamp-3")}
+                            />
                             {canToggleExpand ? (
                               <button
                                 type="button"

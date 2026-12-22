@@ -1,6 +1,6 @@
 "use client"
 
-import { CheckIcon } from "lucide-react"
+import { CheckIcon, XIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { StatusBadge } from "@/components/status-badge"
@@ -22,8 +22,8 @@ function clipFor(i: number, last: boolean): string {
 }
 
 export type PathStepState = "done" | "current" | "upcoming"
-/** Semantic tone for a step — `won` turns it green once reached. */
-export type PathStepTone = "default" | "won"
+/** Semantic tone for a step — `won` turns it green once reached, `danger` turns it red. */
+export type PathStepTone = "default" | "won" | "danger"
 
 export type PathStep = {
   id: string
@@ -70,6 +70,8 @@ export function StagePathView({
           const clickable = !!s.clickable && (!!onStepClick || !!onStepSelect)
           const won =
             s.tone === "won" && (s.state === "done" || s.state === "current")
+          const danger =
+            s.tone === "danger" && (s.state === "done" || s.state === "current")
           const selected = !!onStepSelect && selectedId === s.id
           return (
             <button
@@ -93,17 +95,21 @@ export function StagePathView({
                 "relative flex min-w-[6.5rem] flex-1 items-center justify-center gap-1.5 py-2 pr-4 pl-4 text-xs font-medium transition-colors outline-none",
                 "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
                 won && "bg-success text-primary-foreground",
-                !won && s.state === "done" && "bg-primary/15 text-primary dark:bg-primary/20",
-                !won && s.state === "current" && "bg-primary font-semibold text-primary-foreground",
-                !won && s.state === "upcoming" && "bg-muted/70 text-muted-foreground",
+                danger && "bg-destructive text-destructive-foreground",
+                !won && !danger && s.state === "done" && "bg-primary/15 text-primary dark:bg-primary/20",
+                !won && !danger && s.state === "current" && "bg-primary font-semibold text-primary-foreground",
+                !won && !danger && s.state === "upcoming" && "bg-muted/70 text-muted-foreground",
                 clickable && won && "cursor-pointer hover:bg-success/90",
-                clickable && !won && s.state === "done" && "cursor-pointer hover:bg-primary/25 dark:hover:bg-primary/30",
-                clickable && !won && s.state === "current" && "cursor-pointer hover:bg-primary/90",
-                clickable && !won && s.state === "upcoming" && "cursor-pointer hover:bg-muted",
+                clickable && danger && "cursor-pointer hover:bg-destructive/90",
+                clickable && !won && !danger && s.state === "done" && "cursor-pointer hover:bg-primary/25 dark:hover:bg-primary/30",
+                clickable && !won && !danger && s.state === "current" && "cursor-pointer hover:bg-primary/90",
+                clickable && !won && !danger && s.state === "upcoming" && "cursor-pointer hover:bg-muted",
                 !clickable && "cursor-default"
               )}
             >
-              {s.state === "done" ? (
+              {danger ? (
+                <XIcon className="size-3.5 shrink-0" />
+              ) : s.state === "done" ? (
                 <CheckIcon className="size-3.5 shrink-0" />
               ) : null}
               <span className="truncate">{s.label}</span>

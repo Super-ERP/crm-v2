@@ -140,7 +140,14 @@ describe("quotation edit currency persistence", () => {
     })
 
     expect(result.ok).toBe(true)
-    expect(updates[0]).toMatchObject({ currency: "MYR", headerDiscount: "0.00", subtotal: "100.00", total: "100.00", bomVersion: 2, quoteDate })
+    expect(updates.find((u) => "currency" in (u as Record<string, unknown>))).toMatchObject({
+      currency: "MYR",
+      headerDiscount: "0.00",
+      subtotal: "100.00",
+      total: "100.00",
+      quoteDate,
+    })
+    expect(updates.some((u) => (u as { description?: string }).description === "Client spoof")).toBe(true)
   })
 
   it("saves a draft when its unchanged attention contact is now unavailable", async () => {

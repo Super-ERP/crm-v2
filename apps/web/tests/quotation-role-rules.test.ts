@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest"
 import { canEditQuotationAtStatus, isQuotationLapsed, lapsedQuotationBlocker, returnToDraftBlocker } from "@/lib/quotation-role-rules"
 
 describe("quotation role rules (JIE-114)", () => {
-  it("locks approved quotations for Sales, while Sales Admin and Admin edit draft and approved", () => {
+  it("allows editing only draft quotations across all roles so approved snapshots stay frozen", () => {
     expect(canEditQuotationAtStatus("draft", false)).toBe(true)
-    expect(canEditQuotationAtStatus("approved", false)).toBe(false)
-    for (const status of ["draft", "approved"]) expect(canEditQuotationAtStatus(status, true)).toBe(true)
-    for (const status of ["pending_approval", "won", "void", "rejected"]) expect(canEditQuotationAtStatus(status, true)).toBe(false)
+    expect(canEditQuotationAtStatus("draft", true)).toBe(true)
+    for (const status of ["approved", "pending_approval", "won", "void", "rejected"]) {
+      expect(canEditQuotationAtStatus(status, false)).toBe(false)
+      expect(canEditQuotationAtStatus(status, true)).toBe(false)
+    }
   })
   it("treats a quotation as lapsed only after its Valid Until day", () => {
     expect(isQuotationLapsed("2026-12-01", "2026-12-02")).toBe(true)

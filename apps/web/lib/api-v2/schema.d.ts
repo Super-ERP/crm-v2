@@ -1316,6 +1316,12 @@ export interface paths {
                         billToAccountId?: string | null;
                         /** Format: uuid */
                         attentionContactId?: string | null;
+                        opportunityProductIds?: string[];
+                        lines?: {
+                            /** Format: uuid */
+                            opportunityProductId: string;
+                            description?: string;
+                        }[];
                     };
                 };
             };
@@ -1550,7 +1556,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Update a draft quotation (or approved quotation with quotation.manage_any) */
+        /** Update a draft quotation */
         patch: {
             parameters: {
                 query?: never;
@@ -1577,6 +1583,12 @@ export interface paths {
                         /** Format: uuid */
                         attentionContactId?: string | null;
                         syncFromBom?: boolean;
+                        opportunityProductIds?: string[];
+                        lines?: {
+                            /** Format: uuid */
+                            opportunityProductId: string;
+                            description?: string;
+                        }[];
                     };
                 };
             };

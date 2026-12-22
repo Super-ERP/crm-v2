@@ -391,7 +391,7 @@ describe("quotation approval actions", () => {
 
     expect(await updateQuotation("quote-1", {} as never)).toEqual({
       ok: false,
-      error: "Only draft quotations can be edited. Ask Sales Admin to change an approved quotation.",
+      error: "Only draft quotations can be edited. Return an approved quotation to Draft or create a revision first.",
     })
     expect(fixture.updates).toHaveLength(0)
   })
