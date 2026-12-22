@@ -161,7 +161,7 @@ describe("FunnelProductsPanel direct UX", () => {
     expect(html).not.toContain("<select")
   })
 
-  it("renders resolved product name, Nature label, and Subaccount label instead of UUIDs or __none__", () => {
+  it("locks UOM read-only on catalog rows, keeps UOM editable on custom rows, omits per-row Nature, and resolves Subaccount labels", () => {
     const rawProductId = "1542ebbf-f306-5713-96de-b037d978cc67"
     const rawAccountId = "aa00bb11-cc22-dd33-ee44-ff5566778899"
     const html = renderPanel(
@@ -174,6 +174,7 @@ describe("FunnelProductsPanel direct UX", () => {
           projectNatureCode: "H",
           accountId: null,
           description: "Coaching - Business Intelligence",
+          uom: "Unit",
           quantity: "1.000",
           unitPrice: "15000.00",
           discount: "0.00",
@@ -181,16 +182,17 @@ describe("FunnelProductsPanel direct UX", () => {
         }),
         makeRow({
           id: "row-2",
-          productId: "prod-2",
-          productName: "Implementation - CRM Rollout",
-          productCode: "PS",
+          productId: null,
+          productName: null,
+          productCode: null,
           projectNatureCode: null,
           accountId: rawAccountId,
-          description: "Implementation - CRM Rollout",
+          description: "Custom onboarding workshop",
+          uom: "Session",
           quantity: "1.000",
-          unitPrice: "45000.00",
+          unitPrice: "5000.00",
           discount: "0.00",
-          totalPrice: "45000.00",
+          totalPrice: "5000.00",
         }),
       ],
       {
@@ -226,9 +228,21 @@ describe("FunnelProductsPanel direct UX", () => {
       }
     )
 
+    // Resolved product name & category badge
     expect(html).toContain("Coaching - Business Intelligence")
-    expect(html).toContain("Hardware")
-    expect(html).toContain("Inherit")
+    expect(html).toContain(">Coaching<")
+    // Read-only catalog UOM comes from catalog product ("Day"), with no input for row-1
+    expect(html).toContain('data-bom-uom-readonly="true"')
+    expect(html).toContain(">Day<")
+    expect(html).not.toContain('id="bom-uom-row-1"')
+    // Custom row keeps editable UOM input
+    expect(html).toContain('id="bom-uom-row-2"')
+    // Per-row Nature editor & labels removed
+    expect(html).not.toContain("Project nature")
+    expect(html).not.toContain(">Nature<")
+    expect(html).not.toContain(">Inherit<")
+    expect(html).not.toContain("Hardware")
+    // Subaccount labels & toolbar CTAs
     expect(html).toContain("Default")
     expect(html).toContain("Acme HQ (HQ)")
     expect(html).toContain("Add from catalog")
@@ -239,5 +253,29 @@ describe("FunnelProductsPanel direct UX", () => {
     expect(visibleHtml).not.toContain(rawProductId)
     expect(visibleHtml).not.toContain(rawAccountId)
     expect(visibleHtml).not.toContain("__none__")
+
+    // Read mode also omits per-row Nature badges
+    const readHtml = renderPanel(
+      [
+        makeRow({
+          id: "row-1",
+          productId: rawProductId,
+          productName: "Coaching - Business Intelligence",
+          productCode: "COACHING",
+          projectNatureCode: "H",
+          description: "Coaching - Business Intelligence",
+          uom: "Day",
+        }),
+      ],
+      {
+        initialEditing: false,
+        productCategories: [
+          { code: "COACHING", name: "Coaching", subcategories: [] },
+        ],
+        projectNatures: [{ code: "H", name: "Hardware" }],
+      }
+    )
+    expect(readHtml).toContain(">Coaching<")
+    expect(readHtml).not.toContain("Hardware")
   })
 })

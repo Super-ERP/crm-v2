@@ -191,6 +191,7 @@ export async function listFunnelProducts(
       productId: opportunityProducts.productId,
       productName: products.name,
       productCode: products.productCode,
+      catalogUom: products.uom,
       productCategory: opportunityProducts.productCategory,
       projectNatureCode: opportunityProducts.projectNatureCode,
       description: opportunityProducts.description,
@@ -226,7 +227,7 @@ export async function listFunnelProducts(
     productCode: r.productCode ?? r.productCategory ?? null,
     projectNatureCode: r.projectNatureCode ?? null,
     description: r.description?.trim() || r.productName || "Untitled item",
-    uom: r.uom ?? null,
+    uom: r.productId ? (r.catalogUom ?? r.uom ?? null) : (r.uom ?? null),
     quantity: r.quantity,
     unitPrice: r.unitPrice,
     discount: r.discount,
@@ -333,10 +334,14 @@ export async function saveFunnelProducts(
   const productIds = [
     ...new Set(normalized.flatMap((r) => (r.productId ? [r.productId] : []))),
   ]
-  const catalogById = new Map<string, string | null>()
+  const catalogById = new Map<string, { productCode: string | null; uom: string | null }>()
   if (productIds.length > 0) {
     const prods = await tx
-      .select({ id: products.id, productCode: products.productCode })
+      .select({
+        id: products.id,
+        productCode: products.productCode,
+        uom: products.uom,
+      })
       .from(products)
       .where(
         and(
@@ -348,7 +353,17 @@ export async function saveFunnelProducts(
     if (prods.length !== productIds.length) {
       throw new Error("Selected catalog product was not found.")
     }
-    for (const p of prods) catalogById.set(p.id, p.productCode)
+    for (const p of prods) {
+      catalogById.set(p.id, { productCode: p.productCode, uom: p.uom })
+    }
+  }
+
+  for (const r of normalized) {
+    if (!r.productId) continue
+    const catalog = catalogById.get(r.productId)
+    if (catalog?.uom?.trim()) {
+      r.uom = catalog.uom.trim()
+    }
   }
 
   const sumCents = normalized.reduce((acc, r) => acc + r.totalCents, BigInt(0))
@@ -470,7 +485,7 @@ export async function saveFunnelProducts(
 
   const addedRows: Array<{ id: string; accountId: string | null }> = []
   for (const r of normalized) {
-    const productCategory = r.productId ? catalogById.get(r.productId) ?? null : null
+    const productCategory = r.productId ? catalogById.get(r.productId)?.productCode ?? null : null
     if (r.id && existingMap.has(r.id)) {
       await tx
         .update(opportunityProducts)

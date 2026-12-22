@@ -136,7 +136,6 @@ export function FunnelProductsPanel({
   catalogProducts,
   catalogTotal,
   productCategories = [],
-  projectNatures = [],
   accountFamily = [],
   initialEditing = false,
   onSearchCatalog,
@@ -201,7 +200,6 @@ export function FunnelProductsPanel({
 
   const unitPriceLabel = unitPriceTaxInclusive ? "Unit price (incl. tax)" : "Unit price"
   const hasSubaccounts = accountFamily.length > 1
-  const hasNatures = projectNatures.length > 0
   const activeRows = editing ? draft : toDraftRows(savedRows, unitPriceTaxInclusive)
   const totalCents = activeRows.reduce((acc, r) => acc + toCents(r.totalPrice), 0)
 
@@ -227,19 +225,6 @@ export function FunnelProductsPanel({
       })),
     ],
     [accountFamily]
-  )
-
-  const natureItems = React.useMemo(
-    () => [
-      { value: "__none__", label: "Inherit" },
-      ...projectNatures.map((n) => ({ value: n.code, label: n.name })),
-    ],
-    [projectNatures]
-  )
-
-  const natureNameByCode = React.useMemo(
-    () => new Map(projectNatures.map((n) => [n.code, n.name])),
-    [projectNatures]
   )
 
   const existingProductCounts = React.useMemo(() => {
@@ -308,9 +293,6 @@ export function FunnelProductsPanel({
     }
     if (bomSearchTokens.length === 0) return true
     const catLabel = resolveCategoryName(catCode, productCategories)
-    const natureLabel = row.projectNatureCode
-      ? natureNameByCode.get(row.projectNatureCode) ?? row.projectNatureCode
-      : null
     const haystack = [
       row.description,
       row.productName,
@@ -318,7 +300,6 @@ export function FunnelProductsPanel({
       catCode,
       catLabel,
       row.uom,
-      natureLabel,
     ]
       .filter((part): part is string => Boolean(part))
       .join(" ")
@@ -421,7 +402,7 @@ export function FunnelProductsPanel({
             )
           : null
         const unitPrice = Number(product.standardPrice).toFixed(2)
-        const uom = product.uom ?? row.uom
+        const uom = product.uom ?? ""
         const description = nextDescriptionOnProductSelect(
           row.description,
           previousName,
@@ -460,7 +441,7 @@ export function FunnelProductsPanel({
         id: r.id,
         accountId: r.accountId || null,
         productId: r.productId || null,
-        projectNatureCode: r.projectNatureCode || null,
+        projectNatureCode: null,
         description: r.description.trim(),
         uom: r.uom.trim() || null,
         quantity: r.quantity || "1",
@@ -501,11 +482,7 @@ export function FunnelProductsPanel({
 
   const pricingGridClass = cn(
     "grid grid-cols-2 gap-2",
-    hasSubaccounts && hasNatures
-      ? "sm:grid-cols-3 lg:grid-cols-6"
-      : hasSubaccounts || hasNatures
-        ? "sm:grid-cols-5"
-        : "sm:grid-cols-4"
+    hasSubaccounts ? "sm:grid-cols-5" : "sm:grid-cols-4"
   )
 
   const filteredDraftEntries = draft
@@ -761,10 +738,9 @@ export function FunnelProductsPanel({
                   subaccountItems.find(
                     (opt) => opt.value === (row.accountId || "__none__")
                   )?.label ?? "Default"
-                const selectedNatureLabel =
-                  natureItems.find(
-                    (opt) => opt.value === (row.projectNatureCode || "__none__")
-                  )?.label ?? "Inherit"
+                const catalogUom = row.productId
+                  ? (knownProducts.find((p) => p.id === row.productId)?.uom ?? row.uom)
+                  : null
 
                 return (
                   <div
@@ -950,20 +926,30 @@ export function FunnelProductsPanel({
 
                       <div className="grid gap-1">
                         <label
-                          htmlFor={`bom-uom-${row.localKey}`}
+                          htmlFor={row.productId ? undefined : `bom-uom-${row.localKey}`}
                           className="text-[11px] text-muted-foreground"
                         >
                           UOM
                         </label>
-                        <Input
-                          id={`bom-uom-${row.localKey}`}
-                          className="h-8 text-xs"
-                          value={row.uom}
-                          onChange={(e) =>
-                            updateRow(idx, { uom: e.target.value })
-                          }
-                          placeholder="Unit"
-                        />
+                        {row.productId ? (
+                          <div
+                            data-bom-uom-readonly="true"
+                            title="Inherited from product catalog"
+                            className="flex h-8 items-center rounded-md border border-dashed bg-muted/30 px-2.5 text-xs text-muted-foreground"
+                          >
+                            {catalogUom || "—"}
+                          </div>
+                        ) : (
+                          <Input
+                            id={`bom-uom-${row.localKey}`}
+                            className="h-8 text-xs"
+                            value={row.uom}
+                            onChange={(e) =>
+                              updateRow(idx, { uom: e.target.value })
+                            }
+                            placeholder="Unit"
+                          />
+                        )}
                       </div>
 
                       {hasSubaccounts ? (
@@ -992,42 +978,6 @@ export function FunnelProductsPanel({
                             </SelectTrigger>
                             <SelectContent alignItemWithTrigger={false}>
                               {subaccountItems.map((opt) => (
-                                <SelectItem key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      ) : null}
-
-                      {hasNatures ? (
-                        <div className="grid gap-1">
-                          <label
-                            htmlFor={`bom-nature-${row.localKey}`}
-                            className="text-[11px] text-muted-foreground"
-                          >
-                            Nature
-                          </label>
-                          <Select
-                            value={row.projectNatureCode || "__none__"}
-                            items={natureItems}
-                            onValueChange={(next) =>
-                              updateRow(idx, {
-                                projectNatureCode:
-                                  !next || next === "__none__" ? "" : next,
-                              })
-                            }
-                          >
-                            <SelectTrigger
-                              id={`bom-nature-${row.localKey}`}
-                              aria-label={`Project nature ${idx + 1}`}
-                              className="h-8 w-full text-xs"
-                            >
-                              <SelectValue>{selectedNatureLabel}</SelectValue>
-                            </SelectTrigger>
-                            <SelectContent alignItemWithTrigger={false}>
-                              {natureItems.map((opt) => (
                                 <SelectItem key={opt.value} value={opt.value}>
                                   {opt.label}
                                 </SelectItem>
@@ -1106,9 +1056,6 @@ export function FunnelProductsPanel({
                   const expanded = expandedIds.has(row.id)
                   const rowDiscountCents = effectiveRowDiscountCents(row, unitPriceTaxInclusive)
                   const catLabel = resolveCategoryName(row.productCode, productCategories)
-                  const natureLabel = row.projectNatureCode
-                    ? natureNameByCode.get(row.projectNatureCode) ?? row.projectNatureCode
-                    : null
                   const toggleExpand = () =>
                     setExpandedIds((prev) => {
                       const next = new Set(prev)
@@ -1130,11 +1077,6 @@ export function FunnelProductsPanel({
                           {catLabel ? (
                             <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-medium">
                               {catLabel}
-                            </Badge>
-                          ) : null}
-                          {natureLabel ? (
-                            <Badge variant="outline" className="h-5 px-1.5 text-[10px] font-normal text-muted-foreground">
-                              {natureLabel}
                             </Badge>
                           ) : null}
                           {showRowQuoteBadge && row.quoteNumber ? (

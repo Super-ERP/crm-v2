@@ -250,6 +250,7 @@ export default async function OpportunityDetailPage({
     ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW) &&
     (dealScopeTotal !== null || milestones.length > 0) ? (
       <QuotationBillingSchedule
+        key="billing-schedule"
         funnelId={id}
         currency={opp.currency}
         netValue={scheduleNetValue}

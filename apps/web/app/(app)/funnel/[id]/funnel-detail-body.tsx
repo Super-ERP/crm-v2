@@ -1729,7 +1729,8 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                 />
               </TabsContent>
 
-              {availableTabs.includes("milestones") ? <TabsContent value="milestones" className="mt-4 grid gap-4">
+              {availableTabs.includes("milestones") ? <TabsContent value="milestones" className="mt-4">
+                <div className="grid gap-4">
                 <div className="grid grid-cols-1 gap-3 rounded-lg border bg-muted/20 px-4 py-3 text-xs sm:grid-cols-3">
                   <div>
                     <span className="block text-muted-foreground">Realised (excl. tax)</span>
@@ -1777,6 +1778,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                     />
                   </>
                 )}
+                </div>
               </TabsContent> : null}
 
               {availableTabs.includes("qualification") && container ? (
