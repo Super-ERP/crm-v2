@@ -10,6 +10,7 @@ import type { ColumnDef } from "@tanstack/react-table"
 import { DataTable, SortableHeader } from "@/components/data-table"
 import { StatusBadge } from "@/components/status-badge"
 import { formatMoney } from "@/lib/format"
+import { formatMilestoneTitle } from "@/lib/billing-schedule"
 import { listPaymentMilestonePage, type PaymentMilestoneListItem } from "./actions"
 import { MILESTONE_PHASE_OPTIONS } from "@/lib/payment-milestone-lifecycle"
 
@@ -27,14 +28,18 @@ export function PaymentMilestonesTable({
         header: ({ column }) => (
           <SortableHeader column={column} title="Payment Milestone Name" />
         ),
-        cell: ({ row }) => (
-          <Link
-            href={`/payment-milestones/${row.original.id}`}
-            className="font-medium link"
-          >
-            {row.original.title}
-          </Link>
-        ),
+        cell: ({ row }) => {
+          const cleanTitle = formatMilestoneTitle(row.original.title)
+          return (
+            <Link
+              href={`/payment-milestones/${row.original.id}`}
+              className="font-medium link"
+              title={cleanTitle !== row.original.title ? row.original.title : undefined}
+            >
+              {cleanTitle}
+            </Link>
+          )
+        },
       },
       {
         accessorKey: "amount",

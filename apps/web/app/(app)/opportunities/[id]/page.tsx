@@ -1,7 +1,6 @@
 
-import Link from "next/link"
-import { notFound } from "next/navigation"
 import { PageBody } from "@/components/page-header"
+import { notFound } from "next/navigation"
 import { RecordPageHeader } from "@/components/record-page-header"
 import { Badge } from "@/components/ui/badge"
 import { canOpenRecord } from "@/lib/record-link-access"
@@ -142,24 +141,6 @@ export default async function OpportunityDetailPage({
                 {o.code}
               </Badge>
             ) : null
-          }
-          meta={
-            <>
-              {canOpenRecord(links, "account", detail.accountId) ? (
-                <Link
-                  href={`/accounts/${detail.accountId}`}
-                  className="font-medium text-foreground/80 hover:underline"
-                >
-                  {detail.accountName}
-                </Link>
-              ) : (
-                <span className="font-medium text-foreground/80">{detail.accountName}</span>
-              )}
-              {detail.ownerName ? <span>Owner: {detail.ownerName}</span> : null}
-              <span>
-                {detail.funnels.length} {detail.funnels.length === 1 ? "funnel" : "funnels"}
-              </span>
-            </>
           }
         />
         <OpportunityDetailBody

@@ -3,10 +3,13 @@
 import * as React from "react"
 import { contactRecordTabs } from "@/lib/crm-record-tabs"
 import { useRecordTab } from "@/hooks/use-record-tab"
-import { useRecordEditor } from "@/hooks/use-record-editor"
+import { useDirectRecord } from "@/hooks/use-direct-record"
 import { RecordHeaderActions } from "@/components/record-header-actions"
-import { DraftCombobox, DraftField } from "@/components/draft-fields"
-import { RecordPhoneField } from "@/components/record-phone-field"
+import {
+  InlineComboboxField,
+  InlinePhoneField,
+  InlineTextField,
+} from "@/components/inline-field"
 import Link from "next/link"
 import type { ColumnDef } from "@tanstack/react-table"
 
@@ -93,14 +96,18 @@ export function PersonDetailBody({
   const revalidate = `/persons/${personId}`
 
 
-  const editor = useRecordEditor<PersonInput>({ initial: initialRecord, onSave: draft => updatePerson(personId, draft) })
-  const record = editor.record
-  const saveField = editor.stage
+  const direct = useDirectRecord<PersonInput>({
+    initial: initialRecord,
+    onSave: (draft) => updatePerson(personId, draft),
+  })
+  const record = direct.record
+  const saveField = (patch: Partial<PersonInput>) => direct.savePatch(patch)
 
   const accountOptions = React.useMemo(
     () => accounts.map((a) => ({ value: a.id, label: a.name })),
     [accounts]
   )
+  const linkedAccount = accounts.find((a) => a.id === record.accountId)
 
   // Contacts don't own funnels/projects — those live on the linked account, so
   // the empty states point there.
@@ -142,53 +149,83 @@ export function PersonDetailBody({
   )
 
   return (
-    <fieldset key={editor.session} disabled={editor.saving} className="grid min-w-0 gap-4 lg:grid-cols-3 lg:items-start" onInputCapture={editor.markDirty}>
+    <div className="grid min-w-0 gap-4 lg:grid-cols-3 lg:items-start">
       {/* Left column — contact highlights + related quick links */}
       <DetailAside>
         <Card>
-          <DetailCardHeader kind="contact" eyebrow="Contact" actions={<RecordHeaderActions canEdit={canEdit} editing={editor.editing} saving={editor.saving} onEdit={editor.start} onSave={editor.save} onCancel={editor.cancel} voidTarget={canEdit ? { type: "person", id: personId } : undefined} />} />
-          {editor.error ? <p role="alert" className="px-6 text-sm text-destructive">{editor.error}</p> : null}
+          <DetailCardHeader
+            kind="contact"
+            eyebrow="Contact"
+            actions={
+              <RecordHeaderActions
+                canEdit={canEdit}
+                saving={direct.saving}
+                voidTarget={canEdit ? { type: "person", id: personId } : undefined}
+              />
+            }
+          />
+          {direct.error ? <p role="alert" className="px-6 text-sm text-destructive">{direct.error}</p> : null}
           <CardContent className="grid gap-5 text-sm">
             {sections.map((section) => (
               <FieldSection key={section.title} title={section.title}>
                 {section.fields.map((d) => {
-                  const key = canEdit && editor.editing ? d.editKey : undefined
+                  const key = canEdit ? d.editKey : undefined
                   return (
                     <FieldRow key={d.label} label={d.label}>
                       {!key ? (
-                        d.label === "Phone" ? <PhoneNumberDisplay value={record.phone} /> : d.value
+                        d.label === "Phone" ? (
+                          <PhoneNumberDisplay value={record.phone} />
+                        ) : d.label === "Primary" ? (
+                          record.isPrimary ? "Yes" : "No"
+                        ) : (
+                          d.value
+                        )
                       ) : key === "isPrimary" ? (
                         <Switch
                           checked={record.isPrimary ?? false}
-                          onCheckedChange={(v) => saveField({ isPrimary: v })}
+                          onCheckedChange={(v) => { void saveField({ isPrimary: v }) }}
                           aria-label="Primary contact"
                         />
                       ) : key === "accountId" ? (
-                        <DraftCombobox
+                        <InlineComboboxField
                           value={record.accountId}
                           label="account"
+                          hasLink={Boolean(linkedAccount)}
+                          display={
+                            linkedAccount ? (
+                              <Link href={`/accounts/${linkedAccount.id}`} className="link">
+                                {linkedAccount.name}
+                              </Link>
+                            ) : undefined
+                          }
                           options={accountOptions}
-                          onChange={(next) => saveField({ accountId: next })}
+                          onSave={(next) => saveField({ accountId: next })}
                           searchPlaceholder="Search accounts…"
                           emptyMessage="No accounts found."
                         />
                       ) : key === "phone" ? (
-                        <RecordPhoneField
+                        <InlinePhoneField
                           value={record.phone}
-                          onChange={(next) => saveField({ phone: next || null })}
+                          onSave={(next) => saveField({ phone: next })}
+                        />
+                      ) : key === "email" ? (
+                        <InlineTextField
+                          value={record.email ?? ""}
+                          type="email"
+                          label="email"
+                          href={record.email ? `mailto:${record.email}` : undefined}
+                          onSave={(next) => saveField({ email: next || null })}
                         />
                       ) : (
-                        <DraftField
+                        <InlineTextField
                           value={record[key] ?? ""}
                           label={d.label.toLowerCase()}
-                          onChange={(next) => {
-                            // Keep invalid drafts so Save can surface server validation.
-                            if (key === "firstName") {
-                              saveField({ firstName: next })
-                              return
-                            }
-                            saveField({ [key]: next || null })
-                          }}
+                          allowEmpty={key !== "firstName"}
+                          onSave={(next) =>
+                            saveField(
+                              key === "firstName" ? { firstName: next } : { [key]: next || null }
+                            )
+                          }
                         />
                       )}
                     </FieldRow>
@@ -256,6 +293,6 @@ export function PersonDetailBody({
           />
         </TabsContent>
       </DetailTabs>
-    </fieldset>
+    </div>
   )
 }

@@ -10,6 +10,7 @@ import type { MilestonePhase } from "@/lib/payment-milestone-lifecycle"
 import {
   BILLING_MONTHS,
   conciseProductLabel,
+  defaultBomMilestoneTitle,
   validateBillingSchedule,
   quotationItemAllocations,
   billingRowsFromQuotationItems,
@@ -201,17 +202,16 @@ export function QuotationBillingSchedule({
     if (initial.length) {
       setRows(draftRows(initial))
     } else if (products.length > 0) {
+      const billableProducts = products.filter(p => Number(p.totalPrice) > 0)
       setRows(
-        products
-          .filter(p => Number(p.totalPrice) > 0)
-          .map(p => ({
-            title: p.description,
-            amount: Number(p.totalPrice).toFixed(2),
-            opportunityProductId: p.id,
-            accountId: p.accountId ?? null,
-            expectedInvoiceMonth: "",
-            expectedInvoiceYear: 0,
-          }))
+        billableProducts.map((p, idx) => ({
+          title: defaultBomMilestoneTitle(p, idx, billableProducts.length),
+          amount: Number(p.totalPrice).toFixed(2),
+          opportunityProductId: p.id,
+          accountId: p.accountId ?? null,
+          expectedInvoiceMonth: "",
+          expectedInvoiceYear: 0,
+        }))
       )
     } else if (items.length > 0) {
       setRows(billingRowsFromQuotationItems(items))

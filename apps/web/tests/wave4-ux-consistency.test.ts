@@ -37,12 +37,15 @@ const DETAIL_BODIES = [
 ]
 
 describe("Wave 4 UX consistency", () => {
-  it("replaces InlineValue, InlineCombobox, and local DraftValue across all 7 detail bodies", () => {
+  it("uses shared inline-field primitives across all 7 detail bodies with no legacy editors", () => {
     for (const rel of DETAIL_BODIES) {
       const source = readFileSync(resolve(process.cwd(), rel), "utf8")
+      expect(source, rel).toContain("@/components/inline-field")
       expect(source, rel).not.toContain("InlineValue")
-      expect(source, rel).not.toContain("InlineCombobox")
+      expect(source, rel).not.toContain("DraftField")
+      expect(source, rel).not.toContain("DraftCombobox")
       expect(source, rel).not.toContain("function DraftValue")
+      expect(source, rel).not.toContain("useRecordEditor")
     }
   })
 

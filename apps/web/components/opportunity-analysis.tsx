@@ -5,8 +5,7 @@ import { ChevronDownIcon } from "lucide-react"
 
 import { RecordReference } from "@/components/record-reference"
 import { FieldRow } from "@/components/detail-page"
-import { Combobox } from "@/components/ui/combobox"
-import { Input } from "@/components/ui/input"
+import { InlineComboboxField, InlineTextField } from "@/components/inline-field"
 import { formatDate, formatMoney } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import type { OpportunityContainerDetail, OpportunityContainerUpdateInput } from "@/app/(app)/opportunities/actions"
@@ -85,7 +84,7 @@ export function OpportunityAnalysis({
   headerActions?: React.ReactNode
   contactOptions: { value: string; label: string }[]
   canEdit: boolean
-  onSave: (patch: OpportunityContainerUpdateInput) => Promise<void>
+  onSave: (patch: OpportunityContainerUpdateInput) => Promise<unknown> | void
 }) {
   const o = opportunity
   const contactDisplay = contact ? (
@@ -122,121 +121,130 @@ export function OpportunityAnalysis({
       {showOpportunityOwner ? (
         <AnalysisSection title="Opportunity Owner">
           <AnalysisRow label="Opportunity Owner Contact">
-            {canEdit ? (
-              <Combobox
-                value={o.ownerContactId ?? ""}
-                options={contactOptions}
-                onChange={(next) => onSave({ ownerContactId: next || null })}
-                placeholder="Optional"
-                searchPlaceholder="Search contacts…"
-                emptyMessage="No contacts for this account."
-                aria-label="Opportunity owner contact"
-              />
-            ) : (
-              ownerContactDisplay
-            )}
+            <InlineComboboxField
+              value={o.ownerContactId ?? ""}
+              display={ownerContactDisplay}
+              hasLink={Boolean(ownerContact)}
+              editable={canEdit}
+              options={[{ value: "", label: "None" }, ...contactOptions]}
+              onSave={(next) => onSave({ ownerContactId: next || null })}
+              placeholder="—"
+              searchPlaceholder="Search contacts…"
+              emptyMessage="No contacts for this account."
+              label="Opportunity owner contact"
+            />
           </AnalysisRow>
           <AnalysisRow label="Opportunity Owner Budget Limit">
-            {canEdit ? (
-              <Input
-                aria-label="opportunity owner budget limit"
-                type="number"
-                value={o.ownerBudgetLimit ?? ""}
-                onChange={(event) => void onSave({ ownerBudgetLimit: event.target.value || null })}
-              />
-            ) : o.ownerBudgetLimit === null ? (
-              "Not set"
-            ) : (
-              formatMoney(o.ownerBudgetLimit, o.currency)
-            )}
+            <InlineTextField
+              value={o.ownerBudgetLimit ?? ""}
+              display={o.ownerBudgetLimit === null ? "Not set" : formatMoney(o.ownerBudgetLimit, o.currency)}
+              editable={canEdit}
+              label="opportunity owner budget limit"
+              type="number"
+              emptyText="Not set"
+              onSave={(next) => onSave({ ownerBudgetLimit: next || null })}
+            />
           </AnalysisRow>
         </AnalysisSection>
       ) : null}
 
       <AnalysisSection title="1-P: Power Sponsor (PS)">
         <AnalysisRow label="Power Sponsor Contact">
-          {canEdit ? (
-            <Combobox
-              value={o.powerSponsorContactId ?? ""}
-              options={contactOptions}
-              onChange={(next) => onSave({ powerSponsorContactId: next || null })}
-              placeholder="Optional"
-              searchPlaceholder="Search contacts…"
-              emptyMessage="No contacts for this account."
-              aria-label="Power sponsor contact"
-            />
-          ) : (
-            contactDisplay
-          )}
+          <InlineComboboxField
+            value={o.powerSponsorContactId ?? ""}
+            display={contactDisplay}
+            hasLink={Boolean(contact)}
+            editable={canEdit}
+            options={[{ value: "", label: "None" }, ...contactOptions]}
+            onSave={(next) => onSave({ powerSponsorContactId: next || null })}
+            placeholder="—"
+            searchPlaceholder="Search contacts…"
+            emptyMessage="No contacts for this account."
+            label="Power sponsor contact"
+          />
         </AnalysisRow>
         <AnalysisRow label="Power Sponsor Designation">
           {contact?.designation || "—"}
         </AnalysisRow>
         <AnalysisRow label="Power Sponsor Budget Limit">
-          {canEdit ? (
-            <Input aria-label="power sponsor budget limit" type="number" value={o.powerSponsorBudgetLimit ?? ""} onChange={event => void onSave({ powerSponsorBudgetLimit: event.target.value || null })} />
-          ) : (
-            o.powerSponsorBudgetLimit === null ? "Not set" : formatMoney(o.powerSponsorBudgetLimit, o.currency)
-          )}
+          <InlineTextField
+            value={o.powerSponsorBudgetLimit ?? ""}
+            display={o.powerSponsorBudgetLimit === null ? "Not set" : formatMoney(o.powerSponsorBudgetLimit, o.currency)}
+            editable={canEdit}
+            label="power sponsor budget limit"
+            type="number"
+            emptyText="Not set"
+            onSave={(next) => onSave({ powerSponsorBudgetLimit: next || null })}
+          />
         </AnalysisRow>
       </AnalysisSection>
 
       <AnalysisSection title="2-P: Pain (Objective)">
         <AnalysisRow label="Objective">
-          {canEdit ? (
-            <Input aria-label="objective" type="text" value={o.pain ?? ""} onChange={event => void onSave({ pain: event.target.value || null })} />
-          ) : (
-            o.pain || "—"
-          )}
+          <InlineTextField
+            value={o.pain ?? ""}
+            editable={canEdit}
+            label="objective"
+            type="text"
+            onSave={(next) => onSave({ pain: next || null })}
+          />
         </AnalysisRow>
       </AnalysisSection>
 
       <AnalysisSection title="3-V: Vision">
         <AnalysisRow label="Vision">
-          {canEdit ? (
-            <Input aria-label="vision" type="text" value={o.vision ?? ""} onChange={event => void onSave({ vision: event.target.value || null })} />
-          ) : (
-            o.vision || "—"
-          )}
+          <InlineTextField
+            value={o.vision ?? ""}
+            editable={canEdit}
+            label="vision"
+            type="text"
+            onSave={(next) => onSave({ vision: next || null })}
+          />
         </AnalysisRow>
       </AnalysisSection>
 
       <AnalysisSection title="4-V: Value">
         <AnalysisRow label="Value">
-          {canEdit ? (
-            <Input aria-label="value" type="text" value={o.value ?? ""} onChange={event => void onSave({ value: event.target.value || null })} />
-          ) : (
-            o.value || "—"
-          )}
+          <InlineTextField
+            value={o.value ?? ""}
+            editable={canEdit}
+            label="value"
+            type="text"
+            onSave={(next) => onSave({ value: next || null })}
+          />
         </AnalysisRow>
       </AnalysisSection>
 
       <AnalysisSection title="5-C: Control">
         <AnalysisRow label="Control">
-          {canEdit ? (
-            <Input
-              aria-label="control"
-              type="text"
-              value={o.control ?? ""}
-              onChange={(event) => void onSave({ control: event.target.value || null })}
-            />
-          ) : (
-            o.control || "—"
-          )}
+          <InlineTextField
+            value={o.control ?? ""}
+            editable={canEdit}
+            label="control"
+            type="text"
+            onSave={(next) => onSave({ control: next || null })}
+          />
         </AnalysisRow>
         <AnalysisRow label="Estimated Budget">
-          {canEdit ? (
-            <Input aria-label="estimated budget" type="number" value={o.estimatedBudget ?? ""} onChange={event => void onSave({ estimatedBudget: event.target.value || null })} />
-          ) : (
-            o.estimatedBudget === null ? "Not set" : formatMoney(o.estimatedBudget, o.currency)
-          )}
+          <InlineTextField
+            value={o.estimatedBudget ?? ""}
+            display={o.estimatedBudget === null ? "Not set" : formatMoney(o.estimatedBudget, o.currency)}
+            editable={canEdit}
+            label="estimated budget"
+            type="number"
+            emptyText="Not set"
+            onSave={(next) => onSave({ estimatedBudget: next || null })}
+          />
         </AnalysisRow>
         <AnalysisRow label="Estimated Close Date">
-          {canEdit ? (
-            <Input aria-label="estimated close date" type="date" value={o.estimatedCloseDate ?? ""} onChange={event => void onSave({ estimatedCloseDate: event.target.value || null })} />
-          ) : (
-            formatDate(o.estimatedCloseDate)
-          )}
+          <InlineTextField
+            value={o.estimatedCloseDate ?? ""}
+            display={formatDate(o.estimatedCloseDate)}
+            editable={canEdit}
+            label="estimated close date"
+            type="date"
+            onSave={(next) => onSave({ estimatedCloseDate: next || null })}
+          />
         </AnalysisRow>
       </AnalysisSection>
     </div>

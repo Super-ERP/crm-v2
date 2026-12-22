@@ -44,7 +44,7 @@ describe("OpportunityAnalysis completeness", () => {
         onSave: vi.fn(),
       })
     )
-    expect(editHtml).toContain('aria-label="control"')
+    expect(editHtml).toContain('aria-label="Edit control"')
     expect(editHtml).toContain("Exec sign-off pending")
   })
 
@@ -80,7 +80,7 @@ describe("OpportunityAnalysis completeness", () => {
       })
     )
     expect(editHtml).toContain('aria-label="Opportunity owner contact"')
-    expect(editHtml).toContain('aria-label="opportunity owner budget limit"')
+    expect(editHtml).toContain('aria-label="Edit opportunity owner budget limit"')
   })
 })
 

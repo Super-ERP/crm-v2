@@ -7,18 +7,20 @@ import { RecordReference } from "@/components/record-reference"
 import { canOpenRecord, type LinkAccess } from "@/lib/record-link-access"
 import { OPPORTUNITY_RECORD_TABS } from "@/lib/crm-record-tabs"
 import { useRecordTab } from "@/hooks/use-record-tab"
-import { useRecordEditor } from "@/hooks/use-record-editor"
+import { useDirectRecord } from "@/hooks/use-direct-record"
 import { RecordHeaderActions } from "@/components/record-header-actions"
-import { DraftCombobox, DraftField } from "@/components/draft-fields"
+import {
+  InlineChoiceChipsField,
+  InlineComboboxField,
+  InlineTextField,
+} from "@/components/inline-field"
 import Link from "next/link"
 import type { ColumnDef } from "@tanstack/react-table"
 
 import { Card, CardContent } from "@/components/ui/card"
-import { Badge } from "@/components/ui/badge"
-import { ChoiceChip } from "@/components/ui/choice-chip"
 import { Separator } from "@/components/ui/separator"
 import { Switch } from "@/components/ui/switch"
-import { TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { TabsContent, TabsList } from "@/components/ui/tabs"
 import {
   DataTable,
   SortableHeader,
@@ -91,9 +93,13 @@ export function OpportunityDetailBody({
   canEdit: boolean
 }) {
   const [tab, setTab] = useRecordTab("funnels", OPPORTUNITY_RECORD_TABS)
-  const editor = useRecordEditor<OpportunityContainerDetail["opportunity"]>({ initial: detail.opportunity, onSave: (_draft, changes) => updateOpportunityContainer(detail.opportunity.id, changes) })
-  const o = editor.record
-  const saveField = async (patch: OpportunityContainerUpdateInput) => { editor.stage(patch) }
+  const direct = useDirectRecord<OpportunityContainerDetail["opportunity"]>({
+    initial: detail.opportunity,
+    onSave: (_draft, changes) => updateOpportunityContainer(detail.opportunity.id, changes),
+  })
+  const o = direct.record
+  const saveField = (patch: OpportunityContainerUpdateInput) =>
+    direct.savePatch(patch as Partial<OpportunityContainerDetail["opportunity"]>)
 
   const revalidate = `/opportunities/${o.id}`
 
@@ -109,19 +115,7 @@ export function OpportunityDetailBody({
       })
   }, [persons, detail.accountId, accountFamily])
 
-  // "(T) - Training" — Salesforce's picklist display format.
-  const natureLabel = (code: string) => {
-    const name = projectNatures.find((p) => p.code === code)?.name ?? code
-    return `(${code}) - ${name}`
-  }
   const selectedNatures = o.projectNatures ?? (o.projectNatureCode ? [o.projectNatureCode] : [])
-  const natureLabels = selectedNatures.map(natureLabel)
-
-  // Single-select (radio-style): picking a pill replaces the selection;
-  // clicking the selected pill clears it.
-  function toggleNature(code: string) {
-    saveField({ projectNatures: selectedNatures.includes(code) ? [] : [code] })
-  }
 
   const cloneableSet = React.useMemo(
     () => (cloneableFunnelIds ? new Set(cloneableFunnelIds) : null),
@@ -290,16 +284,23 @@ export function OpportunityDetailBody({
   )
 
   return (
-    <fieldset key={editor.session} disabled={editor.saving} className="grid min-w-0 gap-4 lg:grid-cols-3 lg:items-start" onInputCapture={editor.markDirty}>
+    <div className="grid min-w-0 gap-4 lg:grid-cols-3 lg:items-start">
       {/* Left column — opportunity highlights */}
       <DetailAside>
         <Card>
-          <DetailCardHeader kind="opportunity" eyebrow="Opportunity" actions={<RecordHeaderActions canEdit={canEdit} editing={editor.editing} saving={editor.saving} onEdit={editor.start} onSave={editor.save} onCancel={editor.cancel} voidTarget={canEdit ? { type: "opportunity", id: detail.opportunity.id } : undefined} />} />
-          {editor.error ? <p role="alert" className="px-6 text-sm text-destructive">{editor.error}</p> : null}
+          <DetailCardHeader
+            kind="opportunity"
+            eyebrow="Opportunity"
+            actions={
+              <RecordHeaderActions
+                canEdit={canEdit}
+                saving={direct.saving}
+                voidTarget={canEdit ? { type: "opportunity", id: detail.opportunity.id } : undefined}
+              />
+            }
+          />
+          {direct.error ? <p role="alert" className="px-6 text-sm text-destructive">{direct.error}</p> : null}
           <CardContent className="grid gap-3 text-sm">
-            <FieldRow inline label="Opportunity number">
-              <span className="font-medium">{o.name}</span>
-            </FieldRow>
             <FieldRow inline label="End customer">
               <div className="flex flex-wrap items-center justify-start gap-2">
                 <span className="font-medium">
@@ -312,68 +313,52 @@ export function OpportunityDetailBody({
             <FieldRow inline label="Account owner">{detail.accountOwnerName ?? "—"}</FieldRow>
             <FieldRow inline label="Internal Opportunity owner">{detail.ownerName ?? "—"}</FieldRow>
             <FieldRow inline label="Opportunity Nature">
-              {canEdit && editor.editing ? (
-                projectNatures.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">
-                    No project natures configured. Add them in Settings.
-                  </p>
-                ) : (
-                  <div className="flex flex-wrap gap-1.5">
-                    {projectNatures.map((p) => {
-                      const on = selectedNatures.includes(p.code)
-                      return (
-                        <ChoiceChip
-                          key={p.code}
-                          selected={on}
-                          onClick={() => toggleNature(p.code)}
-                        >
-                          ({p.code}) - {p.name}
-                        </ChoiceChip>
-                      )
-                    })}
-                  </div>
-                )
-              ) : natureLabels.length > 0 ? (
-                <div className="flex flex-wrap gap-1">
-                  {natureLabels.map((l) => (
-                    <Badge key={l} variant="outline">
-                      {l}
-                    </Badge>
-                  ))}
-                </div>
-              ) : (
-                "—"
-              )}
+              <InlineChoiceChipsField
+                values={selectedNatures}
+                options={projectNatures}
+                editable={canEdit}
+                label="opportunity nature"
+                emptyCatalogMessage="No project natures configured. Add them in Settings."
+                onSave={(next) => saveField({ projectNatures: next })}
+              />
             </FieldRow>
             <FieldRow inline label="Opportunity Owner Contact">
-              {canEdit && editor.editing ? (
-                <DraftCombobox
-                  value={o.ownerContactId ?? ""}
-                  label="owner contact"
-                  options={contactOptions}
-                  onChange={(next) => { void saveField({ ownerContactId: next || null }) }}
-                  placeholder="Optional"
-                  searchPlaceholder="Search contacts…"
-                  emptyMessage="No contacts for this account."
-                />
-              ) : (
-                detail.ownerContact ? <RecordReference href={`/persons/${detail.ownerContact.id}`} label={detail.ownerContact.name} available={canOpenRecord(links, "person", detail.ownerContact.id)} /> : "—"
-              )}
-              {detail.ownerContact?.designation && o.ownerContactId === detail.opportunity.ownerContactId ? (
-                <span className="text-muted-foreground"> · {detail.ownerContact.designation}</span>
-              ) : null}
+              <InlineComboboxField
+                value={o.ownerContactId ?? ""}
+                editable={canEdit}
+                label="owner contact"
+                hasLink={Boolean(o.ownerContactId && detail.ownerContact && o.ownerContactId === detail.opportunity.ownerContactId)}
+                display={
+                  detail.ownerContact ? (
+                    <>
+                      <RecordReference
+                        href={`/persons/${detail.ownerContact.id}`}
+                        label={detail.ownerContact.name}
+                        available={canOpenRecord(links, "person", detail.ownerContact.id)}
+                      />
+                      {detail.ownerContact.designation && o.ownerContactId === detail.opportunity.ownerContactId ? (
+                        <span className="text-muted-foreground"> · {detail.ownerContact.designation}</span>
+                      ) : null}
+                    </>
+                  ) : undefined
+                }
+                options={[{ value: "", label: "None" }, ...contactOptions]}
+                onSave={(next) => saveField({ ownerContactId: next || null })}
+                placeholder="—"
+                searchPlaceholder="Search contacts…"
+                emptyMessage="No contacts for this account."
+              />
             </FieldRow>
             <FieldRow inline label="Opportunity Owner Budget Limit">
-              {canEdit && editor.editing ? (
-                <DraftField
-                  value={o.ownerBudgetLimit ?? ""}
-                  type="number"
-                  label="budget limit"
-                  onChange={(next) => { void saveField({ ownerBudgetLimit: next || null }) }}
-                />
-              ) : (
-                o.ownerBudgetLimit === null ? "Not set" : formatMoney(o.ownerBudgetLimit, o.currency)
-              )}
+              <InlineTextField
+                value={o.ownerBudgetLimit ?? ""}
+                display={o.ownerBudgetLimit === null ? "Not set" : formatMoney(o.ownerBudgetLimit, o.currency)}
+                editable={canEdit}
+                type="number"
+                label="budget limit"
+                emptyText="Not set"
+                onSave={(next) => saveField({ ownerBudgetLimit: next || null })}
+              />
             </FieldRow>
             <Separator />
             <FieldRow inline label="Deal value total (excl. tax)">
@@ -399,35 +384,21 @@ export function OpportunityDetailBody({
       {/* Right column — related lists (tabbed, like the funnel view) */}
       <DetailTabs value={tab} onValueChange={setTab}>
               <TabsList>
-                <TabsTrigger value="funnels">
+                <CountTab value="funnels" count={detail.funnels.length}>
                   Funnels
-                  <Badge variant="secondary" className="ml-1.5 tabular-nums">
-                    {detail.funnels.length}
-                  </Badge>
-                </TabsTrigger>
-                <TabsTrigger value="activity">
-                  Activity
-                </TabsTrigger>
-                <TabsTrigger value="quotations">
+                </CountTab>
+                <CountTab value="activity">Activity</CountTab>
+                <CountTab value="quotations" count={detail.quotations.length}>
                   Quotations
-                  <Badge variant="secondary" className="ml-1.5 tabular-nums">
-                    {detail.quotations.length}
-                  </Badge>
-                </TabsTrigger>
-                <TabsTrigger value="products">
+                </CountTab>
+                <CountTab value="products" count={detail.products.length}>
                   Products
-                  <Badge variant="secondary" className="ml-1.5 tabular-nums">
-                    {detail.products.length}
-                  </Badge>
-                </TabsTrigger>
+                </CountTab>
                 <CountTab value="analysis">Analysis</CountTab>
                 <CountTab value="remarks">Remarks</CountTab>
-                <TabsTrigger value="documents">
+                <CountTab value="documents" count={documents.length}>
                   Documents
-                  <Badge variant="secondary" className="ml-1.5 tabular-nums">
-                    {documents.length}
-                  </Badge>
-                </TabsTrigger>
+                </CountTab>
               </TabsList>
 
               <TabsContent value="funnels" className="mt-4">
@@ -486,7 +457,7 @@ export function OpportunityDetailBody({
                   contact={detail.powerSponsorContact}
                   contactCanView={canOpenRecord(links, "person", detail.powerSponsorContact?.id)}
                   contactOptions={contactOptions}
-                  canEdit={canEdit && editor.editing}
+                  canEdit={canEdit}
                   onSave={saveField}
                 />
               </TabsContent>
@@ -498,10 +469,10 @@ export function OpportunityDetailBody({
                       <div className="text-xs font-medium text-muted-foreground">
                         Renewal Opportunity?
                       </div>
-                      {canEdit && editor.editing ? (
+                      {canEdit ? (
                         <Switch
                           checked={o.isRenewal}
-                          onCheckedChange={(v) => saveField({ isRenewal: v })}
+                          onCheckedChange={(v) => { void saveField({ isRenewal: v }) }}
                         />
                       ) : (
                         <div className="text-sm">{o.isRenewal ? "True" : "False"}</div>
@@ -511,10 +482,10 @@ export function OpportunityDetailBody({
                       <div className="text-xs font-medium text-muted-foreground">
                         Show Dashboards
                       </div>
-                      {canEdit && editor.editing ? (
+                      {canEdit ? (
                         <Switch
                           checked={o.showDashboards}
-                          onCheckedChange={(v) => saveField({ showDashboards: v })}
+                          onCheckedChange={(v) => { void saveField({ showDashboards: v }) }}
                         />
                       ) : (
                         <div className="text-sm">{o.showDashboards ? "True" : "False"}</div>
@@ -524,30 +495,24 @@ export function OpportunityDetailBody({
                       <div className="text-xs font-medium text-muted-foreground">
                         Assigned Presales
                       </div>
-                      <div className="text-sm">
-                        {canEdit && editor.editing ? (
-                          <DraftField
-                            value={o.assignedPresales ?? ""}
-                            label="assigned presales"
-                            onChange={(next) => { void saveField({ assignedPresales: next || null }) }}
-                          />
-                        ) : (
-                          o.assignedPresales || "—"
-                        )}
+                      <div className="mt-1 text-sm">
+                        <InlineTextField
+                          value={o.assignedPresales ?? ""}
+                          editable={canEdit}
+                          label="assigned presales"
+                          onSave={(next) => saveField({ assignedPresales: next || null })}
+                        />
                       </div>
                     </div>
                     <div>
                       <div className="text-xs font-medium text-muted-foreground">Competitor</div>
-                      <div className="text-sm">
-                        {canEdit && editor.editing ? (
-                          <DraftField
-                            value={o.competitor ?? ""}
-                            label="competitor"
-                            onChange={(next) => { void saveField({ competitor: next || null }) }}
-                          />
-                        ) : (
-                          o.competitor || "—"
-                        )}
+                      <div className="mt-1 text-sm">
+                        <InlineTextField
+                          value={o.competitor ?? ""}
+                          editable={canEdit}
+                          label="competitor"
+                          onSave={(next) => saveField({ competitor: next || null })}
+                        />
                       </div>
                     </div>
                   </CardContent>
@@ -563,6 +528,6 @@ export function OpportunityDetailBody({
                 />
               </TabsContent>
       </DetailTabs>
-    </fieldset>
+    </div>
   )
 }

@@ -3,21 +3,24 @@
 import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
+import { Check, CheckCircle2, FileUp, Paperclip, RefreshCw, X } from "lucide-react"
 import { toast } from "sonner"
+import { cn } from "@/lib/utils"
 import { showActionError } from "@/lib/show-action-error"
 import { attachmentSizeError, formatUploadError, MAX_ATTACHMENT_LABEL } from "@/lib/attachment-limits"
 import { hasWonBlocker, wonSuccessTitle, type RealisationKind, type WonCheck } from "@/lib/quotation-won"
-import { OPPORTUNITY_STAGE_FIELD_KEYS } from "@/lib/stage-gate"
 import type { ProjectCodeChoice } from "@/lib/commit-stage"
 import type { StatusTone } from "@/components/status-badge"
-import type { WonPreflight } from "@/server/services/quotation-won"
+import type { UndoWonPreflight, WonPreflight } from "@/server/services/quotation-won"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import { ChoiceChip } from "@/components/ui/choice-chip"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { StatusCallout } from "@/components/status-callout"
 import { ProjectCodePicker } from "@/components/project-code-picker"
+import { MissingStageFieldsForm } from "@/components/missing-stage-fields-form"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { usePermissions } from "@/components/command-palette"
@@ -27,14 +30,103 @@ import { createQuotationRevision } from "./actions"
 import { getWonPreflightAction, markQuotationWonAction } from "./won-actions"
 import { useAppQuery, useDebouncedState } from "@/hooks/use-app-query"
 import { swapWon, undoWon, undoWonPreflight } from "@/lib/api-v2/client"
-import type { UndoWonPreflight } from "@/server/services/quotation-won"
 
 function todayInMalaysia() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kuala_Lumpur" }).format(new Date())
 }
 
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
 const CHECK_TONE: Record<WonCheck["level"], StatusTone> = { blocker: "danger", warning: "warning", info: "neutral" }
 const NO_PROOF_REASON_MAX = 500
+const ACCEPTANCE_STEP_CODES = new Set<WonCheck["code"]>(["no_proof", "date", "bom_mismatch", "existing_realised"])
+
+export type WonStepId = "blockers" | "acceptance" | "classification" | "confirm"
+
+const WON_STEP_LABEL: Record<WonStepId, string> = {
+  blockers: "Requirements",
+  acceptance: "Acceptance",
+  classification: "Classification",
+  confirm: "Review",
+}
+
+/** Pure step resolver for the hybrid stepped Mark as Won flow. */
+export function computeWonSteps({
+  hasBlockers,
+  funnelOnly,
+  askClassification,
+}: {
+  hasBlockers: boolean
+  funnelOnly: boolean
+  askClassification: boolean
+}): WonStepId[] {
+  const steps: WonStepId[] = []
+  if (hasBlockers) steps.push("blockers")
+  if (!funnelOnly) steps.push("acceptance")
+  if (askClassification) steps.push("classification")
+  steps.push("confirm")
+  return steps
+}
+
+/** Clean Cococart-style top progress strip (hidden when there is only 1 step). */
+export function StepProgress({
+  steps,
+  activeIndex,
+}: {
+  steps: { id: string; label: string }[]
+  activeIndex: number
+}) {
+  if (steps.length <= 1) return null
+  const pct = Math.round(((activeIndex + 1) / steps.length) * 100)
+  return (
+    <div className="grid gap-2" aria-label={`Step ${activeIndex + 1} of ${steps.length}`}>
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="font-medium text-foreground">
+          {steps[activeIndex]?.label}
+        </span>
+        <span className="tabular-nums text-muted-foreground">
+          Step {activeIndex + 1} of {steps.length}
+        </span>
+      </div>
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+        <div
+          className="h-full rounded-full bg-primary transition-[width] duration-200"
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+        {steps.map((step, idx) => (
+          <span
+            key={step.id}
+            className={cn(
+              "inline-flex items-center gap-1",
+              idx === activeIndex && "font-medium text-foreground",
+              idx < activeIndex && "text-primary"
+            )}
+          >
+            {idx < activeIndex ? (
+              <Check className="size-3" aria-hidden />
+            ) : (
+              <span
+                className={cn(
+                  "inline-flex size-3.5 items-center justify-center rounded-full text-[10px]",
+                  idx === activeIndex ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
+                )}
+              >
+                {idx + 1}
+              </span>
+            )}
+            {step.label}
+          </span>
+        ))}
+      </div>
+    </div>
+  )
+}
 
 /** What submitting will do, built from the preflight outcome. */
 export function wonEffects(pre: WonPreflight): string[] {
@@ -80,38 +172,42 @@ export function wonEffects(pre: WonPreflight): string[] {
   ]
 }
 
-export function MarkWonDialog({
+/** Embeddable stepped Mark as Won flow (used by both MarkWonDialog and StageAdvanceDialog). */
+export function MarkWonFlow({
   quotationId,
-  quoteNumber,
   manageAny,
   canCreateRevision,
-  canCreateProject: _canCreateProject,
   projectNatures,
+  active = true,
   onWon,
+  onBack,
+  onCancel,
+  backLabel = "Back",
 }: {
   quotationId: string
-  quoteNumber: string
-  /** Sales Admin / Admin (`quotation.manage_any`): no-proof reason, fix links to other records. */
   manageAny: boolean
   canCreateRevision: boolean
-  canCreateProject: boolean
   projectNatures: { code: string; name: string }[]
-  /** Called after a successful Mark as Won (moved, or approval requested), e.g. to close a parent dialog. */
+  active?: boolean
   onWon?: (result: { funnelId: string; outcome: "moved" | "approval_requested" | "already_won" }) => void
+  onBack?: () => void
+  onCancel?: () => void
+  backLabel?: string
 }) {
   const router = useRouter()
   const canCloneFunnel = usePermissions().has(PERMISSIONS.OPPORTUNITY_CREATE)
+  const fileInputRef = React.useRef<HTMLInputElement>(null)
   const today = todayInMalaysia()
-  const [open, setOpen] = React.useState(false)
   const [acceptedOn, setAcceptedOn] = React.useState(today)
   const [note, setNote] = React.useState("")
   const [file, setFile] = React.useState<File | null>(null)
   const [fileError, setFileError] = React.useState("")
   const [noProof, setNoProof] = React.useState(false)
-  const { value: noProofReason, debouncedValue: debouncedNoProofReason, setValue: setNoProofReason, setImmediate: setImmediateNoProofReason } = useDebouncedState("", 300)
+  const { value: noProofReason, debouncedValue: debouncedNoProofReason, setValue: setNoProofReason } = useDebouncedState("", 300)
   const [nature, setNature] = React.useState("")
   const [codeChoice, setCodeChoice] = React.useState<ProjectCodeChoice | null>(null)
   const [realisationKind, setRealisationKind] = React.useState<RealisationKind | undefined>(undefined)
+  const [stepId, setStepId] = React.useState<WonStepId | null>(null)
   const [busy, setBusy] = React.useState(false)
 
   const usingNoProof = manageAny && noProof
@@ -131,7 +227,7 @@ export function MarkWonDialog({
       if (!res.ok) throw new Error(res.error)
       return res.data
     },
-    enabled: open,
+    enabled: active,
     staleTime: 0,
     refetchOnWindowFocus: true,
     retry: false,
@@ -142,24 +238,7 @@ export function MarkWonDialog({
     : preflightQuery.isError
       ? "Could not check this quotation."
       : ""
-  const checking = open && preflightQuery.isFetching
-
-  function reset() {
-    setAcceptedOn(todayInMalaysia())
-    setNote("")
-    setFile(null)
-    setFileError("")
-    setNoProof(false)
-    setImmediateNoProofReason("")
-    setNature("")
-    setCodeChoice(null)
-    setRealisationKind(undefined)
-  }
-
-  function onOpenChange(next: boolean) {
-    setOpen(next)
-    if (!next) reset()
-  }
+  const checking = active && preflightQuery.isFetching
 
   function onFile(next: File | null) {
     const error = next ? attachmentSizeError(next) : null
@@ -172,7 +251,7 @@ export function MarkWonDialog({
     try {
       const res = await createQuotationRevision(quotationId)
       if (!res.ok) return showActionError(res)
-      setOpen(false)
+      onCancel?.()
       toast.success("Revision created")
       router.push(`/quotations/${res.data.id}`)
     } catch (err) {
@@ -186,14 +265,60 @@ export function MarkWonDialog({
   const quoteMatchesBom =
     preflight?.bomTotal == null ||
     Math.round(Number(preflight.quotation.net) * 100) === Math.round(Number(preflight.bomTotal) * 100)
+  const showRealisationSelector = !!preflight && !funnelOnly && (preflight.otherRealised.length > 0 || preflight.funnel.status === "won" || !quoteMatchesBom)
   const allowFullRealisation = !!preflight && preflight.otherRealised.length === 0 && quoteMatchesBom
+  const currentKind: RealisationKind =
+    (realisationKind ?? preflight?.realisationKind) === "addendum"
+      ? "partial"
+      : (realisationKind ?? preflight?.realisationKind ?? "full")
   const askNature = !!preflight?.ask.nature
   const askCode = !!preflight?.ask.projectCode
   const codeMissing = askCode && (!codeChoice || (codeChoice.mode !== "new" && !codeChoice.code.trim()))
   const reasonTooLong = usingNoProof && noProofReason.trim().length > NO_PROOF_REASON_MAX
+  const allBlockers = preflight?.checks.filter((c) => c.level === "blocker") ?? []
+  const preAcceptanceBlockers = funnelOnly
+    ? allBlockers
+    : allBlockers.filter((c) => !ACCEPTANCE_STEP_CODES.has(c.code))
+  const acceptanceBlockers = funnelOnly
+    ? []
+    : allBlockers.filter((c) => c.code === "date" || c.code === "bom_mismatch" || c.code === "existing_realised")
+  const hasStageFieldsBlocker = preAcceptanceBlockers.some((c) => c.code === "stage_fields") && (preflight?.missingStageFieldKeys.length ?? 0) > 0
+  const otherPreBlockers = preAcceptanceBlockers.filter((c) => !(c.code === "stage_fields" && hasStageFieldsBlocker))
+  const nonBlockerChecks = preflight?.checks.filter((c) => c.level !== "blocker") ?? []
+
+  const steps = computeWonSteps({
+    hasBlockers: preAcceptanceBlockers.length > 0,
+    funnelOnly,
+    askClassification: askNature || askCode,
+  })
+  const activeStep: WonStepId = stepId && steps.includes(stepId) ? stepId : steps[0]
+  const stepIndex = steps.indexOf(activeStep)
+
+  const proofReady = usingNoProof
+    ? noProofReason.trim().length > 0 && !reasonTooLong
+    : !!file && !fileError
+  const acceptanceReady =
+    !preflightError &&
+    !!acceptedOn &&
+    proofReady &&
+    acceptanceBlockers.length === 0
+  const classificationReady = !(askNature && !nature) && !codeMissing
   const blocked = !preflight || hasWonBlocker(preflight.checks)
-  // A failed re-check leaves the earlier checks on screen; they must not enable submit.
-  const canSubmit = !busy && !checking && !preflightError && !blocked && !(askNature && !nature) && !codeMissing && !reasonTooLong && !fileError
+  const canSubmit = !busy && !checking && !preflightError && !blocked && classificationReady && !reasonTooLong && !fileError
+
+  function goBack() {
+    if (stepIndex > 0) {
+      setStepId(steps[stepIndex - 1])
+      return
+    }
+    onBack?.()
+  }
+
+  function goNext() {
+    if (stepIndex < steps.length - 1) {
+      setStepId(steps[stepIndex + 1])
+    }
+  }
 
   async function submit() {
     if (!preflight) return
@@ -224,7 +349,6 @@ export function MarkWonDialog({
         return
       }
       const { funnelId, outcome, approverName, needsReplan } = res.data
-      onOpenChange(false)
       const viewFunnel = { label: "View Funnel", onClick: () => router.push(`/funnel/${funnelId}`) }
       toast.success(wonSuccessTitle(res.data.quoteNumber, outcome, approverName), {
         duration: 10000,
@@ -268,18 +392,6 @@ export function MarkWonDialog({
         return <Link className="link text-sm" href={`${funnelHref}?tab=products`} target="_blank">Open Funnel BOM ↗</Link>
       case "billing_mismatch":
         return <Link className="link text-sm" href={`${funnelHref}?tab=milestones`} target="_blank">Adjust milestones ↗</Link>
-      case "stage_fields": {
-        const oppHref = preflight.funnel.opportunityId ? `/opportunities/${preflight.funnel.opportunityId}` : null
-        const keys = preflight.missingStageFieldKeys ?? []
-        const hasOpp = keys.some((k) => OPPORTUNITY_STAGE_FIELD_KEYS.has(k))
-        const hasFunnel = keys.length === 0 || keys.some((k) => !OPPORTUNITY_STAGE_FIELD_KEYS.has(k))
-        return (
-          <>
-            {hasOpp && oppHref ? <Link className="link text-sm" href={oppHref} target="_blank">Open Opportunity ↗</Link> : null}
-            {hasFunnel || !oppHref ? <Link className="link text-sm" href={funnelHref} target="_blank">Open Funnel ↗</Link> : null}
-          </>
-        )
-      }
       case "account_code":
         return manageAny ? <Link className="link text-sm" href={`/accounts/${preflight.funnel.accountId}`} target="_blank">Open the account ↗</Link> : null
       default:
@@ -287,28 +399,49 @@ export function MarkWonDialog({
     }
   }
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogTrigger render={<Button variant="default">Mark as Won</Button>} />
-      <DialogContent size="wide" className="sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle>Mark {quoteNumber} as Won</DialogTitle>
-          <DialogDescription>
-            {preflight
-              ? <>Records the customer’s acceptance and closes <strong>{preflight.funnel.name}</strong> (now at {preflight.funnel.stageName}).</>
-              : "Records the customer’s acceptance and closes the Funnel."}
-          </DialogDescription>
-        </DialogHeader>
+  if (preflightError && !preflight) {
+    return (
+      <div className="grid gap-4">
+        <StatusCallout tone="danger">{preflightError}</StatusCallout>
+        <DialogFooter>
+          {onBack ? <Button type="button" variant="outline" onClick={onBack}>{backLabel}</Button> : onCancel ? <Button type="button" variant="outline" onClick={onCancel}>Close</Button> : null}
+          <Button type="button" onClick={() => void preflightQuery.refetch()} disabled={checking}>
+            <RefreshCw className={cn("mr-1.5 size-3.5", checking && "animate-spin")} />
+            Retry
+          </Button>
+        </DialogFooter>
+      </div>
+    )
+  }
 
+  if (!preflight) {
+    return (
+      <div className="grid gap-4">
+        <p role="status" className="py-6 text-center text-sm text-muted-foreground">Checking this quotation…</p>
+        <DialogFooter>
+          {onBack ? <Button type="button" variant="outline" onClick={onBack}>{backLabel}</Button> : onCancel ? <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button> : null}
+        </DialogFooter>
+      </div>
+    )
+  }
+
+  return (
+    <div className="grid gap-5">
+      <StepProgress
+        steps={steps.map((id) => ({ id, label: WON_STEP_LABEL[id] }))}
+        activeIndex={stepIndex}
+      />
+
+      {preflightError ? <StatusCallout tone="danger">{preflightError}</StatusCallout> : null}
+
+      {activeStep === "blockers" ? (
         <div className="grid gap-4">
-          {preflightError ? <StatusCallout tone="danger">{preflightError}</StatusCallout> : null}
-          {!preflight && !preflightError ? <p role="status" className="text-sm text-muted-foreground">Checking this quotation…</p> : null}
-          {preflight?.checks.length ? (
-            <ul className="grid gap-2" aria-label="Checks before marking as Won">
-              {preflight.checks.map((check, index) => {
+          {otherPreBlockers.length > 0 ? (
+            <ul className="grid gap-2.5" aria-label="Items to resolve before marking as Won">
+              {otherPreBlockers.map((check, idx) => {
                 const fix = fixFor(check)
                 return (
-                  <li key={`${check.code}-${index}`}>
+                  <li key={`${check.code}-${idx}`}>
                     <StatusCallout tone={CHECK_TONE[check.level]} className="grid gap-2">
                       <p>{check.message}</p>
                       {fix ? <div className="flex flex-wrap items-center gap-3">{fix}</div> : null}
@@ -319,105 +452,398 @@ export function MarkWonDialog({
             </ul>
           ) : null}
 
-          {preflight && !funnelOnly ? (
-            <>
-              {(preflight.otherRealised.length > 0 || preflight.funnel.status === "won" || !quoteMatchesBom) ? (
-                <div className="grid gap-2">
-                  <Label htmlFor="won-realisation-kind">Realisation type</Label>
-                  <Select
-                    value={(realisationKind ?? preflight.realisationKind) === "addendum" ? "partial" : (realisationKind ?? preflight.realisationKind)}
-                    onValueChange={(value) => setRealisationKind(value as RealisationKind)}
-                    items={[
-                      ...(allowFullRealisation
-                        ? [{ value: "full", label: "Full deal — close full Funnel" }]
-                        : []),
-                      { value: "partial", label: "Partial / Additional — keep BOM total" },
-                    ]}
-                  >
-                    <SelectTrigger id="won-realisation-kind" width="full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent alignItemWithTrigger={false}>
-                      {allowFullRealisation ? (
-                        <SelectItem value="full">Full deal — close full Funnel</SelectItem>
-                      ) : null}
-                      <SelectItem value="partial">Partial / Additional — keep BOM total</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              ) : null}
-              <div className="grid gap-2">
-                <Label htmlFor="won-accepted-on" required>Date accepted</Label>
-                <Input id="won-accepted-on" type="date" value={acceptedOn} max={today} min={preflight.quotation.quoteDate ?? undefined} onChange={(event) => setAcceptedOn(event.target.value)} />
+          {hasStageFieldsBlocker ? (
+            <section className="grid gap-3 rounded-lg border bg-card p-4">
+              <div className="grid gap-0.5">
+                <h3 className="text-sm font-medium">Complete required fields</h3>
+                <p className="text-xs text-muted-foreground">Fill these in right here to keep moving.</p>
               </div>
-              {!usingNoProof ? (
-                <div className="grid gap-2">
-                  <Label htmlFor="won-proof" required>Proof of Purchase (PO / LOA)</Label>
-                  <Input id="won-proof" type="file" aria-invalid={!!fileError} onChange={(event) => onFile(event.target.files?.[0] ?? null)} />
-                  {fileError ? <p role="alert" className="text-sm text-destructive">{fileError}</p> : <p className="text-xs text-muted-foreground">The customer’s PO, signed quotation or acceptance email. Max {MAX_ATTACHMENT_LABEL}.</p>}
-                </div>
+              <MissingStageFieldsForm
+                funnelId={preflight.funnel.id}
+                missingKeys={preflight.missingStageFieldKeys}
+                onSaved={async () => {
+                  await preflightQuery.refetch()
+                }}
+                footer={({ saving, canSubmit: canSaveFields, submit: saveFields }) => (
+                  <DialogFooter className="pt-2">
+                    {onBack ? (
+                      <Button type="button" variant="outline" onClick={onBack} disabled={saving}>{backLabel}</Button>
+                    ) : onCancel ? (
+                      <Button type="button" variant="outline" onClick={onCancel} disabled={saving}>Cancel</Button>
+                    ) : null}
+                    {otherPreBlockers.length > 0 ? (
+                      <Button type="button" variant="outline" onClick={() => void preflightQuery.refetch()} disabled={checking || saving}>
+                        <RefreshCw className={cn("mr-1.5 size-3.5", checking && "animate-spin")} />
+                        Re-check
+                      </Button>
+                    ) : null}
+                    <Button type="button" onClick={saveFields} disabled={!canSaveFields}>
+                      {saving ? "Saving…" : "Save & continue"}
+                    </Button>
+                  </DialogFooter>
+                )}
+              />
+            </section>
+          ) : (
+            <DialogFooter>
+              {onBack ? (
+                <Button type="button" variant="outline" onClick={onBack}>{backLabel}</Button>
+              ) : onCancel ? (
+                <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
               ) : null}
-              {manageAny ? (
-                <div className="grid gap-2">
-                  <label className="flex cursor-pointer items-center gap-2 text-sm">
-                    <Checkbox checked={noProof} onCheckedChange={(value) => setNoProof(value === true)} />
-                    No Proof of Purchase available
-                  </label>
-                  {noProof ? (
-                    <div className="grid gap-2">
-                      <Label htmlFor="won-no-proof-reason" required>Reason</Label>
-                      <Textarea id="won-no-proof-reason" value={noProofReason} maxLength={NO_PROOF_REASON_MAX} placeholder="e.g. Verbal acceptance by phone; PO to follow" onChange={(event) => setNoProofReason(event.target.value)} />
-                      <p className="text-xs text-muted-foreground">Recorded in the audit log.</p>
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-            </>
-          ) : null}
+              <Button type="button" onClick={() => void preflightQuery.refetch()} disabled={checking}>
+                <RefreshCw className={cn("mr-1.5 size-3.5", checking && "animate-spin")} />
+                Re-check
+              </Button>
+            </DialogFooter>
+          )}
+        </div>
+      ) : null}
 
-          {preflight ? (
+      {activeStep === "acceptance" ? (
+        <div className="grid gap-4">
+          {showRealisationSelector ? (
             <div className="grid gap-2">
-              <Label htmlFor="won-note">Note</Label>
-              <Textarea id="won-note" value={note} maxLength={2000} placeholder="e.g. PO 4500123 received by email" onChange={(event) => setNote(event.target.value)} />
+              <Label>How is this quotation closing the Funnel?</Label>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {allowFullRealisation ? (
+                  <button
+                    type="button"
+                    aria-pressed={currentKind === "full"}
+                    onClick={() => setRealisationKind("full")}
+                    className={cn(
+                      "grid gap-0.5 rounded-lg border p-3 text-left transition-colors",
+                      currentKind === "full"
+                        ? "border-primary bg-primary/5 ring-1 ring-primary"
+                        : "hover:bg-muted/50"
+                    )}
+                  >
+                    <span className="text-sm font-medium">Full deal</span>
+                    <span className="text-xs text-muted-foreground">Closes the full Funnel BOM</span>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  aria-pressed={currentKind === "partial"}
+                  onClick={() => setRealisationKind("partial")}
+                  className={cn(
+                    "grid gap-0.5 rounded-lg border p-3 text-left transition-colors",
+                    currentKind === "partial"
+                      ? "border-primary bg-primary/5 ring-1 ring-primary"
+                      : "hover:bg-muted/50"
+                  )}
+                >
+                  <span className="text-sm font-medium">Partial / Additional</span>
+                  <span className="text-xs text-muted-foreground">Keeps the existing BOM total</span>
+                </button>
+              </div>
             </div>
           ) : null}
 
+          <div className="grid gap-1.5">
+            <Label htmlFor="won-accepted-on" required>Date accepted</Label>
+            <Input
+              id="won-accepted-on"
+              type="date"
+              value={acceptedOn}
+              max={today}
+              min={preflight.quotation.quoteDate ?? undefined}
+              onChange={(event) => setAcceptedOn(event.target.value)}
+            />
+          </div>
+
+          {!usingNoProof ? (
+            <div className="grid gap-2">
+              <Label htmlFor="won-proof" required>Proof of Purchase (PO / LOA)</Label>
+              <input
+                ref={fileInputRef}
+                id="won-proof"
+                type="file"
+                className="sr-only"
+                aria-invalid={!!fileError}
+                onChange={(event) => onFile(event.target.files?.[0] ?? null)}
+              />
+              {file ? (
+                <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3 py-2.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <Paperclip className="size-4 shrink-0 text-primary" aria-hidden />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium">{file.name}</p>
+                      <p className="text-xs text-muted-foreground">{formatFileSize(file.size)}</p>
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-7 shrink-0"
+                    aria-label="Remove file"
+                    onClick={() => {
+                      onFile(null)
+                      if (fileInputRef.current) fileInputRef.current.value = ""
+                    }}
+                  >
+                    <X className="size-4" />
+                  </Button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className={cn(
+                    "flex flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed px-4 py-6 text-center transition-colors hover:bg-muted/40",
+                    fileError && "border-destructive"
+                  )}
+                >
+                  <FileUp className="size-5 text-muted-foreground" aria-hidden />
+                  <span className="text-sm font-medium">Upload PO, signed quote, or acceptance email</span>
+                  <span className="text-xs text-muted-foreground">Max {MAX_ATTACHMENT_LABEL}</span>
+                </button>
+              )}
+              {fileError ? <p role="alert" className="text-sm text-destructive">{fileError}</p> : null}
+            </div>
+          ) : null}
+
+          {manageAny ? (
+            <div className="grid gap-2">
+              <label className="flex cursor-pointer items-center gap-2 text-sm">
+                <Checkbox checked={noProof} onCheckedChange={(value) => setNoProof(value === true)} />
+                No Proof of Purchase available
+              </label>
+              {noProof ? (
+                <div className="grid gap-1.5">
+                  <Label htmlFor="won-no-proof-reason" required>Reason</Label>
+                  <Textarea
+                    id="won-no-proof-reason"
+                    value={noProofReason}
+                    maxLength={NO_PROOF_REASON_MAX}
+                    placeholder="e.g. Verbal acceptance by phone; PO to follow"
+                    onChange={(event) => setNoProofReason(event.target.value)}
+                  />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {acceptanceBlockers.length > 0 ? (
+            <ul className="grid gap-2">
+              {acceptanceBlockers.map((check, idx) => {
+                const fix = fixFor(check)
+                return (
+                  <li key={`${check.code}-${idx}`}>
+                    <StatusCallout tone="danger" className="grid gap-2">
+                      <p>{check.message}</p>
+                      {fix ? <div className="flex flex-wrap items-center gap-3">{fix}</div> : null}
+                    </StatusCallout>
+                  </li>
+                )
+              })}
+            </ul>
+          ) : null}
+
+          <DialogFooter>
+            {stepIndex > 0 || onBack ? (
+              <Button type="button" variant="outline" onClick={goBack}>{stepIndex > 0 ? "Back" : backLabel}</Button>
+            ) : onCancel ? (
+              <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
+            ) : null}
+            <Button type="button" onClick={goNext} disabled={!acceptanceReady || checking}>
+              Continue
+            </Button>
+          </DialogFooter>
+        </div>
+      ) : null}
+
+      {activeStep === "classification" ? (
+        <div className="grid gap-4">
           {askNature ? (
             <div className="grid gap-2">
-              <Label htmlFor="won-nature" required>Project Nature</Label>
-              <Select value={nature} onValueChange={(value) => setNature((value as string) ?? "")} items={projectNatures.map((type) => ({ value: type.code, label: type.name }))}>
-                <SelectTrigger id="won-nature" width="full">
-                  <SelectValue placeholder="Choose the Project Nature…" />
-                </SelectTrigger>
-                <SelectContent>
-                  {projectNatures.map((type) => <SelectItem key={type.code} value={type.code}>{type.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <Label required>Project Nature</Label>
+              <div className="flex flex-wrap gap-2">
+                {projectNatures.map((item) => (
+                  <ChoiceChip
+                    key={item.code}
+                    selected={nature === item.code}
+                    onClick={() => setNature(item.code)}
+                  >
+                    {item.name}
+                  </ChoiceChip>
+                ))}
+              </div>
             </div>
           ) : null}
-          {askCode && preflight ? (
+
+          {askCode ? (
             <section className="grid gap-3 rounded-lg border p-4" aria-labelledby="won-code-title">
-              <h3 id="won-code-title" className="text-sm font-semibold">Project Code <span className="text-destructive">*</span></h3>
-              <ProjectCodePicker funnelId={preflight.funnel.id} value={codeChoice} onChange={setCodeChoice} currentCode={preflight.funnel.projectCode} />
+              <h3 id="won-code-title" className="text-sm font-medium">Project Code <span className="text-destructive">*</span></h3>
+              <ProjectCodePicker
+                funnelId={preflight.funnel.id}
+                value={codeChoice}
+                onChange={setCodeChoice}
+                currentCode={preflight.funnel.projectCode}
+              />
             </section>
           ) : null}
 
-          {preflight ? (
-            <div className="grid gap-1.5 rounded-lg border bg-muted/40 p-3">
-              <p className="text-sm font-medium">This will:</p>
-              <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-                {wonEffects(preflight).map((line) => <li key={line}>{line}</li>)}
-              </ul>
-            </div>
-          ) : null}
+          <DialogFooter>
+            {stepIndex > 0 || onBack ? (
+              <Button type="button" variant="outline" onClick={goBack}>{stepIndex > 0 ? "Back" : backLabel}</Button>
+            ) : onCancel ? (
+              <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
+            ) : null}
+            <Button type="button" onClick={goNext} disabled={!classificationReady}>
+              Continue
+            </Button>
+          </DialogFooter>
         </div>
+      ) : null}
 
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>Cancel</Button>
-          <Button onClick={submit} disabled={!canSubmit}>
-            {busy ? "Saving…" : preflight?.outcome === "approval" ? "Mark as Won and request approval" : "Mark as Won"}
-          </Button>
-        </DialogFooter>
+      {activeStep === "confirm" ? (
+        <div className="grid gap-4">
+          <div className="grid gap-2 rounded-lg border bg-card p-3.5 text-sm">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">Quotation</span>
+              <span className="font-medium">{preflight.quotation.quoteNumber}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">Funnel</span>
+              <span className="truncate font-medium">{preflight.funnel.name}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">Stage move</span>
+              <span className="font-medium">{preflight.funnel.stageName} → Closed Won</span>
+            </div>
+            {!funnelOnly ? (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Accepted on</span>
+                  <span className="tabular-nums font-medium">{acceptedOn}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Proof</span>
+                  <span className="truncate font-medium">
+                    {usingNoProof ? "No proof (reason logged)" : file?.name ?? "—"}
+                  </span>
+                </div>
+              </>
+            ) : null}
+            {askNature && nature ? (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">Project Nature</span>
+                <span className="font-medium">{projectNatures.find((n) => n.code === nature)?.name ?? nature}</span>
+              </div>
+            ) : null}
+            {askCode && codeChoice ? (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">Project Code</span>
+                <span className="font-mono text-xs font-medium">
+                  {codeChoice.mode === "new" ? "Generate new code" : codeChoice.code}
+                </span>
+              </div>
+            ) : null}
+          </div>
+
+          {nonBlockerChecks.length > 0 ? (
+            <ul className="grid gap-1.5">
+              {nonBlockerChecks.map((check, idx) => (
+                <li key={`${check.code}-${idx}`}>
+                  <StatusCallout tone={CHECK_TONE[check.level]} className="py-2 text-xs">
+                    {check.message}
+                  </StatusCallout>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+
+          <div className="grid gap-1.5">
+            <Label htmlFor="won-note">Note (optional)</Label>
+            <Textarea
+              id="won-note"
+              rows={2}
+              value={note}
+              maxLength={2000}
+              placeholder="e.g. PO 4500123 received by email"
+              onChange={(event) => setNote(event.target.value)}
+            />
+          </div>
+
+          <div className="grid gap-1.5 rounded-lg border bg-muted/40 p-3">
+            <p className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+              <CheckCircle2 className="size-3.5 text-primary" aria-hidden />
+              What happens next
+            </p>
+            <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
+              {wonEffects(preflight).map((line) => <li key={line}>{line}</li>)}
+            </ul>
+          </div>
+
+          <DialogFooter>
+            {stepIndex > 0 || onBack ? (
+              <Button type="button" variant="outline" onClick={goBack} disabled={busy}>{stepIndex > 0 ? "Back" : backLabel}</Button>
+            ) : onCancel ? (
+              <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>Cancel</Button>
+            ) : null}
+            <Button type="button" onClick={submit} disabled={!canSubmit}>
+              {busy ? "Saving…" : preflight.outcome === "approval" ? "Mark as Won & request approval" : "Mark as Won"}
+            </Button>
+          </DialogFooter>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+export function MarkWonDialog({
+  quotationId,
+  quoteNumber,
+  manageAny,
+  canCreateRevision,
+  projectNatures,
+  onWon,
+}: {
+  quotationId: string
+  quoteNumber: string
+  /** Sales Admin / Admin (`quotation.manage_any`): no-proof reason, fix links to other records. */
+  manageAny: boolean
+  canCreateRevision: boolean
+  canCreateProject: boolean
+  projectNatures: { code: string; name: string }[]
+  /** Called after a successful Mark as Won (moved, or approval requested), e.g. to close a parent dialog. */
+  onWon?: (result: { funnelId: string; outcome: "moved" | "approval_requested" | "already_won" }) => void
+}) {
+  const [open, setOpen] = React.useState(false)
+  const [sessionKey, setSessionKey] = React.useState(0)
+
+  function onOpenChange(next: boolean) {
+    setOpen(next)
+    if (!next) setSessionKey((k) => k + 1)
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogTrigger render={<Button variant="default">Mark as Won</Button>} />
+      <DialogContent size="wide" className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Mark {quoteNumber} as Won</DialogTitle>
+          <DialogDescription>
+            Record acceptance and close the Funnel in a few quick steps.
+          </DialogDescription>
+        </DialogHeader>
+        {open ? (
+          <MarkWonFlow
+            key={sessionKey}
+            quotationId={quotationId}
+            manageAny={manageAny}
+            canCreateRevision={canCreateRevision}
+            projectNatures={projectNatures}
+            active={open}
+            onCancel={() => onOpenChange(false)}
+            onWon={(result) => {
+              onOpenChange(false)
+              onWon?.(result)
+            }}
+          />
+        ) : null}
       </DialogContent>
     </Dialog>
   )

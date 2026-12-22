@@ -6,9 +6,9 @@ import { PERMISSIONS } from "@/lib/permissions"
 import { listProductCodes, listCurrencies } from "@/lib/lookups"
 import { PageBody } from "@/components/page-header"
 import { RecordPageHeader } from "@/components/record-page-header"
+import { InlineTitle } from "@/components/inline-field"
 import { Badge } from "@/components/ui/badge"
-import { formatMoney } from "@/lib/format"
-import { getProduct, listProductUsage, listProductDeals } from "../actions"
+import { getProduct, listProductUsage, listProductDeals, updateProduct } from "../actions"
 import { ProductDetailBody } from "../product-detail-body"
 
 export default async function ProductDetailPage({
@@ -30,6 +30,21 @@ export default async function ProductDetailPage({
   const canUpdate = ctx.can(PERMISSIONS.PRODUCT_UPDATE)
   const codeName =
     productCodes.find((c) => c.code === product.productCode)?.name ?? null
+  const productInput = {
+    name: product.name,
+    productCode: product.productCode,
+    subcategory: product.subcategory,
+    uom: product.uom,
+    currency: product.currency,
+    standardPrice: product.standardPrice,
+    description: product.description,
+    isActive: product.isActive,
+  }
+
+  async function renameProduct(next: string) {
+    "use server"
+    return updateProduct(id, { ...productInput, name: next })
+  }
 
   return (
     <>
@@ -40,24 +55,18 @@ export default async function ProductDetailPage({
             { label: product.name },
           ]}
           title={product.name}
+          titleSlot={
+            <InlineTitle
+              value={product.name}
+              editable={canUpdate}
+              label="product name"
+              onSave={renameProduct}
+            />
+          }
           badges={
             <Badge variant={product.isActive ? "secondary" : "outline"}>
               {product.isActive ? "Active" : "Inactive"}
             </Badge>
-          }
-          meta={
-            <>
-              {product.productCode ? (
-                <span>
-                  <span className="font-mono">{product.productCode}</span>
-                  {codeName ? ` · ${codeName}` : ""}
-                </span>
-              ) : null}
-              <span className="tabular-nums">
-                {formatMoney(product.standardPrice, product.currency)}
-                {product.uom ? ` / ${product.uom}` : ""}
-              </span>
-            </>
           }
         />
         <ProductDetailBody

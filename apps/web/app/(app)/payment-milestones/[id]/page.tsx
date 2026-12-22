@@ -3,11 +3,12 @@ import { notFound } from "next/navigation"
 
 import { PageBody } from "@/components/page-header"
 import { RecordPageHeader } from "@/components/record-page-header"
+import { InlineTitle } from "@/components/inline-field"
 import { StatusBadge } from "@/components/status-badge"
-import { formatMoney } from "@/lib/format"
 import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
-import { getPaymentMilestone } from "../actions"
+import { formatMilestoneTitle } from "@/lib/billing-schedule"
+import { getPaymentMilestone, updateFunnelMilestone } from "../actions"
 import { listFunnelAccountFamily, listOpportunityProducts } from "@/app/(app)/funnel/actions"
 import { pageLinkAccess } from "@/server/services/record-link-access"
 import { PaymentMilestoneDetailBody } from "../payment-milestone-detail-body"
@@ -44,6 +45,14 @@ export default async function PaymentMilestoneDetailPage({
   })
 
   const canManage = ctx.can(PERMISSIONS.PAYMENT_MILESTONE_MANAGE) && !!milestone.funnelId
+  const canRename = canManage && milestone.status !== "invoiced" && !milestone.hasFinanceHistory
+
+  async function renameMilestone(next: string) {
+    "use server"
+    return updateFunnelMilestone(id, { title: next })
+  }
+
+  const displayTitle = formatMilestoneTitle(milestone.title)
 
   return (
     <>
@@ -54,23 +63,18 @@ export default async function PaymentMilestoneDetailPage({
             ...(milestone.funnelId && milestone.funnelName && canLoadFunnelRefs
               ? [{ label: milestone.funnelName, href: `/funnel/${milestone.funnelId}?tab=milestones` }]
               : []),
-            { label: milestone.title },
+            { label: displayTitle },
           ]}
-          title={milestone.title}
-          badges={<StatusBadge status={milestone.status} />}
-          meta={
-            <>
-              <span className="font-medium text-foreground/80 tabular-nums">
-                {milestone.currency ? formatMoney(milestone.amount, milestone.currency) : milestone.amount}
-              </span>
-              {milestone.expectedInvoiceMonth || milestone.expectedInvoiceYear ? (
-                <span>
-                  Expected invoice: {[milestone.expectedInvoiceMonth, milestone.expectedInvoiceYear].filter(Boolean).join(" ")}
-                </span>
-              ) : null}
-              {milestone.quoteNumber ? <span className="font-mono">{milestone.quoteNumber}</span> : null}
-            </>
+          title={displayTitle}
+          titleSlot={
+            <InlineTitle
+              value={displayTitle}
+              editable={canRename}
+              label="milestone name"
+              onSave={renameMilestone}
+            />
           }
+          badges={<StatusBadge status={milestone.status} />}
         />
 
         <PaymentMilestoneDetailBody

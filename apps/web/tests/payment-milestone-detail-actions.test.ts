@@ -4,44 +4,58 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { PaymentMilestoneDetailBody } from "@/app/(app)/payment-milestones/payment-milestone-detail-body"
 import type { PaymentMilestoneDetail } from "@/app/(app)/payment-milestones/actions"
 
-const state = vi.hoisted(() => ({ editing: false, saving: false }))
-vi.mock("@/hooks/use-record-editor", () => ({ useRecordEditor: ({ initial }: { initial: object }) => ({ record: initial, editing: state.editing, saving: state.saving, session: 0, stage: vi.fn(), start: vi.fn(), save: vi.fn(), cancel: vi.fn() }) }))
-vi.mock("@/components/record-header-actions", () => ({ RecordHeaderActions: ({ canEdit, voidTarget }: { canEdit: boolean; voidTarget?: { type: string } }) => createElement("div", { "data-record-actions": true }, canEdit ? "Edit record" : "", voidTarget ? "Void record" : "") }))
+const state = vi.hoisted(() => ({ saving: false }))
+vi.mock("@/hooks/use-direct-record", () => ({
+  useDirectRecord: ({ initial }: { initial: object }) => ({
+    record: initial,
+    saving: state.saving,
+    pendingCount: state.saving ? 1 : 0,
+    error: "",
+    savePatch: vi.fn().mockResolvedValue(true),
+  }),
+}))
+vi.mock("@/components/record-header-actions", () => ({
+  RecordHeaderActions: ({ saving, voidTarget }: { saving?: boolean; voidTarget?: { type: string } }) =>
+    createElement("div", { "data-record-actions": true }, saving ? "Saving…" : "", voidTarget ? "Void record" : ""),
+}))
 vi.mock("@/app/(app)/payment-milestones/actions", () => ({ updateFunnelMilestone: vi.fn(), revertMilestoneInvoiced: vi.fn() }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
+
 const milestone = { id: "m1", title: "Deposit", amount: "100", currency: "USD", status: "pending_invoicing", dueDate: null, description: null } as PaymentMilestoneDetail
 function render(status = "pending_invoicing", canManage = true) {
   return renderToStaticMarkup(createElement(PaymentMilestoneDetailBody, { milestone: { ...milestone, status } as PaymentMilestoneDetail, canManage }))
 }
-beforeEach(() => { state.editing = false; state.saving = false })
-describe("milestone record actions", () => {
-  it("shows explicit edit without inline editing in view mode, and no void (JIE-115)", () => {
+beforeEach(() => { state.saving = false })
+
+describe("milestone record inline actions", () => {
+  it("renders click-to-edit amount with no Edit/Save buttons and no void (JIE-115)", () => {
     const html = render()
-    expect(html).toContain("Edit record")
     expect(html).not.toContain("Void record")
-    expect(html).not.toContain("Click to edit")
+    expect(html).not.toContain(">Edit</button>")
+    expect(html).not.toContain("Save changes")
+    expect(html).toContain('aria-label="Edit amount"')
     expect(html).toContain("Workflow actions")
     expect(html).toContain("Mark invoiced")
     expect(html).not.toContain("Highlights")
   })
+
   it("keeps project-only milestones read-only", () => {
     const html = render("pending_invoicing", false)
-    expect(html).not.toContain("Edit record")
+    expect(html).not.toContain('aria-label="Edit amount"')
     expect(html).not.toContain("Void record")
     expect(html).not.toContain("Mark invoiced")
   })
-  it("disables fields while saving and status workflow during a draft", () => {
-    state.editing = true
+
+  it("disables workflow actions while a direct save is in flight", () => {
     state.saving = true
     const html = render()
-    expect(html).toMatch(/<fieldset[^>]*disabled=""/)
+    expect(html).toContain("Saving…")
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Mark invoiced<\/button>/)
   })
-  it("keeps invoiced amount locked during an edit session", () => {
-    state.editing = true
+
+  it("keeps invoiced amount locked even for managers", () => {
     const html = render("invoiced")
-    expect(html).not.toContain("Click to edit amount")
-    expect(html).not.toContain("Click to edit name")
+    expect(html).not.toContain('aria-label="Edit amount"')
     expect(html).not.toContain("Mark invoiced")
   })
 })

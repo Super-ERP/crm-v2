@@ -8,10 +8,10 @@ import Link from "next/link"
 import { notFound } from "next/navigation"
 import { ClockIcon, FileTextIcon } from "lucide-react"
 import { RecordPageHeader } from "@/components/record-page-header"
+import { InlineTitle } from "@/components/inline-field"
 import { StageBadge, shouldShowFunnelStatusBadge } from "../stage-badge"
 import { InlineApprovalBar } from "./inline-approval-bar"
 import { StatusBadge } from "@/components/status-badge"
-import { ProjectCodeLink } from "@/components/project-code-link"
 
 import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
@@ -34,6 +34,7 @@ import {
   listOpportunityProducts,
   listFunnelAccountFamily,
   listPersonsWithAccount,
+  updateOpportunity,
 } from "../actions"
 import { listFunnelMilestones } from "@/app/(app)/payment-milestones/actions"
 import { listFunnelApprovalHistory } from "@/app/(app)/approvals/actions"
@@ -381,6 +382,11 @@ export default async function OpportunityDetailPage({
         </div>
   )
 
+  async function renameFunnel(next: string) {
+    "use server"
+    return updateOpportunity(id, { name: next })
+  }
+
   return (
     <>
       <PageBody>
@@ -391,6 +397,14 @@ export default async function OpportunityDetailPage({
             { label: opp.name },
           ]}
           title={opp.name}
+          titleSlot={
+            <InlineTitle
+              value={opp.name}
+              editable={canUpdate}
+              label="deal name"
+              onSave={renameFunnel}
+            />
+          }
           badges={
             <>
               <StageBadge
@@ -400,24 +414,6 @@ export default async function OpportunityDetailPage({
               />
               {shouldShowFunnelStatusBadge(opp.status, stage.kind) ? (
                 <StatusBadge status={opp.status} />
-              ) : null}
-            </>
-          }
-          meta={
-            <>
-              {accountName ? (
-                <Link href={`/accounts/${opp.accountId}`} className="font-medium text-foreground/80 hover:underline">
-                  {accountName}
-                </Link>
-              ) : null}
-              {opp.projectCode || detail.container?.projectCode ? (
-                <ProjectCodeLink code={opp.projectCode || detail.container?.projectCode} />
-              ) : null}
-              {ownerName ? <span>Owner: {ownerName}</span> : null}
-              {opp.purchaseOrderNumber?.trim() ? (
-                <span>
-                  PO: <span className="font-mono text-foreground/90">{opp.purchaseOrderNumber}</span>
-                </span>
               ) : null}
             </>
           }

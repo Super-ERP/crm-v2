@@ -9,6 +9,9 @@ import {
   milestonePresetRows,
   summarizeMilestonesByAccount,
   conciseProductLabel,
+  formatMilestoneTitle,
+  defaultBomMilestoneTitle,
+  splitMilestoneTitle,
 } from "@/lib/billing-schedule"
 const row = { title: "Delivery", amount: "50.00", expectedInvoiceMonth: "January", expectedInvoiceYear: 2027, quotationLineItemId: "same-product" }
 describe("billing schedule validation", () => {
@@ -132,9 +135,66 @@ describe("conciseProductLabel", () => {
     ).toBe("Annual Maintenance Module")
   })
 
+  it("strips basic inline Markdown markers from fallback descriptions", () => {
+    expect(
+      conciseProductLabel({
+        description: "## **Coaching - Business Intelligence** ABC\nMore details",
+      })
+    ).toBe("Coaching - Business Intelligence ABC")
+  })
+
   it("truncates long labels with an ellipsis at maxLen", () => {
     const out = conciseProductLabel({ description: "X".repeat(120) }, 20)
     expect(out.length).toBeLessThanOrEqual(20)
     expect(out.endsWith("…")).toBe(true)
+  })
+})
+
+describe("milestone naming helpers", () => {
+  it("strips markdown headings, list prefixes, links, bold, italic, and code and truncates cleanly at word boundary", () => {
+    expect(
+      formatMilestoneTitle("## 1. **Coaching - [Business Intelligence](https://example.com)** `ABC`\nExtra line")
+    ).toBe("Coaching - Business Intelligence ABC")
+
+    const long = formatMilestoneTitle(
+      "Enterprise analytics platform implementation and quarterly enablement package for APAC region",
+      50
+    )
+    expect(long.length).toBeLessThanOrEqual(50)
+    expect(long.endsWith("…")).toBe(true)
+    expect(long).not.toMatch(/\s…$/)
+  })
+
+  it("generates clear default BOM milestone titles for single and multiple products", () => {
+    expect(defaultBomMilestoneTitle({ description: "**Coaching - BI** ABC" }, 0, 1)).toBe(
+      "Full payment — Coaching - BI ABC"
+    )
+    expect(defaultBomMilestoneTitle({ productName: "Tableau Creator" , description: "Long desc" }, 1, 3)).toBe(
+      "Milestone 2 — Tableau Creator"
+    )
+  })
+
+  it("produces idempotent split milestone titles without chaining suffixes", () => {
+    expect(splitMilestoneTitle("Deposit (50%)", 1)).toBe("Deposit (50%) — Part 1")
+    expect(splitMilestoneTitle("Deposit (50%) — Part 1", 2)).toBe("Deposit (50%) — Part 2")
+    expect(splitMilestoneTitle("Balance — instalment 2", 1)).toBe("Balance — Part 1")
+  })
+
+  it("uses natural commercial names for milestone presets", () => {
+    expect(milestonePresetRows("100.00", "100").map((r) => r.title)).toEqual(["Full payment (100%)"])
+    expect(milestonePresetRows("100.00", "50-50").map((r) => r.title)).toEqual([
+      "Deposit (50%)",
+      "Final payment (50%)",
+    ])
+    expect(milestonePresetRows("100.00", "30-40-30").map((r) => r.title)).toEqual([
+      "Deposit (30%)",
+      "Delivery (40%)",
+      "Final payment (30%)",
+    ])
+    expect(milestonePresetRows("100.00", "40-30-30").map((r) => r.title)).toEqual([
+      "Deposit (40%)",
+      "Delivery (30%)",
+      "Final payment (30%)",
+    ])
   })
 })

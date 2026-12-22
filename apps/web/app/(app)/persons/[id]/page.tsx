@@ -123,13 +123,6 @@ export default async function PersonDetailPage({
           ]}
           title={fullName}
           badges={person.isPrimary ? <Badge variant="secondary">Primary</Badge> : null}
-          meta={
-            <>
-              {person.title ? <span>{person.title}</span> : null}
-              {person.department ? <span>{person.department}</span> : null}
-              {person.email ? <span>{person.email}</span> : null}
-            </>
-          }
         />
         <PersonDetailBody
           projectCodes={projectCodes ? <ProjectCodePanel key="project-codes" kind="person" recordId={id} initialPage={projectCodes} /> : null}

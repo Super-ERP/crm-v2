@@ -4,6 +4,7 @@ import { StatusBadge } from "./status-badge"
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "./ui/table"
 import { MILESTONE_PHASE_OPTIONS, type MilestonePhase } from "@/lib/payment-milestone-lifecycle"
 import { formatAccounting, formatDate, formatMoney, toCents } from "@/lib/format"
+import { formatMilestoneTitle } from "@/lib/billing-schedule"
 
 export type LedgerRow = {
   id?: string
@@ -120,14 +121,16 @@ export function PaymentPlanLedger({ rows, net, netLabel, currency, itemLabel, qu
             const status = row.phase
               ? <StatusBadge status={row.phase} label={MILESTONE_PHASE_OPTIONS.find(option => option.value === row.phase)?.label} />
               : <StatusBadge status={row.status || "pending_invoicing"} />
+            const cleanTitle = formatMilestoneTitle(row.title)
+            const fullTitle = cleanTitle !== row.title ? row.title : undefined
             return (
               <TableRow key={row.id ?? index} className="align-top">
                 <TableCell className={`${wide} text-muted-foreground tabular-nums`}>{index + 1}</TableCell>
                 <TableCell className="whitespace-normal">
                   {row.id ? (
-                    <Link className="link font-medium" href={`/payment-milestones/${row.id}`}>{row.title}</Link>
+                    <Link className="link font-medium" href={`/payment-milestones/${row.id}`} title={fullTitle}>{cleanTitle}</Link>
                   ) : (
-                    <span className="font-medium">{row.title}</span>
+                    <span className="font-medium" title={fullTitle}>{cleanTitle}</span>
                   )}
                   {details.map(detail => <p key={detail} title={detail && detail.length > 60 ? detail : undefined} className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">{detail}</p>)}
                   {row.description ? <p className="mt-0.5 line-clamp-2 text-xs whitespace-pre-wrap text-muted-foreground">{row.description}</p> : null}

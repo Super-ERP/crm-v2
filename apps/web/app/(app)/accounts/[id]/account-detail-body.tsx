@@ -1,7 +1,6 @@
 "use client"
 
-import { accountKindFields, accountKindLabel, accountKindOf } from "@/lib/account-kind"
-import { AccountKindToggle } from "@/components/account-kind-toggle"
+import { accountKindLabel } from "@/lib/account-kind"
 import { LocationField } from "@/components/location-fields"
 
 import * as React from "react"
@@ -9,18 +8,31 @@ import Link from "next/link"
 import { usePermissions } from "@/components/command-palette"
 import { PERMISSIONS } from "@/lib/permissions"
 import { formatOpportunityEstimatedTotals } from "@/lib/opportunity-currency"
-import { useRouter, useSearchParams } from "next/navigation"
-import { AccountDraftPhone } from "./account-draft-phone"
 import { FunnelCreateAction } from "./funnel-create-action"
 import { accountRecordTabs } from "@/lib/crm-record-tabs"
 import { useRecordTab } from "@/hooks/use-record-tab"
 import { DealValue } from "@/components/deal-value"
 import { dealValue } from "@/lib/deal-value"
-import { useRecordEditor } from "@/hooks/use-record-editor"
+import { useDirectRecord } from "@/hooks/use-direct-record"
 import { RecordHeaderActions } from "@/components/record-header-actions"
+import {
+  InlineComboboxField,
+  InlinePhoneField,
+  InlineTextField,
+} from "@/components/inline-field"
 import type { AccountRow } from "../actions"
 import type { ColumnDef } from "@tanstack/react-table"
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { StatusBadge } from "@/components/status-badge"
@@ -44,7 +56,6 @@ import {
   RelatedCard,
 } from "@/components/detail-page"
 import { PhoneNumberDisplay } from "@/components/phone-input"
-import { DraftCombobox, DraftField } from "@/components/draft-fields"
 import type { MemberOption, Option, CountryOption } from "@/lib/lookups"
 import { StageBadge } from "@/app/(app)/funnel/stage-badge"
 import { AccountContacts } from "./account-contacts"
@@ -158,32 +169,15 @@ export function AccountDetailBody(props: AccountDetailData) {
   const availableTabs = accountRecordTabs(!!projectCodes)
   const canManageCode = usePermissions().has(PERMISSIONS.ACCOUNT_CODE_MANAGE)
   const [tab, setTab] = useRecordTab<string>("contacts", availableTabs)
-  const searchParams = useSearchParams()
-  const router = useRouter()
-  const editor = useRecordEditor({ initial: savedRecord,
-    initialEditing: canEdit && searchParams.get("edit") === "1",
-    onSave: (draft) => updateAccount(accountId, draft) })
-  const { record, editing: editingDetails, saving: detailsBusy, session: editSession } = editor
-  const clearEditParam = () => { if (searchParams.get("edit") === "1") router.replace(`/accounts/${accountId}`, { scroll: false }) }
-  const closeEditor = () => { if (editor.cancel()) clearEditParam() }
-  const saveDetails = async () => { if (await editor.save()) clearEditParam() }
+  const [pendingOwnerId, setPendingOwnerId] = React.useState<string | null>(null)
+  const direct = useDirectRecord({
+    initial: savedRecord,
+    onSave: (draft) => updateAccount(accountId, draft),
+  })
+  const { record, saving: detailsBusy } = direct
   const changeTab = (next: string) => { if (!detailsBusy) setTab(next) }
   const revalidate = `/accounts/${accountId}`
-  const saveField = async (patch: Partial<AccountInput>): Promise<void> => { editor.stage(patch) }
-
-  const typeEditor = () => (
-    <AccountKindToggle
-      value={accountKindOf(record)}
-      title="Account type"
-      onChange={(next) => {
-        const fields = accountKindFields(next)
-        void saveField({
-          ...fields,
-          ...(fields.accountType === "client" ? { endUserAccountId: null } : {}),
-        })
-      }}
-    />
-  )
+  const saveField = (patch: Partial<AccountInput>) => direct.savePatch(patch)
 
   const industryOptions = React.useMemo(
     () => industries.map((i) => ({ value: i, label: i })),
@@ -197,6 +191,9 @@ export function AccountDetailBody(props: AccountDetailData) {
     () => members.map((m) => ({ value: m.memberId, label: m.name })),
     [members]
   )
+  const pendingOwnerName = pendingOwnerId
+    ? memberOptions.find((m) => m.value === pendingOwnerId)?.label ?? "this member"
+    : ""
 
   /** Merge one edited billing-address subfield into the structured jsonb. */
   const saveAddress = (sub: AccountAddressKey, next: string) =>
@@ -328,111 +325,147 @@ export function AccountDetailBody(props: AccountDetailData) {
   )
 
   function renderField(d: AccountDetailSection["fields"][number]) {
-    if (d.editKey === "endUserAccountId" && (editingDetails ? record : savedRecord).accountType !== "reseller") return null
+    if (d.editKey === "endUserAccountId" && record.accountType !== "reseller") return null
+    if (d.editKey === "accountType" || d.editKey === "name") return null
 
-    const key = canEdit && editingDetails && (d.editKey !== "code" || canManageCode) ? d.editKey : undefined
+    const key = canEdit && (d.editKey !== "code" || canManageCode) ? d.editKey : undefined
     const addressSub =
       key && key.startsWith("address.")
         ? (key.slice("address.".length) as AccountAddressKey)
         : null
-    // What's left after the industry/owner/address branches below.
     const scalarKey =
-        key &&
-        !addressSub &&
-        key !== "endUserAccountId" &&
-        key !== "accountType" &&
-        key !== "industry" &&
-        key !== "parent" &&
-        key !== "owner" &&
-        key !== "currency"
-        ? (key as "name" | "code" | "phone" | "website" | "registrationNumber")
+      key &&
+      !addressSub &&
+      key !== "endUserAccountId" &&
+      key !== "industry" &&
+      key !== "parent" &&
+      key !== "owner" &&
+      key !== "currency"
+        ? (key as "code" | "phone" | "website" | "registrationNumber")
         : null
+    const endUserOption = record.endUserAccountId
+      ? parentOptions.find((o) => o.id === record.endUserAccountId)
+      : null
+    const parentOption = record.parentAccountId
+      ? parentOptions.find((o) => o.id === record.parentAccountId)
+      : null
+
     return (
-      <FieldRow key={`${editSession}-${d.label}`} label={d.label} required={key === "code"}>
+      <FieldRow key={d.label} label={d.label} required={key === "code"}>
         {!key ? (
-          d.label === "Phone" ? <PhoneNumberDisplay value={savedRecord.phone} /> : d.value
-        ) : key === "accountType" ? typeEditor() : key === "endUserAccountId" ? (
-          <DraftCombobox
+          d.label === "Phone" ? <PhoneNumberDisplay value={record.phone} /> : d.value
+        ) : key === "endUserAccountId" ? (
+          <InlineComboboxField
             value={record.endUserAccountId ?? ""}
             label="default end user"
-            options={[{ value: "", label: "No default end user" }, ...parentOptions.map(option => ({ value: option.id, label: option.name }))]}
-            onChange={next => { void saveField({ endUserAccountId: next || null }) }}
-            placeholder="No default end user"
+            hasLink={Boolean(endUserOption)}
+            display={
+              endUserOption ? (
+                <Link href={`/accounts/${endUserOption.id}`} className="link">
+                  {endUserOption.name}
+                </Link>
+              ) : undefined
+            }
+            options={[
+              { value: "", label: "No default end user" },
+              ...parentOptions.map((option) => ({ value: option.id, label: option.name })),
+            ]}
+            onSave={(next) => saveField({ endUserAccountId: next || null })}
+            placeholder="—"
             searchPlaceholder="Search accounts…"
             emptyMessage="No accounts found."
           />
         ) : addressSub ? (
-          ["country","state","city"].includes(addressSub) ? (
-            <LocationField required={addressSub === "country"} kind={addressSub as "country"|"state"|"city"} value={record.billingAddress ?? {}} onChange={next=>saveField({billingAddress:{...record.billingAddress,...next}})} />
+          ["country", "state", "city"].includes(addressSub) ? (
+            <LocationField
+              variant="ghost"
+              required={addressSub === "country"}
+              kind={addressSub as "country" | "state" | "city"}
+              value={record.billingAddress ?? {}}
+              onChange={() => {}}
+              onCommit={(next) => { void saveField({ billingAddress: { ...record.billingAddress, ...next } }) }}
+            />
           ) : (
-            <DraftField
+            <InlineTextField
               value={record.billingAddress?.[addressSub] ?? ""}
               label={d.label.toLowerCase()}
-              onChange={(next) => { void saveAddress(addressSub, next) }}
+              onSave={(next) => saveAddress(addressSub, next)}
             />
           )
         ) : key === "industry" ? (
-          <DraftCombobox
+          <InlineComboboxField
             value={record.industry ?? ""}
             label="industry"
             options={industryOptions}
-            onChange={(next) => { void saveField({ industry: next || null }) }}
+            onSave={(next) => saveField({ industry: next || null })}
             searchPlaceholder="Search industries…"
             emptyMessage="No industries configured."
           />
         ) : key === "owner" ? (
-          <DraftCombobox
+          <InlineComboboxField
             value={record.ownerMemberId ?? ""}
             label="owner"
             options={memberOptions}
-            onChange={(next) => {
-              if (next) void saveField({ ownerMemberId: next })
+            onSave={(next) => {
+              if (next && next !== record.ownerMemberId) setPendingOwnerId(next)
             }}
             searchPlaceholder="Search members…"
             emptyMessage="No members found."
           />
         ) : key === "parent" ? (
-          <DraftCombobox
+          <InlineComboboxField
             value={record.parentAccountId ?? ""}
             label="parent account"
-            options={[{ value: "", label: "No parent account" }, ...parentOptions.map((option) => ({
-              value: option.id,
-              label: option.name,
-            }))]}
-            onChange={(next) => {
-              void saveField({ parentAccountId: next || null })
-            }}
-            placeholder="No parent account"
+            hasLink={Boolean(parentOption)}
+            display={
+              parentOption ? (
+                <Link href={`/accounts/${parentOption.id}`} className="link">
+                  {parentOption.name}
+                </Link>
+              ) : undefined
+            }
+            options={[
+              { value: "", label: "No parent account" },
+              ...parentOptions.map((option) => ({
+                value: option.id,
+                label: option.name,
+              })),
+            ]}
+            onSave={(next) => saveField({ parentAccountId: next || null })}
+            placeholder="—"
             searchPlaceholder="Search parent accounts…"
             emptyMessage="No parent accounts found."
           />
         ) : key === "currency" ? (
-          <DraftCombobox
+          <InlineComboboxField
             value={record.currency}
             label="currency"
             options={currencyOptions}
-            onChange={(next) => { void saveField({ currency: next }) }}
+            onSave={(next) => saveField({ currency: next })}
             searchPlaceholder="Search currencies…"
             emptyMessage="No currencies configured."
           />
         ) : scalarKey === "phone" ? (
-          <AccountDraftPhone
+          <InlinePhoneField
             value={record.phone}
             defaultCountry={record.billingAddress?.country}
-            onChange={(next) => { void saveField({ phone: next || null }) }}
+            onSave={(next) => saveField({ phone: next })}
+          />
+        ) : scalarKey === "website" ? (
+          <InlineTextField
+            value={record.website ?? ""}
+            type="url"
+            label="website"
+            href={record.website || undefined}
+            external
+            onSave={(next) => saveField({ website: next || null })}
           />
         ) : scalarKey ? (
-          <DraftField
+          <InlineTextField
             value={record[scalarKey] ?? ""}
             label={d.label.toLowerCase()}
-            onChange={(next) => {
-              // Keep required-field validation at the final server save.
-              if (scalarKey === "name") {
-                void saveField({ name: next })
-                return
-              }
-              void saveField({ [scalarKey]: next || null })
-            }}
+            allowEmpty={scalarKey !== "code"}
+            onSave={(next) => saveField({ [scalarKey]: next || null })}
           />
         ) : (
           d.value
@@ -458,18 +491,24 @@ export function AccountDetailBody(props: AccountDetailData) {
   )
 
   return (
-    <fieldset aria-label="Account details" disabled={detailsBusy} className="grid min-w-0 gap-4 lg:grid-cols-3 lg:items-start" onInputCapture={editor.markDirty}>
+    <div aria-label="Account details" className="grid min-w-0 gap-4 lg:grid-cols-3 lg:items-start">
       {/* Left column — account highlights + related quick links */}
       <DetailAside>
         <Card>
-          <DetailCardHeader kind="account" eyebrow="Account" actions={<RecordHeaderActions
-            canEdit={canEdit} editing={editingDetails} saving={detailsBusy}
-            onEdit={editor.start} onSave={saveDetails} onCancel={closeEditor}
-            voidTarget={canEdit ? { type: "account", id: accountId } : undefined}
-            relatedTarget={canVoidRelated ? { type: "account", id: accountId } : undefined} />} />
+          <DetailCardHeader
+            kind="account"
+            eyebrow="Account"
+            actions={
+              <RecordHeaderActions
+                canEdit={canEdit}
+                saving={detailsBusy}
+                voidTarget={canEdit ? { type: "account", id: accountId } : undefined}
+                relatedTarget={canVoidRelated ? { type: "account", id: accountId } : undefined}
+              />
+            }
+          />
           <CardContent className="grid gap-5 text-sm">
-            {editor.error ? <p role="alert" className="text-sm text-destructive">{editor.error}</p> : null}
-            {editingDetails ? <p className="text-sm text-muted-foreground">Edit fields below, then save. Changing the owner also transfers related contacts and sales records.</p> : null}
+            {direct.error ? <p role="alert" className="text-sm text-destructive">{direct.error}</p> : null}
             {sections.map((section) => (
               <FieldSection key={section.title} title={section.title}>
                 {section.fields.map(renderField)}
@@ -477,6 +516,28 @@ export function AccountDetailBody(props: AccountDetailData) {
             ))}
           </CardContent>
         </Card>
+        <AlertDialog open={pendingOwnerId !== null} onOpenChange={(open) => { if (!open) setPendingOwnerId(null) }}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Transfer account ownership?</AlertDialogTitle>
+              <AlertDialogDescription>
+                Changing the owner to {pendingOwnerName} also transfers related contacts and sales records under this account.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={() => {
+                  const nextOwner = pendingOwnerId
+                  setPendingOwnerId(null)
+                  if (nextOwner) void saveField({ ownerMemberId: nextOwner })
+                }}
+              >
+                Transfer owner
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
 
         <RelatedCard
           items={[
@@ -607,6 +668,6 @@ export function AccountDetailBody(props: AccountDetailData) {
           />
         </TabsContent>
       </DetailTabs>
-    </fieldset>
+    </div>
   )
 }

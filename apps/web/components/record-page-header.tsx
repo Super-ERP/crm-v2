@@ -12,6 +12,7 @@ export type RecordBreadcrumbItem = {
 export function RecordPageHeader({
   breadcrumbs,
   title,
+  titleSlot,
   badges,
   meta,
   actions,
@@ -20,6 +21,8 @@ export function RecordPageHeader({
 }: {
   breadcrumbs: RecordBreadcrumbItem[]
   title: string
+  /** Optional custom heading slot (e.g. click-to-edit InlineTitle). */
+  titleSlot?: React.ReactNode
   badges?: React.ReactNode
   meta?: React.ReactNode
   actions?: React.ReactNode
@@ -65,9 +68,11 @@ export function RecordPageHeader({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-semibold tracking-tight break-words">
-              {title}
-            </h1>
+            {titleSlot ?? (
+              <h1 className="text-xl font-semibold tracking-tight break-words">
+                {title}
+              </h1>
+            )}
             {badges ? <span className="contents">{badges}</span> : null}
           </div>
           {meta ? (

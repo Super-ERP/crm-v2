@@ -661,23 +661,6 @@ export function QuotationCreateForm({
           </details>
             </CardContent>
           </Card>
-
-          <QuotationBomSelector
-            funnelId={watchedFunnelId}
-            currency={displayCurrency}
-            taxInclusive={taxInclusive}
-            bomItems={bomItems}
-            selectedIds={watchedSelectedBomIds}
-            editable
-            loading={billingLoading}
-            error={form.formState.errors.selectedBomIds?.message}
-            descriptionOverrides={watchedBomDescriptions}
-            onDescriptionChange={(bomId, description) =>
-              form.setValue(`bomDescriptions.${bomId}`, description, { shouldDirty: true })
-            }
-            onToggle={toggleBomItem}
-            onToggleAll={toggleAllBomItems}
-          />
         </div>
 
         {/* Right rail: live totals + actions, like the detail page sidebar. */}
@@ -748,6 +731,25 @@ export function QuotationCreateForm({
               </Button>
             ) : null}
           </div>
+        </div>
+
+        <div className="min-w-0 lg:col-span-4">
+          <QuotationBomSelector
+            funnelId={watchedFunnelId}
+            currency={displayCurrency}
+            taxInclusive={taxInclusive}
+            bomItems={bomItems}
+            selectedIds={watchedSelectedBomIds}
+            editable
+            loading={billingLoading}
+            error={form.formState.errors.selectedBomIds?.message}
+            descriptionOverrides={watchedBomDescriptions}
+            onDescriptionChange={(bomId, description) =>
+              form.setValue(`bomDescriptions.${bomId}`, description, { shouldDirty: true })
+            }
+            onToggle={toggleBomItem}
+            onToggleAll={toggleAllBomItems}
+          />
         </div>
       </form>
     </Form>

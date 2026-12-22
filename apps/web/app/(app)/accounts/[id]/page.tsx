@@ -1,5 +1,5 @@
 
-import { accountKindLabel, isPureResellerAccount } from "@/lib/account-kind"
+import { isPureResellerAccount } from "@/lib/account-kind"
 import Link from "next/link"
 import { listRelatedProjectCodes } from "@/app/(app)/_shared/project-code-actions"
 import { ProjectCodePanel } from "@/app/(app)/_shared/project-code-panel"
@@ -9,7 +9,7 @@ import { Plus } from "lucide-react"
 
 import { PageBody } from "@/components/page-header"
 import { RecordPageHeader } from "@/components/record-page-header"
-import { Badge } from "@/components/ui/badge"
+import { InlineTitle } from "@/components/inline-field"
 import { Button } from "@/components/ui/button"
 
 import { formatDate } from "@/lib/format"
@@ -31,10 +31,12 @@ import {
   listParentOptions,
   listAccountOpportunities,
   listAccountQuotations,
+  updateAccount,
   type BillingAddress,
 } from "../actions"
 import { listSourceLeads } from "@/app/(app)/leads/actions"
 import { AccountDetailBody, type AccountDetailSection } from "./account-detail-body"
+import { AccountTypeBadge } from "./account-type-badge"
 
 export default async function AccountDetailPage({
   params,
@@ -123,18 +125,8 @@ export default async function AccountDetailPage({
   // company/registration/owner fields; Address Information holds the billing
   // address. Only fields already fetched are included.
   const accountInformation: AccountDetailSection["fields"] = [
-    { label: "Name", value: account.name, editKey: "name" },
     { label: "Currency", value: account.currency, editKey: "currency" },
     { label: "Code", value: account.code ?? "—", editKey: "code" },
-    {
-      label: "Type",
-      editKey: "accountType",
-      value: (
-        <Badge key="account-type" variant="outline">
-          {accountKindLabel(account)}
-        </Badge>
-      ),
-    },
     { label: "Default end user", editKey: "endUserAccountId", value: endUserAccount ? <Link key="default-end-user" href={`/accounts/${endUserAccount.id}`} className="link">{endUserAccount.name}</Link> : "—" },
     { label: "Industry", value: account.industry ?? "—", editKey: "industry" },
     { label: "Phone", value: account.phone ?? "—", editKey: "phone" },
@@ -214,6 +206,11 @@ export default async function AccountDetailPage({
     billingAddress: account.billingAddress as BillingAddress | null,
   }
 
+  async function renameAccount(next: string) {
+    "use server"
+    return updateAccount(id, { ...record, name: next })
+  }
+
   return (
     <>
       <PageBody>
@@ -224,14 +221,20 @@ export default async function AccountDetailPage({
             { label: account.name },
           ]}
           title={account.name}
-          badges={<Badge variant="outline">{accountKindLabel(account)}</Badge>}
-          meta={
-            <>
-              {account.code ? <span className="font-mono">{account.code}</span> : null}
-              {account.industry ? <span>{account.industry}</span> : null}
-              {ownerName ? <span>Owner: {ownerName}</span> : null}
-              <span>{account.currency}</span>
-            </>
+          titleSlot={
+            <InlineTitle
+              value={account.name}
+              editable={data.canEdit}
+              label="account name"
+              onSave={renameAccount}
+            />
+          }
+          badges={
+            <AccountTypeBadge
+              accountId={account.id}
+              record={record}
+              editable={data.canEdit}
+            />
           }
         />
         <AccountDetailBody

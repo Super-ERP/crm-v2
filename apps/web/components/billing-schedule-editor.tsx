@@ -31,10 +31,11 @@ import {
 } from "@/lib/payment-milestone-lifecycle"
 import {
   BILLING_MONTHS,
-  conciseProductLabel,
   amountFromPercent,
+  formatMilestoneTitle,
   percentFromAmount,
   milestonePresetRows,
+  splitMilestoneTitle,
   type BillingScheduleInput,
   type MilestonePreset,
 } from "@/lib/billing-schedule"
@@ -152,13 +153,6 @@ export function BillingScheduleEditor({
     return `${found.quoteNumber} (${tag})`
   }
 
-  const productItems = [
-    { value: NONE_OPTION, label: "Whole deal (flexible)" },
-    ...products.map((prod, i) => ({
-      value: prod.id,
-      label: `${i + 1}. ${conciseProductLabel(prod, 75)}`,
-    })),
-  ]
   const lineItems = [
     { value: NONE_OPTION, label: "Whole quotation (flexible)" },
     ...lines.map((line, i) => ({
@@ -293,12 +287,6 @@ export function BillingScheduleEditor({
             const phase = (row.id && phases?.[row.id]) || "planned"
             const rowLocked = isRowLocked(row)
 
-            const pickedProduct = products.find(
-              (p) => p.id === row.opportunityProductId
-            )
-            const productLabel = pickedProduct
-              ? conciseProductLabel(pickedProduct, 60)
-              : "Whole deal (flexible)"
             const lineLabel =
               lines.find((line) => line.id === row.quotationLineItemId)
                 ?.description || "Whole quotation (flexible)"
@@ -388,12 +376,13 @@ export function BillingScheduleEditor({
                                   ? [
                                       {
                                         ...item,
+                                        title: splitMilestoneTitle(item.title, 1),
                                         amount: (first / 100).toFixed(2),
                                       },
                                       {
                                         ...item,
                                         id: undefined,
-                                        title: `${item.title} — instalment 2`,
+                                        title: splitMilestoneTitle(item.title, 2),
                                         amount: ((cents - first) / 100).toFixed(
                                           2
                                         ),
@@ -429,16 +418,21 @@ export function BillingScheduleEditor({
                 <div className="grid gap-1 sm:pl-7">
                   {readOnly ? (
                     <div className="flex min-h-7 items-center text-sm font-medium">
-                      {row.id ? (
-                        <Link
-                          className="link font-medium"
-                          href={`/payment-milestones/${row.id}`}
-                        >
-                          {row.title}
-                        </Link>
-                      ) : (
-                        row.title
-                      )}
+                      {(() => {
+                        const cleanTitle = formatMilestoneTitle(row.title)
+                        const fullTitle = cleanTitle !== row.title ? row.title : undefined
+                        return row.id ? (
+                          <Link
+                            className="link font-medium"
+                            href={`/payment-milestones/${row.id}`}
+                            title={fullTitle}
+                          >
+                            {cleanTitle}
+                          </Link>
+                        ) : (
+                          <span title={fullTitle}>{cleanTitle}</span>
+                        )
+                      })()}
                     </div>
                   ) : (
                     <Input
@@ -451,7 +445,7 @@ export function BillingScheduleEditor({
                       aria-describedby={
                         problem.title ? `${id}-title-error` : undefined
                       }
-                      placeholder="Milestone title"
+                      placeholder="e.g. Deposit (30%), Delivery, Final payment"
                       className="h-8 w-full text-xs font-medium"
                       value={row.title}
                       onChange={(e) =>
@@ -549,68 +543,6 @@ export function BillingScheduleEditor({
                       </p>
                     ) : null}
                   </div>
-
-                  {/* Product (optional) */}
-                  {hasProducts ? (
-                    <div className="grid min-w-[11rem] max-w-[16rem] flex-1 gap-1">
-                      <span className="text-[11px] text-muted-foreground">
-                        Product (optional)
-                      </span>
-                      {readOnly ? (
-                        <div
-                          className="flex h-8 items-center text-xs text-muted-foreground"
-                          title={pickedProduct?.description}
-                        >
-                          <span className="truncate">{productLabel}</span>
-                        </div>
-                      ) : (
-                        <Select
-                          disabled={disabled || dateOnly}
-                          value={row.opportunityProductId || NONE_OPTION}
-                          items={productItems}
-                          onValueChange={(value) => {
-                            const nextProductId =
-                              value === NONE_OPTION ? null : value
-                            const picked = products.find(
-                              (p) => p.id === nextProductId
-                            )
-                            update(index, {
-                              opportunityProductId: nextProductId,
-                              ...(!rowLocked &&
-                              picked?.accountId &&
-                              !row.accountId
-                                ? { accountId: picked.accountId }
-                                : {}),
-                            })
-                          }}
-                        >
-                          <SelectTrigger
-                            width="full"
-                            aria-label={`Billing row ${index + 1} product`}
-                            className="h-8 text-xs"
-                          >
-                            <SelectValue>{productLabel}</SelectValue>
-                          </SelectTrigger>
-                          <SelectContent alignItemWithTrigger={false}>
-                            <SelectItem value={NONE_OPTION}>
-                              Whole deal (flexible)
-                            </SelectItem>
-                            {products.map((prod, i) => (
-                              <SelectItem
-                                key={prod.id}
-                                value={prod.id}
-                                title={prod.description}
-                              >
-                                <span className="line-clamp-2 whitespace-normal">
-                                  {i + 1}. {conciseProductLabel(prod, 75)}
-                                </span>
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      )}
-                    </div>
-                  ) : null}
 
                   {/* Quotation item */}
                   {showQuotationLines ? (
@@ -967,7 +899,7 @@ export function BillingScheduleEditor({
                   onChange([
                     ...rows,
                     {
-                      title: "",
+                      title: `Milestone ${rows.length + 1}`,
                       amount:
                         remCents > 0 ? (remCents / 100).toFixed(2) : "",
                       expectedInvoiceMonth: "",

@@ -30,10 +30,6 @@ import { AccountForm } from "./account-form"
 import { listAccountPage, type AccountListItem } from "./actions"
 
 function RowActions({ account }: { account: AccountListItem }) {
-  const router = useRouter()
-  const perms = usePermissions()
-  const canUpdate = perms.has(PERMISSIONS.ACCOUNT_UPDATE)
-
   return (
     <div className="flex items-center justify-end gap-2">
       <DropdownMenu>
@@ -49,12 +45,6 @@ function RowActions({ account }: { account: AccountListItem }) {
           <DropdownMenuItem nativeButton={false} render={<Link href={`/accounts/${account.id}`} />}>
             View
           </DropdownMenuItem>
-          {canUpdate ? (
-            <DropdownMenuItem onClick={() => router.push(`/accounts/${account.id}?edit=1`)}>
-              Edit
-            </DropdownMenuItem>
-          ) : null}
-
         </DropdownMenuContent>
       </DropdownMenu>
 

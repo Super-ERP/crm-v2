@@ -649,34 +649,12 @@ export function QuotationForm({
                 {realisationKindLabel(quotation.realisationKind)}
               </Badge>
             ) : null}
-          </>
-        }
-        meta={
-          <>
-            {detail.accountName ? (
-              detail.accountId && canOpenRecord(links, "account", detail.accountId) ? (
-                <Link
-                  href={`/accounts/${detail.accountId}`}
-                  className="font-medium text-foreground/80 hover:underline"
-                >
-                  {detail.accountName}
-                </Link>
-              ) : (
-                <span className="font-medium text-foreground/80">{detail.accountName}</span>
-              )
-            ) : null}
-            {detail.projectCode ? <ProjectCodeLink code={detail.projectCode} /> : null}
-            {quotation.validUntil ? (
-              <span className="inline-flex items-center gap-1.5">
-                <span>Valid until {formatDate(quotation.validUntil)}</span>
-                {showLapsedNotice ? (
-                  <StatusBadge
-                    status="expired"
-                    tone={perms.canManageAny ? "warning" : "danger"}
-                    label="Expired"
-                  />
-                ) : null}
-              </span>
+            {showLapsedNotice ? (
+              <StatusBadge
+                status="expired"
+                tone={perms.canManageAny ? "warning" : "danger"}
+                label="Expired"
+              />
             ) : null}
           </>
         }
@@ -980,15 +958,128 @@ export function QuotationForm({
           <TabsContent value="milestones">{billingSchedule}</TabsContent>
         ) : null}
 
-        <TabsContent value="build" className="grid gap-6 lg:grid-cols-3">
-          <div className="lg:order-2 lg:col-span-2">
-            <Form {...form}>
-              <form onSubmit={form.handleSubmit(onSave)} className="grid gap-6">
-                <fieldset disabled={busy} className="contents">
+        <TabsContent value="build">
+          <Form {...form}>
+            <form onSubmit={form.handleSubmit(onSave)} className="grid gap-6">
+              {editing ? <button type="submit" className="sr-only" tabIndex={-1} aria-hidden="true" /> : null}
+              <div className="grid items-start gap-6 lg:grid-cols-[340px_minmax(0,1fr)]">
+                <div className="grid h-fit gap-6 lg:order-1">
                   <Card>
                     <CardHeader>
-                      <CardTitle>Quotation Information</CardTitle>
+                      <CardTitle className="text-sm">Financial Summary</CardTitle>
                     </CardHeader>
+                    <CardContent className="grid gap-2 text-sm">
+                      <Row
+                        label="Subtotal (excl. tax)"
+                        value={formatMoney(display.subtotal, quotation.currency)}
+                      />
+                      {hasDiscount ? (
+                        <>
+                          <Row
+                            label="Discount"
+                            value={formatMoney(display.discountTotal, quotation.currency)}
+                          />
+                          <Row
+                            label="Net total (excl. tax)"
+                            value={formatMoney(
+                              Number(display.subtotal) - Number(display.discountTotal),
+                              quotation.currency
+                            )}
+                          />
+                        </>
+                      ) : null}
+                      <Row
+                        label={taxSummaryLabel}
+                        value={formatMoney(display.taxTotal, quotation.currency)}
+                      />
+                      <Separator className="my-1" />
+                      <div className="flex items-center justify-between font-medium">
+                        <span>Total (incl. tax)</span>
+                        <span className="tabular-nums">
+                          {formatMoney(display.total, quotation.currency)}
+                        </span>
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className="text-sm">Related</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <RelatedQuickLinks
+                        items={[
+                          ...(canOpenRecord(links, "funnel", quotation.funnelId)
+                            ? [
+                                {
+                                  kind: "funnel" as const,
+                                  label:
+                                    opportunityName && detail.container?.name === opportunityName
+                                      ? `Funnel: ${opportunityName}`
+                                      : opportunityName ?? "Funnel",
+                                  href: `/funnel/${quotation.funnelId}`,
+                                },
+                              ]
+                            : []),
+                          ...(detail.container && canOpenRecord(links, "opportunity", detail.container.id)
+                            ? [
+                                {
+                                  kind: "opportunity" as const,
+                                  label:
+                                    detail.container.name === opportunityName
+                                      ? `Opportunity: ${detail.container.name}`
+                                      : detail.container.name,
+                                  href: `/opportunities/${detail.container.id}`,
+                                },
+                              ]
+                            : []),
+                          ...(detail.accountId && canOpenRecord(links, "account", detail.accountId)
+                            ? [
+                                {
+                                  kind: "account" as const,
+                                  label: detail.accountName ?? "Account",
+                                  href: `/accounts/${detail.accountId}`,
+                                },
+                              ]
+                            : []),
+                          ...(attentionContact && canOpenRecord(links, "person", attentionContact.id)
+                            ? [
+                                {
+                                  kind: "contact" as const,
+                                  label: `Attention: ${attentionContact.name}`,
+                                  href: `/persons/${attentionContact.id}`,
+                                },
+                              ]
+                            : []),
+                          ...(billingSchedule
+                            ? [
+                                {
+                                  kind: "milestone" as const,
+                                  label: "Payment milestones",
+                                  count: billingScheduleCount,
+                                  onSelect: () => setView("milestones"),
+                                },
+                              ]
+                            : []),
+                          {
+                            kind: "product" as const,
+                            label: "Products",
+                            count: lines.filter((l) => l.productId).length,
+                            onSelect: () =>
+                              lineItemsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+                          },
+                        ]}
+                      />
+                    </CardContent>
+                  </Card>
+                </div>
+
+                <div className="min-w-0 lg:order-2">
+                  <fieldset disabled={busy} className="contents">
+                    <Card>
+                      <CardHeader>
+                        <CardTitle>Quotation Information</CardTitle>
+                      </CardHeader>
                     <CardContent>
                       {!canEditDraft ? (
                         <div
@@ -1294,146 +1385,38 @@ export function QuotationForm({
                       )}
                     </CardContent>
                   </Card>
-
-                  <div ref={lineItemsRef}>
-                    <QuotationBomSelector
-                      funnelId={quotation.funnelId}
-                      currency={quotation.currency}
-                      taxInclusive={labelTaxInclusive}
-                      bomItems={bomItems}
-                      selectedIds={watchedSelectedBomIds}
-                      editable={canEditDraft}
-                      frozen={!isDraft || bomOutdated}
-                      bomOutdated={bomOutdated}
-                      canCreateQuote={perms.canCreateRevision}
-                      loading={billingLoading && bomItems.length === 0}
-                      error={form.formState.errors.selectedBomIds?.message}
-                      descriptionOverrides={watchedBomDescriptions}
-                      onDescriptionChange={(bomId, description) =>
-                        form.setValue(`bomDescriptions.${bomId}`, description, {
-                          shouldDirty: true,
-                        })
-                      }
-                      onToggle={toggleBomItem}
-                      onToggleAll={toggleAllBomItems}
-                      fallbackLines={preview?.lines ?? lines}
-                    />
-                  </div>
-                </fieldset>
-              </form>
-            </Form>
-          </div>
-
-          <div className="grid h-fit gap-6 lg:order-1 lg:sticky lg:top-4 lg:self-start">
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-sm">Financial Summary</CardTitle>
-              </CardHeader>
-              <CardContent className="grid gap-2 text-sm">
-                <Row
-                  label="Subtotal (excl. tax)"
-                  value={formatMoney(display.subtotal, quotation.currency)}
-                />
-                {hasDiscount ? (
-                  <>
-                    <Row
-                      label="Discount"
-                      value={formatMoney(display.discountTotal, quotation.currency)}
-                    />
-                    <Row
-                      label="Net total (excl. tax)"
-                      value={formatMoney(
-                        Number(display.subtotal) - Number(display.discountTotal),
-                        quotation.currency
-                      )}
-                    />
-                  </>
-                ) : null}
-                <Row
-                  label={taxSummaryLabel}
-                  value={formatMoney(display.taxTotal, quotation.currency)}
-                />
-                <Separator className="my-1" />
-                <div className="flex items-center justify-between font-medium">
-                  <span>Total (incl. tax)</span>
-                  <span className="tabular-nums">
-                    {formatMoney(display.total, quotation.currency)}
-                  </span>
+                  </fieldset>
                 </div>
-              </CardContent>
-            </Card>
+              </div>
 
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-sm">Related</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <RelatedQuickLinks
-                  items={[
-                    ...(canOpenRecord(links, "funnel", quotation.funnelId)
-                      ? [
-                          {
-                            kind: "funnel" as const,
-                            label:
-                              opportunityName && detail.container?.name === opportunityName
-                                ? `Funnel: ${opportunityName}`
-                                : opportunityName ?? "Funnel",
-                            href: `/funnel/${quotation.funnelId}`,
-                          },
-                        ]
-                      : []),
-                    ...(detail.container && canOpenRecord(links, "opportunity", detail.container.id)
-                      ? [
-                          {
-                            kind: "opportunity" as const,
-                            label:
-                              detail.container.name === opportunityName
-                                ? `Opportunity: ${detail.container.name}`
-                                : detail.container.name,
-                            href: `/opportunities/${detail.container.id}`,
-                          },
-                        ]
-                      : []),
-                    ...(detail.accountId && canOpenRecord(links, "account", detail.accountId)
-                      ? [
-                          {
-                            kind: "account" as const,
-                            label: detail.accountName ?? "Account",
-                            href: `/accounts/${detail.accountId}`,
-                          },
-                        ]
-                      : []),
-                    ...(attentionContact && canOpenRecord(links, "person", attentionContact.id)
-                      ? [
-                          {
-                            kind: "contact" as const,
-                            label: `Attention: ${attentionContact.name}`,
-                            href: `/persons/${attentionContact.id}`,
-                          },
-                        ]
-                      : []),
-                    ...(billingSchedule
-                      ? [
-                          {
-                            kind: "milestone" as const,
-                            label: "Payment milestones",
-                            count: billingScheduleCount,
-                            onSelect: () => setView("milestones"),
-                          },
-                        ]
-                      : []),
-                    {
-                      kind: "product" as const,
-                      label: "Products",
-                      count: lines.filter((l) => l.productId).length,
-                      onSelect: () =>
-                        lineItemsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
-                    },
-                  ]}
-                />
-              </CardContent>
-            </Card>
-          </div>
+              <div ref={lineItemsRef} className="min-w-0">
+                <fieldset disabled={busy} className="contents">
+                  <QuotationBomSelector
+                    funnelId={quotation.funnelId}
+                    currency={quotation.currency}
+                    taxInclusive={labelTaxInclusive}
+                    bomItems={bomItems}
+                    selectedIds={watchedSelectedBomIds}
+                    editable={canEditDraft}
+                    frozen={!isDraft || bomOutdated}
+                    bomOutdated={bomOutdated}
+                    canCreateQuote={perms.canCreateRevision}
+                    loading={billingLoading && bomItems.length === 0}
+                    error={form.formState.errors.selectedBomIds?.message}
+                    descriptionOverrides={watchedBomDescriptions}
+                    onDescriptionChange={(bomId, description) =>
+                      form.setValue(`bomDescriptions.${bomId}`, description, {
+                        shouldDirty: true,
+                      })
+                    }
+                    onToggle={toggleBomItem}
+                    onToggleAll={toggleAllBomItems}
+                    fallbackLines={preview?.lines ?? lines}
+                  />
+                </fieldset>
+              </div>
+            </form>
+          </Form>
         </TabsContent>
 
         <TabsContent value="documents">

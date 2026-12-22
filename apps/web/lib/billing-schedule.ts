@@ -97,7 +97,7 @@ export function billingRowsFromQuotationItems(
   return items
     .filter(item => Number(item.billingAmount) > 0)
     .map(item => ({
-      title: item.description,
+      title: formatMilestoneTitle(item.description, 64),
       amount: item.billingAmount,
       quotationLineItemId: item.id,
       expectedInvoiceMonth: "",
@@ -141,11 +141,22 @@ export function percentFromAmount(netAmount: string, amount: string): string {
   return Number.isInteger(pct) ? String(pct) : pct.toFixed(2).replace(/\.?0+$/, "")
 }
 
-const PRESET_WEIGHTS: Record<MilestonePreset, number[]> = {
-  "100": [100],
-  "50-50": [50, 50],
-  "30-40-30": [30, 40, 30],
-  "40-30-30": [40, 30, 30],
+const PRESET_WEIGHTS: Record<MilestonePreset, { pct: number; label: string }[]> = {
+  "100": [{ pct: 100, label: "Full payment (100%)" }],
+  "50-50": [
+    { pct: 50, label: "Deposit (50%)" },
+    { pct: 50, label: "Final payment (50%)" },
+  ],
+  "30-40-30": [
+    { pct: 30, label: "Deposit (30%)" },
+    { pct: 40, label: "Delivery (40%)" },
+    { pct: 30, label: "Final payment (30%)" },
+  ],
+  "40-30-30": [
+    { pct: 40, label: "Deposit (40%)" },
+    { pct: 30, label: "Delivery (30%)" },
+    { pct: 30, label: "Final payment (30%)" },
+  ],
 }
 
 /** Build milestone rows from a percentage preset with exact whole-cent remainder on the final row. */
@@ -158,12 +169,12 @@ export function milestonePresetRows(
   const totalCents = Math.max(0, Math.round(Number(totalAmount || 0) * 100))
   const weights = PRESET_WEIGHTS[preset]
   let remaining = totalCents
-  return weights.map((pct, index) => {
+  return weights.map(({ pct, label }, index) => {
     const isLast = index === weights.length - 1
     const partCents = isLast ? remaining : Math.floor((totalCents * pct) / 100)
     remaining -= partCents
     return {
-      title: weights.length === 1 ? "Full payment (100%)" : `Instalment ${index + 1} (${pct}%)`,
+      title: label,
       amount: (partCents / 100).toFixed(2),
       expectedInvoiceMonth: defaultMonth,
       expectedInvoiceYear: defaultYear,
@@ -218,6 +229,63 @@ export function summarizeMilestonesByAccount(
 
 export type ProductTotal = { id: string; productName?: string | null; description: string; totalPrice: string }
 
+function stripMarkdownLine(raw: string): string {
+  const firstLine =
+    raw
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .find(Boolean) ?? raw.trim()
+  let clean = firstLine
+    .replace(/^#{1,6}\s+/, "")
+    .replace(/^(?:[-*+]|\d+\.)\s+/, "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/__(.+?)__/g, "$1")
+    .replace(/\*(.+?)\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim()
+  if (clean.length >= 2 && clean.startsWith('"') && clean.endsWith('"')) {
+    clean = clean.slice(1, -1).trim()
+  }
+  return clean
+}
+
+function truncateClean(text: string, maxLen: number): string {
+  if (text.length <= maxLen) return text
+  const slice = text.slice(0, maxLen - 1)
+  const lastSpace = slice.lastIndexOf(" ")
+  const cut = lastSpace >= Math.floor(maxLen * 0.6) ? slice.slice(0, lastSpace) : slice
+  return `${cut.trimEnd()}…`
+}
+
+/** Concise, Markdown-free milestone display/seed title truncated on word boundaries. */
+export function formatMilestoneTitle(raw: string, maxLen = 64): string {
+  return truncateClean(stripMarkdownLine(raw), maxLen)
+}
+
+/** Clean default title when seeding payment milestones from Funnel BOM items. */
+export function defaultBomMilestoneTitle(
+  product: { productName?: string | null; description: string },
+  index: number,
+  total: number
+): string {
+  const label = conciseProductLabel(product, 48)
+  if (total === 1) {
+    return label ? formatMilestoneTitle(`Full payment — ${label}`, 64) : "Full payment (100%)"
+  }
+  return label ? formatMilestoneTitle(`Milestone ${index + 1} — ${label}`, 64) : `Milestone ${index + 1}`
+}
+
+/** Clean split milestone title that never chains repeated Part/instalment suffixes. */
+export function splitMilestoneTitle(baseTitle: string, part: 1 | 2): string {
+  const cleaned = formatMilestoneTitle(baseTitle, 120)
+    .replace(/\s*(?:[—-]\s*(?:part|instalment)\s*\d+|\(\s*(?:part|instalment)\s*\d+\s*\))\s*$/i, "")
+    .trim()
+  const base = truncateClean(cleaned, 48).replace(/…$/, "").trim()
+  return `${base || "Milestone"} — Part ${part}`
+}
+
 /** Concise 1-line title for a Deal Scope or billing product row, preferring catalog name. */
 export function conciseProductLabel(
   product: { productName?: string | null; description: string },
@@ -225,15 +293,7 @@ export function conciseProductLabel(
 ): string {
   const catalogName = product.productName?.trim()
   if (catalogName) return catalogName
-  const firstLine =
-    product.description
-      .split(/\r?\n/)
-      .map(line => line.trim())
-      .find(Boolean) ?? product.description.trim()
-  let clean = firstLine.replace(/\s+/g, " ").trim()
-  if (clean.length >= 2 && clean.startsWith('"') && clean.endsWith('"')) {
-    clean = clean.slice(1, -1).trim()
-  }
+  const clean = stripMarkdownLine(product.description)
   if (clean.length <= maxLen) return clean
   return `${clean.slice(0, maxLen - 1).trimEnd()}…`
 }

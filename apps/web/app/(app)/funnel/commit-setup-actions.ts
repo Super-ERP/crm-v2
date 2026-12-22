@@ -1,8 +1,8 @@
 'use server'
-import { and, asc, eq, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { withTenant } from '@/lib/actions'
 import { PERMISSIONS } from '@/lib/permissions'
-import { accounts, tenantSettings, funnels, opportunities, paymentMilestones, quotations } from '@/db/schema'
+import { accounts, tenantSettings, funnels, opportunities, paymentMilestones, persons, quotations } from '@/db/schema'
 import { assertFunnelCodeAccess, availableProjectCodes, assignFunnelProjectCode, sharedProjectCodeImpact, renameSharedProjectCode } from '@/server/services/project-code-assignment'
 import type { ProjectCodeChoice } from '@/lib/commit-stage'
 import { canEnterProjectCodes } from '@/lib/project-code-permissions'
@@ -10,7 +10,7 @@ import { runAction } from '@/lib/action-result'
 import { revalidatePath } from 'next/cache'
 import { quoteNet } from '@/server/services/value'
 import { listFunnelProducts } from '@/server/services/funnel-products'
-import { buildStageGate, type StageGate } from '@/lib/stage-gate'
+import { buildStageGate, type CustomFunnelField, type StageGate } from '@/lib/stage-gate'
 import { listProjectNatures } from '@/lib/lookups'
 import type { StageWonQuotation } from './stage-advance-dialog'
 import { getAccountFamily } from '@/server/services/account-family'
@@ -23,6 +23,138 @@ export type StageAdvanceContext = {
   wonQuotation: StageWonQuotation | null
   eligibleWonQuotations: StageWonQuotation[]
   pendingRevisionQuote: { id: string; quoteNumber: string } | null
+}
+
+export type StageMissingFieldsData = {
+  funnelId: string
+  opportunityId: string
+  opportunityName: string
+  currency: string
+  estimatedAmount: string
+  expectedCloseDate: string
+  primaryPersonId: string
+  projectNatures: string[]
+  procurementStage: string
+  negotiationDone: boolean
+  negotiationDate: string
+  expectedInvoiceMonth: string
+  expectedInvoiceYear: string
+  projectYear: string
+  awardDate: string
+  purchaseOrderNumber: string
+  contract: string
+  customFields: Record<string, string>
+  opportunity: {
+    vision: string
+    pain: string
+    value: string
+    control: string
+    ownerContactId: string
+    ownerBudgetLimit: string
+    estimatedBudget: string
+    estimatedCloseDate: string
+    powerSponsorContactId: string
+    powerSponsorBudgetLimit: string
+  }
+  contacts: Array<{ id: string; label: string }>
+  projectNaturesCatalog: Array<{ code: string; name: string }>
+  customFieldDefs: CustomFunnelField[]
+}
+
+/** Loads current Funnel + parent Opportunity fields so missing stage gate items can be completed inline. */
+export async function getStageMissingFieldsData(funnelId: string): Promise<StageMissingFieldsData> {
+  return withTenant(PERMISSIONS.STAGE_ADVANCE, async (tx, ctx) => {
+    const funnel = await assertFunnelCodeAccess(tx, ctx, funnelId, { lock: false })
+    const [containerRows, settingsRows, family, projectNaturesCatalog] = await Promise.all([
+      tx
+        .select({
+          id: opportunities.id,
+          name: opportunities.name,
+          vision: opportunities.vision,
+          pain: opportunities.pain,
+          value: opportunities.value,
+          control: opportunities.control,
+          ownerContactId: opportunities.ownerContactId,
+          ownerBudgetLimit: opportunities.ownerBudgetLimit,
+          estimatedBudget: opportunities.estimatedBudget,
+          estimatedCloseDate: opportunities.estimatedCloseDate,
+          powerSponsorContactId: opportunities.powerSponsorContactId,
+          powerSponsorBudgetLimit: opportunities.powerSponsorBudgetLimit,
+        })
+        .from(opportunities)
+        .where(and(eq(opportunities.id, funnel.opportunityId), isNull(opportunities.deletedAt)))
+        .limit(1),
+      tx
+        .select({ customFunnelFields: tenantSettings.customFunnelFields })
+        .from(tenantSettings)
+        .where(eq(tenantSettings.organizationId, ctx.tenantId))
+        .limit(1),
+      getAccountFamily(tx, ctx.tenantId, funnel.accountId),
+      listProjectNatures(),
+    ])
+    const accountIds = family?.allAccountIds ?? [funnel.accountId]
+    const contactRows = await tx
+      .select({
+        id: persons.id,
+        firstName: persons.firstName,
+        lastName: persons.lastName,
+        title: persons.title,
+      })
+      .from(persons)
+      .where(and(eq(persons.tenantId, ctx.tenantId), inArray(persons.accountId, accountIds), isNull(persons.deletedAt)))
+      .orderBy(asc(persons.firstName), asc(persons.lastName))
+
+    const container = containerRows[0]
+    const rawCustom = (funnel.customFields ?? {}) as Record<string, unknown>
+    const customFields: Record<string, string> = {}
+    for (const [key, val] of Object.entries(rawCustom)) {
+      customFields[key] = val == null ? "" : String(val)
+    }
+    const existingNatures = funnel.projectNatures?.length
+      ? funnel.projectNatures
+      : funnel.projectNatureCode
+        ? [funnel.projectNatureCode]
+        : []
+
+    return {
+      funnelId: funnel.id,
+      opportunityId: container?.id ?? funnel.opportunityId,
+      opportunityName: container?.name ?? "",
+      currency: funnel.currency,
+      estimatedAmount: funnel.estimatedAmount ?? "",
+      expectedCloseDate: funnel.expectedCloseDate ?? "",
+      primaryPersonId: funnel.primaryPersonId ?? "",
+      projectNatures: existingNatures,
+      procurementStage: funnel.procurementStage ?? "",
+      negotiationDone: !!funnel.negotiationDone,
+      negotiationDate: funnel.negotiationDate ?? "",
+      expectedInvoiceMonth: funnel.expectedInvoiceMonth ?? "",
+      expectedInvoiceYear: funnel.expectedInvoiceYear != null ? String(funnel.expectedInvoiceYear) : "",
+      projectYear: funnel.projectYear != null ? String(funnel.projectYear) : "",
+      awardDate: funnel.awardDate ?? "",
+      purchaseOrderNumber: funnel.purchaseOrderNumber ?? "",
+      contract: funnel.contract ?? "",
+      customFields,
+      opportunity: {
+        vision: container?.vision ?? "",
+        pain: container?.pain ?? "",
+        value: container?.value ?? "",
+        control: container?.control ?? "",
+        ownerContactId: container?.ownerContactId ?? "",
+        ownerBudgetLimit: container?.ownerBudgetLimit ?? "",
+        estimatedBudget: container?.estimatedBudget ?? "",
+        estimatedCloseDate: container?.estimatedCloseDate ?? "",
+        powerSponsorContactId: container?.powerSponsorContactId ?? "",
+        powerSponsorBudgetLimit: container?.powerSponsorBudgetLimit ?? "",
+      },
+      contacts: contactRows.map((c) => {
+        const name = [c.firstName, c.lastName].filter(Boolean).join(" ").trim() || "Unnamed contact"
+        return { id: c.id, label: c.title ? `${name} — ${c.title}` : name }
+      }),
+      projectNaturesCatalog,
+      customFieldDefs: settingsRows[0]?.customFunnelFields ?? [],
+    }
+  })
 }
 
 /** Loads the live stage entry gate and Won-route quotation context for Kanban stage moves. */

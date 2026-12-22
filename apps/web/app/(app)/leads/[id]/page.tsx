@@ -6,6 +6,7 @@ import { notFound } from "next/navigation"
 
 import { PageBody } from "@/components/page-header"
 import { RecordPageHeader } from "@/components/record-page-header"
+import { InlineTitle } from "@/components/inline-field"
 import { StatusBadge } from "@/components/status-badge"
 import { Badge } from "@/components/ui/badge"
 import { buildFunnelSteps, buildLeadSteps } from "@/components/stage-progress"
@@ -16,7 +17,7 @@ import { formatDate } from "@/lib/format"
 import { approvalLinkRequest } from "@/lib/approval-links"
 import { canOpenRecord } from "@/lib/record-link-access"
 import { pageLinkAccess } from "@/server/services/record-link-access"
-import { getLead } from "../actions"
+import { getLead, updateLead } from "../actions"
 import { getLatestLeadConversionForLead, listLeadConversionApprovals } from "../../approvals/lead-conversion-actions"
 import { LeadConversionStatus } from "../../approvals/lead-conversion-cards"
 import { LeadDetailActions } from "./lead-detail-actions"
@@ -58,8 +59,6 @@ export default async function LeadDetailPage({
   ]
 
   const leadInformation: LeadDetailSection["fields"] = [
-    { label: "Name", value: lead.name, editKey: "name" },
-    { label: "Status", value: STATUS_LABEL[lead.status] ?? lead.status },
     {
       label: "Email",
       editKey: "email",
@@ -76,7 +75,7 @@ export default async function LeadDetailPage({
       ),
     },
     { label: "Source", value: lead.source ?? "—", editKey: "source" },
-    { label: "Pipeline", value: funnelName ?? "—" },
+    ...(funnelName ? [{ label: "Pipeline", value: funnelName }] : []),
     ...(lead.convertedOpportunityId ? [{label: "Converted Opportunity", value: convertedOpportunityLabel ?
       <Link key="converted-opportunity" href={`/opportunities/${lead.convertedOpportunityId}`} className="link">{convertedOpportunityLabel}</Link> : "Unavailable"}] : []),
     { label: "Created", value: formatDate(lead.createdAt) },
@@ -111,6 +110,15 @@ export default async function LeadDetailPage({
     !!lead.convertedAccountId ||
     !!lead.convertedPersonId ||
     !!lead.convertedOpportunityId
+  const canInlineRename =
+    ctx.can(PERMISSIONS.LEAD_UPDATE) &&
+    lead.status !== "converted" &&
+    lead.status !== "disqualified"
+
+  async function renameLead(next: string) {
+    "use server"
+    return updateLead(id, { ...record, name: next })
+  }
 
   // When the lead has its own pipeline stage, render a funnel progress below
   // the lead-status progress. Stages come from the already-loaded pipelines
@@ -150,6 +158,14 @@ export default async function LeadDetailPage({
             { label: lead.name },
           ]}
           title={lead.name}
+          titleSlot={
+            <InlineTitle
+              value={lead.name}
+              editable={canInlineRename}
+              label="lead name"
+              onSave={renameLead}
+            />
+          }
           badges={
             <>
               <StatusBadge
@@ -161,15 +177,6 @@ export default async function LeadDetailPage({
                   {stageName}
                 </Badge>
               ) : null}
-            </>
-          }
-          meta={
-            <>
-              {lead.companyName ? (
-                <span className="font-medium text-foreground/80">{lead.companyName}</span>
-              ) : null}
-              {lead.email ? <span>{lead.email}</span> : null}
-              {lead.source ? <span>Source: {lead.source}</span> : null}
             </>
           }
         />

@@ -208,7 +208,7 @@ describe("Funnel direct-edit responsiveness invariants", () => {
       "utf8"
     )
     expect(funnelBody).not.toContain("quickSaving")
-    expect(funnelBody).toContain("const canDirectEdit = props.canEdit && !editor.saving")
+    expect(funnelBody).toContain("const canDirectEdit = props.canEdit")
     expect(funnelBody).toContain("saveQueueRef")
 
     const enqueueBlock = funnelBody.slice(
@@ -243,8 +243,18 @@ describe("Funnel direct-edit responsiveness invariants", () => {
     const zeroEffectFiles = [
       "app/(app)/funnel/[id]/funnel-detail-body.tsx",
       "components/draft-fields.tsx",
+      "components/inline-field.tsx",
+      "components/missing-stage-fields-form.tsx",
+      "hooks/use-direct-record.ts",
       "components/phone-input.tsx",
       "components/location-fields.tsx",
+      "app/(app)/accounts/[id]/account-type-badge.tsx",
+      "app/(app)/accounts/[id]/account-detail-body.tsx",
+      "app/(app)/leads/[id]/lead-detail-body.tsx",
+      "app/(app)/persons/[id]/person-detail-body.tsx",
+      "app/(app)/opportunities/[id]/opportunity-detail-body.tsx",
+      "app/(app)/products/product-detail-body.tsx",
+      "app/(app)/payment-milestones/payment-milestone-detail-body.tsx",
       "components/notification-bell.tsx",
       "app/(app)/funnel/stage-advance-dialog.tsx",
       "app/(app)/quotations/mark-won-dialog.tsx",

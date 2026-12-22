@@ -2,10 +2,9 @@
 
 import * as React from "react"
 import { useRecordTab } from "@/hooks/use-record-tab"
-import { useRecordEditor } from "@/hooks/use-record-editor"
+import { useDirectRecord } from "@/hooks/use-direct-record"
 import { RecordHeaderActions } from "@/components/record-header-actions"
-import { DraftField } from "@/components/draft-fields"
-import { RecordPhoneField } from "@/components/record-phone-field"
+import { InlinePhoneField, InlineTextField } from "@/components/inline-field"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 
@@ -130,10 +129,12 @@ export function LeadDetailBody({
     router.refresh()
   }
 
-  const editor = useRecordEditor<LeadInput>({ initial: initialRecord, onSave: draft => updateLead(leadId, draft) })
-  const record = editor.record
-  const saveField = editor.stage
-  const workflowInteractive = interactive && !editor.editing && !editor.saving
+  const direct = useDirectRecord<LeadInput>({
+    initial: initialRecord,
+    onSave: (draft) => updateLead(leadId, draft),
+  })
+  const record = direct.record
+  const workflowInteractive = interactive && !direct.saving
 
   async function changeFunnelStage(stageId: string) {
     if (!workflowInteractive) return
@@ -156,19 +157,27 @@ export function LeadDetailBody({
     : null
 
   return (
-    <fieldset key={editor.session} disabled={editor.saving} className="grid min-w-0 gap-4 lg:grid-cols-3 lg:items-start" onInputCapture={editor.markDirty}>
+    <div className="grid min-w-0 gap-4 lg:grid-cols-3 lg:items-start">
       {/* Left column — details + conversion links */}
       <DetailAside>
         <Card>
-          <DetailCardHeader kind="lead" eyebrow="Lead" actions={<RecordHeaderActions canEdit={interactive} editing={editor.editing} saving={editor.saving} onEdit={editor.start} onSave={editor.save} onCancel={editor.cancel} voidTarget={canVoid ? { type: "lead", id: leadId } : undefined} />} />
-          {editor.error ? <p role="alert" className="px-6 text-sm text-destructive">{editor.error}</p> : null}
+          <DetailCardHeader
+            kind="lead"
+            eyebrow="Lead"
+            actions={
+              <RecordHeaderActions
+                canEdit={interactive}
+                saving={direct.saving}
+                voidTarget={canVoid ? { type: "lead", id: leadId } : undefined}
+              />
+            }
+          />
+          {direct.error ? <p role="alert" className="px-6 text-sm text-destructive">{direct.error}</p> : null}
           <CardContent className="grid gap-5 text-sm">
             {sections.map((section) => (
               <FieldSection key={section.title} title={section.title}>
                 {section.fields.map((d) => {
-                  // Terminal (converted/disqualified) leads are locked, like
-                  // the status path above.
-                  const key = interactive && editor.editing ? d.editKey : undefined
+                  const key = interactive ? d.editKey : undefined
                   return (
                     <FieldRow key={d.label} label={d.label}>
                       {!key ? (
@@ -178,22 +187,32 @@ export function LeadDetailBody({
                           d.value
                         )
                       ) : key === "phone" ? (
-                        <RecordPhoneField
+                        <InlinePhoneField
                           value={record.phone}
-                          onChange={(next) => saveField({ phone: next || null })}
+                          editable={interactive}
+                          onSave={(next) => direct.savePatch({ phone: next })}
+                        />
+                      ) : key === "email" ? (
+                        <InlineTextField
+                          value={record.email ?? ""}
+                          type="email"
+                          label="email"
+                          href={record.email ? `mailto:${record.email}` : undefined}
+                          allowEmpty={false}
+                          editable={interactive}
+                          onSave={(next) => direct.savePatch({ email: next })}
                         />
                       ) : (
-                        <DraftField
+                        <InlineTextField
                           value={record[key] ?? ""}
                           label={d.label.toLowerCase()}
-                          onChange={(next) => {
-                            // Keep invalid drafts so Save can surface server validation.
-                            if (key === "name" || key === "email") {
-                              saveField({ [key]: next })
-                              return
-                            }
-                            saveField({ [key]: next || null })
-                          }}
+                          allowEmpty={key !== "name"}
+                          editable={interactive}
+                          onSave={(next) =>
+                            direct.savePatch(
+                              key === "name" ? { name: next } : { [key]: next || null }
+                            )
+                          }
                         />
                       )}
                     </FieldRow>
@@ -248,7 +267,7 @@ export function LeadDetailBody({
         {workflowActions ? <Card>
           <CardHeader><CardTitle className="text-base">Workflow actions</CardTitle></CardHeader>
           <CardContent className="grid min-w-0 gap-3">
-            {editor.editing ? <p className="text-sm text-muted-foreground">Save or cancel record changes to use workflow actions.</p> : workflowActions}
+            {workflowActions}
           </CardContent>
         </Card> : null}
         <Card>
@@ -310,6 +329,6 @@ export function LeadDetailBody({
           </TabsContent>
         </TabsCard>
       </div>
-    </fieldset>
+    </div>
   )
 }

@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react"
 import Link from "next/link"
 import { ChevronDownIcon, CircleCheckIcon } from "lucide-react"
 import { formatDate, formatMoney } from "@/lib/format"
+import { formatMilestoneTitle } from "@/lib/billing-schedule"
 import { StatusBadge } from "./status-badge"
 import { Button } from "./ui/button"
 import { DataTable } from "./data-table"
@@ -21,7 +22,9 @@ export function PaymentMilestoneTable({rows,currency,lines=[],actions,rowDetails
   const columns: ColumnDef<PaymentMilestoneTableRow>[] = [
     {accessorKey:'title',header:'Milestone',cell:({row:{original:row}})=>{
       const open=expanded.includes(row.id)||expandedId===row.id
-      return <div className="flex min-w-0 items-center gap-1">{linkRecords?<Link href={`/payment-milestones/${row.id}`} className="link min-w-0 font-medium">{row.title}</Link>:<span className="min-w-0">{row.title}</span>}{row.description||row.dueDate||rowDetails?<Button variant="ghost" size="icon-sm" className="shrink-0" disabled={expandedId===row.id} aria-label={`${open?'Hide':'Show'} details for ${row.title}`} aria-expanded={open} onClick={()=>setExpanded(ids=>open?ids.filter(id=>id!==row.id):[...ids,row.id])}><ChevronDownIcon className={`size-3.5 ${open?'rotate-180':''}`}/></Button>:null}</div>
+      const cleanTitle=formatMilestoneTitle(row.title)
+      const fullTitle=cleanTitle!==row.title?row.title:undefined
+      return <div className="flex min-w-0 items-center gap-1">{linkRecords?<Link href={`/payment-milestones/${row.id}`} className="link min-w-0 font-medium" title={fullTitle}>{cleanTitle}</Link>:<span className="min-w-0" title={fullTitle}>{cleanTitle}</span>}{row.description||row.dueDate||rowDetails?<Button variant="ghost" size="icon-sm" className="shrink-0" disabled={expandedId===row.id} aria-label={`${open?'Hide':'Show'} details for ${cleanTitle}`} aria-expanded={open} onClick={()=>setExpanded(ids=>open?ids.filter(id=>id!==row.id):[...ids,row.id])}><ChevronDownIcon className={`size-3.5 ${open?'rotate-180':''}`}/></Button>:null}</div>
     }},
     ...(showSource ? [{id:'quotationItemDescription',accessorFn:(row:PaymentMilestoneTableRow)=>lines.find(line=>line.id===row.quotationLineItemId)?.description||row.quotationItemDescription||'Whole quotation',header:'Quotation item',cell:({row:{original:row},getValue}: import('@tanstack/react-table').CellContext<PaymentMilestoneTableRow,unknown>)=><div className="whitespace-normal text-muted-foreground">{String(getValue())}{row.quoteNumber&&row.quotationId?<div className="mt-1 text-xs"><Link className="link" href={`/quotations/${row.quotationId}?tab=milestones`}>{row.quoteNumber}</Link></div>:null}</div>}] : []),
     {id:'expectedInvoice',accessorFn:row=>row.expectedInvoiceMonth&&row.expectedInvoiceYear?`${row.expectedInvoiceYear}-${String(['January','February','March','April','May','June','July','August','September','October','November','December'].indexOf(row.expectedInvoiceMonth)+1).padStart(2,'0')}`:'',header:'Expected invoice',cell:({row:{original:row}})=> <span className="whitespace-nowrap">{row.expectedInvoiceMonth&&row.expectedInvoiceYear?`${row.expectedInvoiceMonth} ${row.expectedInvoiceYear}`:'Not set'}</span>},

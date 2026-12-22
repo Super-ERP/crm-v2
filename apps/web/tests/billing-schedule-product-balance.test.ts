@@ -40,19 +40,17 @@ describe("payment plan editor optional product link", () => {
     expect(html).toContain("Whole deal (no product)")
   })
 
-  it('offers "Whole deal (flexible)" and does not flag a row without a product', () => {
+  it("omits the per-row product selector since milestones come from the BOM", () => {
     const html = render([row("m1", "Deposit", "110000.00", null)])
-    expect(html).toContain("Whole deal (flexible)")
+    expect(html).not.toContain("Product (optional)")
+    expect(html).not.toContain('aria-label="Billing row 1 product"')
     expect(html).not.toContain("Pick a product")
-    const trigger = html.match(/<button[^>]*aria-label="Billing row 1 product"[^>]*>/)?.[0] ?? ""
-    expect(trigger).not.toMatch(/aria-invalid="true"/)
   })
 
-  it("locked rows keep an editable product picker while other fields stay read-only", () => {
+  it("keeps locked invoiced rows read-only without exposing a product picker", () => {
     const html = render([row("m1", "Imported", "10000.00", null, "invoiced"), row("m2", "PS", "100000.00", "ps")])
-    const trigger = html.match(/<button[^>]*aria-label="Billing row 1 product"[^>]*>/)?.[0] ?? ""
-    expect(trigger).not.toBe("")
-    expect(trigger).not.toMatch(/\sdisabled(=|\s|>)|data-disabled/)
+    expect(html).not.toContain("Product (optional)")
+    expect(html).not.toContain('aria-label="Billing row 1 product"')
     expect(html).toMatch(/<input[^>]*aria-label="Billing row 1 title"[^>]*disabled/)
   })
 

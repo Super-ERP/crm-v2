@@ -6,18 +6,13 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {} }) }))
 vi.mock("@/components/command-palette", () => ({ usePermissions: () => ({ has: () => true }) }))
-vi.mock("@/hooks/use-record-editor", () => ({
-  useRecordEditor: ({ initial }: { initial: object }) => ({
+vi.mock("@/hooks/use-direct-record", () => ({
+  useDirectRecord: ({ initial }: { initial: object }) => ({
     record: initial,
-    editing: false,
     saving: false,
-    session: 0,
+    pendingCount: 0,
     error: "",
-    stage() {},
-    start() {},
-    save() {},
-    cancel() {},
-    markDirty() {},
+    savePatch: vi.fn().mockResolvedValue(true),
   }),
 }))
 vi.mock("@/components/record-void-button", () => ({ RecordVoidButton: () => null }))
@@ -164,5 +159,23 @@ describe("Detail page breadcrumb coverage", () => {
       }
     }
     expect(missing).toEqual([])
+  })
+
+  it("ensures no detail page or QuotationForm passes duplicate meta= subtitle to RecordPageHeader", () => {
+    const appDir = path.resolve(process.cwd(), "app/(app)")
+    const detailPages = findDetailPages(appDir)
+    const files = [
+      ...detailPages,
+      path.resolve(process.cwd(), "app/(app)/project-codes/view/page.tsx"),
+      path.resolve(process.cwd(), "app/(app)/leads/[id]/convert/page.tsx"),
+      path.resolve(process.cwd(), "app/(app)/quotations/quotation-form.tsx"),
+    ]
+    const withMeta = files
+      .filter((file) => {
+        const source = fs.readFileSync(file, "utf8")
+        return /<RecordPageHeader[\s\S]*?\/>/.test(source) && /<RecordPageHeader[\s\S]*?\bmeta\s*=[\s\S]*?\/>/.test(source)
+      })
+      .map((file) => path.relative(process.cwd(), file))
+    expect(withMeta).toEqual([])
   })
 })

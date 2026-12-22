@@ -265,37 +265,41 @@ export function QuotationBomSelector({
             <table className="w-full border-collapse text-sm">
               <thead>
                 <tr className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
-                  <th className="w-8 py-2 pr-2 pl-3 font-medium">#</th>
-                  <th className="py-2 pr-2 font-medium">Item</th>
-                  {fallbackHasSubaccounts ? <th className="py-2 pr-2 font-medium">Subaccount</th> : null}
-                  <th className="w-16 py-2 pr-2 font-medium">UOM</th>
-                  <th className="w-20 py-2 pr-2 text-right font-medium">Qty</th>
-                  <th className="w-28 py-2 pr-2 text-right font-medium">
+                  <th className="w-10 py-3 pl-4 pr-2 font-medium">#</th>
+                  <th className="min-w-[18rem] px-3.5 py-3 font-medium">Item</th>
+                  {fallbackHasSubaccounts ? <th className="whitespace-nowrap px-3.5 py-3 font-medium">Subaccount</th> : null}
+                  <th className="whitespace-nowrap px-3.5 py-3 font-medium">UOM</th>
+                  <th className="whitespace-nowrap px-4 py-3 text-right font-medium">Qty</th>
+                  <th className="whitespace-nowrap px-4 py-3 text-right font-medium">
                     Unit price{taxInclusive ? " (incl. tax)" : ""}
                   </th>
                   {hasAnyDiscount ? (
-                    <th className="w-28 py-2 pr-2 text-right font-medium">Discount</th>
+                    <th className="whitespace-nowrap px-4 py-3 text-right font-medium">Discount</th>
                   ) : null}
-                  <th className="w-28 py-2 pr-3 text-right font-medium">Amount (excl. tax)</th>
+                  <th className="whitespace-nowrap py-3 pl-4 pr-4 text-right font-medium">Amount (excl. tax)</th>
                 </tr>
               </thead>
               <tbody>
                 {fallbackLines!.map((line, i) => (
-                  <tr key={line.id} className="border-b last:border-0 align-top">
-                    <td className="py-2.5 pr-2 pl-3 text-muted-foreground tabular-nums">{i + 1}</td>
-                    <td className="py-2.5 pr-2">
-                      <QuotationDescription value={line.description} className="text-sm" />
+                  <tr key={line.id} className="border-b last:border-0 align-top transition-colors hover:bg-muted/20">
+                    <td className="py-3.5 pl-4 pr-2 text-muted-foreground tabular-nums">{i + 1}</td>
+                    <td className="min-w-[18rem] px-3.5 py-3.5">
+                      <QuotationDescription value={line.description} className="text-sm leading-relaxed" />
                     </td>
                     {fallbackHasSubaccounts ? (
-                      <td className="py-2.5 pr-2 text-muted-foreground">{line.accountName || "—"}</td>
+                      <td className="whitespace-nowrap px-3.5 py-3.5 text-muted-foreground">{line.accountName || "—"}</td>
                     ) : null}
-                    <td className="py-2.5 pr-2 text-muted-foreground">{line.uom || "—"}</td>
-                    <td className="py-2.5 pr-2 text-right tabular-nums">{formatQuantity(line.quantity)}</td>
-                    <td className="py-2.5 pr-2 text-right tabular-nums">{formatMoney(line.unitPrice, currency)}</td>
+                    <td className="whitespace-nowrap px-3.5 py-3.5 text-muted-foreground">{line.uom || "—"}</td>
+                    <td className="whitespace-nowrap px-4 py-3.5 text-right tabular-nums">{formatQuantity(line.quantity)}</td>
+                    <td className="whitespace-nowrap px-4 py-3.5 text-right tabular-nums">{formatMoney(line.unitPrice, currency)}</td>
                     {hasAnyDiscount ? (
-                      <td className="py-2.5 pr-2 text-right tabular-nums">{formatMoney(line.discountAmount, currency)}</td>
+                      <td className="whitespace-nowrap px-4 py-3.5 text-right tabular-nums">
+                        {Number(line.discountAmount || 0) > 0
+                          ? formatMoney(line.discountAmount, currency)
+                          : "—"}
+                      </td>
                     ) : null}
-                    <td className="py-2.5 pr-3 text-right font-medium tabular-nums">
+                    <td className="whitespace-nowrap py-3.5 pl-4 pr-4 text-right font-medium tabular-nums">
                       {formatMoney(line.lineSubtotal, currency)}
                     </td>
                   </tr>
@@ -309,7 +313,7 @@ export function QuotationBomSelector({
               <thead>
                 <tr className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                   {showCheckboxes ? (
-                    <th className="w-10 py-2 pl-3 pr-1">
+                    <th className="w-11 py-3 pl-4 pr-2">
                       <Checkbox
                         aria-label="Select all BOM items"
                         checked={allChecked}
@@ -318,18 +322,18 @@ export function QuotationBomSelector({
                       />
                     </th>
                   ) : null}
-                  <th className="w-8 py-2 pr-2 pl-2 font-medium">#</th>
-                  <th className="py-2 pr-2 font-medium">Item</th>
-                  {hasSubaccounts ? <th className="py-2 pr-2 font-medium">Subaccount</th> : null}
-                  <th className="w-16 py-2 pr-2 font-medium">UOM</th>
-                  <th className="w-20 py-2 pr-2 text-right font-medium">Qty</th>
-                  <th className="w-28 py-2 pr-2 text-right font-medium">
+                  <th className={showCheckboxes ? "w-10 py-3 pl-2 pr-2 font-medium" : "w-10 py-3 pl-4 pr-2 font-medium"}>#</th>
+                  <th className="min-w-[18rem] px-3.5 py-3 font-medium">Item</th>
+                  {hasSubaccounts ? <th className="whitespace-nowrap px-3.5 py-3 font-medium">Subaccount</th> : null}
+                  <th className="whitespace-nowrap px-3.5 py-3 font-medium">UOM</th>
+                  <th className="whitespace-nowrap px-4 py-3 text-right font-medium">Qty</th>
+                  <th className="whitespace-nowrap px-4 py-3 text-right font-medium">
                     Unit price{taxInclusive ? " (incl. tax)" : ""}
                   </th>
                   {hasAnyDiscount ? (
-                    <th className="w-28 py-2 pr-2 text-right font-medium">Discount</th>
+                    <th className="whitespace-nowrap px-4 py-3 text-right font-medium">Discount</th>
                   ) : null}
-                  <th className="w-28 py-2 pr-3 text-right font-medium">Amount (excl. tax)</th>
+                  <th className="whitespace-nowrap py-3 pl-4 pr-4 text-right font-medium">Amount (excl. tax)</th>
                 </tr>
               </thead>
               <tbody>
@@ -343,10 +347,10 @@ export function QuotationBomSelector({
                   return (
                     <tr
                       key={item.id}
-                      className={`border-b last:border-0 align-top ${editable && !isChecked ? "opacity-55" : ""}`}
+                      className={`border-b last:border-0 align-top transition-colors hover:bg-muted/20 ${editable && !isChecked ? "opacity-55" : ""}`}
                     >
                       {showCheckboxes ? (
-                        <td className="py-2.5 pl-3 pr-1">
+                        <td className="py-3.5 pl-4 pr-2">
                           <Checkbox
                             aria-label={`Include ${conciseProductLabel({ productName: item.productName, description: effectiveDescription })}`}
                             checked={isChecked}
@@ -354,10 +358,10 @@ export function QuotationBomSelector({
                           />
                         </td>
                       ) : null}
-                      <td className="py-2.5 pr-2 pl-2 text-muted-foreground tabular-nums">{i + 1}</td>
-                      <td className="py-2.5 pr-2">
+                      <td className={showCheckboxes ? "py-3.5 pl-2 pr-2 text-muted-foreground tabular-nums" : "py-3.5 pl-4 pr-2 text-muted-foreground tabular-nums"}>{i + 1}</td>
+                      <td className="min-w-[18rem] px-3.5 py-3.5">
                         {canEditDescription ? (
-                          <div className="min-w-[16rem]">
+                          <div className="min-w-[18rem]">
                             <QuotationDescriptionEditor
                               value={effectiveDescription}
                               onChange={(next) => onDescriptionChange?.(item.id, next)}
@@ -367,9 +371,9 @@ export function QuotationBomSelector({
                             />
                           </div>
                         ) : (
-                          <QuotationDescription value={effectiveDescription} className="text-sm font-medium text-foreground" />
+                          <QuotationDescription value={effectiveDescription} className="text-sm font-medium leading-relaxed text-foreground" />
                         )}
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           {item.productName && item.productName !== effectiveDescription ? (
                             <span className="text-xs text-muted-foreground">{item.productName}</span>
                           ) : null}
@@ -381,21 +385,21 @@ export function QuotationBomSelector({
                         </div>
                       </td>
                       {hasSubaccounts ? (
-                        <td className="py-2.5 pr-2 text-muted-foreground">{item.accountName || "—"}</td>
+                        <td className="whitespace-nowrap px-3.5 py-3.5 text-muted-foreground">{item.accountName || "—"}</td>
                       ) : null}
-                      <td className="py-2.5 pr-2 text-muted-foreground">{item.uom || "—"}</td>
-                      <td className="py-2.5 pr-2 text-right tabular-nums">{formatQuantity(item.quantity)}</td>
-                      <td className="py-2.5 pr-2 text-right tabular-nums">
+                      <td className="whitespace-nowrap px-3.5 py-3.5 text-muted-foreground">{item.uom || "—"}</td>
+                      <td className="whitespace-nowrap px-4 py-3.5 text-right tabular-nums">{formatQuantity(item.quantity)}</td>
+                      <td className="whitespace-nowrap px-4 py-3.5 text-right tabular-nums">
                         {formatMoney(item.unitPrice, currency)}
                       </td>
                       {hasAnyDiscount ? (
-                        <td className="py-2.5 pr-2 text-right tabular-nums">
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right tabular-nums">
                           {Number(item.discountAmount || 0) > 0
                             ? formatMoney(item.discountAmount, currency)
                             : "—"}
                         </td>
                       ) : null}
-                      <td className="py-2.5 pr-3 text-right font-medium tabular-nums">
+                      <td className="whitespace-nowrap py-3.5 pl-4 pr-4 text-right font-medium tabular-nums">
                         {formatMoney(item.totalPrice || net.toFixed(2), currency)}
                       </td>
                     </tr>

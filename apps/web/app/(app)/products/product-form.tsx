@@ -27,6 +27,7 @@ import {
   FormLabel,
   FormMessage,
 } from "@/components/ui/form"
+import { Combobox } from "@/components/ui/combobox"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Button } from "@/components/ui/button"
@@ -41,8 +42,6 @@ import {
 import { createProduct, updateProduct, type ProductRow } from "./actions"
 import { DEFAULT_CURRENCIES } from "@/lib/tenant-defaults"
 import type { ProductCategory } from "@/app/(app)/settings/constants"
-
-const NONE = "__none__"
 
 const schema = z.object({
   name: z.string().trim().min(1, "Name is required"),
@@ -67,11 +66,11 @@ type FormValues = z.infer<typeof schema>
 function defaults(product?: ProductRow, currencies: string[] = DEFAULT_CURRENCIES): FormValues {
   return {
     name: product?.name ?? "",
-    productCode: product?.productCode ?? NONE,
+    productCode: product?.productCode ?? "",
     subcategory: product?.subcategory ?? "",
     uom: product?.uom ?? "",
     currency: product?.currency ?? currencies[0] ?? "MYR",
-    standardPrice: product?.standardPrice ?? "0",
+    standardPrice: product?.standardPrice ?? "",
     description: product?.description ?? "",
     isActive: product?.isActive ?? true,
   }
@@ -97,7 +96,7 @@ export function ProductForm(props: ProductFormProps) {
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
       {props.trigger ? <DialogTrigger render={props.trigger as React.ReactElement} /> : null}
-      <DialogContent size="wide">
+      <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>{editing ? "Edit product" : "New product"}</DialogTitle>
         </DialogHeader>
@@ -138,30 +137,37 @@ function ProductFormInner({
   // a stale value stays selectable.
   const codeItems = React.useMemo(() => {
     const items = [
-      { value: NONE, label: "None" },
+      { value: "", label: "None" },
       ...productCodes.map((c) => ({ value: c.code, label: `${c.code} · ${c.name}` })),
     ]
     const current = product?.productCode
-    if (current && !items.some((c) => c.value === current))
+    if (current && !items.some((c) => c.value === current)) {
       items.push({ value: current, label: current })
+    }
     return items
   }, [productCodes, product?.productCode])
 
   const subcategoryItems = React.useMemo(() => {
     const category = productCodes.find((candidate) => candidate.code === selectedProductCode)
     const items = [
-      { value: NONE, label: "None" },
+      { value: "", label: "None" },
       ...(category?.subcategories ?? []).map((subcategory) => ({
         value: subcategory.code,
         label: `${subcategory.code} · ${subcategory.name}`,
       })),
     ]
     const current = product?.subcategory
-    if (current && !items.some((item) => item.value === current)) {
+    if (
+      current &&
+      selectedProductCode === product?.productCode &&
+      !items.some((item) => item.value === current)
+    ) {
       items.push({ value: current, label: current })
     }
     return items
-  }, [productCodes, product?.subcategory, selectedProductCode])
+  }, [productCodes, product?.productCode, product?.subcategory, selectedProductCode])
+
+  const hasSubcategories = subcategoryItems.length > 1
 
   // Include the product's stored currency even if it's no longer in the
   // tenant picklist so a stale value stays selectable.
@@ -174,18 +180,12 @@ function ProductFormInner({
   async function onSubmit(values: FormValues) {
     const payload = {
       name: values.name,
-      productCode:
-        values.productCode && values.productCode !== NONE
-          ? values.productCode
-          : null,
-      subcategory:
-        values.subcategory && values.subcategory !== NONE
-          ? values.subcategory
-          : null,
-      uom: values.uom || null,
+      productCode: values.productCode?.trim() || null,
+      subcategory: values.subcategory?.trim() || null,
+      uom: values.uom?.trim() || null,
       currency: values.currency.toUpperCase(),
       standardPrice: values.standardPrice || "0",
-      description: values.description || null,
+      description: values.description?.trim() || null,
       isActive: values.isActive,
     }
     setBusy(true)
@@ -209,201 +209,190 @@ function ProductFormInner({
 
   return (
     <>
-        <DialogHeader>
-          <DialogTitle>{editing ? "Edit product" : "New product"}</DialogTitle>
-        </DialogHeader>
+      <Form {...form}>
+        <form
+          id={formId}
+          onSubmit={form.handleSubmit(onSubmit)}
+          className={DIALOG_FORM_BODY_CLASS}
+        >
+          <FormField
+            control={form.control}
+            name="name"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel required>Product name</FormLabel>
+                <FormControl>
+                  <Input
+                    autoFocus
+                    placeholder="e.g. Coaching – Business Intelligence"
+                    {...field}
+                  />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
 
-        <Form {...form}>
-          <form
-            id={formId}
-            onSubmit={form.handleSubmit(onSubmit)}
-            className={DIALOG_FORM_BODY_CLASS}
-          >
-            <section className="grid gap-4 rounded-lg border bg-muted/20 p-4">
-              <h3 className="text-base font-medium">Basics</h3>
-              <FormField
-                control={form.control}
-                name="name"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel required>Product name</FormLabel>
-                    <FormControl>
-                      <Input placeholder="Coaching – Business Intelligence" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="description"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Description</FormLabel>
-                    <FormControl>
-                      <Textarea rows={3} placeholder="Scope, deliverables, or notes for sales reps…" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-            </section>
-
-            <section className="grid gap-4 rounded-lg border bg-muted/20 p-4">
-              <h3 className="text-base font-medium">Classification</h3>
-              <div className="grid gap-4 sm:grid-cols-2">
-              <FormField
-                control={form.control}
-                name="productCode"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{CRM_TERMS.productCategory}</FormLabel>
-                    <Select
-                      value={field.value}
-                      onValueChange={(value) => {
-                        field.onChange(value || NONE)
-                        form.setValue("subcategory", NONE, { shouldDirty: true })
-                      }}
-                      items={codeItems}
-                    >
-                      <FormControl>
-                        <SelectTrigger width="full">
-                          <SelectValue placeholder="Select a product category" />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        {codeItems.map((item) => (
-                          <SelectItem key={item.value} value={item.value}>
-                            {item.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="subcategory"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{CRM_TERMS.productSubcategory}</FormLabel>
-                    <Select
-                      value={field.value || NONE}
-                      onValueChange={field.onChange}
-                      items={subcategoryItems}
-                      disabled={subcategoryItems.length === 1}
-                    >
-                      <FormControl>
-                        <SelectTrigger width="full">
-                          <SelectValue placeholder="Select a product subcategory" />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        {subcategoryItems.map((item) => (
-                          <SelectItem key={item.value} value={item.value}>
-                            {item.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              </div>
-            </section>
-
-            <section className="grid gap-4 rounded-lg border bg-muted/20 p-4">
-              <h3 className="text-base font-medium">Pricing</h3>
-              <div className="grid gap-4 sm:grid-cols-3">
-              <FormField
-                control={form.control}
-                name="uom"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{CRM_TERMS.unitOfMeasure}</FormLabel>
-                    <FormControl>
-                      <Input placeholder="Day" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="currency"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel required>Currency</FormLabel>
-                    <Select
-                      value={field.value}
-                      onValueChange={field.onChange}
-                      items={currencyItems.map((c) => ({ value: c, label: c }))}
-                    >
-                      <FormControl>
-                        <SelectTrigger width="full">
-                          <SelectValue placeholder="Pick a currency…" />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        {currencyItems.map((c) => (
-                          <SelectItem key={c} value={c}>
-                            {c}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="standardPrice"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel required>Standard price</FormLabel>
-                    <FormControl>
-                      <Input type="number" step="0.01" min="0" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              </div>
-            </section>
-
+          <div className="grid gap-4 sm:grid-cols-2">
             <FormField
               control={form.control}
-              name="isActive"
+              name="productCode"
               render={({ field }) => (
-                <FormItem className="flex items-center justify-between rounded-lg border bg-muted/20 p-4">
-                  <div>
-                    <FormLabel>Active</FormLabel>
-                  </div>
+                <FormItem>
+                  <FormLabel>{CRM_TERMS.productCategory}</FormLabel>
                   <FormControl>
-                    <Switch
-                      className="w-8 shrink-0"
-                      checked={field.value}
-                      onCheckedChange={field.onChange}
+                    <Combobox
+                      value={field.value ?? ""}
+                      onChange={(value) => {
+                        field.onChange(value)
+                        form.setValue("subcategory", "", { shouldDirty: true })
+                      }}
+                      options={codeItems}
+                      placeholder="Select category…"
+                      searchPlaceholder="Search categories…"
+                      emptyMessage="No categories found."
                     />
                   </FormControl>
+                  <FormMessage />
                 </FormItem>
               )}
             />
-          </form>
-        </Form>
+            <FormField
+              control={form.control}
+              name="subcategory"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{CRM_TERMS.productSubcategory}</FormLabel>
+                  <FormControl>
+                    <Combobox
+                      value={field.value ?? ""}
+                      onChange={field.onChange}
+                      options={subcategoryItems}
+                      disabled={!selectedProductCode || !hasSubcategories}
+                      placeholder={
+                        !selectedProductCode
+                          ? "Pick a category first"
+                          : hasSubcategories
+                            ? "Optional"
+                            : "No subcategories"
+                      }
+                      searchPlaceholder="Search subcategories…"
+                      emptyMessage="No subcategories found."
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </div>
 
-        <DialogFooter>
-          <DialogClose render={<Button type="button" variant="outline" disabled={busy} />}>
-            Cancel
-          </DialogClose>
-          <Button type="submit" form={formId} disabled={busy}>
-            {busy ? "Saving…" : editing ? "Save" : "Create product"}
-          </Button>
-        </DialogFooter>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <FormField
+              control={form.control}
+              name="currency"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel required>Currency</FormLabel>
+                  <Select
+                    value={field.value}
+                    onValueChange={field.onChange}
+                    items={currencyItems.map((c) => ({ value: c, label: c }))}
+                  >
+                    <FormControl>
+                      <SelectTrigger width="full">
+                        <SelectValue placeholder="Currency…" />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      {currencyItems.map((c) => (
+                        <SelectItem key={c} value={c}>
+                          {c}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="standardPrice"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel required>Standard price</FormLabel>
+                  <FormControl>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      placeholder="0.00"
+                      {...field}
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="uom"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{CRM_TERMS.unitOfMeasure}</FormLabel>
+                  <FormControl>
+                    <Input placeholder="Day, Month, Unit…" {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </div>
+
+          <FormField
+            control={form.control}
+            name="description"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Description</FormLabel>
+                <FormControl>
+                  <Textarea
+                    rows={3}
+                    placeholder="Scope or deliverables…"
+                    {...field}
+                  />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name="isActive"
+            render={({ field }) => (
+              <FormItem className="flex flex-row items-center justify-between gap-2 border-t pt-3">
+                <FormLabel className="font-normal">Active</FormLabel>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+              </FormItem>
+            )}
+          />
+        </form>
+      </Form>
+
+      <DialogFooter>
+        <DialogClose render={<Button type="button" variant="outline" disabled={busy} />}>
+          Cancel
+        </DialogClose>
+        <Button type="submit" form={formId} disabled={busy}>
+          {busy ? "Saving…" : editing ? "Save changes" : "Create product"}
+        </Button>
+      </DialogFooter>
     </>
   )
 }

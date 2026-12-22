@@ -53,6 +53,8 @@ export function Combobox({
   onSearchChange,
   filterLocally = true,
   statusMessage,
+  variant = "default",
+  trigger,
 }: {
   value: string | null | undefined
   onChange: (value: string) => void
@@ -71,6 +73,10 @@ export function Combobox({
   statusMessage?: string
   filterLocally?: boolean
   onSearchChange?: (query: string) => void
+  /** Visual style: "ghost" renders a borderless click-to-edit property trigger. */
+  variant?: "default" | "ghost"
+  /** Optional custom trigger element (used when pairing a link with an edit trigger). */
+  trigger?: React.ReactElement
   "aria-label"?: string
   "aria-describedby"?: string
   "aria-required"?: React.AriaAttributes["aria-required"]
@@ -97,33 +103,43 @@ export function Combobox({
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger
         render={
-          <Button
-            id={id}
-            type="button"
-            variant="outline"
-            role="combobox"
-            aria-expanded={open}
-            aria-label={ariaLabel}
-            aria-invalid={ariaInvalid}
-            aria-required={ariaRequired}
-            aria-describedby={ariaDescribedBy}
-            disabled={disabled}
-            className={cn(
-              "h-8 min-w-0 w-full justify-between gap-1.5 px-2.5 font-normal aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20",
-              !selected && "text-muted-foreground",
-              className
-            )}
-          >
-            <span className="min-w-0 flex-1 truncate text-left" title={selected?.label}>
-              {selected ? selected.label : placeholder}
-            </span>
-            <ChevronsUpDownIcon className="size-4 shrink-0 text-muted-foreground" />
-          </Button>
+          trigger ?? (
+            <Button
+              id={id}
+              type="button"
+              variant={variant === "ghost" ? "ghost" : "outline"}
+              role="combobox"
+              aria-expanded={open}
+              aria-label={ariaLabel}
+              aria-invalid={ariaInvalid}
+              aria-required={ariaRequired}
+              aria-describedby={ariaDescribedBy}
+              disabled={disabled}
+              className={cn(
+                variant === "ghost"
+                  ? "group/combo -mx-2 h-auto min-h-7 w-[calc(100%+1rem)] justify-between gap-1.5 rounded-md border border-transparent bg-transparent px-2 py-0.5 text-left text-sm font-normal shadow-none hover:bg-muted/60 focus-visible:bg-muted/60 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:bg-transparent dark:hover:bg-muted/50"
+                  : "h-8 min-w-0 w-full justify-between gap-1.5 px-2.5 font-normal aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20",
+                !selected && "text-muted-foreground",
+                className
+              )}
+            >
+              <span className={cn("min-w-0 flex-1 text-left", variant === "ghost" ? "break-words" : "truncate")} title={selected?.label}>
+                {selected ? selected.label : placeholder}
+              </span>
+              <ChevronsUpDownIcon
+                className={cn(
+                  "size-3.5 shrink-0 text-muted-foreground",
+                  variant === "ghost" &&
+                    "opacity-0 transition-opacity group-hover/combo:opacity-100 group-focus-visible/combo:opacity-100 data-[open]:opacity-100"
+                )}
+              />
+            </Button>
+          )
         }
       />
       <PopoverContent
         align="start"
-        className="w-(--anchor-width) p-0"
+        className={cn(trigger ? "w-64 p-0" : "w-(--anchor-width) min-w-48 p-0")}
       >
         <Command shouldFilter={filterLocally}>
           <CommandInput
