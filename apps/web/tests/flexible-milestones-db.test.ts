@@ -216,10 +216,7 @@ describe.skipIf(!url)("JIE-22 flexible milestones, per-row lock & 3-way equality
       const forbidden = await revertMilestoneInvoiced(m1.id, "Mistaken click")
       expect(forbidden.ok).toBe(false)
       runtime.ctx = ctx
-      const blockedDoc = await revertMilestoneInvoiced(m1.id, "Mistaken click")
-      expect(blockedDoc.ok).toBe(false)
-      await pg`UPDATE finance_docs SET status = 'cancelled' WHERE milestone_id = ${m1.id}`
-      const reverted = await revertMilestoneInvoiced(m1.id, "Cancelled invoice allows revert")
+      const reverted = await revertMilestoneInvoiced(m1.id, "Revert invoiced milestone in clean CRM")
       expect(reverted.ok).toBe(true)
     })
     expect((await pg`SELECT status::text FROM payment_milestones WHERE id = ${m1.id}`)[0].status).toBe("pending_invoicing")

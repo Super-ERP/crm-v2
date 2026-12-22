@@ -6,8 +6,6 @@ import {
   accounts,
   funnels,
   funnelStageHistory,
-  intercompanyDealParties,
-  intercompanyDeals,
   leads,
   member,
   opportunities,
@@ -25,10 +23,6 @@ import type { ServerContext } from "@/lib/server-context"
 
 const moduleState = vi.hoisted(() => ({
   map: {
-    projects: false,
-    salesOrders: false,
-    finance: false,
-    forecast: false,
     audit: false,
     advancedRoles: false,
     documentation: false,
@@ -278,26 +272,6 @@ describe("module-owned nested API readers", () => {
     }
   })
 
-  it("does not query or return intercompany parties from the funnel list", async () => {
-    const tx = tableTx([
-      [funnels, [[{ id: "funnel-1", name: "Deal" }], [{ count: 1 }]]],
-      [intercompanyDealParties, [[{
-        funnelId: "funnel-1",
-        partnerEntityId: "partner-secret",
-        partnerName: "Secret partner",
-        shareType: "percent",
-        shareValue: "40",
-        currency: "MYR",
-        manualFxRate: null,
-      }]]],
-    ])
-
-    const result = await funnelsList(tx, ctx, { limit: 50, offset: 0 })
-
-    expect(result.rows[0]?.parties).toEqual([])
-    expect((tx.select as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(2)
-  })
-
   it("returns typed soft-deleted quotation history for funnel revision actions", async () => {
     const deletedAt = new Date("2026-08-18T00:00:00Z")
     const tx = tableTx([
@@ -309,7 +283,6 @@ describe("module-owned nested API readers", () => {
         currentStageId: "stage-1",
         pipelineId: "pipeline-1",
         primaryPersonId: null,
-        isIntercompany: false,
       }]]],
       [accounts, [[{ name: "Acme" }]]],
       [opportunities, [[{ id: "opportunity-1" }]]],
@@ -490,25 +463,9 @@ describe("module-owned nested API readers", () => {
         currentStageId: "stage-1",
         pipelineId: "pipeline-1",
         primaryPersonId: null,
-        isIntercompany: true,
       }]]],
       [accounts, [[{ name: "Acme" }]]],
       [opportunities, [[{ id: "opportunity-1" }]]],
-      [intercompanyDealParties, [[{
-        funnelId: "funnel-1",
-        partnerEntityId: "partner-secret",
-        partnerName: "Secret partner",
-        shareType: "percent",
-        shareValue: "40",
-        currency: "MYR",
-        manualFxRate: null,
-      }]]],
-      [intercompanyDeals, [[{
-        partnerEntityId: "partner-secret",
-        response: "accepted",
-        reason: null,
-        respondedAt: new Date("2026-01-01"),
-      }]]],
       [member, [[{ name: "Owner" }]]],
       [pipelineStages, [[{ id: "stage-1", name: "Open" }], [{ id: "stage-1", name: "Open" }]]],
       [quotations, [[]]],

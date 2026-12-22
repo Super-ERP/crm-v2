@@ -7,6 +7,7 @@ vi.mock("@/db", () => ({
 import {
   canAllowUnreleasedModules,
   createDeploymentControlService,
+  createPostgresDeploymentControlPersistence,
   type DeploymentControlPersistence,
   type DeploymentSettings,
 } from "@/lib/deployment-control"
@@ -146,7 +147,7 @@ describe("local deployment control service", () => {
     })
   })
 
-  it("enforces module release ceiling and dependency closure", async () => {
+  it("enforces module release ceiling", async () => {
     const prodService = createDeploymentControlService({
       persistence: new MemoryPersistence(),
       allowUnreleased: () => false,
@@ -157,7 +158,7 @@ describe("local deployment control service", () => {
         serviceMode: "active",
         maintenanceMessage: null,
         seatLimit: null,
-        moduleIds: ["projects", "advancedRoles"],
+        moduleIds: ["audit", "advancedRoles"],
         expectedRevision: 1,
       })
     ).rejects.toThrow(/Unreleased module\(s\) cannot be enabled in production/)
@@ -166,31 +167,15 @@ describe("local deployment control service", () => {
       persistence: new MemoryPersistence(),
       allowUnreleased: () => true,
     })
-    await expect(
-      stagingService.updateDeploymentSettings({
-        actorUserId: "master-1",
-        serviceMode: "active",
-        maintenanceMessage: null,
-        seatLimit: null,
-        moduleIds: ["salesOrders"],
-        expectedRevision: 1,
-      })
-    ).rejects.toThrow(/dependencies/i)
-
     const updated = await stagingService.updateDeploymentSettings({
       actorUserId: "master-1",
       serviceMode: "active",
       maintenanceMessage: null,
       seatLimit: null,
-      moduleIds: ["finance", "salesOrders", "projects", "documentation"],
+      moduleIds: ["audit", "documentation"],
       expectedRevision: 1,
     })
-    expect(updated.moduleIds).toEqual([
-      "projects",
-      "salesOrders",
-      "finance",
-      "documentation",
-    ])
+    expect(updated.moduleIds).toEqual(["audit", "documentation"])
   })
 
   it("validates seat limit bounds and message length", async () => {
@@ -240,17 +225,38 @@ describe("local deployment control service", () => {
     expect(canAllowUnreleasedModules()).toBe(true)
   })
 
-  it("auto-enables dependencies and cascades disable cleanly in module-registry helpers", () => {
+  it("toggles modules cleanly in module-registry helpers", () => {
     const allowedAll = getAllowedModuleMap(true)
-    const enabledFinance = toggleModuleWithDependencies([], "finance", true, allowedAll)
-    expect(enabledFinance).toEqual(["projects", "salesOrders", "finance"])
+    const enabledAudit = toggleModuleWithDependencies([], "audit", true, allowedAll)
+    expect(enabledAudit).toEqual(["audit"])
 
-    const disabledProjects = toggleModuleWithDependencies(
-      enabledFinance,
-      "projects",
+    const disabledAudit = toggleModuleWithDependencies(
+      enabledAudit,
+      "audit",
       false,
       allowedAll
     )
-    expect(disabledProjects).toEqual([])
+    expect(disabledAudit).toEqual([])
+  })
+
+  it("ignores retired module ids in stored deployment_settings rows", async () => {
+    const persistence = createPostgresDeploymentControlPersistence({
+      execute: vi.fn(async () => [
+        {
+          service_mode: "active",
+          maintenance_message: null,
+          seat_limit: null,
+          module_ids: ["projects", "salesOrders", "finance", "forecast", "advancedRoles", "documentation"],
+          revision: 3,
+          updated_by: null,
+          updated_at: "2026-12-07T00:00:00.000Z",
+        },
+      ]),
+    } as never)
+
+    await expect(persistence.getSettings()).resolves.toMatchObject({
+      moduleIds: ["advancedRoles", "documentation"],
+      revision: 3,
+    })
   })
 })

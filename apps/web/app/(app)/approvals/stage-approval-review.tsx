@@ -13,7 +13,8 @@ import {Label} from "@/components/ui/label"
 import {AlertDialog,AlertDialogAction,AlertDialogCancel,AlertDialogContent,AlertDialogDescription,AlertDialogFooter,AlertDialogHeader,AlertDialogTitle,AlertDialogTrigger} from "@/components/ui/alert-dialog"
 import {AttachmentList} from "@/components/attachments/attachment-upload"
 import {listEntityAttachments,type AttachmentRow} from "@/app/(app)/_shared/attachment-actions"
-import {decideApprovalAction,type ApprovalRow} from "./actions"
+import {type ApprovalRow} from "./actions"
+import {decideStageApproval} from "@/lib/api-v2/client"
 import {ApprovalReviewFrame,ApprovalRequestMetadata,ApprovalSection,ApprovalOutcome} from "./approval-review-parts"
 function Attachments({ requestId }: { requestId: string }) {
   const [open, setOpen] = React.useState(false)
@@ -95,24 +96,25 @@ function DecisionDialog({
 
   function submit() {
     startTransition(async () => {
-      const res = await decideApprovalAction({
-        requestId: row.id,
-        decision,
-        note: note.trim() || undefined,
-      })
-      if (!res.ok) {
-        showActionError(res)
-        return
+      try {
+        const data = await decideStageApproval<{ status?: string; message?: string }>(row.id, {
+          decision: approve ? "approve" : "reject",
+          ...(note.trim() ? { note: note.trim() } : {}),
+        })
+        const message = data.message || (approve ? "Stage change approved" : "Stage change rejected")
+        if (data.status === "obsolete") {
+          toast.info(message)
+        } else {
+          toast.success(message)
+        }
+        setOpen(false)
+        router.refresh()
+      } catch (err) {
+        showActionError({
+          ok: false,
+          error: err instanceof Error ? err.message : "Could not save decision.",
+        })
       }
-      // An approve can resolve as "obsolete" when the funnel already moved past
-      // the requested stage — surface that neutrally rather than as a success.
-      if (res.data.status === "obsolete") {
-        toast.info(res.data.message)
-      } else {
-        toast.success(res.data.message)
-      }
-      setOpen(false)
-      router.refresh()
     })
   }
 
@@ -170,17 +172,19 @@ function CancelDialog({ row }: { row: ApprovalRow }) {
 
   function submit() {
     startTransition(async () => {
-      const res = await decideApprovalAction({
-        requestId: row.id,
-        decision: "cancelled",
-      })
-      if (!res.ok) {
-        showActionError(res)
-        return
+      try {
+        const data = await decideStageApproval<{ status?: string; message?: string }>(row.id, {
+          decision: "cancel",
+        })
+        toast.success(data.message || "Request cancelled")
+        setOpen(false)
+        router.refresh()
+      } catch (err) {
+        showActionError({
+          ok: false,
+          error: err instanceof Error ? err.message : "Could not cancel request.",
+        })
       }
-      toast.success(res.data.message)
-      setOpen(false)
-      router.refresh()
     })
   }
 

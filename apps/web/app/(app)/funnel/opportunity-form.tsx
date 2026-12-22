@@ -190,8 +190,6 @@ export function OpportunityForm({
       recognizedPercent: null,
       projectYear: values.projectYear ? Number(values.projectYear) : null,
       description: values.description || null,
-      isIntercompany: false,
-      parties: [],
       customFields: {},
     })
     if (!res.ok) {

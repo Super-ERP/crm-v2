@@ -13,10 +13,10 @@ import {
 } from "@/components/ui/select"
 
 /** Never infer a deal from reader ordering, even for an Account's empty related lists. */
-export function FunnelCreateAction({ funnels, accountId, kind, billToAccountId }: {
+export function FunnelCreateAction({ funnels, kind, billToAccountId }: {
   funnels: Array<{funnelId: string; name: string}>
-  accountId: string
-  kind: "project" | "quotation"
+  accountId?: string
+  kind: "quotation"
   billToAccountId?: string
 }) {
   const id = useId()
@@ -24,9 +24,7 @@ export function FunnelCreateAction({ funnels, accountId, kind, billToAccountId }
   const funnel = funnels.find(row => row.funnelId === selected)
   const items = funnels.map(row => ({ value: row.funnelId, label: row.name }))
   const href = funnel
-    ? kind === "project"
-      ? `/projects?new=1&funnelId=${funnel.funnelId}&accountId=${accountId}`
-      : `/quotations/new?funnelId=${funnel.funnelId}${billToAccountId ? `&billToAccountId=${billToAccountId}` : ""}`
+    ? `/quotations/new?funnelId=${funnel.funnelId}${billToAccountId ? `&billToAccountId=${billToAccountId}` : ""}`
     : null
   return <div className="flex flex-wrap items-end gap-2 text-left">
     <div className="grid min-w-0 max-w-full gap-1 text-xs">

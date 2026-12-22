@@ -173,7 +173,9 @@ type SettingsRow = {
 
 function parseSettingsRow(row: SettingsRow): DeploymentSettings {
   const serviceMode = ServiceModeSchema.parse(row.service_mode)
-  const moduleIds = z.array(ModuleIdSchema).parse(row.module_ids ?? [])
+  const moduleIds = z
+    .array(ModuleIdSchema)
+    .parse((row.module_ids ?? []).filter((id) => MODULE_IDS.includes(id as ModuleId)))
   const revision = Number(row.revision)
   if (!Number.isSafeInteger(revision) || revision < 1) {
     throw new Error("Stored deployment settings revision is invalid")

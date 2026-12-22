@@ -208,7 +208,7 @@ describe("Platform Admin actions & maintenance boundary", () => {
       serviceMode: "active",
       maintenanceMessage: null,
       seatLimit: null,
-      moduleIds: ["projects", "advancedRoles"],
+      moduleIds: ["audit", "advancedRoles"],
       expectedRevision: 1,
     })
     expect(blockedUnreleased.ok).toBe(false)
@@ -216,20 +216,6 @@ describe("Platform Admin actions & maintenance boundary", () => {
       expect(blockedUnreleased.error).toMatch(
         /Unreleased module\(s\) cannot be enabled in production/i
       )
-    }
-
-    // Broken dependency graph fails even in staging with ALLOW_UNRELEASED_MODULES=true.
-    vi.stubEnv("DEPLOYMENT_ENV", "staging")
-    const brokenDeps = await savePlatformSettings({
-      serviceMode: "active",
-      maintenanceMessage: null,
-      seatLimit: null,
-      moduleIds: ["salesOrders"],
-      expectedRevision: 1,
-    })
-    expect(brokenDeps.ok).toBe(false)
-    if (!brokenDeps.ok) {
-      expect(brokenDeps.error).toMatch(/dependencies/i)
     }
   })
 

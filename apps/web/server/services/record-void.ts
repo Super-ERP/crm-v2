@@ -9,7 +9,6 @@ import { validateVoidDecision } from '@/lib/funnel-void'
 import { loadVoidRecord,canRequestRecordVoid } from './record-void-registry'
 import { canManageAllRecords } from '@/lib/access-scope'
 import { getSalesVoidImpact,executeSalesVoid } from './record-void-sales'
-import { getFinanceVoidImpact,executeFinanceVoid } from './record-void-finance'
 import { lockRecordVoidGraph } from './record-void-lock'
 import { writeAudit } from '@/server/audit'
 import { enqueueNotification, enqueueNotificationsForMembers, lookupMemberName } from '@/server/services/notifications'
@@ -26,7 +25,7 @@ export async function activeVoidMembers(tx:Tx,ctx:ServerContext) {
  where m.organization_id=${ctx.tenantId} and mp.status='active' group by m.id`)
  return rows.map(row=>{const permissions=new Set(row.keys);return {...ctx,memberId:row.id,isSuperadmin:false,permissions,can:(key:string)=>permissions.has(key)} as ServerContext})
 }
-const INVOICED_PARENT_COLUMN={funnel:'funnel_id',quotation:'quotation_id',project:'project_id'} as const
+const INVOICED_PARENT_COLUMN={funnel:'funnel_id',quotation:'quotation_id'} as const
 async function hasLinkedInvoicedMilestones(tx:Tx,tenantId:string,target:VoidTarget):Promise<boolean> {
  if(!(target.type in INVOICED_PARENT_COLUMN))return false
  const column=sql.identifier(INVOICED_PARENT_COLUMN[target.type as keyof typeof INVOICED_PARENT_COLUMN])
@@ -44,13 +43,12 @@ export async function getRecordVoidImpact(tx:Tx,ctx:ServerContext,target:VoidTar
  // Permission requirements belong to the eventual reviewer, not the salesperson.
  // Execution adapters still enforce the real reviewer's reversal capability.
  const previewCtx={...ctx,can:(key:string)=>key==='finance.reverse'||ctx.can(key)}
- const adapter=(target.type==='finance_doc'||target.type==='sales_order')?getFinanceVoidImpact:getSalesVoidImpact
- const impact=await adapter(tx,previewCtx,target)
+ const impact=await getSalesVoidImpact(tx,previewCtx,target)
  const invoicedCascade=await hasLinkedInvoicedMilestones(tx,ctx.tenantId,target)
- const requiresFinance = (target.type==='finance_doc'&&loaded.data.status!=='draft') ||
+ const requiresFinance =
  invoicedCascade ||
  (target.type==='payment_milestone'&&(loaded.data.status==='invoiced'||!!loaded.data.invoice_number||!!loaded.data.invoice_date||!!loaded.data.so_number)) ||
- (target.type==='contract_year'&&loaded.data.status==='invoiced') || (target.type==='deal_cost'&&!!loaded.data.po_number)
+ (target.type==='contract_year'&&loaded.data.status==='invoiced')
  if(requiresFinance)impact.effects.push('Requires an authorised financial reversal reviewer. No external payment or refund is executed by this action.')
  const fingerprint=createHash('sha256').update(JSON.stringify({type:target.type,data:semanticVoidData(loaded.data),blockers:impact.blockers,effects:impact.effects})).digest('hex')
  const monetary=voidMonetaryAmount(target.type,loaded.data,loaded.record.currency??null)
@@ -60,10 +58,8 @@ export async function canReviewRecordVoid(tx:Tx,ctx:ServerContext,target:VoidTar
  if((!ctx.memberId&&!ctx.isSuperadmin)||(!ctx.isSuperadmin&&!ctx.can('record.void.approve')))return false
  try {
   const {data}=await loadVoidRecord(tx,ctx,target,'review',allowInactive)
-  if(target.type==='sales_order'&&!ctx.isSuperadmin&&!ctx.can('sales_order.approve'))return false
-  if(target.type==='finance_doc'&&!ctx.isSuperadmin&&!ctx.can('finance.manage'))return false
   const invoicedCascade=await hasLinkedInvoicedMilestones(tx,ctx.tenantId,target)
-  if((target.type==='finance_doc'&&data.status!=='draft'||invoicedCascade||target.type==='payment_milestone'&&(data.status==='invoiced'||data.invoice_number||data.invoice_date||data.so_number)||target.type==='contract_year'&&data.status==='invoiced'||target.type==='deal_cost'&&data.po_number)&&!ctx.isSuperadmin&&!ctx.can('finance.reverse'))return false
+  if((invoicedCascade||target.type==='payment_milestone'&&(data.status==='invoiced'||data.invoice_number||data.invoice_date||data.so_number)||target.type==='contract_year'&&data.status==='invoiced')&&!ctx.isSuperadmin&&!ctx.can('finance.reverse'))return false
   return true
  } catch { return false }
 }
@@ -83,8 +79,7 @@ export async function requestRecordVoid(tx:Tx,ctx:ServerContext,input:unknown,ou
  if(!eligibleReviewerIds.length) {
   if(await canReviewRecordVoid(tx,ctx,value.target)) {
    if(value.target.type==='payment_milestone')throw new Error('Payment milestones can no longer be voided on their own.')
-   if(value.target.type==='finance_doc'||value.target.type==='sales_order')await executeFinanceVoid(tx,ctx,value.target,value.reason)
-   else await executeSalesVoid(tx,ctx,value.target,value.reason)
+   await executeSalesVoid(tx,ctx,value.target,value.reason)
    const [request]=await tx.insert(recordVoidRequests).values({tenantId:ctx.tenantId,entityType:value.target.type,entityId:value.target.id,requesterMemberId:ctx.memberId,reason:value.reason,impact,status:'approved',decidedByMemberId:ctx.memberId,decidedAt:new Date(),decisionNote:'Direct void (sole eligible reviewer)'}).returning({id:recordVoidRequests.id})
    await writeAudit(tx,ctx,{action:'record.void_completed',entityType:'record_void_request',entityId:request.id,before:impact,after:{target:value.target,reason:value.reason,soloReviewerFallback:true}})
    return {requestId:request.id,completedDirectly:true}
@@ -136,8 +131,7 @@ export async function decideRecordVoid(tx:Tx,ctx:ServerContext,input:{requestId:
   if(!requester||!canRequestRecordVoid(requester,target.type))throw new Error('Requester is no longer active or authorised. Reject this request.')
   await loadVoidRecord(tx,requester,target,'request')
   if(impact.blockers.length)throw new Error(impact.blockers.map(row=>row.message).join(' '))
-  if(target.type==='finance_doc'||target.type==='sales_order')await executeFinanceVoid(tx,ctx,target,request.reason)
-  else await executeSalesVoid(tx,ctx,target,request.reason)
+  await executeSalesVoid(tx,ctx,target,request.reason)
   await writeAudit(tx,ctx,{action:'record.void_completed',entityType:'record_void_request',entityId:request.id,before:request.impact,after:{target,reason:request.reason,reviewedImpact:impact}})
  }
  await tx.update(recordVoidRequests).set({status:input.approve?'approved':'rejected',decisionNote:note,decidedByMemberId:ctx.memberId??null,decidedAt:new Date()}).where(eq(recordVoidRequests.id,request.id))

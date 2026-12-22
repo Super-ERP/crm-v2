@@ -11,6 +11,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription,DialogFooter } from '@/components/ui/dialog'
 import { DropdownMenu,DropdownMenuTrigger,DropdownMenuContent,DropdownMenuItem,DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { previewRecordVoid,submitRecordVoid,listRelatedVoidRecords } from '@/app/(app)/_shared/record-void-actions'
+import { isCleanVoidEntityType, previewVoidImpact, requestVoid } from '@/lib/api-v2/client'
 import { VOID_ENTITY_LABELS, type VoidTarget,type VoidImpact,type VoidRecord } from '@/lib/record-void'
 import type { RelatedVoidCursor } from '@/server/services/related-void-records'
 
@@ -40,7 +41,11 @@ export function RecordVoidButton({target,allowVoid=true,allowRelated=target.type
  React.useEffect(()=>{
   if(!open)return
   let active=true
-  void previewRecordVoid(JSON.parse(key)).then(value=>{if(active){if(value.ok)setImpact(value.data);else setError(value.error)}}).catch(err=>{if(active)setError(err instanceof Error?err.message:'Unable to preview this record')}).finally(()=>{if(active)setLoading(false)})
+  const nextTarget=JSON.parse(key) as VoidTarget
+  const load=isCleanVoidEntityType(nextTarget.type)
+   ? previewVoidImpact<VoidImpact>({type:nextTarget.type,id:nextTarget.id}).then(data=>({ok:true as const,data}))
+   : previewRecordVoid(nextTarget)
+  void load.then(value=>{if(active){if(value.ok)setImpact(value.data);else setError(value.error)}}).catch(err=>{if(active)setError(err instanceof Error?err.message:'Unable to preview this record')}).finally(()=>{if(active)setLoading(false)})
   return()=>{active=false}
  },[open,key])
  React.useEffect(()=>{
@@ -63,11 +68,16 @@ export function RecordVoidButton({target,allowVoid=true,allowRelated=target.type
   if(!impact||busy||impact.blockers.length>0)return
   setBusy(true);setError('')
   try {
+   if(isCleanVoidEntityType(dialogTarget.type)){
+    await requestVoid({target:{type:dialogTarget.type,id:dialogTarget.id},reason,fingerprint:impact.fingerprint})
+    toast.success('Void request sent for review');setOpen(false);router.push('/approvals?tab=mine');router.refresh()
+    return
+   }
    const result=await submitRecordVoid({target:dialogTarget,reason,fingerprint:impact.fingerprint})
    if(!result.ok){setError(result.error);return}
    if(result.data.completedDirectly){toast.success('Record voided');setOpen(false);router.refresh()}
    else{toast.success('Void request sent for review');setOpen(false);router.push('/approvals?tab=mine');router.refresh()}
-  }catch{setError('Could not submit the request. Reopen to refresh the impact and try again.')}
+  }catch(err){setError(err instanceof Error&&err.message?err.message:'Could not submit the request. Reopen to refresh the impact and try again.')}
   finally{setBusy(false)}
  }
  return <>

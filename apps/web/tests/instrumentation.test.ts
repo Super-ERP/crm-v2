@@ -78,19 +78,6 @@ describe("module image startup invariants", () => {
     }
   })
 
-  it("still rejects dependency-breaking compositions in development", async () => {
-    Object.assign(process.env, { NODE_ENV: "development" })
-    const original = COMPILED_MODULE_MAP.projects
-    COMPILED_MODULE_MAP.projects = false
-    try {
-      await expect(register()).rejects.toThrow(
-        'Module "salesOrders" is compiled but its dependency "projects" is omitted.'
-      )
-    } finally {
-      COMPILED_MODULE_MAP.projects = original
-    }
-  })
-
   it("rejects a standard production image that omits any module", async () => {
     const original = COMPILED_MODULE_MAP.audit
     COMPILED_MODULE_MAP.audit = false

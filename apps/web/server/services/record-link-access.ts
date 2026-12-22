@@ -1,9 +1,8 @@
 import "server-only"
 import { and, eq, inArray, isNull, or } from "drizzle-orm"
 import { runInTenant, type Tx } from "@/db"
-import { accounts, funnels, leads, opportunities, persons, products, projects, quotations } from "@/db/schema"
+import { accounts, funnels, leads, opportunities, persons, products, quotations } from "@/db/schema"
 import { accountReadScope, ownerScope, visibleMemberIds } from "@/lib/access-scope"
-import { getEntitledModuleMap } from "@/lib/modules.server"
 import { PERMISSIONS, type PermissionKey } from "@/lib/permissions"
 import { recordLinkKey, type LinkAccess, type LinkKind, type LinkRequest } from "@/lib/record-link-access"
 import { requireContext, type ServerContext } from "@/lib/server-context"
@@ -16,7 +15,6 @@ const LINK_PERMISSION: Record<LinkKind, PermissionKey> = {
   opportunity: PERMISSIONS.OPPORTUNITY_VIEW,
   funnel: PERMISSIONS.OPPORTUNITY_VIEW,
   quotation: PERMISSIONS.QUOTATION_VIEW,
-  project: PERMISSIONS.PROJECT_VIEW,
   product: PERMISSIONS.PRODUCT_VIEW,
   projectCode: PERMISSIONS.OPPORTUNITY_VIEW,
 }
@@ -43,9 +41,6 @@ async function openableIds(tx: Tx, ctx: ServerContext, kind: LinkKind, ids: stri
       case "quotation":
         return tx.select({ id: quotations.id }).from(quotations).innerJoin(funnels, eq(quotations.funnelId, funnels.id))
           .where(and(inArray(quotations.id, ids), eq(quotations.tenantId, ctx.tenantId), isNull(quotations.deletedAt), ownerScope(funnels.ownerMemberId, visible)))
-      case "project":
-        return tx.select({ id: projects.id }).from(projects)
-          .where(and(inArray(projects.id, ids), eq(projects.tenantId, ctx.tenantId), isNull(projects.deletedAt), ownerScope(projects.ownerMemberId, visible)))
       case "product":
         return tx.select({ id: products.id }).from(products)
           .where(and(inArray(products.id, ids), eq(products.tenantId, ctx.tenantId), isNull(products.deletedAt)))
@@ -72,7 +67,6 @@ export async function recordLinkAccess(tx: Tx, ctx: ServerContext, request: Link
   const visible = await visibleMemberIds(tx, ctx)
   const access: string[] = []
   for (const { kind, ids } of wanted) {
-    if (kind === "project" && !(await getEntitledModuleMap()).projects) continue
     for (const id of await openableIds(tx, ctx, kind, ids, visible)) access.push(recordLinkKey(kind, id))
   }
   return access

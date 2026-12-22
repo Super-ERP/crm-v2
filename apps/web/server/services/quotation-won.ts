@@ -1,5 +1,5 @@
 import "server-only"
-import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm"
 import type { Tx } from "@/db"
 import {
   accounts,
@@ -8,7 +8,6 @@ import {
   funnels,
   paymentMilestones,
   pipelineStages,
-  projects,
   quotations,
   stageApprovalRequests,
   tenantSettings,
@@ -110,7 +109,7 @@ async function milestonePlan(
 ) {
   const rows = await tx.select().from(paymentMilestones).where(and(eq(paymentMilestones.tenantId, ctx.tenantId), eq(paymentMilestones.funnelId, funnelId), isNull(paymentMilestones.deletedAt)))
   const history = rows.length
-    ? await tx.execute<{ id: string }>(sql`select m.id from payment_milestones m where m.funnel_id = ${funnelId} and m.tenant_id = ${ctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))`)
+    ? await tx.execute<{ id: string }>(sql`select m.id from payment_milestones m where m.funnel_id = ${funnelId} and m.tenant_id = ${ctx.tenantId} and m.deleted_at is null and m.status = 'invoiced'`)
     : []
   const historical = new Set(history.map(row => row.id))
   const toMove = rows.filter(row => !historical.has(row.id) && row.quotationId !== quote.id)
@@ -332,7 +331,6 @@ async function linkPartialMilestonesToQuotation(
       and m.funnel_id = ${funnelId}
       and m.deleted_at is null
       and m.status <> 'invoiced'
-      and not exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled')
       and (m.quotation_id is null or q.id is null or q.status <> 'won')
     order by m.sort_order asc, m.created_at asc
   `)
@@ -888,45 +886,21 @@ export async function getUndoWonPreflight(
     where m.quotation_id = ${q.id}
       and m.tenant_id = ${ctx.tenantId}
       and m.deleted_at is null
-      and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))
+      and m.status = 'invoiced'
     order by m.sort_order asc, m.id asc
   `)
   if (lockedQuoteMilestones.length > 0) {
     const recs: VoidBlockerRecord[] = lockedQuoteMilestones.slice(0, 10).map((m) => ({
       id: m.id,
       type: "payment_milestone",
-      label: `${m.title} (${m.status === "invoiced" ? "Invoiced" : "Finance doc"})`,
+      label: `${m.title} (Invoiced)`,
       href: `/payment-milestones/${m.id}`,
     }))
     blockers.push({
       code: "invoiced_milestone",
-      message: `${lockedQuoteMilestones.length} payment milestone(s) on this quotation are invoiced or linked to finance documents. Undo Invoiced or cancel finance documents first.`,
+      message: `${lockedQuoteMilestones.length} payment milestone(s) on this quotation are invoiced. Undo Invoiced first.`,
       records: recs,
       moreCount: Math.max(0, lockedQuoteMilestones.length - 10),
-    })
-  }
-
-  const linkedProjects = await tx
-    .select({ id: projects.id, projectCode: projects.projectCode, name: projects.name })
-    .from(projects)
-    .where(and(
-      eq(projects.tenantId, ctx.tenantId),
-      isNull(projects.deletedAt),
-      remainingWonCount === 0
-        ? or(eq(projects.quotationId, q.id), eq(projects.funnelId, q.funnelId))
-        : eq(projects.quotationId, q.id)
-    ))
-  if (linkedProjects.length > 0) {
-    blockers.push({
-      code: "linked_project",
-      message: `${linkedProjects.length} active Project(s) linked to this quotation or its Funnel. Void the Project first (or use Replace quotation to keep the Project).`,
-      records: linkedProjects.slice(0, 10).map((p) => ({
-        id: p.id,
-        type: "project",
-        label: p.projectCode || p.name,
-        href: `/projects/${p.id}`,
-      })),
-      moreCount: Math.max(0, linkedProjects.length - 10),
     })
   }
 
@@ -939,17 +913,17 @@ export async function getUndoWonPreflight(
         and m.tenant_id = ${ctx.tenantId}
         and m.deleted_at is null
         and (m.quotation_id is null or m.quotation_id <> ${q.id})
-        and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))
+        and m.status = 'invoiced'
       order by m.sort_order asc, m.id asc
     `)
     if (lockedFunnelMilestones.length > 0) {
       blockers.push({
         code: "funnel_invoiced_milestone",
-        message: `${lockedFunnelMilestones.length} other payment milestone(s) on this Funnel are invoiced or linked to finance documents, so Closed Won can’t be undone.`,
+        message: `${lockedFunnelMilestones.length} other payment milestone(s) on this Funnel are invoiced, so Closed Won can’t be undone.`,
         records: lockedFunnelMilestones.slice(0, 10).map((m) => ({
           id: m.id,
           type: "payment_milestone",
-          label: `${m.title} (${m.status === "invoiced" ? "Invoiced" : "Finance doc"})`,
+          label: `${m.title} (Invoiced)`,
           href: `/payment-milestones/${m.id}`,
         })),
         moreCount: Math.max(0, lockedFunnelMilestones.length - 10),
@@ -985,22 +959,11 @@ export async function undoQuotationWon(
   if (q.deletedAt) throw new Error("Quotation not found")
   if (q.status !== "won") throw new Error("Only a Won quotation can have Won undone.")
   await assertNoPendingWonRequest(tx, ctx.tenantId, q.id)
-  const locked = await tx.execute(sql`select 1 from payment_milestones m where m.quotation_id = ${q.id} and m.tenant_id = ${ctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled')) limit 1`)
-  if (locked.length) throw new Error("A payment milestone on this quotation has been invoiced or linked to a finance document, so Won can’t be undone. Undo Invoiced or cancel the finance document first.")
+  const locked = await tx.execute(sql`select 1 from payment_milestones m where m.quotation_id = ${q.id} and m.tenant_id = ${ctx.tenantId} and m.deleted_at is null and m.status = 'invoiced' limit 1`)
+  if (locked.length) throw new Error("A payment milestone on this quotation has been invoiced, so Won can’t be undone. Undo Invoiced first.")
 
   const remainingWon = await listOtherRealised(tx, ctx, q.funnelId, q.id)
   const remainingWonCount = remainingWon.length
-
-  const linkedProject = await tx.select({ id: projects.id }).from(projects)
-    .where(and(
-      eq(projects.tenantId, ctx.tenantId),
-      isNull(projects.deletedAt),
-      remainingWonCount === 0
-        ? or(eq(projects.quotationId, q.id), eq(projects.funnelId, q.funnelId))
-        : eq(projects.quotationId, q.id)
-    ))
-    .limit(1)
-  if (linkedProject.length) throw new Error("A Project is linked to this quotation or its Funnel. Void that Project first (or use Replace quotation), then undo Won.")
 
   const audits = await tx.select({ action: auditLog.action, before: auditLog.before, metadata: auditLog.metadata }).from(auditLog)
     .where(and(eq(auditLog.tenantId, ctx.tenantId), eq(auditLog.entityType, "quotation"), eq(auditLog.entityId, q.id), inArray(auditLog.action, [QUOTATION_WON, LEGACY_ACCEPTANCE_RECORDED])))
@@ -1021,9 +984,9 @@ export async function undoQuotationWon(
   // reopen to 4a so backfilled/legacy Won funnels never stay stuck at Won with 0 Won quotes.
   let target: string | null = null
   if (remainingWonCount === 0 && funnel.status === "won") {
-    const funnelLocked = await tx.execute(sql`select 1 from payment_milestones m where m.funnel_id = ${q.funnelId} and m.tenant_id = ${ctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled')) limit 1`)
+    const funnelLocked = await tx.execute(sql`select 1 from payment_milestones m where m.funnel_id = ${q.funnelId} and m.tenant_id = ${ctx.tenantId} and m.deleted_at is null and m.status = 'invoiced' limit 1`)
     if (funnelLocked.length) {
-      throw new Error("A payment milestone on this Funnel has been invoiced or linked to a finance document, so Closed Won can’t be undone.")
+      throw new Error("A payment milestone on this Funnel has been invoiced, so Closed Won can’t be undone.")
     }
     const [stage4a] = await tx.select({ id: pipelineStages.id }).from(pipelineStages)
       .where(and(eq(pipelineStages.pipelineId, funnel.pipelineId), eq(pipelineStages.code, "4a"))).limit(1)
@@ -1114,7 +1077,7 @@ export async function swapWonQuotation(
     where m.tenant_id = ${ctx.tenantId}
       and m.quotation_id = ${oldQ.id}
       and m.deleted_at is null
-      and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))
+      and m.status = 'invoiced'
   `)
   const invoicedCents = invoicedRows.reduce((sum, r) => sum + cents(r.amount), 0)
   if (invoicedCents > newNetCents) {
@@ -1155,12 +1118,6 @@ export async function swapWonQuotation(
     .set({ quotationId: newQ.id, quotationLineItemId: null, updatedAt: new Date() })
     .where(relinkWhere)
     .returning({ id: paymentMilestones.id })
-
-  // Repoint any active delivery projects from oldQ to newQ without losing project history.
-  await tx
-    .update(projects)
-    .set({ quotationId: newQ.id, updatedAt: new Date() })
-    .where(and(eq(projects.tenantId, ctx.tenantId), eq(projects.quotationId, oldQ.id), isNull(projects.deletedAt)))
 
   await syncOpportunityAmount(tx, ctx, funnel.id)
   await logActivity(tx, ctx, {

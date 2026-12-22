@@ -47,28 +47,20 @@ export async function voidDuplicateWonFunnel(tx: Tx, ctx: ServerContext, input: 
     .orderBy(asc(quotations.id)).for("update")
   const result = await tx.execute(sql`
     select
-      exists(select 1 from projects p where p.tenant_id=${ctx.tenantId} and
-        (p.funnel_id=${funnelId} or p.quotation_id in (select q.id from quotations q where q.tenant_id=${ctx.tenantId} and q.funnel_id=${funnelId}))) as projects,
       exists(select 1 from payment_milestones m where m.tenant_id=${ctx.tenantId} and
         (m.funnel_id=${funnelId} or m.quotation_id in (select q.id from quotations q where q.tenant_id=${ctx.tenantId} and q.funnel_id=${funnelId})) and
         (m.status='invoiced' or nullif(btrim(m.invoice_number),'') is not null or m.invoice_date is not null or nullif(btrim(m.so_number),'') is not null)) as invoices,
-      exists(select 1 from finance_docs d where d.tenant_id=${ctx.tenantId} and d.milestone_id in
-        (select m.id from payment_milestones m where m.tenant_id=${ctx.tenantId} and (m.funnel_id=${funnelId} or m.quotation_id in
-          (select q.id from quotations q where q.tenant_id=${ctx.tenantId} and q.funnel_id=${funnelId})))) as finance,
       exists(select 1 from payment_milestones m where m.tenant_id=${ctx.tenantId} and (
-        (m.funnel_id=${funnelId} and (m.project_id is not null or (m.quotation_id is not null and not exists
-          (select 1 from quotations q where q.id=m.quotation_id and q.tenant_id=${ctx.tenantId} and q.funnel_id=${funnelId})))) or
+        (m.funnel_id=${funnelId} and (m.quotation_id is not null and not exists
+          (select 1 from quotations q where q.id=m.quotation_id and q.tenant_id=${ctx.tenantId} and q.funnel_id=${funnelId}))) or
         (m.quotation_id in (select q.id from quotations q where q.tenant_id=${ctx.tenantId} and q.funnel_id=${funnelId}) and
-          (m.project_id is not null or m.funnel_id is distinct from ${funnelId}::uuid)))) as crosslinks,
+          m.funnel_id is distinct from ${funnelId}::uuid))) as crosslinks,
       exists(select 1 from audit_log a where a.tenant_id=${ctx.tenantId} and a.action='funnel.duplicate_voided' and a."after"->>'retainedFunnelId'=${funnelId}) as retained_history,
       exists(select 1 from contracts c where c.tenant_id=${ctx.tenantId} and c.funnel_id=${funnelId} and c.deleted_at is null) as contracts,
-      exists(select 1 from contract_years c where c.tenant_id=${ctx.tenantId} and c.funnel_id=${funnelId} and c.deleted_at is null and c.status<>'cancelled') as schedules,
-      exists(select 1 from deal_costs c where c.tenant_id=${ctx.tenantId} and c.funnel_id=${funnelId} and c.deleted_at is null) as costs,
-      (exists(select 1 from intercompany_deal_parties p where p.funnel_id=${funnelId}) or
-       exists(select 1 from intercompany_deals d where d.funnel_id=${funnelId})) as intercompany
+      exists(select 1 from contract_years c where c.tenant_id=${ctx.tenantId} and c.funnel_id=${funnelId} and c.deleted_at is null and c.status<>'cancelled') as schedules
   `)
   const blockers = result[0] as unknown as Record<string, boolean>
-  const labels: Record<string, string> = { projects: "delivery projects / sales orders", invoices: "invoicing history", finance: "finance documents", crosslinks: "milestones attached to other records", retained_history: "previous duplicate corrections retaining this funnel", contracts: "contracts", schedules: "contract schedules", costs: "purchase costs", intercompany: "intercompany records" }
+  const labels: Record<string, string> = { invoices: "invoicing history", crosslinks: "milestones attached to other records", retained_history: "previous duplicate corrections retaining this funnel", contracts: "contracts", schedules: "contract schedules" }
   const blocked = Object.keys(labels).filter(key => blockers[key])
   if (blocked.length) throw new Error(`Cannot void: linked ${blocked.map(key => labels[key]).join(", ")} require review first.`)
   const now = new Date()

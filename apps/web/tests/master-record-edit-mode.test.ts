@@ -8,16 +8,12 @@ vi.mock("@/hooks/use-record-editor", () => ({ useRecordEditor: ({initial}: {init
 vi.mock("@/components/record-void-button", () => ({ RecordVoidButton: () => createElement("button", null, "More") }))
 vi.mock("@/app/(app)/leads/actions", () => ({ updateLead: vi.fn(), setLeadStatus: vi.fn(), setLeadStage: vi.fn() }))
 vi.mock("@/app/(app)/persons/actions", () => ({ updatePerson: vi.fn() }))
-vi.mock("@/app/(app)/projects/actions", () => ({ updateProject: vi.fn() }))
 vi.mock("@/app/(app)/products/actions", () => ({ updateProduct: vi.fn(), listProductUsagePage: vi.fn() }))
 vi.mock("@/app/(app)/opportunities/actions", () => ({ updateOpportunityContainer: vi.fn() }))
 vi.mock("@/components/activity/activity-timeline", () => ({ ActivityTimeline: () => null }))
 vi.mock("@/components/documents-section", () => ({ DocumentsSection: () => null }))
 vi.mock("@/components/stage-path-view", () => ({ StagePathView: ({onStepClick}: {onStepClick?: unknown}) => createElement("button", {disabled: !onStepClick}, "Progress stage") }))
 vi.mock("@/components/opportunity-analysis", () => ({ OpportunityAnalysis: () => null }))
-vi.mock("@/app/(app)/projects/[id]/milestones-panel", () => ({ MilestonesPanel: () => null }))
-vi.mock("@/app/(app)/projects/[id]/billing-panel", () => ({ BillingPanel: () => null }))
-vi.mock("@/app/(app)/sales-orders/project-sales-orders", () => ({ ProjectSalesOrders: () => null }))
 vi.mock("@/components/phone-input", () => ({ PhoneNumberDisplay: ({value}: {value: string}) => createElement("span", null, value) }))
 vi.mock("@/components/record-phone-field", () => ({ RecordPhoneField: ({value}: {value: string}) => createElement("input", {"aria-label": "Phone", value, readOnly: true}) }))
 vi.mock("@/components/draft-fields", () => ({
@@ -39,33 +35,23 @@ vi.mock("@/components/detail-page", () => {
 })
 import { LeadDetailBody, type LeadDetailData } from "@/app/(app)/leads/[id]/lead-detail-body"
 import { PersonDetailBody, type PersonDetailData } from "@/app/(app)/persons/[id]/person-detail-body"
-import { ProjectDetailBody, type ProjectDetailData } from "@/app/(app)/projects/[id]/project-detail-body"
 import { ProductDetailBody } from "@/app/(app)/products/product-detail-body"
 import { OpportunityDetailBody } from "@/app/(app)/opportunities/[id]/opportunity-detail-body"
 const lead = { leadId: "l", canVoid: true, status: "new", record: {name: "Lead", email: "lead@example.com", phone: "+60123456789"}, sections: [{title: "Details", fields: [{label: "Name", value: "Lead", editKey: "name"}, {label: "Phone", value: "+60123456789", editKey: "phone"}]}], leadSteps: [], activity: [], files: [] } as unknown as LeadDetailData
-const person = { personId: "p", canEdit: true, record: {firstName: "Contact", accountId: "a"}, sections: [{title: "Details", fields: [{label: "First name", value: "Contact", editKey: "firstName"}]}], accounts: [], funnels: [], projects: [], activity: [], documents: [] } as unknown as PersonDetailData
-const project = { projectId: "j", canManage: true, record: {name: "Project", status: "active", value: "100", quotationId: "q", startDate: null, notes: "Notes"}, fields: ["name", "status", "value", "quotationId"].map(editKey => ({label: editKey, value: editKey, editKey})), quotationOptions: [{id: "q", quoteNumber: "Q1"}], milestones: [], salesOrders: [], activity: [], documents: [] } as unknown as ProjectDetailData
+const person = { personId: "p", canEdit: true, record: {firstName: "Contact", accountId: "a"}, sections: [{title: "Details", fields: [{label: "First name", value: "Contact", editKey: "firstName"}]}], accounts: [], funnels: [], activity: [], documents: [] } as unknown as PersonDetailData
 const product = { product: {id: "r", name: "Product", standardPrice: "100", currency: "MYR", isActive: true}, productCodes: [], usage: [], deals: [], canEdit: true } as unknown as React.ComponentProps<typeof ProductDetailBody>
 const opportunity = {detail: { opportunity: {id: "o", name: "Opportunity", currency: "MYR", projectNatures: [], estimatedTotalsByCurrency: []}, funnels: [], quotations: [], products: [], accountId: "a"}, activity: [], documents: [], projectNatures: [{code: "T", name: "Training"}], persons: [], canEdit: true} as unknown as React.ComponentProps<typeof OpportunityDetailBody>
 const render = (element: React.ReactElement) => renderToStaticMarkup(element)
 beforeEach(() => { mode.editing = false; mode.permitted = true })
 describe("master record detail editing", () => {
-  it("opens all five records as read-only values with actions in their card header", () => {
-    for (const element of [createElement(LeadDetailBody, lead), createElement(PersonDetailBody, person), createElement(ProjectDetailBody, project), createElement(ProductDetailBody, product), createElement(OpportunityDetailBody, opportunity)]) {
+  it("opens all four records as read-only values with actions in their card header", () => {
+    for (const element of [createElement(LeadDetailBody, lead), createElement(PersonDetailBody, person), createElement(ProductDetailBody, product), createElement(OpportunityDetailBody, opportunity)]) {
       const html = render(element)
       expect(html).toMatch(/<header>.*>Edit<\/button>.*<\/header>/)
       expect(html).not.toContain("<input")
       expect(html).not.toContain("<select")
       expect(html).not.toContain("Save changes")
     }
-  })
-  it("preserves project modal capabilities in the same editable record draft", () => {
-    mode.editing = true
-    const html = render(createElement(ProjectDetailBody, project))
-    for (const label of ["name", "Status", "value", "Quotation", "notes"]) expect(html).toContain(`aria-label="${label}"`)
-    expect(html).toContain("Save changes")
-    expect(html).toContain("Cancel")
-    expect(html).not.toContain("<form")
   })
   it("uses a controlled phone field during lead editing", () => {
     mode.editing = true
@@ -92,7 +78,6 @@ describe("master record detail editing", () => {
     mode.editing = true
     expect(render(createElement(LeadDetailBody, {...lead, status: "converted"}))).not.toContain("<input")
     expect(render(createElement(PersonDetailBody, {...person, canEdit: false}))).not.toContain("<input")
-    expect(render(createElement(ProjectDetailBody, {...project, canManage: false}))).not.toContain("<input")
     expect(render(createElement(ProductDetailBody, {...product, canEdit: false}))).not.toContain("<input")
     expect(render(createElement(OpportunityDetailBody, {...opportunity, canEdit: false}))).not.toContain("<input")
   })

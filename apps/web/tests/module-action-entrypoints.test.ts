@@ -13,10 +13,6 @@ const mocks = vi.hoisted(() => {
   }
   return {
     map: {
-      projects: false,
-      salesOrders: false,
-      finance: false,
-      forecast: false,
       audit: false,
       advancedRoles: false,
       documentation: false,
@@ -94,14 +90,8 @@ import {
   updateMember,
 } from "@/app/(app)/team/actions"
 import {
-  createProject,
-  deleteProject,
-} from "@/app/(app)/projects/actions"
-import { deleteQuotation } from "@/app/(app)/quotations/actions"
-import {
   updateNumbering,
   updateSettings,
-  updateInvoiceReminderDays,
 } from "@/app/(app)/settings/actions"
 import {
   createTax,
@@ -177,17 +167,6 @@ describe("direct module-owned action entrypoints", () => {
     mocks.withTenant.mockRejectedValue(new Error("tenant work started"))
   })
 
-  it("denies an intercompany project before project tenant work", async () => {
-    const result = await createProject({
-      name: "Inbound delivery",
-      accountId: "account-1",
-      intercompanyDealId: "deal-1",
-    })
-
-    expect(result).toEqual({ ok: false, error: "The finance module is not licensed." })
-    expect(mocks.withModule).not.toHaveBeenCalled()
-  })
-
   it("lists only fixed system roles when Advanced Roles is unavailable", async () => {
     const { tx } = txWithSelects([
       [
@@ -242,50 +221,9 @@ describe("direct module-owned action entrypoints", () => {
 
     const result = await updateMember("member-2", { roleIds: ["member"] })
 
-    expect(result).toEqual({ ok: true, data: undefined })
+    expect(result).toEqual({ ok: true, data: {} })
     expect(mutations.deletes).toBe(1)
     expect(mocks.requireModule).not.toHaveBeenCalledWith("advancedRoles")
-  })
-
-  it("keeps the live-sales-order deletion guard after the module is removed", async () => {
-    const { tx, mutations } = txWithSelects([
-      [{ ownerMemberId: "member-1" }],
-      [{ soCount: 1 }],
-      [{ milestoneCount: 0 }],
-    ])
-    mocks.withModule.mockImplementation(async (_module, _permission, work) => work(tx, ctx))
-
-    const result = await deleteProject("project-1")
-
-    expect(result).toEqual({
-      ok: false,
-      error: "Use Void to request reviewed cancellation",
-    })
-    expect(mutations.updates).toHaveLength(0)
-  })
-
-  it("keeps the linked-project quotation guard after the module is removed", async () => {
-    const { tx, mutations } = txWithSelects([
-      [{ funnelId: "funnel-1", status: "draft", oppOwner: "member-1" }],
-      [{ id: "project-1" }],
-    ])
-    mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, ctx))
-
-    const result = await deleteQuotation("quote-1")
-
-    expect(result).toEqual({
-      ok: false,
-      error: "Resolve linked projects before deleting this draft quotation.",
-    })
-    expect(mutations.updates).toHaveLength(0)
-  })
-
-  it("denies invoice reminder mutation before context or tenant work", async () => {
-    const result = await updateInvoiceReminderDays(["7"])
-
-    expect(result).toEqual({ ok: false, error: "The finance module is not licensed." })
-    expect(mocks.requireContext).not.toHaveBeenCalled()
-    expect(mocks.runInTenant).not.toHaveBeenCalled()
   })
 
   it("keeps core tax-inclusive quotation settings writable without finance", async () => {
@@ -312,38 +250,32 @@ describe("direct module-owned action entrypoints", () => {
       phonePrefix: "+60",
       staleDealDays: null,
       leadFollowUpDays: null,
-      autoCompleteProjectOnPaid: true,
-      intercoAutoMirror: true,
       documentationModule: true,
     })
 
     expect(result.ok).toBe(true)
     expect(mutations.conflictSets[0]).toMatchObject({ taxInclusive: true })
-    expect(mutations.conflictSets[0]).not.toMatchObject({
-      autoCompleteProjectOnPaid: expect.anything(),
-      intercoAutoMirror: expect.anything(),
-    })
   })
 
-  it("preserves the finance-owned invoice due setting from mixed numbering updates", async () => {
+  it("updates core quotation and project code numbering without retired fields", async () => {
     const { tx, mutations } = txWithSelects([[
-      { quoteNextNumber: 1, soNextNumber: 1 },
+      { quoteNextNumber: 1 },
     ]])
     mocks.runInTenant.mockImplementation(async (_tenantId, work) => work(tx))
 
     const result = await updateNumbering({
       quoteNextNumber: 2,
       quotePadWidth: 5,
-      soNextNumber: 2,
-      soPadWidth: 5,
       projectPadWidth: 3,
       quoteValidDays: 30,
-      invoiceDueDays: 60,
     })
 
     expect(result.ok).toBe(true)
-    expect(mutations.conflictSets[0]).not.toMatchObject({
-      invoiceDueDays: expect.anything(),
+    expect(mutations.conflictSets[0]).toMatchObject({
+      quoteNextNumber: 2,
+      quotePadWidth: 5,
+      projectPadWidth: 3,
+      quoteValidDays: 30,
     })
   })
 

@@ -8,10 +8,9 @@ import type { FunnelVoidApprovalRow } from '@/app/(app)/approvals/void-actions'
 
 import type { UniversalVoidRow } from '@/app/(app)/_shared/record-void-actions'
 import type { FunnelCreationApprovalRow } from '@/app/(app)/approvals/funnel-creation-actions'
-import type { SalesOrderApprovalRow } from '@/app/(app)/approvals/sales-order-actions'
 import type { ReversalApprovalRow } from '@/app/(app)/approvals/reversal-actions'
 
-export const APPROVAL_KINDS = ['lead','funnel_create','quotation','stage','sales_order','reversal','void','record_void'] as const
+export const APPROVAL_KINDS = ['lead','funnel_create','quotation','stage','reversal','void','record_void'] as const
 export type ApprovalKind = typeof APPROVAL_KINDS[number]
 export type ApprovalOrder = 'oldest'|'newest'
 export type QueuePosition = { kind:ApprovalKind; id:string; queueSortKey:string }
@@ -19,7 +18,7 @@ const positionSchema=z.object({kind:z.enum(APPROVAL_KINDS),id:z.string().uuid(),
 export type ApprovalQueueRead = { order:ApprovalOrder; id?:string; search?:string; cursor?:QueuePosition|null }
 export type ApprovalQueueMeta = { queueSortKey?:string }
 export type ApprovalQueueItem = QueuePosition & (
- {kind:'record_void';row:UniversalVoidRow}|{kind:'funnel_create';row:FunnelCreationApprovalRow}|{kind:'void';row:FunnelVoidApprovalRow}|{kind:'stage';row:ApprovalRow}|{kind:'quotation';row:QuotationApprovalRow}|{kind:'lead';row:LeadConversionApprovalRow}|{kind:'sales_order';row:SalesOrderApprovalRow}|{kind:'reversal';row:ReversalApprovalRow}
+ {kind:'record_void';row:UniversalVoidRow}|{kind:'funnel_create';row:FunnelCreationApprovalRow}|{kind:'void';row:FunnelVoidApprovalRow}|{kind:'stage';row:ApprovalRow}|{kind:'quotation';row:QuotationApprovalRow}|{kind:'lead';row:LeadConversionApprovalRow}|{kind:'reversal';row:ReversalApprovalRow}
 )
 export type ApprovalQueuePage = { items:ApprovalQueueItem[]; counts:Record<ApprovalKind,number>; hasNextPage:boolean; nextCursor:string|null; asOf?:string; links?:LinkAccess }
 export const approvalQueueInputSchema=z.object({tab:z.enum(['incoming','mine']).default('incoming'),type:z.enum(['all',...APPROVAL_KINDS]).default('all'),order:z.enum(['oldest','newest']).default('newest'),search:z.string().trim().max(200).default(''),id:z.string().uuid().optional(),cursor:z.string().max(512).nullable().optional()}).strict()
@@ -50,11 +49,11 @@ export function selectApproval(items:ApprovalQueueItem[],selectedKey:string|null
  if(linked&&linked.key===selectedKey)return {item:linked.item??undefined,unavailable:!linked.item}
  return {item:items[0],unavailable:false}
 }
-export const APPROVAL_TYPE_LABELS:Record<ApprovalKind,string>={lead:'Lead conversion',funnel_create:'New Funnel',quotation:'Quotation',stage:'Funnel stage',sales_order:'Sales Order',reversal:'Reversal',void:'Funnel void',record_void:'Record void'}
+export const APPROVAL_TYPE_LABELS:Record<ApprovalKind,string>={lead:'Lead conversion',funnel_create:'New Funnel',quotation:'Quotation',stage:'Funnel stage',reversal:'Reversal',void:'Funnel void',record_void:'Record void'}
 export function approvalItemTitle(item:ApprovalQueueItem):string {
- return item.kind==='record_void'?item.row.impact.target.label:item.kind==='quotation'?item.row.quoteNumber:item.kind==='lead'?item.row.leadName:item.kind==='funnel_create'?item.row.funnelName:item.kind==='sales_order'?(item.row.soNumber??item.row.projectName):item.kind==='reversal'?item.row.entityLabel:item.row.opportunityName
+ return item.kind==='record_void'?item.row.impact.target.label:item.kind==='quotation'?item.row.quoteNumber:item.kind==='lead'?item.row.leadName:item.kind==='funnel_create'?item.row.funnelName:item.kind==='reversal'?item.row.entityLabel:item.row.opportunityName
 }
 /** Object tile shown for each request type in the queue and review header. */
-export function approvalObjectKind(kind:ApprovalKind):'funnel'|'lead'|'quotation'|'salesOrder' {
- return kind==='lead'?'lead':kind==='quotation'?'quotation':kind==='sales_order'?'salesOrder':'funnel'
+export function approvalObjectKind(kind:ApprovalKind):'funnel'|'lead'|'quotation' {
+ return kind==='lead'?'lead':kind==='quotation'?'quotation':'funnel'
 }

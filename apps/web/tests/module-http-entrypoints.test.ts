@@ -12,10 +12,6 @@ const mocks = vi.hoisted(() => {
   }
   return {
     map: {
-      projects: false,
-      salesOrders: false,
-      finance: false,
-      forecast: false,
       audit: false,
       advancedRoles: false,
       documentation: false,
@@ -67,26 +63,7 @@ vi.mock("@/lib/api-auth", () => ({
 }))
 
 import BillingSettingsIndex from "@/app/(app)/settings/billing/page"
-import { GET as getFile } from "@/app/api/files/[id]/route"
 import { GET as getApiDetail } from "@/app/api/v1/[resource]/[id]/route"
-
-function attachmentTx() {
-  const value = [{
-    fileName: "invoice.pdf",
-    contentType: "application/pdf",
-    storageKey: "secret-key",
-    attachableType: "finance_doc",
-    attachableId: "invoice-1",
-  }]
-  const promise = Promise.resolve(value)
-  const chain: Record<string, unknown> = {
-    from: vi.fn(() => chain),
-    where: vi.fn(() => chain),
-    limit: vi.fn(() => chain),
-    then: promise.then.bind(promise),
-  }
-  return { select: vi.fn(() => chain) }
-}
 
 function readerTx(entries: Array<[object, unknown[]]>) {
   const queues = new Map(entries.map(([table, values]) => [table, [...values]]))
@@ -132,19 +109,6 @@ describe("direct route, file, API, and service entrypoints", () => {
     )
     expect(mocks.requireRoute).not.toHaveBeenCalled()
     expect(mocks.redirect).toHaveBeenCalledWith("/settings/billing/numbering")
-  })
-
-  it("denies a finance attachment before storage download", async () => {
-    const tx = attachmentTx()
-    mocks.runInTenant.mockImplementation(async (_tenantId, work) => work(tx))
-
-    const response = await getFile(
-      new Request("http://localhost/api/files/file-1?dl=1"),
-      { params: Promise.resolve({ id: "file-1" }) }
-    )
-
-    expect(response.status).toBe(403)
-    expect(mocks.storageGet).not.toHaveBeenCalled()
   })
 
   it("does not expose nested projects through the core persons API", async () => {

@@ -16,11 +16,9 @@ import {
   user,
   persons,
   funnels,
-  projects,
 } from "@/db/schema"
 import { logActivity, type ActivityEntity, type ActivityKind } from "@/server/services/activity"
 import type { ChangeEntry } from "@/server/services/changes/types"
-import { getEntitledModuleMap } from "@/lib/modules.server"
 
 export type ActivityRow = {
   id: string
@@ -105,8 +103,7 @@ export type TimelineRow = ActivityRow & { sourceType: ActivityEntity }
 async function rollupPairs(
   tx: Tx,
   rootType: ActivityEntity,
-  rootId: string,
-  projectsEnabled: boolean
+  rootId: string
 ): Promise<{ type: ActivityEntity; ids: string[] }[]> {
   if (rootType === "account") {
     const personIds = (
@@ -118,16 +115,10 @@ async function rollupPairs(
         .from(funnels)
         .where(eq(funnels.accountId, rootId))
     ).map((r) => r.id)
-    const projIds = projectsEnabled
-      ? (
-          await tx.select({ id: projects.id }).from(projects).where(eq(projects.accountId, rootId))
-        ).map((r) => r.id)
-      : []
     return [
       { type: "account", ids: [rootId] },
       { type: "person", ids: personIds },
       { type: "opportunity", ids: oppIds },
-      { type: "project", ids: projIds },
     ]
   }
   if (rootType === "person") {
@@ -142,18 +133,6 @@ async function rollupPairs(
       { type: "opportunity", ids: oppIds },
     ]
   }
-  if (rootType === "project") {
-    const [p] = await tx
-      .select({ oppId: projects.funnelId })
-      .from(projects)
-      .where(eq(projects.id, rootId))
-      .limit(1)
-    const pairs: { type: ActivityEntity; ids: string[] }[] = [
-      { type: "project", ids: [rootId] },
-    ]
-    if (p?.oppId) pairs.push({ type: "opportunity", ids: [p.oppId] })
-    return pairs
-  }
   if (rootType === "opportunity_container") {
     const funnelIds = (
       await tx
@@ -161,18 +140,9 @@ async function rollupPairs(
         .from(funnels)
         .where(eq(funnels.opportunityId, rootId))
     ).map((r) => r.id)
-    const projectIds = projectsEnabled
-      ? (
-          await tx
-            .select({ id: projects.id })
-            .from(projects)
-            .where(inArray(projects.funnelId, funnelIds))
-        ).map((r) => r.id)
-      : []
     return [
       { type: "opportunity_container", ids: [rootId] },
       { type: "opportunity", ids: funnelIds },
-      { type: "project", ids: projectIds },
     ]
   }
   return [{ type: rootType, ids: [rootId] }]
@@ -184,13 +154,12 @@ export async function listEntityTimeline(
   rootId: string
 ): Promise<TimelineRow[]> {
   await requireAttachableEntitlement(rootType)
-  const modules = await getEntitledModuleMap()
   const ctx = await requireContext()
   assertCan(ctx, attachViewPerm(rootType))
   return runInTenant(ctx.tenantId, async (tx) => {
     if (!(await canAccessAttachable(tx, ctx, rootType, rootId, "view")))
       return []
-    const pairs = (await rollupPairs(tx, rootType, rootId, modules.projects)).filter(
+    const pairs = (await rollupPairs(tx, rootType, rootId)).filter(
       (p) => p.ids.length > 0
     )
     const conds = pairs.map((p) =>
@@ -208,7 +177,7 @@ export async function listEntityTimeline(
       .where(or(...conds))
       .orderBy(desc(activities.occurredAt))
       .limit(200)
-    return rows.map((row) => ({ ...toActivityRow(row), sourceType: row.sourceType }))
+    return rows.map((row) => ({ ...toActivityRow(row), sourceType: row.sourceType as ActivityEntity }))
   })
 }
 

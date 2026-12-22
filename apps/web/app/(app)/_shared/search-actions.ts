@@ -11,11 +11,9 @@ import {
   persons,
   funnels,
   quotations,
-  projects,
 } from "@/db/schema"
 import { PERMISSIONS } from "@/lib/permissions"
 import { visibleMemberIds, ownerScope } from "@/lib/access-scope"
-import { getEntitledModuleMap } from "@/lib/modules.server"
 
 export type SearchHitType =
   | "lead"
@@ -23,7 +21,6 @@ export type SearchHitType =
   | "contact"
   | "opportunity"
   | "quotation"
-  | "project"
   | "project-code"
 
 export type SearchHit = {
@@ -49,7 +46,6 @@ const PER_TYPE_LIMIT = 5
 export async function globalSearch(query: string): Promise<SearchHit[]> {
   const q = query.trim()
   if (q.length < 2) return []
-  const modules = await getEntitledModuleMap()
   const ctx = await requireContext()
   if (!ctx.tenantId) return []
   const like = `%${q.replace(/[%_]/g, (m) => `\\${m}`)}%`
@@ -210,33 +206,6 @@ export async function globalSearch(query: string): Promise<SearchHit[]> {
         subtitle: `${row.funnelCount} linked funnel${row.funnelCount === 1 ? "" : "s"}`,
         href: projectCodeHref(row.code),
       })
-    }
-
-    if (modules.projects && ctx.can(PERMISSIONS.PROJECT_VIEW)) {
-      const rows = await tx
-        .select({
-          id: projects.id,
-          name: projects.name,
-          code: projects.projectCode,
-        })
-        .from(projects)
-        .where(
-          and(
-            isNull(projects.deletedAt),
-            ownerScope(projects.ownerMemberId, visible),
-            or(ilike(projects.name, like), ilike(projects.projectCode, like))
-          )
-        )
-        .limit(PER_TYPE_LIMIT)
-      for (const r of rows)
-        hits.push({
-          id: r.id,
-          type: "project",
-          group: "Projects",
-          title: r.name,
-          subtitle: r.code ?? undefined,
-          href: `/projects/${r.id}`,
-        })
     }
 
     return hits

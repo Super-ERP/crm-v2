@@ -6,7 +6,6 @@ import { and, eq } from "drizzle-orm"
 import * as schema from "@/db/schema"
 import { auth } from "@/lib/auth"
 import { computeQuotation } from "@/server/services/quotation-math"
-import { COMPILED_MODULE_MAP } from "@/lib/module-registry"
 import {
   normalizeProductCategories,
 } from "@/app/(app)/settings/constants"
@@ -51,9 +50,7 @@ const {
   quotations,
   quotationLineItems,
   stageApprovalRequests,
-  projects,
   paymentMilestones,
-  salesOrders,
   leads,
   products,
   contractYears,
@@ -427,14 +424,7 @@ async function main() {
         ownerMemberId: o.owner,
         isRenewal: o.isRenewal ?? false,
         amount: o.amount,
-        // Estimated Funnel Amount drives the forecast; seed it from the deal value.
         estimatedAmount: o.amount,
-        // Demo an intercompany middle-man deal: a partner handles delivery and
-        // we recognize only 10% as the contracting middle-man.
-        isIntercompany: o.k === "umbrella-crm",
-        // Intercompany partner must be another ENTITY (org); the sample seed has
-        // only one, so no intercompany_deal_parties row is seeded. The badge +
-        // recognized % (manual, no party) still demo the flag.
         recognizedPercent: o.k === "umbrella-crm" ? "10.00" : null,
         projectYear: o.expected ? Number(o.expected.slice(0, 4)) : null,
         currency: DEMO_CURRENCY,
@@ -617,41 +607,7 @@ async function main() {
   // BOM-driven seed: no primary_quotation_id pointer needed.
 
   // ── 6. project off the accepted quote (won deal) ───────────────────────────
-  // Only when the projects plugin is enabled — otherwise a core-only seed would
-  // create an orphan project row. The PROJECT_ID string is declared
-  // unconditionally (a deterministic id, harmless) so section 8 can reference it.
-  // Payment milestones (below) are funnel-scoped and no longer depend on this.
-  const PROJECT_ID = det("project:stark-msp")
-  if (COMPILED_MODULE_MAP.projects) {
-    await db
-      .insert(projects)
-      .values({
-        id: PROJECT_ID,
-        tenantId: TENANT_ID,
-        projectCode: "2026-DEMO-STARKR-PS-001",
-        codeNature: "manual",
-        projectNatureCode: "PS",
-        name: "Stark Managed Services — Year 1",
-        accountId: accId("stark"),
-        funnelId: oppId("stark-msp"),
-        quotationId: quoteId("stark-accepted"),
-        ownerMemberId: MEM_S2,
-        status: "active",
-        startDate: "2026-06-05",
-        value: "40280.00",
-        currency: DEMO_CURRENCY,
-        notes: "Delivery kicked off after quote acceptance.",
-      })
-      .onConflictDoNothing()
-  }
-
-  // ── 7. payment milestones on FUNNELS ────────────────────────────────────
-  // Milestones are a funnel child (see app/(app)/payment-milestones/actions.ts)
-  // and work independently of the (off) projects module — always seeded, never
-  // gated behind compiled project capability. Each milestone attaches to the
-  // funnel that closed (via funnelId) and the funnel's accepted quote (via
-  // quotationId, for billing traceability); projectId is left null. Amounts
-  // reconcile to the FUNNEL's quoted/estimated amount, not a project's value.
+  // Payment milestones (below) are funnel-scoped.
   const funnelMilestones: {
     funnel: string
     quote: string
@@ -703,27 +659,7 @@ async function main() {
     }
   }
 
-  // ── 8. sales order submitted against the project (awaits manager review) ──
-  // Requires BOTH projects (for the parent row) and salesOrders plugins.
-  if (COMPILED_MODULE_MAP.projects && COMPILED_MODULE_MAP.salesOrders) {
-    await db
-      .insert(salesOrders)
-      .values({
-        id: det("so:stark"),
-        tenantId: TENANT_ID,
-        projectId: PROJECT_ID,
-        soNumber: null, // issued only on approval
-        documentKind: "po",
-        paymentTerm: "30 days",
-        status: "submitted",
-        submittedByMemberId: MEM_S2,
-        notes: "Customer PO attached; awaiting sales-admin approval.",
-        submittedAt: new Date("2026-06-03T02:00:00Z"),
-      })
-      .onConflictDoNothing()
-  }
-
-  // ── 9. PENDING stage-approval request (the key item for manager's inbox) ──
+  // ── 8. PENDING stage-approval request (the key item for manager's inbox) ──
   // sales1 (without stage-approval permission) advancing the gated 2c→3b move
   // on a deal they own. The opportunity STAYS at 2c (not optimistically moved),
   // exactly as server/services/stage.ts#requestStageAdvance does. Routed to the
@@ -849,7 +785,7 @@ async function main() {
       .onConflictDoNothing()
   }
 
-  // ── 12. multi-year contract on the interco deal ───────────────────────────
+  // ── 12. multi-year contract on the Umbrella deal ──────────────────────────
   const umbrellaOppId = oppId("umbrella-crm")
   const contractYearValues = [
     { y: 2024, t: "Y1 — License + PS + AMS", a: "47700.00", s: "invoiced" },

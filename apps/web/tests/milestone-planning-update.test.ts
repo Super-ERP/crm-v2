@@ -25,7 +25,7 @@ describe('existing planning milestone updates',()=>{
   const updated=db();expect((await updateFunnelMilestone('m',{description:'Pre-commit planning note'})).ok).toBe(true)
   expect(updated).toHaveBeenCalledWith(expect.objectContaining({description:'Pre-commit planning note'}))
   expect(runtime.invoiceGate).not.toHaveBeenCalled()
-  for(const path of ['/quotations','/funnel','/projects','/payment-milestones'])expect(revalidatePath).toHaveBeenCalledWith(path,'layout')
+  for(const path of ['/quotations','/funnel','/payment-milestones'])expect(revalidatePath).toHaveBeenCalledWith(path,'layout')
  })
  it('retains the readiness gate when marking invoiced',async()=>{
   const updated=db();expect((await updateFunnelMilestone('m',{status:'invoiced'})).ok).toBe(false)

@@ -4,13 +4,11 @@ import type { Tx } from "@/db"
 import {
   accounts,
   contracts,
-  financeDocs,
   funnels,
   opportunities,
   opportunityProducts,
   paymentMilestones,
   persons,
-  projects,
   quotationLineItems,
   quotations,
   stageApprovalRequests,
@@ -133,19 +131,6 @@ async function loadReassignState(tx: Tx, ctx: ServerContext, opportunityId: stri
         )
     : []
 
-  const [projectCountRow] = funnelIds.length
-    ? await tx
-        .select({ count: sql<number>`count(*)::int` })
-        .from(projects)
-        .where(
-          and(
-            eq(projects.tenantId, ctx.tenantId),
-            inArray(projects.funnelId, funnelIds),
-            isNull(projects.deletedAt)
-          )
-        )
-    : [{ count: 0 }]
-
   const [contractCountRow] = funnelIds.length
     ? await tx
         .select({ count: sql<number>`count(*)::int` })
@@ -159,20 +144,6 @@ async function loadReassignState(tx: Tx, ctx: ServerContext, opportunityId: stri
         )
     : [{ count: 0 }]
 
-  const milestoneIds = milestoneRows.map((m) => m.id)
-  const [financeCountRow] = milestoneIds.length
-    ? await tx
-        .select({ count: sql<number>`count(*)::int` })
-        .from(financeDocs)
-        .where(
-          and(
-            eq(financeDocs.tenantId, ctx.tenantId),
-            inArray(financeDocs.milestoneId, milestoneIds),
-            ne(financeDocs.status, "cancelled")
-          )
-        )
-    : [{ count: 0 }]
-
   const projectCodes = Array.from(
     new Set(childFunnels.map((f) => f.projectCode?.trim()).filter((code): code is string => Boolean(code)))
   )
@@ -181,22 +152,10 @@ async function loadReassignState(tx: Tx, ctx: ServerContext, opportunityId: stri
   ).length
 
   const blockers: OpportunityReassignBlocker[] = []
-  if ((projectCountRow?.count ?? 0) > 0) {
-    blockers.push({
-      code: "linked_project",
-      message: "Resolve linked delivery projects before reassigning this Opportunity's Account.",
-    })
-  }
   if ((contractCountRow?.count ?? 0) > 0) {
     blockers.push({
       code: "linked_contract",
       message: "Resolve linked contracts before reassigning this Opportunity's Account.",
-    })
-  }
-  if ((financeCountRow?.count ?? 0) > 0) {
-    blockers.push({
-      code: "active_finance_doc",
-      message: "Cancel active finance documents on linked milestones first.",
     })
   }
   if (invoicedMilestoneCount > 0 && !ctx.can(PERMISSIONS.FINANCE_REVERSE)) {

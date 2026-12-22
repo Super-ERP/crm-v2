@@ -130,7 +130,7 @@ integration("void duplicate PostgreSQL boundary", () => {
     expect(await dbSql`select id from funnels where deleted_at is not null`).toHaveLength(0)
     expect(await dbSql`select * from audit_log`).toHaveLength(0)
   })
-  it.each(["project","quote_project","invoice","legacy_invoice","finance","contract","schedule","cost","intercompany","mirror","crosslink","foreign_quote","project_milestone","retained_history"])("blocks linked %s", async kind => {
+  it.each(["invoice","legacy_invoice","contract","schedule","crosslink","foreign_quote","retained_history"])("blocks linked %s", async kind => {
     if (kind === "project") await dbSql`insert into projects(id,tenant_id,funnel_id,quotation_id,deleted_at) values (${randomUUID()},${tenant},${source},null,now())`
     if (kind === "quote_project") await dbSql`insert into projects(id,tenant_id,funnel_id,quotation_id,deleted_at) values (${randomUUID()},${tenant},${retained},${quote},null)`
     if (kind === "invoice") await dbSql`update payment_milestones set status='invoiced'`

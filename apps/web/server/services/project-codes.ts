@@ -4,7 +4,7 @@ import type { FilterGroup } from "@/lib/table-controls/types"
 import "server-only"
 import { sql, type SQL } from "drizzle-orm"
 import type { Tx, ServerContext } from "@/lib/actions"
-import { projects, funnels } from "@/db/schema"
+import { funnels } from "@/db/schema"
 import { accountReadScope, ownerScope, ownsOrManages, visibleMemberIds } from "@/lib/access-scope"
 import { PERMISSIONS } from "@/lib/permissions"
 import { normalizeTablePageSize } from "@/lib/table-pagination"
@@ -30,7 +30,7 @@ type CodeFunnel = {
 export type CodeDetail = {
   code: string; pageIndex: number; hasNextPage: boolean; total: number
   funnels: Array<Omit<CodeFunnel, "opportunityName" | "opportunityOwner"> & { opportunity: RelatedRecord | null }>
-  opportunities: RelatedRecord[]; quotations: RelatedRecord[]; accounts: RelatedRecord[]; contacts: RelatedRecord[]; projects: RelatedRecord[]
+  opportunities: RelatedRecord[]; quotations: RelatedRecord[]; accounts: RelatedRecord[]; contacts: RelatedRecord[]
 }
 
 function parentContactScope(visible:string[]|null) {
@@ -99,7 +99,7 @@ export async function listProjectCodes(tx: Tx, ctx: ServerContext, input: CodeTa
 }
 
 /** A code is a tenant-local grouping, never a grant of access to its records. */
-export async function getProjectCode(tx: Tx, ctx: ServerContext, code: string, page: unknown, projectsEnabled: boolean, options: CodeTableOptions = {}): Promise<CodeDetail | null> {
+export async function getProjectCode(tx: Tx, ctx: ServerContext, code: string, page: unknown, options: CodeTableOptions = {}): Promise<CodeDetail | null> {
   if (!ctx.can(PERMISSIONS.OPPORTUNITY_VIEW) || !code.trim() || code.length > 1000) return null
   const visible = await visibleMemberIds(tx, ctx)
   if (visible?.length === 0) return null
@@ -158,24 +158,17 @@ export async function getProjectCode(tx: Tx, ctx: ServerContext, code: string, p
         UNION SELECT o.power_sponsor_contact_id FROM opportunities o JOIN funnels f ON f.opportunity_id = o.id WHERE f.id IN (${ids}) AND ${parentContactScope(visible)}
         UNION SELECT attention_contact_id FROM (${quoteSource}) q
       ) ORDER BY name, persons.id`) : []
-  const deliveryProjects = projectsEnabled && ctx.can(PERMISSIONS.PROJECT_VIEW) ? await tx.execute<RelatedRecord>(sql`
-    SELECT projects.id, projects.name, projects.project_code AS "recordCode", projects.status, projects.value AS amount, projects.currency FROM projects
-    WHERE projects.tenant_id = ${ctx.tenantId} AND projects.deleted_at IS NULL
-      AND ${ownerScope(projects.ownerMemberId, visible) ?? sql`true`}
-      AND (projects.funnel_id IN (${ids}) OR (projects.project_code = ${code}
-        AND projects.account_id IN (SELECT account_id FROM funnels WHERE id IN (${ids}))))
-    ORDER BY projects.name, projects.id`) : []
   return {
     code, pageIndex, hasNextPage: rows.length > pageSize, total: rows[0]?.total ?? 0,
     funnels: current.map(({ opportunityName, opportunityOwner, total: _total, ...row }) => ({ ...row,
       opportunity: ownsOrManages(visible, opportunityOwner) ? { id: row.opportunityId, name: opportunityName } : null })),
-    opportunities:[...relatedOpportunities],quotations: [...quotations], accounts: [...relatedAccounts], contacts: [...contacts], projects: [...deliveryProjects],
+    opportunities:[...relatedOpportunities],quotations: [...quotations], accounts: [...relatedAccounts], contacts: [...contacts],
   }
 }
 
-export type CodeRelatedKind = 'opportunities'|'quotations'|'accounts'|'contacts'|'projects'
+export type CodeRelatedKind = 'opportunities'|'quotations'|'accounts'|'contacts'
 /** A bounded reader over the entire active code relationship, independent of funnel paging. */
-export async function listProjectCodeRelatedRecords(tx:Tx,ctx:ServerContext,code:string,kind:CodeRelatedKind,options:CodeTableOptions & {page?:unknown;projectsEnabled?:boolean}={}) {
+export async function listProjectCodeRelatedRecords(tx:Tx,ctx:ServerContext,code:string,kind:CodeRelatedKind,options:CodeTableOptions & {page?:unknown}={}) {
  const pageIndex=normalizeApprovalPage(options.page),pageSize=normalizeTablePageSize(options.pageSize)
  const empty={rows:[] as CodeRelatedRecord[],total:0}
  if(!ctx.can(PERMISSIONS.OPPORTUNITY_VIEW)||!code.trim()||code.length>1000)return empty
@@ -201,10 +194,6 @@ export async function listProjectCodeRelatedRecords(tx:Tx,ctx:ServerContext,code
   if(!ctx.can(PERMISSIONS.PERSON_VIEW))return empty
   source=sql`SELECT persons.id,concat_ws(' ',persons.first_name,persons.last_name) AS name,'Contact'::text AS role,persons.email,persons.title FROM persons JOIN accounts ON accounts.id=persons.account_id AND accounts.tenant_id=persons.tenant_id WHERE persons.tenant_id=${ctx.tenantId} AND persons.deleted_at IS NULL AND accounts.deleted_at IS NULL AND ${accountReadScope(visible)??sql`true`} AND persons.id IN (SELECT f.primary_person_id FROM funnels f WHERE f.id IN (${ids}) UNION SELECT o.primary_person_id FROM opportunities o JOIN funnels f ON f.opportunity_id=o.id WHERE f.id IN (${ids}) AND ${parentContactScope(visible)} UNION SELECT o.owner_contact_id FROM opportunities o JOIN funnels f ON f.opportunity_id=o.id WHERE f.id IN (${ids}) AND ${parentContactScope(visible)} UNION SELECT o.power_sponsor_contact_id FROM opportunities o JOIN funnels f ON f.opportunity_id=o.id WHERE f.id IN (${ids}) AND ${parentContactScope(visible)} UNION SELECT attention_contact_id FROM (${quoteSource}) q)`
   fieldIds=['name','email','title']
- }else if(kind==='projects'){
-  if(!options.projectsEnabled||!ctx.can(PERMISSIONS.PROJECT_VIEW))return empty
-  source=sql`SELECT projects.id,projects.name,projects.project_code AS "recordCode",projects.status,projects.value AS amount,projects.currency FROM projects WHERE projects.tenant_id=${ctx.tenantId} AND projects.deleted_at IS NULL AND ${ownerScope(projects.ownerMemberId,visible)??sql`true`} AND (projects.funnel_id IN (${ids}) OR (projects.project_code=${code} AND projects.account_id IN (SELECT account_id FROM funnels WHERE id IN (${ids}))))`
-  fieldIds=['name','recordCode','status','amount']
  }else throw new Error('Unknown project code relationship')
  const relatedFields=await relatedQueryRegistry(tx,ctx,`code-${kind}`,options.filterTree,options.sorting,sql`records.id`)
  const expressions=Object.fromEntries(fieldIds.map(id=>[id,sql`${sql.identifier('records')}.${sql.identifier(id)}`]))

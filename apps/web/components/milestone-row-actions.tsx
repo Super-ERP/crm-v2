@@ -25,11 +25,13 @@ import { showActionError } from "@/lib/show-action-error"
 import type { ActionResult } from "@/lib/action-result"
 import {
   reorderFunnelMilestones,
-  revertMilestoneInvoiced,
   splitPaymentMilestone,
-  updateFunnelMilestone,
 } from "@/app/(app)/payment-milestones/actions"
-import { requestReversalAction } from "@/app/(app)/approvals/reversal-actions"
+import {
+  requestReversal,
+  revertMilestoneInvoiced as revertMilestoneInvoicedV2,
+  updateMilestoneStatus,
+} from "@/lib/api-v2/client"
 
 /** Move, invoice, split and reversal menu for one saved Funnel milestone. The server actions re-check every rule. */
 export function MilestoneRowActions({
@@ -71,6 +73,23 @@ export function MilestoneRowActions({
     })
   }
 
+  function runV2(action: () => Promise<unknown>, success: string, done?: () => void) {
+    start(async () => {
+      try {
+        await action()
+      } catch (err) {
+        showActionError({
+          ok: false,
+          error: err instanceof Error ? err.message : "Request failed.",
+        })
+        return
+      }
+      done?.()
+      toast.success(success)
+      router.refresh()
+    })
+  }
+
   function move(step: -1 | 1) {
     const next = [...order]
     ;[next[index], next[index + step]] = [next[index + step], next[index]]
@@ -81,8 +100,8 @@ export function MilestoneRowActions({
     const reason = revertReason.trim()
     if (reason.length < 3) return
     if (resolvedCanReverse) {
-      run(
-        () => revertMilestoneInvoiced(milestone.id, reason),
+      runV2(
+        () => revertMilestoneInvoicedV2(milestone.id, reason),
         "Milestone is no longer marked invoiced",
         () => {
           setReverting(false)
@@ -91,25 +110,19 @@ export function MilestoneRowActions({
       )
       return
     }
-    start(async () => {
-      const result = await requestReversalAction({
-        kind: "revert_invoiced",
-        entityId: milestone.id,
-        reason,
-      })
-      if (!result.ok) {
-        showActionError(result)
-        return
+    runV2(
+      () =>
+        requestReversal({
+          kind: "revert_invoiced",
+          entityId: milestone.id,
+          reason,
+        }),
+      "Reversal request sent for approval",
+      () => {
+        setReverting(false)
+        setRevertReason("")
       }
-      setReverting(false)
-      setRevertReason("")
-      toast.success(
-        result.data.completedDirectly
-          ? "Milestone is no longer marked invoiced"
-          : "Reversal request sent for approval"
-      )
-      router.refresh()
-    })
+    )
   }
 
   return (
@@ -186,8 +199,8 @@ export function MilestoneRowActions({
                 disabled={pending}
                 onClick={event => {
                   event.preventDefault()
-                  run(
-                    () => updateFunnelMilestone(milestone.id, { status: "invoiced" }),
+                  runV2(
+                    () => updateMilestoneStatus(milestone.id, { status: "invoiced" }),
                     "Milestone marked as invoiced",
                     () => setConfirming(false)
                   )

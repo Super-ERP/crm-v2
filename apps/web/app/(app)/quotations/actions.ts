@@ -3,13 +3,11 @@ import { canEditQuotationAtStatus, isQuotationLapsed, quotationEditBlockedMessag
 import { updateQuotationLines, type AuthoritativeBomLine } from "@/server/services/quotation-lines"
 import { assertNoPendingWonRequest } from "@/server/services/quotation-won"
 
-import { activeProjectCodeFunnel } from "@/server/services/project-code-visibility"
-
 import { findManagerApprover, resolveApprovalRoute } from "@/server/services/approval-routing"
 
 import { canSelectBillToAccount, resolveQuotationBillingAccount, type QuotationBillingSnapshot } from "@/lib/quotation-billing"
 import { getAccountFamily } from "@/server/services/account-family"
-import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm"
 import { alias } from "drizzle-orm/pg-core"
 import { revalidatePath } from "next/cache"
 import { withTenant, type Tx } from "@/lib/actions"
@@ -31,7 +29,6 @@ import {
   quotations,
   quotationLineItems,
   funnels,
-  projects,
   paymentMilestones,
   taxSettings,
   tenantSettings,
@@ -53,7 +50,6 @@ import { enqueueNotification, lookupMemberName } from "@/server/services/notific
 import { scheduleOutboxDrain } from "@/server/services/mailer"
 import { businessToday, toDateString } from "@/lib/dates"
 import { parseQuotationDate } from "@/lib/quotation-date"
-import { getEntitledModuleMap } from "@/lib/modules.server"
 import {
   getActiveQuotationTemplateByCode,
   listActiveQuotationTemplateCodes,
@@ -484,37 +480,9 @@ export async function getQuotationDocument(
  * Used on the detail page to cross-link to /projects/<id>.
  */
 export async function getProjectForQuotation(
-  quotationId: string
+  _quotationId: string
 ): Promise<{ id: string; projectCode: string; name: string } | null> {
-  if (!(await getEntitledModuleMap()).projects) return null
-  return withTenant(PERMISSIONS.QUOTATION_VIEW, async (tx, ctx) => {
-    if (!ctx.can(PERMISSIONS.PROJECT_VIEW)) return null
-    const visible = await visibleMemberIds(tx, ctx)
-    const [scope] = await tx
-      .select({ oppOwner: funnels.ownerMemberId, funnelId: funnels.id, accountId: funnels.accountId, sourceCode: funnels.projectCode })
-      .from(quotations)
-      .leftJoin(funnels, eq(quotations.funnelId, funnels.id))
-      .where(and(eq(quotations.id, quotationId), isNull(quotations.deletedAt), activeProjectCodeFunnel()))
-      .limit(1)
-    if (!scope || !ownsOrManages(visible, scope.oppOwner)) return null
-    const [row] = await tx
-      .select({
-        id: projects.id,
-        projectCode: projects.projectCode,
-        name: projects.name,
-      })
-      .from(projects)
-      .where(
-        and(
-          or(eq(projects.quotationId, quotationId), scope.funnelId ? eq(projects.funnelId, scope.funnelId) : undefined, scope.sourceCode ? eq(projects.projectCode, scope.sourceCode) : undefined),
-          scope.accountId ? eq(projects.accountId, scope.accountId) : undefined,
-          ownerScope(projects.ownerMemberId, visible), isNull(projects.deletedAt)
-        )
-      )
-      .orderBy(desc(projects.createdAt))
-      .limit(1)
-    return row ?? null
-  })
+  return null
 }
 
 /** Open funnels for the "new quotation" picker. */
@@ -1998,14 +1966,11 @@ export async function rejectCustomerQuotation(id: string): Promise<ActionResult<
     const [linkedInvoice] = await tx.execute<{ id: string }>(sql`
       select m.id from payment_milestones m
       where m.tenant_id = ${ctx.tenantId} and m.quotation_id = ${id} and m.deleted_at is null
-        and (
-          m.status = 'invoiced'
-          or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled')
-        )
+        and m.status = 'invoiced'
       limit 1
     `)
     if (linkedInvoice) {
-      throw new Error("Cannot reject a quotation with invoiced milestones or active finance documents.")
+      throw new Error("Cannot reject a quotation with invoiced milestones.")
     }
     assertQuotationTransition(asQuotationStatus(q.status), "rejected")
     await tx
@@ -2048,17 +2013,11 @@ export async function deleteQuotation(id: string): Promise<ActionResult<void>> {
       if (q.status !== "draft") {
         throw new Error("Use Void to request reviewed cancellation for non-draft quotations.")
       }
-      const [linkedProject] = await tx
-        .select({ id: projects.id })
-        .from(projects)
-        .where(and(eq(projects.tenantId, ctx.tenantId), eq(projects.quotationId, id), isNull(projects.deletedAt)))
-        .limit(1)
-      if (linkedProject) throw new Error("Resolve linked projects before deleting this draft quotation.")
       await assertNoPendingWonRequest(tx, ctx.tenantId, id)
       const [lockedMs] = await tx.execute<{ id: string }>(
-        sql`select m.id from payment_milestones m where m.tenant_id = ${ctx.tenantId} and m.quotation_id = ${id} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.tenant_id = m.tenant_id and d.milestone_id = m.id and d.status <> 'cancelled')) limit 1`
+        sql`select m.id from payment_milestones m where m.tenant_id = ${ctx.tenantId} and m.quotation_id = ${id} and m.deleted_at is null and m.status = 'invoiced' limit 1`
       )
-      if (lockedMs) throw new Error("This draft quotation has invoiced or finance-linked payment milestones.")
+      if (lockedMs) throw new Error("This draft quotation has invoiced payment milestones.")
       await tx
         .update(paymentMilestones)
         .set({ quotationId: null, quotationLineItemId: null, updatedAt: new Date() })

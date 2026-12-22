@@ -9,18 +9,12 @@ import {
   PackageIcon,
   CreditCardIcon,
   HashIcon,
-  FolderKanbanIcon,
-  ReceiptIcon,
   StampIcon,
-  ShoppingCartIcon,
-  ArrowLeftRightIcon,
-  TrendingUpIcon,
   ScrollTextIcon,
   ShieldCheckIcon,
   Settings2Icon,
   SlidersHorizontalIcon,
   BookOpenIcon,
-  WalletIcon,
 } from "lucide-react"
 import type { ComponentType } from "react"
 import { APPROVALS_NAV_PERMISSIONS } from "@/lib/approvals-nav"
@@ -70,23 +64,12 @@ export const NAV_REGISTRY: NavSection[] = [
       { title: "Products", url: "/products", icon: PackageIcon, tile: "bg-sky-500", permission: PERMISSIONS.PRODUCT_VIEW },
       { title: "Payment Milestones", url: "/payment-milestones", icon: CreditCardIcon, tile: "bg-yellow-600", permission: PERMISSIONS.PAYMENT_MILESTONE_VIEW },
       { title: "Project Codes", url: "/project-codes", icon: HashIcon, tile: "bg-indigo-500", permission: PERMISSIONS.OPPORTUNITY_VIEW },
-      { title: "Projects", url: "/projects", icon: FolderKanbanIcon, tile: "bg-indigo-500", permission: PERMISSIONS.PROJECT_VIEW, module: "projects" },
-      { title: "Sales Orders", url: "/sales-orders", icon: ReceiptIcon, tile: "bg-pink-600", permission: PERMISSIONS.SALES_ORDER_VIEW, module: "salesOrders" },
       { title: "Approvals", url: "/approvals", icon: StampIcon, tile: "bg-rose-500", anyPermission: APPROVALS_NAV_PERMISSIONS },
-    ],
-  },
-  {
-    label: "Finance",
-    items: [
-      { title: "Billing", url: "/billing", icon: WalletIcon, tile: "bg-emerald-600", permission: PERMISSIONS.FINANCE_VIEW, module: "finance" },
-      { title: "Purchasing", url: "/purchasing", icon: ShoppingCartIcon, tile: "bg-yellow-600", permission: PERMISSIONS.FINANCE_VIEW, module: "finance" },
-      { title: "Intercompany", url: "/intercompany", icon: ArrowLeftRightIcon, tile: "bg-cyan-600", permission: PERMISSIONS.INTERCOMPANY_VIEW, module: "finance" },
     ],
   },
   {
     label: "Insights",
     items: [
-      { title: "Forecast", url: "/forecast", icon: TrendingUpIcon, tile: "bg-emerald-500", permission: PERMISSIONS.FORECAST_VIEW, module: "forecast" },
       { title: "Audit", url: "/audit", icon: ScrollTextIcon, tile: "bg-slate-500", permission: PERMISSIONS.AUDIT_VIEW, module: "audit" },
     ],
   },

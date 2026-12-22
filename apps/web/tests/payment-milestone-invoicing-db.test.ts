@@ -67,14 +67,14 @@ describe.skipIf(!databaseUrl)("payment milestone invoicing policy", () => {
         }
         const visible = await milestoneReadScope(tx, ctx)
         const rows = await tx.select({ id: schema.paymentMilestones.id }).from(schema.paymentMilestones).where(visible)
-        expect(rows.map((r) => r.id).sort()).toEqual(["closed", "commit", "invoice", "project"])
+        expect(rows.map((r) => r.id).sort()).toEqual(["closed", "commit", "invoice"])
         const funnelRows = await tx.select({ id: schema.paymentMilestones.id }).from(schema.paymentMilestones)
           .where(await milestoneReadScope(tx, ctx, false))
-        expect(funnelRows.map((r) => r.id).sort()).toEqual(["closed", "commit", "project"])
+        expect(funnelRows.map((r) => r.id).sort()).toEqual(["closed", "commit"])
         const manager = { ...ctx, memberId: "manager", can: (key: string) => key === "records.view_team" }
         const teamRows = await tx.select({ id: schema.paymentMilestones.id }).from(schema.paymentMilestones)
           .where(await milestoneReadScope(tx, manager))
-        expect(teamRows.map((r) => r.id).sort()).toEqual(["closed", "commit", "invoice", "project"])
+        expect(teamRows.map((r) => r.id).sort()).toEqual(["closed", "commit", "invoice"])
         await tx.execute(query`update funnels set current_stage_id = 'early' where id = 'commit'`)
         await expect(milestoneStatusForFunnel(tx, "commit")).rejects.toThrow("4a")
         const afterRollback = await tx.select({ id: schema.paymentMilestones.id }).from(schema.paymentMilestones)

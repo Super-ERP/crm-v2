@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest"
 import { PgDialect } from "drizzle-orm/pg-core"
 import type { SQL } from "drizzle-orm"
 import type { Tx } from "@/db"
-import { accounts, persons, opportunities, funnels, projects, contracts, stageApprovalRequests, quotations } from "@/db/schema"
+import { accounts, persons, opportunities, funnels, contracts, stageApprovalRequests, quotations } from "@/db/schema"
 import { cascadeAccountOwner } from "@/server/services/owner-cascade"
 
 describe("account owner cascade", () => {
@@ -41,9 +41,9 @@ describe("account owner cascade", () => {
 
     const counts = await cascadeAccountOwner(tx, "tenant-1", "account-1", "member-2")
 
-    expect(counts).toEqual({ childAccounts: 1, persons: 1, opportunities: 1, funnels: 1, projects: 1, contracts: 1, stageApprovals: 1, quotationApprovals: 1 })
-    expect(updates.map((entry) => entry.table)).toEqual([accounts, accounts, persons, opportunities, funnels, projects, contracts, stageApprovalRequests, quotations])
-    for (const entry of updates.slice(2, 7)) {
+    expect(counts).toEqual({ childAccounts: 1, persons: 1, opportunities: 1, funnels: 1, projects: 0, contracts: 1, stageApprovals: 1, quotationApprovals: 1 })
+    expect(updates.map((entry) => entry.table)).toEqual([accounts, accounts, persons, opportunities, funnels, contracts, stageApprovalRequests, quotations])
+    for (const entry of updates.slice(2, 6)) {
       expect(entry.values.ownerMemberId).toBe("member-2")
       const query = dialect.sqlToQuery(entry.predicate)
       expect(query.sql).toContain("tenant_id")
@@ -51,10 +51,10 @@ describe("account owner cascade", () => {
       expect(query.sql).toContain("deleted_at")
       expect(query.params).toEqual(["tenant-1", "account-1", "subaccount-1"])
     }
-    expect(updates[7].values).toMatchObject({ status: "cancelled", decisionNote: expect.stringContaining("owner changed") })
-    expect(updates[8].values).toMatchObject({ status: "draft", approverMemberId: null, rejectionReason: expect.stringContaining("owner changed") })
-    const stageQuery = dialect.sqlToQuery(updates[7].predicate)
-    const quoteQuery = dialect.sqlToQuery(updates[8].predicate)
+    expect(updates[6].values).toMatchObject({ status: "cancelled", decisionNote: expect.stringContaining("owner changed") })
+    expect(updates[7].values).toMatchObject({ status: "draft", approverMemberId: null, rejectionReason: expect.stringContaining("owner changed") })
+    const stageQuery = dialect.sqlToQuery(updates[6].predicate)
+    const quoteQuery = dialect.sqlToQuery(updates[7].predicate)
     for (const query of [stageQuery, quoteQuery]) {
       expect(query.sql).toContain("account_id")
       expect(query.sql).toContain("funnel_id")
@@ -100,8 +100,8 @@ describe.skipIf(!databaseUrl)("account owner cascade in PostgreSQL", () => {
       await client.unsafe(`INSERT INTO quotations VALUES ($1, 'tenant-1', $2, 'pending_approval', 'old-manager', null, null, now(), null), ($3, 'tenant-1', $4, 'pending_approval', 'old-manager', null, null, now(), null), ($5, 'tenant-1', $2, 'approved', 'old-manager', now(), null, now(), null)`, [randomUUID(), funnelId, randomUUID(), otherFunnelId, randomUUID()])
       const db = drizzle(client, { schema: databaseSchema })
       const counts = await db.transaction(tx => cascadeAccountOwner(tx, "tenant-1", accountId, "new-owner"))
-      expect(counts).toEqual({ childAccounts: 1, persons: 2, opportunities: 1, funnels: 1, projects: 1, contracts: 1, stageApprovals: 1, quotationApprovals: 1 })
-      for (const table of ["persons", "opportunities", "funnels", "projects", "contracts"]) {
+      expect(counts).toEqual({ childAccounts: 1, persons: 2, opportunities: 1, funnels: 1, projects: 0, contracts: 1, stageApprovals: 1, quotationApprovals: 1 })
+      for (const table of ["persons", "opportunities", "funnels", "contracts"]) {
         const rows = await client.unsafe(`SELECT account_id, deleted_at, owner_member_id FROM ${table}`)
         expect(rows.filter(row => (row.account_id === accountId || row.account_id === subaccountId) && row.deleted_at === null).every(row => row.owner_member_id === "new-owner")).toBe(true)
         expect(rows.filter(row => row.account_id === otherAccountId || row.deleted_at !== null).every(row => row.owner_member_id === "old-owner")).toBe(true)

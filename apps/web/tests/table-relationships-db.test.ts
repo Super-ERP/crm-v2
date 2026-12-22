@@ -48,15 +48,12 @@ const group=(...children:unknown[])=>({kind:'group',id:randomUUID(),logic:'and',
     [funnelA,quoteA,'pending_invoicing','2025-01-01',10,'entity'],[funnelA,quoteA,'invoiced','2026-01-01',20,'entity'],[funnelA,quoteUSD,'invoiced','2027-01-01',50,'entity'],
     [funnelB,quoteB,'pending_invoicing','2026-02-01',30,'entity'],[hiddenFunnel,quoteB,'invoiced','2026-01-01',9999,'entity'],[funnelB,quoteB,'invoiced','2026-01-01',8888,'other'],
    ])await client`insert into payment_milestones(id,tenant_id,funnel_id,quotation_id,title,status,due_date,amount) values(${randomUUID()},${tenant},${funnel},${quote},'Deposit',${status},${date},${amount})`
-   const archivedMilestone=randomUUID(),archivedCost=randomUUID(),archivedYear=randomUUID()
+   const archivedMilestone=randomUUID(),archivedYear=randomUUID()
    await client`insert into payment_milestones(id,tenant_id,funnel_id,quotation_id,title,status,due_date,amount,deleted_at) values(${archivedMilestone},'entity',${funnelA},${quoteA},'Voided','invoiced','2026-01-01',9999,now())`
-   await client`insert into deal_costs(id,tenant_id,funnel_id,amount,deleted_at) values(${archivedCost},'entity',${funnelA},9999,now())`
    await client`insert into contract_years(id,tenant_id,funnel_id,amount,deleted_at) values(${archivedYear},'entity',${funnelA},9999,now())`
-   const retained=await projectRelationships(tx,ctx,'funnel',[funnelA],['related.costs.count','related.contractYears.count'],group())
-   expect(retained[funnelA]['related.costs.count']).toBe(0)
+   const retained=await projectRelationships(tx,ctx,'funnel',[funnelA],['related.contractYears.count'],group())
    expect(retained[funnelA]['related.contractYears.count']).toBe(0)
    expect(await client`select id from payment_milestones where id=${archivedMilestone}`).toHaveLength(1)
-   expect(await client`select id from deal_costs where id=${archivedCost}`).toHaveLength(1)
    expect(await client`select id from contract_years where id=${archivedYear}`).toHaveLength(1)
    const sameChild=group(condition('related.milestones','some',group(condition('status','any-of',['pending_invoicing']),condition('dueDate','year',2026))))
    const registry=relationshipRegistry('accounts',sql`root.id`,scope)
@@ -104,19 +101,6 @@ const group=(...children:unknown[])=>({kind:'group',id:randomUUID(),logic:'and',
    const codes=await projectRelationships(tx,ctx,'project-codes',['VISIBLE','PRIVATE-CRM'],['related.funnels.count'],group())
    expect(codes.VISIBLE['related.funnels.count']).toBe(1)
    expect(codes['PRIVATE-CRM']).toBeUndefined()
-   const forecastBefore=await projectRelationships(tx,ctx,'funnel',[funnelA],['related.forecastRows.count'],group())
-   expect(forecastBefore[funnelA]['related.forecastRows.count']).toBe(0)
-   await client`update pipeline_stages set include_in_forecast=true where id=${stage}`
-   const forecastAfter=await projectRelationships(tx,ctx,'funnel',[funnelA],['related.forecastRows.count'],group())
-   expect(forecastAfter[funnelA]['related.forecastRows.count']).toBe(1)
-   const forecast=await projectRelationships(tx,ctx,'forecast',[`own:${funnelA}`],['related.funnel.name'],group())
-   expect(forecast[`own:${funnelA}`]['related.funnel.name']).toBe('Funnel')
-   const project=randomUUID()
-   await client`insert into projects(id,tenant_id,name,account_id,funnel_id,owner_member_id,value,currency) values(${project},'entity','Delivery',${accountA},${funnelA},'rep',123,'USD')`
-   const projectScope={...scope,modules:{...scope.modules,projects:false}}
-   const projectRegistry=relationshipRegistry('accounts',sql`root.id`,projectScope)
-   const projectCount=await tx.execute(sql`select ${projectRegistry['related.projects.count'].expression} as count from accounts root where root.id=${accountA}`)
-   expect(projectCount[0].count).toBe(0)
    const one=await projectRelationships(tx,ctx,'payment-milestones',[],['related.funnel.name'],group())
    expect(one).toEqual({})
    const foreign=await projectRelationships(tx,{...ctx,tenantId:'other'},'accounts',[accountA],['related.milestones.count'],group())

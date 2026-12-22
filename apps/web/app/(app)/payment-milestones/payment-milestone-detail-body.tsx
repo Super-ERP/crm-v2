@@ -176,9 +176,6 @@ export function PaymentMilestoneDetailBody({
             ...(milestone.funnelId
               ? [{ kind: "funnel" as const, label: milestone.funnelName || "Funnel", href: `/funnel/${milestone.funnelId}?tab=milestones` }]
               : []),
-            ...(milestone.projectId && canOpenRecord(links, "project", milestone.projectId)
-              ? [{ kind: "project" as const, label: "Project", href: `/projects/${milestone.projectId}` }]
-              : []),
             ...(canViewQuote && milestone.quotationId
               ? [{ kind: "quotation" as const, label: milestone.quoteNumber || "Quotation", href: `/quotations/${milestone.quotationId}?tab=milestones` }]
               : []),
@@ -193,7 +190,7 @@ export function PaymentMilestoneDetailBody({
           </CardHeader>
           <CardContent>
             <StagePathView steps={steps} />
-            <p className="mt-3 text-sm text-muted-foreground">This status records planning progress only; it does not create an invoice or record payment. Manage invoice and receipt evidence in Billing.</p>
+            <p className="mt-3 text-sm text-muted-foreground">This status records planning progress only; it does not create an invoice or record payment.</p>
             {canManage && milestone.status === "pending_invoicing" ? (
               <AlertDialog open={markInvoicedOpen} onOpenChange={setMarkInvoicedOpen}>
                 <AlertDialogTrigger

@@ -18,12 +18,15 @@ describe("unified app chrome & nav registry", () => {
     expect(siteHeader).not.toContain("ThemeToggle")
   })
 
-  it("exposes /billing, /intercompany, /purchasing, /audit, /admin and personal Settings fallback", () => {
+  it("exposes /project-codes, /payment-milestones, /audit, /admin and personal Settings fallback while omitting retired routes", () => {
     const allModules = createModuleMap(MODULE_IDS)
     const adminUrls = getVisibleNavSections(new Set(ALL_PERMISSION_KEYS), true, allModules)
       .flatMap((section) => section.items.map((item) => item.resolvedUrl))
-    for (const url of ["/billing", "/purchasing", "/intercompany", "/audit", "/admin", "/settings/general"]) {
+    for (const url of ["/project-codes", "/payment-milestones", "/audit", "/admin", "/settings/general"]) {
       expect(adminUrls).toContain(url)
+    }
+    for (const retired of ["/projects", "/sales-orders", "/billing", "/purchasing", "/intercompany", "/forecast"]) {
+      expect(adminUrls).not.toContain(retired)
     }
 
     const viewerUrls = getVisibleNavSections(new Set([PERMISSIONS.LEAD_VIEW]), false, allModules)

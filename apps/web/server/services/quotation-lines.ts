@@ -55,7 +55,7 @@ export async function updateQuotationLines(
       status: paymentMilestones.status,
       amount: paymentMilestones.amount,
       quotationLineItemId: paymentMilestones.quotationLineItemId,
-      hasFinanceHistory: sql<boolean>`exists(select 1 from finance_docs d where d.milestone_id = "payment_milestones"."id" and d.tenant_id = "payment_milestones"."tenant_id" and d.status <> 'cancelled')`,
+      hasFinanceHistory: sql<boolean>`false`,
     })
     .from(paymentMilestones)
     .where(

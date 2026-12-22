@@ -69,12 +69,11 @@ integration("related historical Void records with actual migrations", () => {
     expect(result.rows.find(row => row.id === accountOnly)).toMatchObject({ type: "contract", label: "Account-only historical contract", href: null })
     expect(result.nextCursor).toBeNull()
   })
-  it("finds hidden active years and finance-disabled costs with registry labels and ownership", async () => {
+  it("finds hidden active contract years with registry labels and ownership", async () => {
     const result = await work(tx => listRelatedVoidRecords(tx, rep, { type: "funnel", id: funnel }))
-    expect(result.rows.map(row => row.id).sort()).toEqual([linkedContract, fallbackContract, year, cost].sort())
-    expect(result.rows.map(row => row.type)).toEqual(["contract", "contract", "contract_year", "deal_cost"])
+    expect(result.rows.map(row => row.id).sort()).toEqual([linkedContract, fallbackContract, year].sort())
+    expect(result.rows.map(row => row.type)).toEqual(["contract", "contract", "contract_year"])
     expect(result.rows.find(row => row.id === year)).toMatchObject({ type: "contract_year", label: "Hidden contract year", href: `/funnel/${funnel}` })
-    expect(result.rows.find(row => row.id === cost)).toMatchObject({ type: "deal_cost", label: "Finance-disabled historical cost", amount: "20" })
     expect(result.rows.some(row => row.id === cancelledYear || row.id === deniedContract)).toBe(false)
   })
   it("requires independent child view and request permissions even for an owned account", async () => {

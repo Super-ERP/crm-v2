@@ -9,7 +9,6 @@ import { alias } from "drizzle-orm/pg-core"
 import { expectedCloseYearFilter } from "@/server/services/funnel-filters"
 import type { RecordListQuery } from "@/lib/record-list-query"
 import type { Tx, ServerContext } from "@/lib/actions"
-import { getEntitledModuleMap } from "@/lib/modules.server"
 import { PERMISSIONS } from "@/lib/permissions"
 import { visibleMemberIds, ownerScope, accountReadScope, ownsOrManages } from "@/lib/access-scope"
 import { findManagerApprover } from "@/server/services/approval-routing"
@@ -23,12 +22,8 @@ import {
   quotations,
   member,
   user,
-  organization,
   funnelStageHistory,
   stageApprovalRequests,
-  intercompanyDeals,
-  intercompanyDealParties,
-  intercompanyDealResponses,
 } from "@/db/schema"
 import type { QuotationStatus } from "@/lib/quotation-transitions"
 import type { PagingOpts, ReadResult } from "./shared"
@@ -55,38 +50,10 @@ export type PartyRow = PartyInput & { partnerName: string }
  * (createOpportunity/updateOpportunity), which import it from here.
  */
 export async function loadPartiesByOpportunity(
-  tx: Tx,
-  opportunityIds: string[]
+  _tx: Tx,
+  _opportunityIds: string[]
 ): Promise<Map<string, PartyRow[]>> {
-  const byOpp = new Map<string, PartyRow[]>()
-  if (opportunityIds.length === 0) return byOpp
-  const rows = await tx
-    .select({
-      funnelId: intercompanyDealParties.funnelId,
-      partnerEntityId: intercompanyDealParties.partnerEntityId,
-      partnerName: organization.name,
-      shareType: intercompanyDealParties.shareType,
-      shareValue: intercompanyDealParties.shareValue,
-      currency: intercompanyDealParties.currency,
-      manualFxRate: intercompanyDealParties.manualFxRate,
-    })
-    .from(intercompanyDealParties)
-    .innerJoin(organization, eq(intercompanyDealParties.partnerEntityId, organization.id))
-    .where(inArray(intercompanyDealParties.funnelId, opportunityIds))
-    .orderBy(asc(intercompanyDealParties.sortOrder))
-  for (const r of rows) {
-    const list = byOpp.get(r.funnelId) ?? []
-    list.push({
-      partnerEntityId: r.partnerEntityId,
-      partnerName: r.partnerName,
-      shareType: r.shareType,
-      shareValue: r.shareValue,
-      currency: r.currency,
-      manualFxRate: r.manualFxRate,
-    })
-    byOpp.set(r.funnelId, list)
-  }
-  return byOpp
+  return new Map()
 }
 
 export type OpportunityListRow = {
@@ -108,7 +75,6 @@ export type OpportunityListRow = {
   recognizedPercent: string | null
   description: string | null
   projectYear: number | null
-  isIntercompany: boolean
   parties: PartyRow[]
   currency: string
   status: string
@@ -142,7 +108,6 @@ export async function funnelsList(
   ctx: ServerContext,
   { limit, offset, query, stageId }: PagingOpts & { query?: RecordListQuery; stageId?: string }
 ): Promise<ReadResult<OpportunityListRow> & { valueTotalsByCurrency: Array<{ currency: string; total: string }> }> {
-  const financeEnabled = (await getEntitledModuleMap()).finance
   const accountOwnerMember = alias(member, "funnel_account_owner_member")
   const accountOwnerUser = alias(user, "funnel_account_owner_user")
   const visible = await visibleMemberIds(tx, ctx)
@@ -274,7 +239,6 @@ export async function funnelsList(
         recognizedPercent: funnels.recognizedPercent,
         description: funnels.description,
         projectYear: funnels.projectYear,
-        isIntercompany: funnels.isIntercompany,
         currency: funnels.currency,
         status: funnels.status,
         awardDate: funnels.awardDate,
@@ -328,14 +292,8 @@ export async function funnelsList(
       .where(where).groupBy(funnels.currency).orderBy(asc(funnels.currency)),
   ])
 
-  const partiesByOpp = financeEnabled
-    ? await loadPartiesByOpportunity(
-        tx,
-        rows.map((r) => r.id)
-      )
-    : new Map<string, PartyRow[]>()
   return {
-    rows: await enrichTableRows(tx, "funnel", rows.map((r) => ({ ...r, parties: partiesByOpp.get(r.id) ?? [] })), ctx.tenantId),
+    rows: await enrichTableRows(tx, "funnel", rows.map((r) => ({ ...r, parties: [] as PartyRow[] })), ctx.tenantId),
     total: totalRows.reduce((sum, row) => sum + Number(row.count), 0),
     valueTotalsByCurrency: totalRows.filter(row => row.currency).map(row => ({ currency: row.currency, total: row.valueTotal })),
   }
@@ -435,7 +393,6 @@ export async function funnelsGet(
   ctx: ServerContext,
   id: string
 ): Promise<OpportunityDetail | null> {
-  const financeEnabled = (await getEntitledModuleMap()).finance
   const visible = await visibleMemberIds(tx, ctx)
   const [opp] = await tx
     .select()
@@ -458,31 +415,8 @@ export async function funnelsGet(
     .where(and(eq(opportunities.id, opp.opportunityId), isNull(opportunities.deletedAt)))
     .limit(1)
 
-  // The handling partners, live-resolved (see loadPartiesByOpportunity).
-  const parties = financeEnabled
-    ? (await loadPartiesByOpportunity(tx, [id])).get(id) ?? []
-    : []
-
-  // Each party's accept/decline on their slice of the assignment (written by
-  // the partner tenant; readable here via the origin-side RLS policy on
-  // responses). One intercompanyDeals mirror row per party.
-  let partnerResponses: OpportunityDetail["partnerResponses"] = []
-  if (financeEnabled && opp.isIntercompany) {
-    const rows = await tx
-      .select({
-        partnerEntityId: intercompanyDeals.partnerTenantId,
-        response: intercompanyDealResponses.response,
-        reason: intercompanyDealResponses.reason,
-        respondedAt: intercompanyDealResponses.respondedAt,
-      })
-      .from(intercompanyDeals)
-      .innerJoin(
-        intercompanyDealResponses,
-        eq(intercompanyDealResponses.dealId, intercompanyDeals.id)
-      )
-      .where(eq(intercompanyDeals.funnelId, id))
-    partnerResponses = rows
-  }
+  const parties: PartyRow[] = []
+  const partnerResponses: OpportunityDetail["partnerResponses"] = []
 
   let personName: string | null = null
   if (opp.primaryPersonId) {

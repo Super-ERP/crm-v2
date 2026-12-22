@@ -5,8 +5,6 @@ const FOLLOW_UP_TARGETS: Record<string, { path: string; label: string }> = {
   lead: { path: "/leads", label: "Lead" },
   opportunity: { path: "/funnel", label: "Funnel" },
   opportunity_container: { path: "/opportunities", label: "Opportunity" },
-  project: { path: "/projects", label: "Project" },
-  finance_doc: { path: "/billing", label: "Finance document" },
 }
 
 export function followUpHref(target: { entityType: string; entityId: string }): string {

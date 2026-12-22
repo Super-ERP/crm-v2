@@ -377,13 +377,7 @@ export async function saveFunnelProducts(
     where m.funnel_id = ${funnel.id}
       and m.tenant_id = ${ctx.tenantId}
       and m.deleted_at is null
-      and (
-        m.status = 'invoiced'
-        or exists(
-          select 1 from finance_docs d
-          where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'
-        )
-      )
+      and m.status = 'invoiced'
   `)
   const invoicedCents = toCents(lockedAgg?.total ?? "0")
   if (sumCents < invoicedCents) {
@@ -476,6 +470,37 @@ export async function saveFunnelProducts(
     }
   }
 
+  const substantiveModifiedIds = normalized.flatMap((r) => {
+    if (!r.id || !existingMap.has(r.id)) return []
+    const prev = existingMap.get(r.id)!
+    const changed =
+      (prev.accountId ?? null) !== r.accountId ||
+      (prev.productId ?? null) !== r.productId ||
+      (prev.description?.trim() ?? "") !== r.description ||
+      (prev.uom?.trim() || null) !== r.uom ||
+      Number(prev.quantity).toFixed(3) !== r.quantity ||
+      Number(prev.unitPrice).toFixed(2) !== r.unitPrice ||
+      Number(prev.discount ?? 0).toFixed(2) !== r.discount ||
+      Number(prev.totalPrice ?? 0).toFixed(2) !== r.totalPrice
+    return changed ? [r.id] : []
+  })
+  if (substantiveModifiedIds.length > 0) {
+    const [wonModifiedRef] = await tx.execute<{ id: string }>(sql`
+      select l.id from quotation_line_items l
+      join quotations q on q.id = l.quotation_id and q.tenant_id = l.tenant_id
+      where l.tenant_id = ${ctx.tenantId}
+        and l.opportunity_product_id in (${sql.join(substantiveModifiedIds.map((id) => sql`${id}`), sql`, `)})
+        and q.deleted_at is null
+        and q.status = 'won'
+      limit 1
+    `)
+    if (wonModifiedRef) {
+      throw new Error(
+        "A BOM item being edited is referenced by an active Won quotation. Add a new BOM line for an Add-on Quote, or use Undo Won / Replace Quotation first."
+      )
+    }
+  }
+
   if (removedIds.length > 0) {
     const [wonLineRef] = await tx.execute<{ id: string }>(sql`
       select l.id from quotation_line_items l
@@ -494,11 +519,11 @@ export async function saveFunnelProducts(
       where m.tenant_id = ${ctx.tenantId}
         and m.opportunity_product_id in (${sql.join(removedIds.map((id) => sql`${id}`), sql`, `)})
         and m.deleted_at is null
-        and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.tenant_id = m.tenant_id and d.milestone_id = m.id and d.status <> 'cancelled'))
+        and m.status = 'invoiced'
       limit 1
     `)
     if (lockedMsRef) {
-      throw new Error("A BOM item being removed is linked to an invoiced or finance-documented payment milestone.")
+      throw new Error("A BOM item being removed is linked to an invoiced payment milestone.")
     }
     await tx
       .delete(opportunityProducts)
@@ -571,15 +596,10 @@ export async function saveFunnelProducts(
     .where(and(eq(paymentMilestones.tenantId, ctx.tenantId), eq(paymentMilestones.funnelId, funnel.id), isNull(paymentMilestones.deletedAt)))
     .for("update")
   if (liveMilestones.length === 1 && liveMilestones[0].status !== "invoiced" && sumCents > BigInt(0)) {
-    const hasFinance = await tx.execute<{ id: string }>(
-      sql`select 1 as id from finance_docs where milestone_id = ${liveMilestones[0].id} and tenant_id = ${ctx.tenantId} and status <> 'cancelled' limit 1`
-    )
-    if (!hasFinance.length) {
-      await tx
-        .update(paymentMilestones)
-        .set({ amount: formatCents(sumCents), updatedAt: new Date() })
-        .where(and(eq(paymentMilestones.id, liveMilestones[0].id), eq(paymentMilestones.tenantId, ctx.tenantId)))
-    }
+    await tx
+      .update(paymentMilestones)
+      .set({ amount: formatCents(sumCents), updatedAt: new Date() })
+      .where(and(eq(paymentMilestones.id, liveMilestones[0].id), eq(paymentMilestones.tenantId, ctx.tenantId)))
   }
 
   let nextBomVersion = funnel.bomVersion

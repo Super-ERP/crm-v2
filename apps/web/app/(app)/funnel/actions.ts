@@ -4,7 +4,6 @@ import { updateOpportunityContainerInTransaction, type OpportunityContainerUpdat
 
 import { getTableFields } from "@/lib/table-controls/registry"
 
-import { activeProjectCodeFunnel } from "@/server/services/project-code-visibility"
 import {
   listFunnelProducts,
   saveFunnelProducts,
@@ -19,14 +18,13 @@ import { buildCloneFunnelPrefill, type FunnelClonePrefill } from "@/lib/funnel-c
 import { findManagerApprover, requireManagerApprover, resolveApprovalRoute } from "@/server/services/approval-routing"
 import { funnelCreationRoute } from "@/lib/funnel-creation-route"
 import type { ServerContext } from "@/lib/server-context"
-import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm"
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
 import { withTenant, requireContext, assertCan } from "@/lib/actions"
 import { runInTenant } from "@/db"
 import { PERMISSIONS } from "@/lib/permissions"
 import {
   visibleMemberIds,
-  ownerScope,
   accountReadScope,
   ownsOrManages,
   canManageAllRecords,
@@ -40,8 +38,6 @@ import {
   pipelineStages,
   funnelStageHistory,
   quotations,
-  projects,
-  intercompanyDealParties,
   tenantSettings,
 } from "@/db/schema"
 import type { Tx } from "@/db"
@@ -54,14 +50,9 @@ import {
   assertCurrencyLock,
   tenantCurrencyForRecord,
 } from "@/server/services/tenant-currency"
-import {
-  deriveOriginRecognizedPercent,
-  validatePartyShares,
-} from "@/lib/interco-share"
 import type { ProjectCodeChoice } from "@/lib/commit-stage"
 import type { BillingScheduleInput } from "@/lib/billing-schedule"
 import { requestStageAdvance } from "@/server/services/stage"
-import { getEntitledModuleMap } from "@/lib/modules.server"
 import {
   createOpportunityContainer,
   recomputeOpportunityTotal,
@@ -74,7 +65,6 @@ import {
   updateFunnelPpvvc,
 } from "@/server/services/ppvvc"
 import { runAction, type ActionResult } from "@/lib/action-result"
-import { listEntities } from "@/lib/lookups"
 import {
   normalizeDateInput,
   normalizeMoneyInput,
@@ -87,7 +77,6 @@ import {
   funnelsList,
   funnelsFilterOptions,
   funnelsGet,
-  loadPartiesByOpportunity,
   type PartyRow,
 } from "@/lib/api-readers"
 import { normalizeRecordListQuery } from "@/lib/record-list-query"
@@ -103,95 +92,6 @@ export type PartyInput = {
   currency?: string | null
   /** Deal currency -> party currency rate, manual. Null = same currency. */
   manualFxRate?: string | null
-}
-
-/**
- * Validate + resolve a deal's full intercompany party list. Each partner MUST
- * be another entity (organization) the caller belongs to — never an external
- * customer account — AND, when the tenant has configured an explicit partner
- * allow-list (Settings), one of the listed entities. Shares are validated
- * together against the deal basis (see lib/interco-share.ts). Returns the
- * resolved rows (with live name snapshots) or [] when the deal isn't
- * intercompany / has no parties.
- */
-async function resolvePartyList(
-  tx: Tx,
-  ctx: { tenantId: string },
-  isIntercompany: boolean | undefined,
-  parties: PartyInput[] | null | undefined,
-  dealBasis: number
-): Promise<PartyRow[]> {
-  if (!isIntercompany || !parties || parties.length === 0) return []
-
-  const entities = await listEntities()
-  const [s] = await tx
-    .select({ allowed: tenantSettings.intercompanyPartnerIds })
-    .from(tenantSettings)
-    .where(eq(tenantSettings.organizationId, ctx.tenantId))
-    .limit(1)
-  const allowed = s?.allowed ?? null
-
-  const resolved: PartyRow[] = parties.map((p) => {
-    const id = (p.partnerEntityId ?? "").trim()
-    const normalizedShareValue = normalizeMoneyInput(p.shareValue, "Partner share value")
-    if (normalizedShareValue === null) {
-      throw new Error("Handling partner share value is required.")
-    }
-    const match = entities.find((e) => e.id === id)
-    if (!match)
-      throw new Error(
-        "Every handling partner must be one of your own entities, not an external account."
-      )
-    if (allowed && allowed.length > 0 && !allowed.includes(match.id)) {
-      throw new Error(
-        `${match.name} is not on your intercompany partner allow-list (Settings → General).`
-      )
-    }
-    return {
-      partnerEntityId: match.id,
-      partnerName: match.name,
-      shareType: p.shareType,
-      shareValue: normalizedShareValue,
-      currency: p.currency || null,
-      manualFxRate: p.manualFxRate || null,
-    }
-  })
-
-  const validation = validatePartyShares(
-    resolved.map((p) => ({
-      partnerEntityId: p.partnerEntityId,
-      shareType: p.shareType,
-      shareValue: Number(p.shareValue),
-    })),
-    dealBasis
-  )
-  if (!validation.ok) throw new Error(validation.error)
-
-  return resolved
-}
-
-/** Replace an opportunity's intercompany_deal_parties rows to match `parties`. */
-async function saveParties(
-  tx: Tx,
-  funnelId: string,
-  parties: PartyRow[],
-  dealCurrency: string
-): Promise<void> {
-  await tx
-    .delete(intercompanyDealParties)
-    .where(eq(intercompanyDealParties.funnelId, funnelId))
-  if (parties.length === 0) return
-  await tx.insert(intercompanyDealParties).values(
-    parties.map((p, i) => ({
-      funnelId,
-      partnerEntityId: p.partnerEntityId,
-      shareType: p.shareType,
-      shareValue: p.shareValue,
-      currency: p.currency || dealCurrency,
-      manualFxRate: p.manualFxRate || null,
-      sortOrder: i,
-    }))
-  )
 }
 
 async function loadCustomFunnelFieldDefs(
@@ -259,8 +159,7 @@ export type OpportunityListRow = {
   recognizedPercent: string | null
   description: string | null
   projectYear: number | null
-  isIntercompany: boolean
-  /** Handling partners on this deal (0..MAX_INTERCOMPANY_PARTIES). */
+  /** Handling partners (retained empty array in clean CRM). */
   parties: PartyRow[]
   currency: string
   status: string
@@ -305,16 +204,13 @@ export type OpportunityInput = {
   currentStageId: string
   /** Estimated Funnel Amount (manual) — drives the forecast + recognized amount. */
   estimatedAmount?: string | null
-  /** Manual recognized % override — ignored/recomputed when isIntercompany + parties are set. */
+  /** Manual recognized % override. */
   recognizedPercent?: string | null
   description?: string | null
   projectYear?: number | null
   awardDate?: string | null
   purchaseOrderNumber?: string | null
   contract?: string | null
-  isIntercompany?: boolean
-  /** Handling partners on this deal (0..MAX_INTERCOMPANY_PARTIES). */
-  parties?: PartyInput[] | null
   currency: string
   expectedCloseDate?: string | null
   /** Primary project nature (drives the project code). */
@@ -461,17 +357,6 @@ async function processFunnelCreation(tx:Tx,ctx:ServerContext,input:OpportunityIn
       )
       const projectYear = normalizeYearInput(input.projectYear, "Project / license year")
       assertRecognizedPercent(input.recognizedPercent)
-      const dealBasis = Number(estimatedAmount ?? 0)
-      // Intercompany billing belongs to the finance plugin — gate properly on it
-      // instead of hardcoding false.
-      const wantsInterco = (await getEntitledModuleMap()).finance && input.isIntercompany === true
-      const parties = await resolvePartyList(
-        tx,
-        ctx,
-        wantsInterco,
-        input.parties,
-        dealBasis
-      )
       const customFieldDefs = await loadCustomFunnelFieldDefs(
         tx,
         ctx.tenantId
@@ -480,26 +365,7 @@ async function processFunnelCreation(tx:Tx,ctx:ServerContext,input:OpportunityIn
         input.customFields,
         customFieldDefs
       )
-
-      // Multi-party interco split: when parties are authored, recognizedPercent
-      // is DERIVED as the remainder after every party's share (see
-      // lib/interco-share.ts) so the percent-based forecast/displays keep
-      // working. Billing later mirrors each party's exact leg. No parties →
-      // legacy manual recognizedPercent entry (non-interco deal).
-      const recognizedPercentValue = parties.length
-        ? (() => {
-            const p = deriveOriginRecognizedPercent(
-              dealBasis,
-              parties.map((pt) => ({
-                shareType: pt.shareType,
-                shareValue: Number(pt.shareValue),
-              }))
-            )
-            return p != null ? String(p) : null
-          })()
-        : input.recognizedPercent
-          ? input.recognizedPercent
-          : null
+      const recognizedPercentValue = input.recognizedPercent || null
 
       // Resolve the parent Opportunity container: use the one passed in (PPVVC
       // cascades DOWN from it), or auto-create a 1:1 container so the single-step
@@ -665,7 +531,6 @@ async function processFunnelCreation(tx:Tx,ctx:ServerContext,input:OpportunityIn
           description: input.description || null,
           projectYear,
           ...(input.isRenewal !== undefined ? { isRenewal: input.isRenewal } : {}),
-          isIntercompany: wantsInterco,
           currency,
           // Cascaded from the container (source of truth) — same pattern as PPVVC.
           ...nature,
@@ -673,10 +538,6 @@ async function processFunnelCreation(tx:Tx,ctx:ServerContext,input:OpportunityIn
           expectedCloseDate,
         })
         .returning({ id: funnels.id })
-
-      if ((await getEntitledModuleMap()).finance) {
-        await saveParties(tx, row.id, parties, currency)
-      }
 
       // Seed the stage history with the opening stage.
       await tx.insert(funnelStageHistory).values({
@@ -705,14 +566,6 @@ async function processFunnelCreation(tx:Tx,ctx:ServerContext,input:OpportunityIn
         type: "system",
         subject: input.clonedFromFunnelId ? "Funnel cloned at 0e" : "Funnel created",
       })
-      // Publish the partner-facing mirror rows (no-op unless intercompany).
-      // Loaded lazily so core funnel carries no static dependency on finance.
-      if ((await getEntitledModuleMap()).finance) {
-        const { syncIntercompanyMirror } = await import(
-          "@/server/services/intercompany"
-        )
-        await syncIntercompanyMirror(tx, row.id)
-      }
       // Roll the new funnel's estimate up into its container total.
       await recomputeOpportunityTotal(tx, ctx.tenantId, containerId)
       return {id:row.id,pending:false}
@@ -1102,20 +955,11 @@ export async function updateOpportunity(
       assertCurrencyLock(resolvedCurrency, existing.currency, lockedQuote.currency)
     }
 
-    // Resolve the party list against the effective intercompany flag: a
-    // non-intercompany deal clears it; an explicit `parties` array replaces it;
-    // otherwise the existing parties are kept (but re-validated against the
-    // possibly-changed basis/allow-list).
-    // Intercompany billing belongs to the finance plugin — gate properly on it.
-    const effectiveInterco = (await getEntitledModuleMap()).finance
-      ? (input.isIntercompany ?? existing.isIntercompany)
-      : false
     const nextEstimated =
       input.estimatedAmount === undefined
         ? existing.estimatedAmount
         : normalizeMoneyInput(input.estimatedAmount, "Estimated funnel amount")
     assertRecognizedPercent(input.recognizedPercent)
-    const dealBasis = Number(existing.amount ?? nextEstimated ?? 0)
     const expectedCloseDate =
       input.expectedCloseDate === undefined
         ? undefined
@@ -1138,34 +982,8 @@ export async function updateOpportunity(
       control: input.control,
     })
     const hasPpvvcInput = Object.keys(ppvvcInput).length > 0
-
-    let partyInputs: PartyInput[] | null = input.parties ?? null
-    if (effectiveInterco && input.parties === undefined) {
-      partyInputs = (await loadPartiesByOpportunity(tx, [id])).get(id) ?? []
-    }
-    const parties = await resolvePartyList(
-      tx,
-      ctx,
-      effectiveInterco,
-      partyInputs,
-      dealBasis
-    )
-
-    // Multi-party interco split (see createOpportunity): recognizedPercent is
-    // derived as the remainder after every party's share. Cleared/manual when
-    // no longer intercompany.
-    const recognizedPercentValue = parties.length
-      ? (() => {
-          const p = deriveOriginRecognizedPercent(
-            dealBasis,
-            parties.map((pt) => ({
-              shareType: pt.shareType,
-              shareValue: Number(pt.shareValue),
-            }))
-          )
-          return p != null ? String(p) : existing.recognizedPercent
-        })()
-      : input.recognizedPercent === undefined
+    const recognizedPercentValue =
+      input.recognizedPercent === undefined
         ? existing.recognizedPercent
         : input.recognizedPercent || null
 
@@ -1224,7 +1042,6 @@ export async function updateOpportunity(
           : input.purchaseOrderNumber || null,
       contract:
         input.contract === undefined ? existing.contract : input.contract || null,
-      isIntercompany: effectiveInterco,
       currency: resolvedCurrency,
       projectNatures:
         input.projectNatures === undefined
@@ -1281,10 +1098,6 @@ export async function updateOpportunity(
     // estimatedAmount may have changed → refresh the parent container's rollup.
     await recomputeOpportunityTotal(tx, ctx.tenantId, existing.opportunityId)
 
-    if ((await getEntitledModuleMap()).finance) {
-      await saveParties(tx, id, parties, resolvedCurrency)
-    }
-
     await recordChanges(tx, ctx, {
       entityType: "opportunity",
       registryKey: "funnel",
@@ -1296,13 +1109,6 @@ export async function updateOpportunity(
       },
       subject: "Funnel updated",
     })
-    // Re-publish (or retract, if interco was switched off) the partner mirror.
-    if ((await getEntitledModuleMap()).finance) {
-      const { syncIntercompanyMirror } = await import(
-        "@/server/services/intercompany"
-      )
-      await syncIntercompanyMirror(tx, id)
-    }
     return existing.opportunityId
   })
   if (linkedOpportunityId && input.opportunityFields) revalidatePath(`/opportunities/${linkedOpportunityId}`)
@@ -1343,44 +1149,6 @@ export async function listPersonsWithAccount(accountId?: string): Promise<
       designation: p.designation ?? null,
       department: p.department ?? null,
     }))
-  })
-}
-
-export type OpportunityProjectRow = {
-  id: string
-  projectCode: string
-  name: string
-  status: string
-}
-
-/** Delivery projects created from this opportunity (non-deleted). */
-export async function listOpportunityProjects(
-  funnelId: string
-): Promise<OpportunityProjectRow[]> {
-  if (!(await getEntitledModuleMap()).projects) return []
-  return withTenant(PERMISSIONS.OPPORTUNITY_VIEW, async (tx, ctx) => {
-    if (!ctx.can(PERMISSIONS.PROJECT_VIEW)) return []
-    const visible = await visibleMemberIds(tx, ctx)
-    const [source] = await tx.select({ accountId: funnels.accountId, projectCode: funnels.projectCode, ownerMemberId: funnels.ownerMemberId }).from(funnels)
-      .where(and(eq(funnels.id, funnelId), isNull(funnels.deletedAt), activeProjectCodeFunnel())).limit(1)
-    if (!source || !ownsOrManages(visible, source.ownerMemberId)) return []
-    return tx
-      .select({
-        id: projects.id,
-        projectCode: projects.projectCode,
-        name: projects.name,
-        status: projects.status,
-      })
-      .from(projects)
-      .where(
-        and(
-          or(eq(projects.funnelId, funnelId), source.projectCode ? eq(projects.projectCode, source.projectCode) : undefined),
-          eq(projects.accountId, source.accountId),
-          isNull(projects.deletedAt),
-          ownerScope(projects.ownerMemberId, visible)
-        )
-      )
-      .orderBy(desc(projects.createdAt))
   })
 }
 

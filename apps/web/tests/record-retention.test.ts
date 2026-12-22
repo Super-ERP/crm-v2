@@ -5,7 +5,7 @@ import type { ServerContext } from "@/lib/server-context"
 import { paymentMilestones, dealCosts, contractYears } from "@/db/schema"
 
 vi.mock("@/lib/access-scope", () => ({ visibleMemberIds: async () => null }))
-vi.mock("@/lib/modules.server", () => ({ getEntitledModuleMap: async () => ({ finance: true }) }))
+import { createDisabledModuleMap } from "@/lib/module-registry"
 import { milestoneReadScope } from "@/server/services/milestone-access"
 import { relatedEntityScope } from "@/server/services/table-controls/relationships"
 
@@ -23,12 +23,12 @@ describe("retained transactional rows", () => {
 
   it.each([true, false])("excludes archived milestones before either eligibility branch, including invoice history=%s", async includeHistory => {
     const query = dialect.sqlToQuery(await milestoneReadScope({} as Tx, ctx, includeHistory))
-    expect(query.sql).toMatch(/^"payment_milestones"\."deleted_at" is null and \(/)
+    expect(query.sql).toMatch(/^"payment_milestones"\."deleted_at" is null and exists \(/)
     expect(query.sql).toContain("or (")
   })
 
-  it.each(["milestones", "costs", "contractYears"] as const)("excludes archived %s from relationship counts, filters and money totals", entity => {
-    const query = dialect.sqlToQuery(relatedEntityScope(entity, "child", { ctx, visible: null, modules: { finance: true } }))
+  it.each(["milestones", "contractYears"] as const)("excludes archived %s from relationship counts, filters and money totals", entity => {
+    const query = dialect.sqlToQuery(relatedEntityScope(entity, "child", { ctx, visible: null, modules: createDisabledModuleMap() }))
     expect(query.sql).toContain('"child"."tenant_id"')
     expect(query.sql).toMatch(/and "child"\."deleted_at" is null$/)
   })

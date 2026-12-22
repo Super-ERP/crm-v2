@@ -39,14 +39,11 @@ export default async function PaymentMilestoneDetailPage({
   ])
 
   const links = await pageLinkAccess({
-    project: [milestone.projectId],
     account: [milestone.accountId, ...accountFamily.map((account) => account.id)],
     product: funnelProducts.map((product) => product.productId),
   })
 
-  const canManage =
-    (ctx.can(PERMISSIONS.PAYMENT_MILESTONE_MANAGE) && !!milestone.funnelId) ||
-    (ctx.can(PERMISSIONS.PROJECT_UPDATE) && !!milestone.projectId)
+  const canManage = ctx.can(PERMISSIONS.PAYMENT_MILESTONE_MANAGE) && !!milestone.funnelId
 
   return (
     <>

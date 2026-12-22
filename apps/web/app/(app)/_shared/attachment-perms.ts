@@ -12,9 +12,6 @@ export type AttachableType =
   | "account"
   | "lead"
   | "person"
-  | "project"
-  | "sales_order"
-  | "finance_doc"
   | "opportunity_container"
 
 /**
@@ -42,18 +39,9 @@ export const ATTACH_PERMS: Record<
     view: PERMISSIONS.QUOTATION_VIEW,
     write: PERMISSIONS.QUOTATION_UPDATE,
   },
-  project: { view: PERMISSIONS.PROJECT_VIEW, write: PERMISSIONS.PROJECT_UPDATE },
-  sales_order: {
-    view: PERMISSIONS.SALES_ORDER_VIEW,
-    write: PERMISSIONS.SALES_ORDER_SUBMIT,
-  },
   stage_approval_request: {
     view: PERMISSIONS.OPPORTUNITY_VIEW,
     write: PERMISSIONS.STAGE_ADVANCE,
-  },
-  finance_doc: {
-    view: PERMISSIONS.FINANCE_VIEW,
-    write: PERMISSIONS.FINANCE_MANAGE,
   },
 }
 

@@ -84,7 +84,7 @@ export function AppSidebar({
       return
     }
     // Land on the dashboard rather than refreshing the current URL: a record
-    // deep-link (e.g. /projects/<id>) belongs to the previous tenant and would
+    // deep-link (e.g. /funnel/<id>) belongs to the previous tenant and would
     // 404 under the newly-active one. push() re-renders the layout with the new
     // tenant; refresh() re-fetches server data for the destination.
     router.push("/dashboard")

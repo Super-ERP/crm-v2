@@ -57,7 +57,6 @@ describe("change-tracking guardrail", () => {
     "app/(app)/persons/actions.ts",
     "app/(app)/leads/actions.ts",
     "app/(app)/opportunities/actions.ts",
-    "app/(app)/projects/actions.ts",
   ]
   it.each(UPDATE_ACTIONS)("%s routes updates through recordChanges", (p) => {
     const action = readFileSync(p, "utf8")

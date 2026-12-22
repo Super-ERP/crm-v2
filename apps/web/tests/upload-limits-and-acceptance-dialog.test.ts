@@ -47,24 +47,14 @@ describe("attachment upload limits and modal error recovery", () => {
       fileURLToPath(new URL("../components/documents-section.tsx", import.meta.url)),
       "utf8"
     )
-    const resubmitSrc = await readFile(
-      fileURLToPath(new URL("../app/(app)/sales-orders/resubmit-dialog.tsx", import.meta.url)),
-      "utf8"
-    )
-    const submitSrc = await readFile(
-      fileURLToPath(new URL("../app/(app)/sales-orders/submit-form.tsx", import.meta.url)),
-      "utf8"
-    )
 
-    for (const src of [dialogSrc, attachmentSrc, docsSrc, resubmitSrc, submitSrc]) {
+    for (const src of [dialogSrc, attachmentSrc, docsSrc]) {
       expect(src).toContain("attachmentSizeError")
       expect(src).toContain("formatUploadError")
       expect(src).toContain("catch (err)")
     }
     expect(dialogSrc).toContain("finally {\n      setBusy(false)\n    }")
     expect(docsSrc).toContain("finally {\n      setBusy(false)\n    }")
-    expect(resubmitSrc).toContain("finally {\n      setSubmitting(false)\n    }")
-    expect(submitSrc).toContain("finally {\n      setSubmitting(false)\n    }")
   })
 
   it("Mark as Won: a failed re-check disables submit and Create revision always resets busy", async () => {

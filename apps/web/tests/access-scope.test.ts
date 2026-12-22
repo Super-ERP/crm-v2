@@ -5,7 +5,7 @@ import { PERMISSIONS, ROLE_TEMPLATES } from "@/lib/permissions"
 
 vi.mock("@/lib/modules.server", () => ({ requireEntitledModule: vi.fn() }))
 
-import { canAccessAttachable, ownsOrManages, visibleMemberIds } from "@/lib/access-scope"
+import { ownsOrManages, visibleMemberIds } from "@/lib/access-scope"
 import { manageableMemberIds } from "@/lib/write-scope"
 
 function context(grants: readonly string[], memberId: string | null = "sales") {
@@ -61,13 +61,6 @@ describe("record ownership scope", () => {
 
   it("denies scoped access without a membership", async () => {
     expect(await visibleMemberIds(transaction(), context([], null))).toEqual([])
-  })
-  it("does not let approval permission expose another owner's sales-order attachment", async () => {
-    const tx = {
-      select: () => ({ from: () => ({ innerJoin: () => ({ where: () => ({ limit: async () => [{ o: "peer" }] }) }) }) }),
-    } as unknown as Tx
-    expect(await canAccessAttachable(tx, context([PERMISSIONS.SALES_ORDER_APPROVE]), "sales_order", "order", "view"))
-      .toBe(false)
   })
 
   it("keeps records.view_all read-only on cross-owner writes while granting Sales Admin records.manage_all", async () => {

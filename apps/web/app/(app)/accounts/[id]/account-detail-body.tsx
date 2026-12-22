@@ -6,8 +6,6 @@ import { LocationField } from "@/components/location-fields"
 
 import * as React from "react"
 import Link from "next/link"
-import { ProjectCodeLink } from "@/components/project-code-link"
-import { canOpenRecord, type LinkAccess } from "@/lib/record-link-access"
 import { usePermissions } from "@/components/command-palette"
 import { PERMISSIONS } from "@/lib/permissions"
 import { formatOpportunityEstimatedTotals } from "@/lib/opportunity-currency"
@@ -58,7 +56,6 @@ import {
   type AccountFunnelItem,
   type AccountInput,
   type AccountOpportunityItem,
-  type AccountProjectItem,
   type AccountQuotationItem,
   type BillingAddress,
   type PersonRow,
@@ -119,12 +116,9 @@ export type AccountDetailData = {
   contacts: PersonRow[]
   opportunities: AccountOpportunityItem[]
   pipelines: AccountFunnelItem[]
-  projects: AccountProjectItem[]
-  projectsEnabled: boolean
   quotations: AccountQuotationItem[]
   /** Leads converted into this account that the viewer can open. */
   sourceLeads?: { id: string; name: string }[]
-  links?: LinkAccess
   childAccounts: AccountChild[]
   activity: React.ComponentProps<typeof ActivityTimeline>["items"]
   documents: React.ComponentProps<typeof DocumentsSection>["documents"]
@@ -132,8 +126,6 @@ export type AccountDetailData = {
   newFunnelButton?: React.ReactNode
   /** QUOTATION_CREATE, resolved server-side — gates the empty-state CTA. */
   canCreateQuotation: boolean
-  /** projects module + PROJECT_CREATE, resolved server-side. */
-  canCreateProject: boolean
 }
 
 /** Salesforce-style account detail: highlights + related quick-links on the
@@ -154,20 +146,16 @@ export function AccountDetailBody(props: AccountDetailData) {
     contacts,
     opportunities,
     pipelines,
-    projects,
-    projectsEnabled,
     quotations,
     sourceLeads = [],
-    links,
     childAccounts,
     activity,
     documents,
     newFunnelButton,
     canCreateQuotation,
-    canCreateProject,
   } = props
 
-  const availableTabs = accountRecordTabs(projectsEnabled, !!projectCodes)
+  const availableTabs = accountRecordTabs(!!projectCodes)
   const canManageCode = usePermissions().has(PERMISSIONS.ACCOUNT_CODE_MANAGE)
   const [tab, setTab] = useRecordTab<string>("contacts", availableTabs)
   const searchParams = useSearchParams()
@@ -284,31 +272,6 @@ export function AccountDetailBody(props: AccountDetailData) {
       },
     ],
     []
-  )
-
-  const projectColumns = React.useMemo<ColumnDef<AccountProjectItem>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        header: ({ column }) => <SortableHeader column={column} title="Name" />,
-        cell: linkCell((r) => `/projects/${r.id}`, (r) => r.name),
-      },
-      {
-        accessorKey: "projectCode",
-        header: "Code",
-        cell: ({ row }) => (
-          canOpenRecord(links, "projectCode", row.original.projectCode)
-            ? <ProjectCodeLink code={row.original.projectCode} />
-            : <span className="font-mono text-xs">{row.original.projectCode}</span>
-        ),
-      },
-      {
-        accessorKey: "status",
-        header: "Status",
-        cell: ({ row }) => <StatusBadge status={row.original.status} />,
-      },
-    ],
-    [links]
   )
 
   const quotationColumns = React.useMemo<ColumnDef<AccountQuotationItem>[]>(
@@ -520,9 +483,6 @@ export function AccountDetailBody(props: AccountDetailData) {
             { kind: "contact", label: "Contacts", count: contacts.length, onSelect: () => changeTab("contacts") },
             { kind: "opportunity", label: "Opportunities", count: opportunities.length, onSelect: () => changeTab("opportunities") },
             { kind: "funnel", label: "Funnels", count: pipelines.length, onSelect: () => changeTab("pipelines") },
-            ...(projectsEnabled
-              ? [{ kind: "project" as const, label: "Projects", count: projects.length, onSelect: () => changeTab("projects") }]
-              : []),
             { kind: "quotation", label: "Quotations", count: quotations.length, onSelect: () => changeTab("quotations") },
             { kind: "account", label: "Child accounts", count: childAccounts.length, onSelect: () => changeTab("children") },
             ...sourceLeads.map((lead) => ({ kind: "lead" as const, label: `Lead: ${lead.name}`, href: `/leads/${lead.id}` })),
@@ -542,11 +502,6 @@ export function AccountDetailBody(props: AccountDetailData) {
           <CountTab value="pipelines" count={pipelines.length}>
             Funnels
           </CountTab>
-          {availableTabs.includes("projects") ? (
-            <CountTab value="projects" count={projects.length}>
-              Projects
-            </CountTab>
-          ) : null}
           <CountTab value="quotations" count={quotations.length}>
             Quotations
           </CountTab>
@@ -591,28 +546,6 @@ export function AccountDetailBody(props: AccountDetailData) {
             toolbar={newFunnelButton}
           />
         </TabsContent>
-
-        {availableTabs.includes("projects") ? <TabsContent value="projects" className="mt-4">
-          <DataTable
-            columns={projectColumns}
-            data={projects}
-            tableId="account-projects"
-            searchColumn="name"
-            searchPlaceholder="Search projects…"
-            emptyMessage="No projects for this account yet."
-            emptyDescription={
-              pipelines.length
-                ? "Projects are created from a funnel."
-                : "Projects are created from a funnel — create a funnel for this account first."
-            }
-            emptyAction={
-              canCreateProject && pipelines.length ? (
-                <FunnelCreateAction funnels={pipelines} accountId={accountId} kind="project" />
-              ) : undefined
-            }
-            pageSize={5}
-          />
-        </TabsContent> : null}
 
         <TabsContent value="quotations" className="mt-4">
           <DataTable

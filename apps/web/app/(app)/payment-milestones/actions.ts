@@ -31,7 +31,6 @@ import {
   products,
   opportunities,
   pipelineStages,
-  projects,
 } from "@/db/schema"
 import { runAction, type ActionResult } from "@/lib/action-result"
 import { validateMilestoneDetails,isForecastOnlyMilestoneUpdate } from "@/lib/billing-schedule"
@@ -44,7 +43,6 @@ import { manageableMemberIds } from "@/lib/write-scope"
 import { logActivity } from "@/server/services/activity"
 import { writeAudit } from "@/server/audit"
 import { opportunityNetValue } from "@/server/services/value"
-import { milestoneName } from "@/lib/so-milestones"
 import {
   canRevertInvoicedMilestone,
   canTransitionPaymentMilestone,
@@ -82,7 +80,7 @@ export type PaymentMilestoneDetail = PaymentMilestoneRow & {
   accountFamily?: { id: string; name: string; label?: string }[]
 }
 
-const milestoneCurrency = sql<string|null>`coalesce(${quotations.currency},${funnels.currency},(select projects.currency from projects where projects.id=${paymentMilestones.projectId} and projects.tenant_id=${paymentMilestones.tenantId}))`
+const milestoneCurrency = sql<string|null>`coalesce(${quotations.currency},${funnels.currency})`
 
 /** Resolve product metadata from the quotation line that owns the milestone.
  * A legacy/default full-payment milestone has no line-item foreign key, so a
@@ -188,7 +186,7 @@ export async function listFunnelMilestones(
         ...getTableColumns(paymentMilestones),
         quoteNumber: ctx.can(PERMISSIONS.QUOTATION_VIEW) ? quotations.quoteNumber : sql<string|null>`null`,
         quotationItemDescription: ctx.can(PERMISSIONS.QUOTATION_VIEW) ? quotationLineItems.description : sql<string|null>`null`,
-        hasFinanceHistory: sql<boolean>`exists(select 1 from finance_docs d where d.milestone_id=${paymentMilestones.id} and d.tenant_id=${ctx.tenantId} and d.status<>'cancelled')`,
+        hasFinanceHistory: sql<boolean>`false`,
       })
       .from(paymentMilestones)
       .leftJoin(quotations,and(eq(quotations.id,paymentMilestones.quotationId),eq(quotations.funnelId,funnelId),eq(quotations.tenantId,ctx.tenantId),isNull(quotations.deletedAt)))
@@ -209,7 +207,7 @@ export async function getPaymentMilestone(
     const [row] = await tx
       .select({
         m: paymentMilestones,
-        hasFinanceHistory: sql<boolean>`exists(select 1 from finance_docs d where d.milestone_id=${paymentMilestones.id} and d.tenant_id=${ctx.tenantId} and d.status<>'cancelled')`,
+        hasFinanceHistory: sql<boolean>`false`,
         currency: milestoneCurrency,
         funnelName: funnels.name,
         quoteNumber: quotations.quoteNumber,
@@ -395,7 +393,7 @@ export async function createFunnelMilestone(
             accountId: input.accountId || null,
             status,
             title,
-            name: milestoneName(funnel.projectCode, title),
+            name: funnel.projectCode ? `${funnel.projectCode} - ${title}` : title,
             description: input.description || null,
             amount,
             dueDate: input.dueDate || null,
@@ -495,11 +493,10 @@ export async function updateFunnelMilestone(
         if (input.soNumber != null && (typeof input.soNumber !== "string" || input.soNumber.trim().length > 100)) throw new Error("Enter an SO number of up to 100 characters")
         const rewriting = Object.keys(input).some(key => key !== "status")
         if (rewriting) {
-          const linked = await tx.execute(sql`select 1 from finance_docs where milestone_id = ${id} and tenant_id = ${ctx.tenantId} and status <> 'cancelled' limit 1`)
           // The product link is classification, so locked rows may change it alongside the forecast period.
           const { opportunityProductId: _productLink, ...financeFields } = input
           void _productLink
-          if ((existing.status === "invoiced" || linked.length) && Object.keys(financeFields).length > 0 && !isForecastOnlyMilestoneUpdate(financeFields)) throw new Error("Milestones with finance history only allow expected invoice month/year corrections.")
+          if (existing.status === "invoiced" && Object.keys(financeFields).length > 0 && !isForecastOnlyMilestoneUpdate(financeFields)) throw new Error("Invoiced milestones only allow expected invoice month/year corrections.")
         }
         // Milestones are split by exact amount; an untouched amount is preserved.
         const nextAmount =
@@ -713,12 +710,6 @@ export async function splitFunnelMilestones(
       const [invoiced] = await tx.select({ id: paymentMilestones.id }).from(paymentMilestones)
         .where(and(isNull(paymentMilestones.deletedAt), and(eq(paymentMilestones.funnelId, funnelId), eq(paymentMilestones.status, "invoiced")))).limit(1)
       if (invoiced) throw new Error("Invoiced milestones cannot be split.")
-      const linkedFinance = await tx.execute(sql`select 1 from finance_docs d
-        join payment_milestones m on m.id = d.milestone_id and m.tenant_id = d.tenant_id
-        where m.tenant_id = ${ctx.tenantId} and m.funnel_id = ${funnelId}
-        and d.status <> 'cancelled'
-        and m.deleted_at is null limit 1`)
-      if (linkedFinance.length) throw new Error("Milestones with finance history cannot be split. Use Void to request reviewed cancellation")
       const sources = await tx.select().from(paymentMilestones).where(and(eq(paymentMilestones.funnelId, funnelId), isNull(paymentMilestones.deletedAt)))
       if (sources.length > 1) throw new Error("Split an individual milestone to preserve its quotation and product source.")
       const source = sources[0]
@@ -734,7 +725,7 @@ export async function splitFunnelMilestones(
         accountId: source?.accountId ?? null,
         status,
         title: p.title.trim(),
-        name: milestoneName(funnel.projectCode, p.title.trim()),
+        name: funnel.projectCode ? `${funnel.projectCode} - ${p.title.trim()}` : p.title.trim(),
         description: p.description || null,
         amount: p.amount,
         dueDate: p.dueDate ?? source?.dueDate ?? null,
@@ -772,8 +763,7 @@ export async function splitPaymentMilestone(id: string, parts: SplitMilestonePar
       const [funnel] = await tx.select().from(funnels).where(and(eq(funnels.id, row.funnelId), isNull(funnels.deletedAt))).for("update")
       const visible = await manageableMemberIds(tx, ctx)
       if (!funnel || (!canManageAllRecords(ctx) && !ownsOrManages(visible, funnel.ownerMemberId))) throw new Error("FORBIDDEN: not permitted on this Funnel")
-      const linked = await tx.execute(sql`select 1 from finance_docs where milestone_id = ${id} and tenant_id = ${ctx.tenantId} and status <> 'cancelled' limit 1`)
-      if (row.status === "invoiced" || linked.length) throw new Error("Invoiced milestones or milestones with finance history cannot be split.")
+      if (row.status === "invoiced") throw new Error("Invoiced milestones cannot be split.")
       validateBillingSchedule(parts.map(part => ({ ...part, expectedInvoiceMonth: part.expectedInvoiceMonth ?? row.expectedInvoiceMonth ?? "", expectedInvoiceYear: part.expectedInvoiceYear ?? row.expectedInvoiceYear ?? 0 })))
       if (parts.length < 2 || parts.some(p => !p.title.trim() || !Number.isFinite(Number(p.amount)) || Number(p.amount) <= 0) || parts.reduce((sum,p) => sum + cents(Number(p.amount)),0) !== cents(Number(row.amount))) throw new Error("At least two positive parts must sum exactly to the original amount.")
       await tx.update(paymentMilestones).set({ deletedAt: new Date(), updatedAt: new Date() }).where(eq(paymentMilestones.id,id))
@@ -820,38 +810,20 @@ export async function revertMilestoneInvoiced(
         .where(and(eq(paymentMilestones.id, id), isNull(paymentMilestones.deletedAt)))
         .limit(1)
         .for("update")
-      if (!existing || (!existing.funnelId && !existing.projectId)) throw new Error("Milestone not found")
+      if (!existing || !existing.funnelId) throw new Error("Milestone not found")
 
       const visible = await manageableMemberIds(tx, ctx)
-      if (existing.funnelId) {
-        const [funnel] = await tx
-          .select({ ownerMemberId: funnels.ownerMemberId })
-          .from(funnels)
-          .where(and(eq(funnels.id, existing.funnelId), isNull(funnels.deletedAt)))
-          .limit(1)
-          .for("update")
-        if (!funnel || (!canManageAllRecords(ctx) && !ownsOrManages(visible, funnel.ownerMemberId))) {
-          throw new Error("FORBIDDEN: not permitted on this Funnel")
-        }
-      } else if (existing.projectId) {
-        const [project] = await tx
-          .select({ ownerMemberId: projects.ownerMemberId })
-          .from(projects)
-          .where(and(eq(projects.id, existing.projectId), isNull(projects.deletedAt)))
-          .limit(1)
-          .for("update")
-        if (!project || (!canManageAllRecords(ctx) && !ownsOrManages(visible, project.ownerMemberId))) {
-          throw new Error("FORBIDDEN: not permitted on this Project")
-        }
+      const [funnel] = await tx
+        .select({ ownerMemberId: funnels.ownerMemberId })
+        .from(funnels)
+        .where(and(eq(funnels.id, existing.funnelId), isNull(funnels.deletedAt)))
+        .limit(1)
+        .for("update")
+      if (!funnel || (!canManageAllRecords(ctx) && !ownsOrManages(visible, funnel.ownerMemberId))) {
+        throw new Error("FORBIDDEN: not permitted on this Funnel")
       }
-      const linked = await tx.execute(
-        sql`select 1 from finance_docs where milestone_id = ${id} and tenant_id = ${ctx.tenantId} and status <> 'cancelled' limit 1`
-      )
-      if (!canRevertInvoicedMilestone({ status: existing.status, hasActiveFinanceDocs: linked.length > 0, canReverse: true })) {
-        if (existing.status !== "invoiced") {
-          throw new Error("Only invoiced milestones can be reverted.")
-        }
-        throw new Error("Reverse or cancel linked finance documents before reverting this milestone.")
+      if (!canRevertInvoicedMilestone({ status: existing.status, hasActiveFinanceDocs: false, canReverse: true })) {
+        throw new Error("Only invoiced milestones can be reverted.")
       }
       // Clear legacy snapshot invoice_number/invoice_date when no finance doc remains so
       // parent Void doesn't stay stuck on the finance.reverse gate forever.
@@ -864,8 +836,8 @@ export async function revertMilestoneInvoiced(
           updatedAt: new Date(),
         })
         .where(and(eq(paymentMilestones.id, id), isNull(paymentMilestones.deletedAt)))
-      const auditEntityType = existing.funnelId ? "opportunity" : "project"
-      const auditEntityId = existing.funnelId ?? existing.projectId!
+      const auditEntityType = "opportunity" as const
+      const auditEntityId = existing.funnelId
       await logActivity(tx, ctx, {
         entityType: auditEntityType,
         entityId: auditEntityId,
@@ -880,10 +852,9 @@ export async function revertMilestoneInvoiced(
         before: { milestoneId: id, status: "invoiced", amount: existing.amount, invoiceNumber: existing.invoiceNumber, invoiceDate: existing.invoiceDate },
         after: { milestoneId: id, status: "pending_invoicing", reason: trimmed },
       })
-      return { funnelId: existing.funnelId, projectId: existing.projectId, quotationId: existing.quotationId }
+      return { funnelId: existing.funnelId, quotationId: existing.quotationId }
     })
     if (result.funnelId) revalidatePath(`/funnel/${result.funnelId}`)
-    if (result.projectId) revalidatePath(`/projects/${result.projectId}`)
     if (result.quotationId) revalidatePath(`/quotations/${result.quotationId}`)
     revalidatePath(`/payment-milestones/${id}`)
     revalidateMilestoneViews()

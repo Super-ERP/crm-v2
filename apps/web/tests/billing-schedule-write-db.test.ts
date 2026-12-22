@@ -58,18 +58,16 @@ describe.skipIf(!databaseUrl)("billing schedule writes", () => {
    expect(pendingLinked).toMatchObject({status:"pending_invoicing",amount:"100.00",quotation_line_item_id:lineId,expected_invoice_month:"April"})
    for (const oldQuotationId of [null, randomUUID()]) {
     const oldLineId = randomUUID()
-    await client`UPDATE payment_milestones SET quotation_id=${oldQuotationId}, quotation_line_item_id=${oldLineId}, expected_invoice_month=null, expected_invoice_year=null WHERE id=${second.id}`
+    await client`UPDATE payment_milestones SET status='invoiced', quotation_id=${oldQuotationId}, quotation_line_item_id=${oldLineId}, expected_invoice_month=null, expected_invoice_year=null WHERE id=${second.id}`
     await db.transaction(tx=>saveBillingSchedule(tx,{funnelId,rows:[{...row,id:second.id,quotationLineItemId:oldLineId,expectedInvoiceMonth:"May"}]}))
     await db.transaction(tx=>assertBillingScheduleForFunnel(tx,funnelId))
     const [retained] = await client`SELECT quotation_id,quotation_line_item_id,status,amount,expected_invoice_month FROM payment_milestones WHERE id=${second.id}`
-    expect(retained).toMatchObject({quotation_id:oldQuotationId,quotation_line_item_id:oldLineId,status:"pending_invoicing",amount:"100.00",expected_invoice_month:"May"})
+    expect(retained).toMatchObject({quotation_id:oldQuotationId,quotation_line_item_id:oldLineId,status:"invoiced",amount:"100.00",expected_invoice_month:"May"})
    }
-   await client`DELETE FROM finance_docs WHERE milestone_id=${second.id}`
+   await client`UPDATE payment_milestones SET status='pending_invoicing', quotation_id=${quoteId}, quotation_line_item_id=${lineId}, expected_invoice_month='May' WHERE id=${second.id}`
    await expect(db.transaction(tx=>assertBillingScheduleForFunnel(tx,funnelId))).resolves.toBeUndefined()
-   await client`UPDATE payment_milestones SET quotation_id=${quoteId}, quotation_line_item_id=${lineId}, expected_invoice_month='May' WHERE id=${second.id}`
-   await client`INSERT INTO finance_docs(milestone_id,tenant_id,status) VALUES (${second.id},'tenant','cancelled')`
-   await db.transaction(tx=>saveBillingSchedule(tx,{funnelId,rows:[{...row,id:second.id,title:'Updated after cancelled doc',expectedInvoiceMonth:'June'}]}))
-   expect((await client`SELECT title,expected_invoice_month FROM payment_milestones WHERE id=${second.id}`)[0]).toMatchObject({title:'Updated after cancelled doc',expected_invoice_month:'June'})
+   await db.transaction(tx=>saveBillingSchedule(tx,{funnelId,rows:[{...row,id:second.id,title:'Updated unlocked milestone',expectedInvoiceMonth:'June'}]}))
+   expect((await client`SELECT title,expected_invoice_month FROM payment_milestones WHERE id=${second.id}`)[0]).toMatchObject({title:'Updated unlocked milestone',expected_invoice_month:'June'})
    expect((await client`SELECT count(*)::int n FROM payment_milestones WHERE deleted_at IS NULL`)[0].n).toBe(1)
   } finally {await client.unsafe("SET search_path TO public");await client.unsafe(`DROP SCHEMA IF EXISTS "${namespace}" CASCADE`);await client.end()}
  })

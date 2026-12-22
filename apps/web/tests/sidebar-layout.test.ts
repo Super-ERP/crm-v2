@@ -84,7 +84,7 @@ describe("restored AppSidebar and Settings navigation", () => {
   it("consolidates SETTINGS_NAV into three groups", () => {
     expect(SETTINGS_NAV.map((group) => group.label)).toEqual([
       "Workspace",
-      "Billing & Tax",
+      "Quotations & Tax",
       "Taxonomy",
     ])
   })

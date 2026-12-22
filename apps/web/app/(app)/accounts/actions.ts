@@ -25,7 +25,6 @@ import {
 } from "@/lib/access-scope"
 import { manageableMemberIds } from "@/lib/write-scope"
 import { writeAudit } from "@/server/audit"
-import { getEntitledModuleMap } from "@/lib/modules.server"
 import { logActivity } from "@/server/services/activity"
 import { recordChanges } from "@/server/services/changes/record"
 import { getAccountFamily } from "@/server/services/account-family"
@@ -264,31 +263,6 @@ export async function listAccountOpportunities(
       .groupBy(funnels.opportunityId)
     const countByOpp = new Map(counts.map((c) => [c.opportunityId, Number(c.n)]))
     return rows.map((r) => ({ ...r, funnelCount: countByOpp.get(r.id) ?? 0 }))
-  })
-}
-
-export async function listAccountProjects(
-  accountId: string
-): Promise<AccountProjectItem[]> {
-  if (!(await getEntitledModuleMap()).projects) return []
-  return withTenant(PERMISSIONS.PROJECT_VIEW, async (tx, ctx) => {
-    const visible = await visibleMemberIds(tx, ctx)
-    return tx
-      .select({
-        id: projects.id,
-        projectCode: projects.projectCode,
-        name: projects.name,
-        status: projects.status,
-      })
-      .from(projects)
-      .where(
-        and(
-          eq(projects.accountId, accountId),
-          isNull(projects.deletedAt),
-          ownerScope(projects.ownerMemberId, visible)
-        )
-      )
-      .orderBy(desc(projects.createdAt))
   })
 }
 
@@ -1044,10 +1018,8 @@ export async function updateAccount(
     revalidatePath("/opportunities")
     revalidatePath("/funnel")
     revalidatePath("/quotations")
-    revalidatePath("/projects")
     revalidatePath("/approvals")
     revalidatePath("/payment-milestones")
-    revalidatePath("/sales-orders")
     revalidatePath("/dashboard")
     return row
   })

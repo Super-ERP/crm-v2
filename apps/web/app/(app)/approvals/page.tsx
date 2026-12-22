@@ -30,8 +30,6 @@ export default async function ApprovalsPage({
       ctx.can(PERMISSIONS.QUOTATION_APPROVE) ||
       ctx.can(PERMISSIONS.QUOTATION_UPDATE) ||
       ctx.can(PERMISSIONS.QUOTATION_ACCEPTANCE_UNDO) ||
-      ctx.can(PERMISSIONS.SALES_ORDER_SUBMIT) ||
-      ctx.can(PERMISSIONS.SALES_ORDER_APPROVE) ||
       ctx.can(PERMISSIONS.FINANCE_REVERSE) ||
       ctx.can(PERMISSIONS.LEAD_CONVERT) ||
       ctx.can(PERMISSIONS.LEAD_CONVERT_APPROVE) ||

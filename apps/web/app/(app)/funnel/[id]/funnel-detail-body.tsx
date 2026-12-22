@@ -9,7 +9,7 @@ import { useRecordTab } from "@/hooks/use-record-tab"
 import { useRecordEditor } from "@/hooks/use-record-editor"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { CheckCircle2, ChevronDown, CircleAlert, CopyPlus, PencilIcon, Plus } from "lucide-react"
+import { CheckCircle2, ChevronDown, CircleAlert, CopyPlus, Plus } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { toast } from "sonner"
 import type { ColumnDef } from "@tanstack/react-table"
@@ -47,7 +47,6 @@ import { ActivityTimeline } from "@/components/activity/activity-timeline"
 import { DocumentsSection } from "@/components/documents-section"
 import { DraftCombobox, DraftField } from "@/components/draft-fields"
 import { formatDate, formatMoney } from "@/lib/format"
-import { partyShare, deriveOriginRecognizedAmount } from "@/lib/interco-share"
 import type { Option, ProductOption } from "@/lib/lookups"
 import {
   formatCustomFieldValue,
@@ -74,16 +73,14 @@ const AWARD_FIELD_KEYS = new Set([
   "projectYear",
 ])
 import { StagePath } from "../stage-path"
-import { CostsPanel } from "./costs-panel"
 import { ContractPanel } from "./contract-panel"
-import { IntercompanyDialog } from "../intercompany-dialog"
 import { EmptyState } from "@/components/empty-state"
 import { RecordReference } from "@/components/record-reference"
 import { canOpenRecord, type LinkAccess } from "@/lib/record-link-access"
 import { OpportunityAnalysis } from "@/components/opportunity-analysis"
 import { FunnelProductsPanel } from "@/components/funnel-products-panel"
 import { realisationKindLabel } from "@/lib/quotation-won"
-import { updateOpportunity, saveFunnelProductsAction } from "../actions"
+import { updateOpportunity } from "../actions"
 import {
   type OpportunityContainerUpdateInput,
 } from "@/app/(app)/opportunities/actions"
@@ -93,26 +90,15 @@ import { createQuotationRevision } from "@/app/(app)/quotations/actions"
 import { showActionError } from "@/lib/show-action-error"
 import type {
   OpportunityDetail,
-  OpportunityProjectRow,
   OpportunityProductRow,
   OpportunityInput,
 } from "../actions"
-import type { DealCostRow } from "../cost-actions"
 import type { ContractYearRow } from "../contract-actions"
 import type { PaymentMilestoneRow } from "@/app/(app)/payment-milestones/actions"
 
 /**
- * The Cost & margin tracker (external supplier / partner PO lines) is part of
- * the intercompany-billing economics, so it surfaces only when the finance
- * plugin is enabled (see `showCostMargin` in the component). Its margin is
- * computed against the deal's RECOGNIZED cut for intercompany deals — not the
- * whole quoted value — so external supplier costs reduce the true margin
- * instead of being folded into "our" recognized cut.
- */
-
-/**
- * The multi-year Contract tracker is also hidden for now (same reasoning — not
- * mature yet). Panel/actions/schema are kept; flip to re-enable.
+ * The multi-year Contract tracker is hidden for now (not mature yet).
+ * Panel/actions/schema are kept; flip to re-enable.
  */
 const SHOW_CONTRACT = false
 
@@ -196,13 +182,6 @@ export type FunnelDetailData = {
   awardDate: string | null
   purchaseOrderNumber: string | null
   contract: string | null
-  isIntercompany: boolean
-  /** Handling partners on this deal, with live-resolved names. */
-  parties: OpportunityDetail["parties"]
-  /** Each party's accept/decline on their slice (origin view). */
-  partnerResponses: OpportunityDetail["partnerResponses"]
-  /** Other entities the user belongs to — the only valid intercompany partners. */
-  entityOptions: Option[]
   expectedCloseDate: string | null
   /** Commit (4A) gate fields — required to advance into 4A. */
   procurementStage: string | null
@@ -215,30 +194,20 @@ export type FunnelDetailData = {
   stageKind: string
   stageProbability: string
   quotations: OpportunityDetail["quotations"]
-  projects: OpportunityProjectRow[]
   products: OpportunityProductRow[]
   catalogProducts?: ProductOption[]
   catalogTotal?: number
   productCategories?: ProductCategory[]
   productAccountFamily?: { id: string; name: string; label?: string }[]
-  costs: DealCostRow[]
-  /** Quoted revenue (base currency) margin is computed against. */
-  costRevenue: number
-  canManageCosts: boolean
-  /** Gates the per-tab "New quotation" / "New project" related-list actions. */
+  /** Gates the per-tab "New quotation" related-list action. */
   canCreateQuote: boolean
   canUpdateQuote?: boolean
-  canCreateProject: boolean
   /** Whether the caller can edit this Funnel (OPPORTUNITY_UPDATE) — gates every inline editor. */
   canEdit: boolean
   /** Whether the caller can edit/toggle BOM (OPPORTUNITY_UPDATE or QUOTATION_MANAGE_ANY). */
   canManageDealScope?: boolean
   /** Sales Admin may set the Project Code without broader Funnel edit rights. */
   canEnterProjectCode?: boolean
-  /** Whether the finance plugin (intercompany billing) is enabled. */
-  financeEnabled: boolean
-  /** Whether the projects plugin is enabled (gates the Projects related-list tab). */
-  projectsEnabled: boolean
   contractYears: ContractYearRow[]
   projectNatureNames: string[]
   /** Resolved per-stage entry gate (preset + custom field completeness). */
@@ -279,9 +248,9 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     personId,
     personName,
     persons,
-    quotedAmount,
+    quotedAmount: _quotedAmount,
     estimatedAmount,
-    recognizedPercent,
+    recognizedPercent: _recognizedPercent,
     currency,
     currencies,
     quoteNumber,
@@ -294,10 +263,6 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     awardDate,
     purchaseOrderNumber,
     contract,
-    isIntercompany,
-    parties,
-    partnerResponses,
-    entityOptions,
     expectedCloseDate,
     procurementStage,
     negotiationDone,
@@ -309,15 +274,8 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     stageKind,
     stageProbability,
     quotations,
-    projects,
     products,
-    costs,
-    costRevenue,
-    canManageCosts,
     canCreateQuote,
-    canCreateProject,
-    financeEnabled,
-    projectsEnabled,
     contractYears,
     projectNatureNames,
     gate,
@@ -410,8 +368,6 @@ export function FunnelDetailBody(props: FunnelDetailData) {
 
   const availableTabs = funnelRecordTabs({
     milestoneVisible: props.canViewMilestones ?? true,
-    projectsEnabled,
-    financeEnabled,
     contractEnabled: SHOW_CONTRACT,
     qualificationEnabled: Boolean(container),
   })
@@ -437,36 +393,6 @@ export function FunnelDetailBody(props: FunnelDetailData) {
   )
   const showAward = awardOpen || editor.editing
   const revalidate = `/funnel/${funnelId}`
-
-  // Recognized Amount = deal value × Recognized % (the tenant's cut). BOM
-  // total is the deal's real value; before any BOM items, the rep's estimate
-  // is all we have.
-  const recognizedBasis = quotedAmount ?? estimatedAmount
-  const recognizedBasisLabel = quotedAmount ? "BOM" : "estimated"
-  // Exact recognized money: when handling partners are authored, derive it from
-  // their shares (basis − Σ shares) so a fixed-amount leg is exact to the cent
-  // instead of round-tripping through the 2-decimal recognizedPercent. Fall
-  // back to the stored percent only for legacy deals with no party rows.
-  const recognizedAmount = (
-    parties.length > 0
-      ? deriveOriginRecognizedAmount(
-          Number(recognizedBasis ?? 0),
-          parties.map((p) => ({
-            shareType: p.shareType,
-            shareValue: Number(p.shareValue),
-          }))
-        )
-      : (Number(recognizedBasis ?? 0) * Number(recognizedPercent ?? 0)) / 100
-  ).toFixed(2)
-
-  // Cost & margin tracker: part of the finance/intercompany economics. Margin
-  // is measured against the RECOGNIZED cut for intercompany deals (so external
-  // supplier costs reduce what we actually keep) and the whole quoted value
-  // otherwise.
-  const marginRevenue =
-    isIntercompany && parties.length > 0 ? Number(recognizedAmount) : costRevenue
-  const marginRevenueLabel =
-    isIntercompany && parties.length > 0 ? "Our allocated deal share" : "Deal basis (excl. tax)"
 
   const quoteColumns = React.useMemo<ColumnDef<(typeof quotations)[number]>[]>(
     () => [
@@ -557,34 +483,6 @@ export function FunnelDetailBody(props: FunnelDetailData) {
       },
     ],
     [canCreateQuote, router]
-  )
-
-  const projectColumns = React.useMemo<ColumnDef<OpportunityProjectRow>[]>(
-    () => [
-      {
-        accessorKey: "projectCode",
-        header: "Code",
-        cell: ({ row }) => (
-          <Link
-            href={`/projects/${row.original.id}`}
-            className="font-mono text-xs link"
-          >
-            {row.original.projectCode}
-          </Link>
-        ),
-      },
-      {
-        accessorKey: "name",
-        header: ({ column }) => <SortableHeader column={column} title="Name" />,
-        cell: ({ row }) => row.original.name,
-      },
-      {
-        accessorKey: "status",
-        header: "Status",
-        cell: ({ row }) => <StatusBadge status={row.original.status} />,
-      },
-    ],
-    []
   )
 
   const [inspectedStage, setInspectedStage] = React.useState<{
@@ -1271,100 +1169,6 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                 </span>
               )}
             </FieldRow>
-            {financeEnabled ? (
-              <FieldRow label="Our allocated share (excl. tax)">
-                {canEdit && parties.length === 0 ? (
-                  // Manual % override — recomputed from party shares (and thus
-                  // locked here) once handling partners exist.
-                  <DraftField
-                    value={recognizedPercent ?? ""}
-                    type="number"
-                    label="allocation %"
-                    placeholder="Allocation %"
-                    onChange={(next) => { void saveField({ recognizedPercent: next || null }) }}
-                  />
-                ) : recognizedPercent ? (
-                  <span className="tabular-nums">
-                    {formatMoney(recognizedAmount, currency)}
-                    <span className="ml-1 text-xs text-muted-foreground">
-                      ({Number(recognizedPercent)}% of {recognizedBasisLabel})
-                    </span>
-                  </span>
-                ) : (
-                  <span className="text-muted-foreground">—</span>
-                )}
-              </FieldRow>
-            ) : null}
-
-            {financeEnabled ? (
-              <FieldRow label={`Handling partner${parties.length !== 1 ? "s" : ""}`}>
-                <div className="grid gap-1.5">
-                  {!isIntercompany || parties.length === 0 ? (
-                    <span className="text-muted-foreground">—</span>
-                  ) : (
-                    parties.map((p) => {
-                      const resp = partnerResponses.find(
-                        (r) => r.partnerEntityId === p.partnerEntityId
-                      )
-                      const basis = Number(recognizedBasis ?? 0)
-                      const share = partyShare(
-                        { shareType: p.shareType, shareValue: Number(p.shareValue) },
-                        basis,
-                        basis
-                      )
-                      return (
-                        <span
-                          key={p.partnerEntityId}
-                          className="inline-flex flex-wrap items-center gap-1.5"
-                        >
-                          <Badge variant="outline">Intercompany</Badge>
-                          {p.partnerName}
-                          <span className="text-xs text-muted-foreground">
-                            {formatMoney(share.toFixed(2), currency)}
-                          </span>
-                          {resp ? (
-                            <Badge
-                              variant={
-                                resp.response === "accepted"
-                                  ? "default"
-                                  : "destructive"
-                              }
-                              title={resp.reason ?? undefined}
-                            >
-                              {resp.response === "accepted"
-                                ? "Accepted"
-                                : "Declined"}
-                            </Badge>
-                          ) : (
-                            <Badge variant="secondary">Awaiting response</Badge>
-                          )}
-                        </span>
-                      )
-                    })
-                  )}
-                  {props.canEdit && !editor.editing ? (
-                    <IntercompanyDialog
-                      funnelId={funnelId}
-                      isIntercompany={isIntercompany}
-                      parties={parties}
-                      entityOptions={entityOptions}
-                      currency={currency}
-                      trigger={
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="h-6 justify-self-start px-1.5 text-xs text-muted-foreground"
-                        >
-                          <PencilIcon className="size-3" />
-                          Configure partners
-                        </Button>
-                      }
-                    />
-                  ) : null}
-                </div>
-              </FieldRow>
-            ) : null}
 
             <FieldRow label="Expected close">
               {canEdit ? (
@@ -1832,16 +1636,6 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                     ) : null}
                   </CountTab>
                 ) : null}
-                {availableTabs.includes("projects") ? (
-                  <CountTab value="projects" count={projects.length}>
-                    Projects
-                  </CountTab>
-                ) : null}
-                {availableTabs.includes("costs") ? (
-                  <CountTab value="costs" count={costs.length}>
-                    Costs &amp; margin
-                  </CountTab>
-                ) : null}
                 {availableTabs.includes("contract") ? (
                   <CountTab value="contract" count={contractYears.length}>
                     Contract
@@ -1913,11 +1707,6 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   projectNatures={props.projectNatureCatalog}
                   accountFamily={props.productAccountFamily ?? []}
                   onSearchCatalog={searchCatalogProductsAction}
-                  onSave={async (id, rows) => {
-                    const res = await saveFunnelProductsAction(id, rows)
-                    if (res.ok) router.refresh()
-                    return res
-                  }}
                 />
               </TabsContent>
 
@@ -2034,57 +1823,13 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                 </TabsContent>
               ) : null}
 
-              {availableTabs.includes("projects") ? (
-                <TabsContent value="projects" className="mt-4">
-                  <DataTable
-                    columns={projectColumns}
-                    data={projects}
-                    tableId="funnel-projects"
-                    searchColumn="name"
-                    searchPlaceholder="Search projects…"
-                    emptyMessage="No projects from this funnel yet."
-                    pageSize={5}
-                    toolbar={
-                      canCreateProject ? (
-                        <Button
-                          size="sm"
-                          nativeButton={false}
-                          render={
-                            <Link
-                              href={`/projects/new?funnelId=${funnelId}&accountId=${accountId}`}
-                            />
-                          }
-                        >
-                          <Plus className="size-4" />
-                          Add project
-                        </Button>
-                      ) : undefined
-                    }
-                  />
-                </TabsContent>
-              ) : null}
-
-              {availableTabs.includes("costs") ? (
-                <TabsContent value="costs" className="mt-4">
-                  <CostsPanel
-                    funnelId={funnelId}
-                    costs={costs}
-                    revenue={marginRevenue}
-                    revenueLabel={marginRevenueLabel}
-                    currency={currency}
-                    currencies={currencies}
-                    canManage={canManageCosts}
-                  />
-                </TabsContent>
-              ) : null}
-
               {availableTabs.includes("contract") ? (
                 <TabsContent value="contract" className="mt-4">
                   <ContractPanel
                     funnelId={funnelId}
                     years={contractYears}
                     currency={currency}
-                    canManage={canManageCosts}
+                    canManage={props.canEdit}
                   />
                 </TabsContent>
               ) : null}

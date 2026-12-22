@@ -15,7 +15,7 @@
     "adapters": {
       "account-contacts": {
         "mode": "complete-client",
-        "loader": "accountsGet + listAccountOpportunities/listAccountProjects/listAccountQuotations"
+        "loader": "accountsGet + listAccountOpportunities/listAccountQuotations"
       }
     }
   },
@@ -24,7 +24,6 @@
     "keys": [
       "account-opportunities",
       "account-pipelines",
-      "account-projects",
       "account-quotations",
       "account-children"
     ],
@@ -51,17 +50,13 @@
         "mode": "server",
         "loader": "listAccountFunnelPage"
       },
-      "account-projects": {
-        "mode": "complete-client",
-        "loader": "accountsGet + listAccountOpportunities/listAccountProjects/listAccountQuotations"
-      },
       "account-quotations": {
         "mode": "server",
         "loader": "listAccountQuotationPage"
       },
       "account-children": {
         "mode": "complete-client",
-        "loader": "accountsGet + listAccountOpportunities/listAccountProjects/listAccountQuotations"
+        "loader": "accountsGet + listAccountOpportunities/listAccountQuotations"
       }
     }
   },
@@ -109,55 +104,6 @@
     }
   },
   {
-    "file": "apps/web/app/(app)/billing/finance-docs-table.tsx",
-    "keys": [
-      "finance-sale",
-      "finance-purchase"
-    ],
-    "fields": [
-      "number",
-      "kind",
-      "from",
-      "project",
-      "partyName",
-      "amount",
-      "docDate",
-      "status",
-      "actions"
-    ],
-    "adapters": {
-      "finance-sale": {
-        "mode": "server",
-        "loader": "listFinanceDocPage(sale)"
-      },
-      "finance-purchase": {
-        "mode": "server",
-        "loader": "listFinanceDocPage(purchase)"
-      }
-    }
-  },
-  {
-    "file": "apps/web/app/(app)/forecast/forecast-client.tsx",
-    "keys": [
-      "forecast"
-    ],
-    "fields": [
-      "opportunityName",
-      "source",
-      "stage",
-      "forecastMonth",
-      "opportunityValue",
-      "weightedValue",
-      "recognizedWeightedValue"
-    ],
-    "adapters": {
-      "forecast": {
-        "mode": "complete-client",
-        "loader": "getForecast"
-      }
-    }
-  },
-  {
     "file": "apps/web/app/(app)/funnel/[id]/contract-panel.tsx",
     "keys": [
       "funnel-contract"
@@ -172,28 +118,7 @@
     "adapters": {
       "funnel-contract": {
         "mode": "complete-client",
-        "loader": "getOpportunity + scoped cost/contract readers"
-      }
-    }
-  },
-  {
-    "file": "apps/web/app/(app)/funnel/[id]/costs-panel.tsx",
-    "keys": [
-      "funnel-costs"
-    ],
-    "fields": [
-      "supplierName",
-      "partyKind",
-      "category",
-      "amount",
-      "exchangeRate",
-      "amountBase",
-      "actions"
-    ],
-    "adapters": {
-      "funnel-costs": {
-        "mode": "complete-client",
-        "loader": "getOpportunity + scoped cost/contract readers"
+        "loader": "getOpportunity + scoped contract readers"
       }
     }
   },
@@ -201,8 +126,7 @@
     "file": "apps/web/app/(app)/funnel/[id]/funnel-detail-body.tsx",
     "keys": [
       "funnel-quotes",
-      "funnel-products",
-      "funnel-projects"
+      "funnel-products"
     ],
     "fields": [
       "quoteNumber",
@@ -218,15 +142,11 @@
     "adapters": {
       "funnel-quotes": {
         "mode": "complete-client",
-        "loader": "getOpportunity + scoped cost/contract readers"
+        "loader": "getOpportunity"
       },
       "funnel-products": {
         "mode": "complete-client",
-        "loader": "getOpportunity + scoped cost/contract readers"
-      },
-      "funnel-projects": {
-        "mode": "complete-client",
-        "loader": "getOpportunity + scoped cost/contract readers"
+        "loader": "getOpportunity"
       }
     }
   },
@@ -253,29 +173,6 @@
       "funnel": {
         "mode": "server",
         "loader": "funnelsList / listFunnelStagePage"
-      }
-    }
-  },
-  {
-    "file": "apps/web/app/(app)/intercompany/intercompany-table.tsx",
-    "keys": [
-      "intercompany-inbound"
-    ],
-    "fields": [
-      "name",
-      "originEntityName",
-      "status",
-      "response",
-      "dealValue",
-      "yourShare",
-      "project",
-      "expectedCloseDate",
-      "actions"
-    ],
-    "adapters": {
-      "intercompany-inbound": {
-        "mode": "server",
-        "loader": "listInboundIntercompanyDealPage"
       }
     }
   },
@@ -389,8 +286,7 @@
   {
     "file": "apps/web/app/(app)/persons/[id]/person-detail-body.tsx",
     "keys": [
-      "person-pipelines",
-      "person-projects"
+      "person-pipelines"
     ],
     "fields": [
       "name",
@@ -401,10 +297,6 @@
     ],
     "adapters": {
       "person-pipelines": {
-        "mode": "complete-client",
-        "loader": "personsGet"
-      },
-      "person-projects": {
         "mode": "complete-client",
         "loader": "personsGet"
       }
@@ -511,8 +403,7 @@
       "code-opportunities",
       "code-quotations",
       "code-accounts",
-      "code-contacts",
-      "code-projects"
+      "code-contacts"
     ],
     "fields": [
       "name",
@@ -550,30 +441,6 @@
       "code-contacts": {
         "mode": "server",
         "loader": "listProjectCodeRelatedRecords"
-      },
-      "code-projects": {
-        "mode": "server",
-        "loader": "listProjectCodeRelatedRecords"
-      }
-    }
-  },
-  {
-    "file": "apps/web/app/(app)/projects/projects-table.tsx",
-    "keys": [
-      "projects"
-    ],
-    "fields": [
-      "projectCode",
-      "name",
-      "accountName",
-      "status",
-      "value",
-      "opportunityName"
-    ],
-    "adapters": {
-      "projects": {
-        "mode": "server",
-        "loader": "listProjectPage"
       }
     }
   },
@@ -601,52 +468,6 @@
       "quotations": {
         "mode": "server",
         "loader": "quotationsList"
-      }
-    }
-  },
-  {
-    "file": "apps/web/app/(app)/sales-orders/[id]/sales-order-detail-body.tsx",
-    "keys": [
-      "so-milestones",
-      "so-finance-docs"
-    ],
-    "fields": [
-      "title",
-      "dueDate",
-      "status",
-      "amount",
-      "number",
-      "kind"
-    ],
-    "adapters": {
-      "so-milestones": {
-        "mode": "complete-client",
-        "loader": "getSalesOrder + scoped milestone/doc readers"
-      },
-      "so-finance-docs": {
-        "mode": "complete-client",
-        "loader": "getSalesOrder + scoped milestone/doc readers"
-      }
-    }
-  },
-  {
-    "file": "apps/web/app/(app)/sales-orders/sales-orders-table.tsx",
-    "keys": [
-      "sales-orders"
-    ],
-    "fields": [
-      "projectName",
-      "status",
-      "soNumber",
-      "submittedByName",
-      "submittedAt",
-      "document",
-      "actions"
-    ],
-    "adapters": {
-      "sales-orders": {
-        "mode": "server",
-        "loader": "listSalesOrderPage"
       }
     }
   },
@@ -733,8 +554,7 @@
   {
     "file": "apps/web/components/payment-milestone-table.tsx",
     "keys": [
-      "funnel-milestones",
-      "project-milestones"
+      "funnel-milestones"
     ],
     "fields": [
       "title",
@@ -746,10 +566,6 @@
     ],
     "adapters": {
       "funnel-milestones": {
-        "mode": "complete-client",
-        "loader": "MilestonesPanel authorized parent rows"
-      },
-      "project-milestones": {
         "mode": "complete-client",
         "loader": "MilestonesPanel authorized parent rows"
       }

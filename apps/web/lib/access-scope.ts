@@ -7,15 +7,11 @@ import {
   leads,
   funnels,
   opportunities,
-  projects,
   persons,
   quotations,
-  salesOrders,
   stageApprovalRequests,
 } from "@/db/schema"
 import { PERMISSIONS } from "@/lib/permissions"
-import { requireEntitledModule } from "@/lib/modules.server"
-import type { ModuleId } from "@/lib/module-registry"
 import { type ServerContext } from "@/lib/server-context"
 
 /**
@@ -162,19 +158,7 @@ export function ownsOrManages(
   return visible.includes(ownerMemberId)
 }
 
-const ATTACHABLE_MODULE: Partial<Record<string, ModuleId>> = {
-  project: "projects",
-  sales_order: "salesOrders",
-  finance_doc: "finance",
-}
-
-export async function requireAttachableEntitlement(
-  type: string,
-  requireModule: (id: ModuleId) => Promise<void> = requireEntitledModule
-): Promise<void> {
-  const moduleId = ATTACHABLE_MODULE[type]
-  if (moduleId) await requireModule(moduleId)
-}
+export async function requireAttachableEntitlement(_type: string): Promise<void> {}
 
 /**
  * Resolve the owning member of the record an attachment hangs off, following
@@ -219,14 +203,6 @@ export async function attachableOwner(
         .limit(1)
       return r?.o ?? null
     }
-    case "project": {
-      const [r] = await tx
-        .select({ o: projects.ownerMemberId })
-        .from(projects)
-        .where(eq(projects.id, id))
-        .limit(1)
-      return r?.o ?? null
-    }
     case "person": {
       const [r] = await tx
         .select({ o: accounts.ownerMemberId })
@@ -245,15 +221,6 @@ export async function attachableOwner(
           eq(quotations.funnelId, funnels.id)
         )
         .where(eq(quotations.id, id))
-        .limit(1)
-      return r?.o ?? null
-    }
-    case "sales_order": {
-      const [r] = await tx
-        .select({ o: projects.ownerMemberId })
-        .from(salesOrders)
-        .innerJoin(projects, eq(salesOrders.projectId, projects.id))
-        .where(eq(salesOrders.id, id))
         .limit(1)
       return r?.o ?? null
     }
@@ -290,13 +257,6 @@ export async function canAccessAttachable(
     await requireAttachableEntitlement(type)
   } catch {
     return false
-  }
-  // Finance documents carry no owner — access is purely capability-based
-  // (finance.view / finance.manage, already asserted by the caller via
-  // ATTACH_PERMS) within the RLS-scoped tenant. Signed module entitlement
-  // still applies: without finance, its attachments/activity are unavailable.
-  if (type === "finance_doc") {
-    return true
   }
   if (mode === "view" && canViewAllRecords(ctx)) return true
   if (mode === "manage" && canManageAllRecords(ctx)) return true

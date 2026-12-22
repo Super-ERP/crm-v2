@@ -48,12 +48,7 @@ const AREAS: { id: string; label: string; groups: string[] }[] = [
   {
     id: "sales",
     label: "Sales",
-    groups: ["Funnel", "Quotations & Tax", "Products", "Projects", "Sales Orders"],
-  },
-  {
-    id: "finance",
-    label: "Finance & Insights",
-    groups: ["Billing & Purchasing", "Forecast", "Intercompany"],
+    groups: ["Funnel", "Quotations & Tax", "Payment Milestones", "Products"],
   },
   {
     id: "admin",

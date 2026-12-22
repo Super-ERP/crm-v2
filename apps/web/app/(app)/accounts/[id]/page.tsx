@@ -15,7 +15,6 @@ import { Button } from "@/components/ui/button"
 import { formatDate } from "@/lib/format"
 import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
-import { getEntitledModuleMap } from "@/lib/modules.server"
 import {
   listIndustries,
   listCountries,
@@ -31,12 +30,10 @@ import {
   getAccount,
   listParentOptions,
   listAccountOpportunities,
-  listAccountProjects,
   listAccountQuotations,
   type BillingAddress,
 } from "../actions"
 import { listSourceLeads } from "@/app/(app)/leads/actions"
-import { pageLinkAccess } from "@/server/services/record-link-access"
 import { AccountDetailBody, type AccountDetailSection } from "./account-detail-body"
 
 export default async function AccountDetailPage({
@@ -45,7 +42,7 @@ export default async function AccountDetailPage({
   params: Promise<{ id: string }>
 }) {
   const { id } = await params
-  const [data, parentOptions, industries, countries, currencies, members, ctx, modules] =
+  const [data, parentOptions, industries, countries, currencies, members, ctx] =
     await Promise.all([
       getAccount(id),
       listParentOptions(id),
@@ -54,7 +51,6 @@ export default async function AccountDetailPage({
       listCurrencies(),
       listMembers(),
       requireContext(),
-      getEntitledModuleMap(),
     ])
 
   if (!data) notFound()
@@ -73,18 +69,15 @@ export default async function AccountDetailPage({
     activity,
     documents,
     accountOpportunities,
-    accountProjects,
     accountQuotations,
     sourceLeads,
   ] = await Promise.all([
     listEntityTimeline("account", id),
     listEntityDocuments("account", id),
     listAccountOpportunities(id),
-    listAccountProjects(id),
     listAccountQuotations(id),
     listSourceLeads({ accountId: id }),
   ])
-  const links = await pageLinkAccess({ projectCode: accountProjects.map((project) => project.projectCode) })
 
   // "New funnel" in the Funnels tab (account preset). Pure Reseller accounts
   // cannot own Opportunities/Funnels, so hide the shortcut on those pages.
@@ -259,19 +252,13 @@ export default async function AccountDetailPage({
           contacts={contacts}
           opportunities={accountOpportunities}
           pipelines={pipelines}
-          projects={accountProjects}
-          projectsEnabled={modules.projects}
           quotations={accountQuotations}
           sourceLeads={sourceLeads}
-          links={links}
           childAccounts={children}
           activity={activity}
           documents={documents}
           newFunnelButton={newFunnelButton}
           canCreateQuotation={ctx.can(PERMISSIONS.QUOTATION_CREATE)}
-          canCreateProject={
-            modules.projects && ctx.can(PERMISSIONS.PROJECT_CREATE)
-          }
         />
       </PageBody>
     </>

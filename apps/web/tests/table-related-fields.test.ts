@@ -16,15 +16,15 @@ describe('approved server relationship fields',()=>{
   expect(dialect.sqlToQuery(stage).sql).toContain('current_stage_id')
  })
  it('provides one expression for each supported root addition and no arbitrary dataset',()=>{
-  for(const key of ['leads','accounts','persons','opportunities','funnel','quotations','products','projects','payment-milestones','sales-orders','finance-sale','finance-purchase']){
+  for(const key of ['leads','accounts','persons','opportunities','funnel','quotations','products','payment-milestones']){
    expect(Object.keys(datasetFieldExpressions(key))).toEqual(OPTIONAL_TABLE_FIELDS[key].map(f=>f.id))
   }
   expect(datasetFieldExpressions('private_users')).toEqual({})
  })
- it('filters 4a and won using a correlated tenant-bound stage, including project fallback',()=>{
+ it('filters 4a and won using a correlated tenant-bound stage',()=>{
   const query=dialect.sqlToQuery(recordFilter('payment-milestones',tree,{status:sql`payment_milestones.status`})!)
   expect(query.sql).toContain('pipeline_stages tf_s')
-  expect(query.sql).toContain('coalesce("payment_milestones"."funnel_id",')
+  expect(query.sql).toContain('tf_f.id="payment_milestones"."funnel_id"')
   expect(query.sql).toContain('tf_s.tenant_id="payment_milestones"."tenant_id"')
   expect(query.params).toContain('4a')
   expect(query.params).toContain('closed won')

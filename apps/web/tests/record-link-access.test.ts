@@ -5,10 +5,9 @@ import type { Tx } from "@/db"
 import type { ServerContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
 
-const mocks = vi.hoisted(() => ({ visible: ["rep"] as string[] | null, projects: true }))
+const mocks = vi.hoisted(() => ({ visible: ["rep"] as string[] | null }))
 vi.mock("@/db", () => ({ runInTenant: vi.fn() }))
 vi.mock("@/lib/server-context", () => ({ requireContext: vi.fn() }))
-vi.mock("@/lib/modules.server", () => ({ getEntitledModuleMap: async () => ({ projects: mocks.projects }), requireEntitledModule: vi.fn() }))
 vi.mock("@/lib/access-scope", async (original) => ({ ...(await original<object>()), visibleMemberIds: async () => mocks.visible }))
 import { recordLinkAccess } from "@/server/services/record-link-access"
 import { canOpenRecord, type LinkKind } from "@/lib/record-link-access"
@@ -19,9 +18,9 @@ function reader(ids: string[]) {
   return { tx: { select: () => chain, selectDistinct: () => chain } as unknown as Tx, sql: () => where.map((value) => new PgDialect().sqlToQuery(value)) }
 }
 const context = (...denied: string[]) => ({ tenantId: "tenant-a", memberId: "rep", can: (key: string) => !denied.includes(key) }) as unknown as ServerContext
-beforeEach(() => { mocks.visible = ["rep"]; mocks.projects = true })
+beforeEach(() => { mocks.visible = ["rep"] })
 
-it.each(["account", "person", "lead", "opportunity", "funnel", "quotation", "project"] as LinkKind[])(
+it.each(["account", "person", "lead", "opportunity", "funnel", "quotation"] as LinkKind[])(
   "checks a %s against tenant, void state and owner scope", async (kind) => {
     const db = reader(["a"])
     const access = await recordLinkAccess(db.tx, context(), { [kind]: ["a", "b", null, "a"] })
@@ -34,9 +33,8 @@ it.each(["account", "person", "lead", "opportunity", "funnel", "quotation", "pro
     expect(query.params).toEqual(expect.arrayContaining(["tenant-a", "rep", "a", "b"]))
   })
 
-it("does not read records the viewer lacks permission or the module for", async () => {
+it("does not read records the viewer lacks permission for", async () => {
   const db = reader(["a"])
-  mocks.projects = false
-  expect(await recordLinkAccess(db.tx, context(PERMISSIONS.ACCOUNT_VIEW), { account: ["a"], project: ["a"], lead: [null] })).toEqual([])
+  expect(await recordLinkAccess(db.tx, context(PERMISSIONS.ACCOUNT_VIEW), { account: ["a"], lead: [null] })).toEqual([])
   expect(db.sql()).toHaveLength(0)
 })

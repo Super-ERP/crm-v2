@@ -128,7 +128,7 @@ export async function saveBillingSchedule(
   const targetCents = bom.totalCents
 
   const financeLinked = await tx.execute<{ id?: string }>(
-    sql`select m.id from payment_milestones m where m.funnel_id = ${funnel.id} and m.tenant_id = ${funnel.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))`
+    sql`select m.id from payment_milestones m where m.funnel_id = ${funnel.id} and m.tenant_id = ${funnel.tenantId} and m.deleted_at is null and m.status = 'invoiced'`
   )
   const lockedIds = new Set<string>()
   for (const row of existing) {
@@ -472,7 +472,7 @@ export async function assertBillingScheduleForFunnel(
   }
 
   const historical = await tx.execute<{ id: string }>(
-    sql`select m.id from payment_milestones m where m.funnel_id = ${funnelId} and m.tenant_id = ${funnel.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))`
+    sql`select m.id from payment_milestones m where m.funnel_id = ${funnelId} and m.tenant_id = ${funnel.tenantId} and m.deleted_at is null and m.status = 'invoiced'`
   )
   const historicalIds = new Set(historical.map(row => row.id))
 

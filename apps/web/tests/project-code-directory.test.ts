@@ -23,7 +23,7 @@ it("searches literal historical codes in a tenant and owner scoped active direct
 it("denies code reads without pipeline permission or record visibility", async () => {
   expect((await listProjectCodes(tx, { ...ctx, can: () => false }, {})).rows).toEqual([])
   mocks.visible.mockResolvedValue([])
-  expect(await getProjectCode(tx, ctx, "secret", 0, false)).toBeNull()
+  expect(await getProjectCode(tx, ctx, "secret", 0)).toBeNull()
   expect(execute).not.toHaveBeenCalled()
 })
 it("bounds the directory without truncating the next-page signal", async () => {
@@ -33,16 +33,15 @@ it("bounds the directory without truncating the next-page signal", async () => {
   expect(page.hasNextPage).toBe(true)
 })
 it("does not query related records for an inactive or inaccessible code", async () => {
-  expect(await getProjectCode(tx, ctx, "unknown", 0, false)).toBeNull()
+  expect(await getProjectCode(tx, ctx, "unknown", 0)).toBeNull()
   expect(execute).toHaveBeenCalledTimes(1)
 })
-it("omits related record categories the user cannot view, including Projects when disabled", async () => {
+it("omits related record categories the user cannot view", async () => {
   execute.mockResolvedValueOnce([{ id: "f", name: "Funnel", accountId: "a", opportunityId: "o", opportunityOwner: "other", primary: true }])
-  const result = await getProjectCode(tx, { ...ctx, can: p => p === PERMISSIONS.OPPORTUNITY_VIEW }, "CODE", 0, false)
+  const result = await getProjectCode(tx, { ...ctx, can: p => p === PERMISSIONS.OPPORTUNITY_VIEW }, "CODE", 0)
   expect(result?.quotations).toEqual([])
   expect(result?.accounts).toEqual([])
   expect(result?.contacts).toEqual([])
-  expect(result?.projects).toEqual([])
   expect(result?.funnels[0].opportunity).toBeNull()
   expect(result?.opportunities).toEqual([])
   expect(execute).toHaveBeenCalledTimes(2)
@@ -59,10 +58,10 @@ it("uses the shared table's page size and sorting before limiting directory rows
 })
 it("keeps an accessible code page available when its funnel search has no matches", async () => {
   execute.mockResolvedValueOnce([]).mockResolvedValueOnce([{ present: 1 }])
-  const result = await getProjectCode(tx, ctx, "CODE", 0, false, { search: "unmatched" })
+  const result = await getProjectCode(tx, ctx, "CODE", 0, { search: "unmatched" })
   expect(result).toMatchObject({ code: "CODE", total: 0, funnels: [], quotations: [] })
 })
 it('rejects account-name predicates when account viewing is unavailable',async()=>{
  const filterTree={kind:'group' as const,id:'root',logic:'and' as const,children:[{kind:'condition' as const,id:'c',fieldId:'account',operator:'contains' as const,value:'Secret customer'}]}
- await expect(getProjectCode(tx,{...ctx,can:p=>p===PERMISSIONS.OPPORTUNITY_VIEW},'CODE',0,false,{filterTree})).rejects.toThrow('Unavailable')
+ await expect(getProjectCode(tx,{...ctx,can:p=>p===PERMISSIONS.OPPORTUNITY_VIEW},'CODE',0,{filterTree})).rejects.toThrow('Unavailable')
 })

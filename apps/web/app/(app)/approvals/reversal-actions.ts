@@ -95,7 +95,6 @@ export async function decideReversalAction(input: {
     revalidatePath("/approvals")
     revalidatePath("/dashboard")
     if (outcome.funnelId) revalidatePath(`/funnel/${outcome.funnelId}`)
-    if (outcome.projectId) revalidatePath(`/projects/${outcome.projectId}`)
     if (outcome.quotationId) revalidatePath(`/quotations/${outcome.quotationId}`)
     if (outcome.kind === "undo_won") revalidatePath(`/quotations/${outcome.entityId}`)
     else revalidatePath(`/payment-milestones/${outcome.entityId}`)

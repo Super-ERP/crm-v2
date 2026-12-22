@@ -446,22 +446,12 @@ describe.skipIf(!url)("Reseller guardrail, Funnel account lock & Opportunity End
       )
     ).rejects.toThrow("Acknowledge the existing Project Code")
 
-    // Linked project blocks even Admin until resolved.
-    const projectId = randomUUID()
-    await pg`
-      INSERT INTO projects (id, tenant_id, project_code, name, account_id, funnel_id, owner_member_id)
-      VALUES (${projectId}, ${tenant}, '26-QM-RSLR-L-001', 'Linked Project', ${pureResellerId}, ${funnelId}, 'rep-a')
-    `
-    const blockedByProject = await inTx((tx) => getOpportunityReassignImpact(tx, adminCtx, oppId))
-    expect(blockedByProject.blockers.map((b) => b.code)).toContain("linked_project")
-
-    // Soft-delete project then complete reassignment with ack.
-    await pg`UPDATE projects SET deleted_at = now() WHERE id = ${projectId}`
+    // Complete reassignment with Project Code acknowledgment (no delivery Projects module).
     const ok = await inTx((tx) =>
       reassignOpportunityAccount(tx, adminCtx, {
         opportunityId: oppId,
         targetAccountId: endUser2,
-        reason: "Project cleared, move to End User",
+        reason: "Move to End User with code ack",
         acknowledgeProjectCode: true,
       })
     )

@@ -24,7 +24,8 @@ import { usePermissions } from "@/components/command-palette"
 import { PERMISSIONS } from "@/lib/permissions"
 import { CloneFunnelDialog } from "@/app/(app)/funnel/clone-funnel-dialog"
 import { createQuotationRevision } from "./actions"
-import { getUndoWonPreflightAction, getWonPreflightAction, markQuotationWonAction, swapWonQuotationAction, undoQuotationWonAction } from "./won-actions"
+import { getWonPreflightAction, markQuotationWonAction } from "./won-actions"
+import { swapWon, undoWon, undoWonPreflight } from "@/lib/api-v2/client"
 import type { UndoWonPreflight } from "@/server/services/quotation-won"
 
 function todayInMalaysia() {
@@ -83,7 +84,7 @@ export function MarkWonDialog({
   quoteNumber,
   manageAny,
   canCreateRevision,
-  canCreateProject,
+  canCreateProject: _canCreateProject,
   projectNatures,
   onWon,
 }: {
@@ -244,12 +245,9 @@ export function MarkWonDialog({
       const { funnelId, outcome, approverName, needsReplan } = res.data
       onOpenChange(false)
       const viewFunnel = { label: "View Funnel", onClick: () => router.push(`/funnel/${funnelId}`) }
-      const createProject = canCreateProject && outcome !== "approval_requested"
-        ? { label: "Create Project", onClick: () => router.push(`/projects/new?funnelId=${funnelId}&quotationId=${quotationId}`) }
-        : null
       toast.success(wonSuccessTitle(res.data.quoteNumber, outcome, approverName), {
         duration: 10000,
-        ...(createProject ? { action: createProject, cancel: viewFunnel } : { action: viewFunnel }),
+        action: viewFunnel,
       })
       if (needsReplan) {
         toast.warning("Payment milestones need review", {
@@ -467,16 +465,11 @@ export function UndoWonDialog({
   React.useEffect(() => {
     if (!open) return
     let active = true
-    void getUndoWonPreflightAction(quotationId)
-      .then((res) => {
+    void undoWonPreflight<UndoWonPreflight>(quotationId)
+      .then((data) => {
         if (!active) return
-        if (res.ok) {
-          setPreflightError("")
-          setPreflight(res.data)
-        } else {
-          setPreflight(null)
-          setPreflightError(res.error)
-        }
+        setPreflightError("")
+        setPreflight(data)
       })
       .catch((err) => {
         if (active) {
@@ -501,12 +494,11 @@ export function UndoWonDialog({
   async function submit() {
     setBusy(true)
     try {
-      const res = await undoQuotationWonAction(quotationId, reason)
-      if (!res.ok) return showActionError(res)
+      const data = await undoWon<{ status: string; funnelReopened: boolean }>(quotationId, reason)
       if (!isControlled) setInternalOpen(false)
       onOpenChangeProp?.(false)
       toast.success(`Won undone on ${quoteNumber}`, {
-        description: `Status is now ${res.data.status.replace("_", " ")}.${res.data.funnelReopened ? " The Funnel is back at 4a." : ""}`,
+        description: `Status is now ${data.status.replace("_", " ")}.${data.funnelReopened ? " The Funnel is back at 4a." : ""}`,
       })
       router.refresh()
     } catch (err) {
@@ -592,12 +584,14 @@ export function SwapWonDialog({
     if (!effectiveTargetId || !reason.trim()) return
     setBusy(true)
     try {
-      const res = await swapWonQuotationAction(oldQuotationId, effectiveTargetId, reason)
-      if (!res.ok) return showActionError(res)
+      const data = await swapWon<{ oldQuoteNumber: string; newQuoteNumber: string; relinkedMilestones: number }>(
+        oldQuotationId,
+        { newQuotationId: effectiveTargetId, reason }
+      )
       onOpenChange(false)
       setReason("")
-      toast.success(`Replaced ${res.data.oldQuoteNumber} with ${res.data.newQuoteNumber}`, {
-        description: `Closed Won status, close date, invoiced milestones, and linked Projects were preserved.${res.data.relinkedMilestones ? ` ${res.data.relinkedMilestones} pending milestone(s) re-linked.` : ""}`,
+      toast.success(`Replaced ${data.oldQuoteNumber} with ${data.newQuoteNumber}`, {
+        description: `Closed Won status, close date, and invoiced milestones were preserved.${data.relinkedMilestones ? ` ${data.relinkedMilestones} pending milestone(s) re-linked.` : ""}`,
       })
       router.push(`/quotations/${effectiveTargetId}`)
       router.refresh()
@@ -614,7 +608,7 @@ export function SwapWonDialog({
         <DialogHeader>
           <DialogTitle>Replace Won quotation {oldQuoteNumber}</DialogTitle>
           <DialogDescription>
-            Atomically switch to another approved quotation on this Funnel while keeping Closed Won, close date, existing invoiced milestones, and Delivery Projects intact.
+            Atomically switch to another approved quotation on this Funnel while keeping Closed Won, close date, and existing invoiced milestones intact.
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-3">

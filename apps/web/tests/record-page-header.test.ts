@@ -148,7 +148,7 @@ describe("Detail page breadcrumb coverage", () => {
   it("ensures every [id]/page.tsx renders RecordPageHeader or delegates to QuotationForm", () => {
     const appDir = path.resolve(process.cwd(), "app/(app)")
     const detailPages = findDetailPages(appDir)
-    expect(detailPages.length).toBeGreaterThanOrEqual(10)
+    expect(detailPages.length).toBeGreaterThanOrEqual(8)
 
     const missing: string[] = []
     for (const file of [

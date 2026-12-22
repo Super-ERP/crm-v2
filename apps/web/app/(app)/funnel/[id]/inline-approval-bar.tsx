@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { RecordApprovalBanner } from "@/components/record-approval-banner"
 import { showActionError } from "@/lib/show-action-error"
-import { decideApprovalAction } from "@/app/(app)/approvals/actions"
+import { decideStageApproval } from "@/lib/api-v2/client"
 import { CancelPendingStageButton } from "../cancel-pending-stage-button"
 
 export function InlineApprovalBar({
@@ -43,20 +43,25 @@ export function InlineApprovalBar({
       return
     }
     setBusy(true)
-    const res = await decideApprovalAction({
-      requestId,
-      decision,
-      note: decision === "rejected" ? rejectNote.trim() : undefined,
-    })
-    setBusy(false)
-    if (!res.ok) {
-      showActionError(res)
-      return
+    try {
+      const data = await decideStageApproval<{ status?: string; message?: string }>(requestId, {
+        decision: decision === "approved" ? "approve" : "reject",
+        ...(decision === "rejected" ? { note: rejectNote.trim() } : {}),
+      })
+      toast.success(
+        data.message || (decision === "approved" ? "Approved" : "Request rejected")
+      )
+      setRejecting(false)
+      setRejectNote("")
+      router.refresh()
+    } catch (err) {
+      showActionError({
+        ok: false,
+        error: err instanceof Error ? err.message : "Could not save decision.",
+      })
+    } finally {
+      setBusy(false)
     }
-    toast.success(res.data.message)
-    setRejecting(false)
-    setRejectNote("")
-    router.refresh()
   }
 
   return (

@@ -77,7 +77,7 @@ export async function listUniversalVoidRequests(tab:'mine'|'incoming',queue:Appr
   const permissionKeys=[...ctx.permissions]
   const financial=ctx.isSuperadmin?sql`true`:sql`not exists(select 1 from jsonb_array_elements_text(coalesce(r.impact->'requiredPermissions','[]'::jsonb)) required(key) where not (required.key=any(ARRAY[${sql.join(permissionKeys.map(key=>sql`${key}`),sql`, `)}]::text[])))`
   const notSelf=memberId?sql`r.requester_member_id<>${memberId}`:sql`true`
-  const condition=tab==='mine'?sql`r.requester_member_id=${memberId!}`:sql`r.status='pending' and ${notSelf} and ${scoped} and ${financial} and (r.entity_type<>'sales_order' or ${ctx.isSuperadmin||ctx.can('sales_order.approve')}) and (r.entity_type<>'finance_doc' or ${ctx.isSuperadmin||ctx.can('finance.manage')})`
+  const condition=tab==='mine'?sql`r.requester_member_id=${memberId!}`:sql`r.status='pending' and ${notSelf} and ${scoped} and ${financial}`
   const allowAdminCancel=Boolean(canManageAllRecords(ctx)||ctx.isSuperadmin)
   const canCancelExpr=memberId?sql`(r.status='pending' and (r.requester_member_id=${memberId} or ${allowAdminCancel}))`:sql`(r.status='pending' and ${allowAdminCancel})`
   const source=sql`select r.id,r.entity_type as "entityType",r.entity_id as "entityId",r.impact,r.reason,r.status,r.requester_member_id as "requesterMemberId",${canCancelExpr} as "canCancel",u.name as "requesterName",r.requested_at as "requestedAt",r.decided_at as "decidedAt",r.decision_note as "decisionNote",du.name as "deciderName",floor(extract(epoch from r.requested_at)*1000000)::bigint::text as "queueSortKey",concat_ws(' ',r.impact->'target'->>'label',r.reason,u.name,r.entity_type) as "queueSearch"

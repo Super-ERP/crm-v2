@@ -8,6 +8,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { VoidImpactDetails } from '@/components/record-void-button'
 import type { VoidImpact } from '@/lib/record-void'
 import { cancelUniversalVoid, previewRecordVoid, decideUniversalVoid, type UniversalVoidRow } from '@/app/(app)/_shared/record-void-actions'
+import { cancelVoid, decideVoid, isCleanVoidEntityType, previewVoidImpact } from '@/lib/api-v2/client'
 import { ApprovalReviewFrame } from './approval-review-parts'
 import { formatDate } from '@/lib/format'
 
@@ -17,13 +18,21 @@ export function RecordVoidReview({row,incoming}:{row:UniversalVoidRow;incoming:b
  React.useEffect(()=>{
   if(!incoming||row.status!=='pending')return
   let active=true
-  void previewRecordVoid({type:row.entityType,id:row.entityId}).then(value=>{if(active){if(value.ok)setImpact(value.data);else setError(value.error)}}).catch(err=>{if(active)setError(err instanceof Error?err.message:'Cannot load current impact. You can reject with a note.')}).finally(()=>{if(active)setLoading(false)})
+  const load=isCleanVoidEntityType(row.entityType)
+   ? previewVoidImpact<VoidImpact>({type:row.entityType,id:row.entityId}).then(data=>({ok:true as const,data}))
+   : previewRecordVoid({type:row.entityType,id:row.entityId})
+  void load.then(value=>{if(active){if(value.ok)setImpact(value.data);else setError(value.error)}}).catch(err=>{if(active)setError(err instanceof Error?err.message:'Cannot load current impact. You can reject with a note.')}).finally(()=>{if(active)setLoading(false)})
   return()=>{active=false}
  },[incoming,row.entityType,row.entityId,row.status,refresh])
  async function decide(approve:boolean) {
   if(busy||approve&&!impact)return
   setBusy(true);setError('')
   try {
+   if(isCleanVoidEntityType(row.entityType)){
+    await decideVoid(row.id,{decision:approve?'approve':'reject',...(note.trim()?{note:note.trim()}:{})})
+    toast.success(approve?'Record voided':'Void request rejected');router.refresh()
+    return
+   }
    const result=await decideUniversalVoid({requestId:row.id,approve,note,fingerprint:approve?impact!.fingerprint:undefined})
    if(!result.ok){
     if(approve&&/impact changed|refresh/i.test(result.error)){
@@ -34,17 +43,30 @@ export function RecordVoidReview({row,incoming}:{row:UniversalVoidRow;incoming:b
     setError(result.error);return
    }
    toast.success(approve?'Record voided':'Void request rejected');router.refresh()
-  }catch{setError('Could not save the decision. Refresh the impact and try again.')}
+  }catch(err){
+   const message=err instanceof Error?err.message:'Could not save the decision. Refresh the impact and try again.'
+   if(approve&&/impact changed|refresh/i.test(message)){
+    setLoading(true);setImpact(null);setRefresh(value=>value+1)
+    setError('Linked records changed while you were reviewing. Impact has been refreshed — review it and approve again.')
+    return
+   }
+   setError(message)
+  }
   finally{setBusy(false)}
  }
  async function cancel() {
   if(busy)return
   setBusy(true);setError('')
   try {
+   if(isCleanVoidEntityType(row.entityType)){
+    await cancelVoid(row.id)
+    toast.success('Void request cancelled');setCancelOpen(false);router.refresh()
+    return
+   }
    const result=await cancelUniversalVoid({requestId:row.id})
    if(!result.ok){setError(result.error);return}
    toast.success('Void request cancelled');setCancelOpen(false);router.refresh()
-  }catch{setError('Could not cancel the void request. Try again.')}
+  }catch(err){setError(err instanceof Error&&err.message?err.message:'Could not cancel the void request. Try again.')}
   finally{setBusy(false)}
  }
  const cancelButton=row.status==='pending'&&row.canCancel?<AlertDialog open={cancelOpen} onOpenChange={setCancelOpen}>

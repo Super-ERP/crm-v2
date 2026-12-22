@@ -1,5 +1,3 @@
-import { createElement } from "react"
-import { renderToStaticMarkup } from "react-dom/server"
 import { PgDialect } from "drizzle-orm/pg-core"
 import { is, SQL } from "drizzle-orm"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -21,8 +19,6 @@ vi.mock("@/db", () => {
 import { getProjectCode, listProjectCodeRelatedRecords, listProjectCodes } from "@/server/services/project-codes"
 import { getDashboardData } from "@/app/(app)/dashboard/actions"
 import { listProductDeals } from "@/app/(app)/products/actions"
-import { ForecastCharts } from "@/app/(app)/forecast/forecast-charts"
-import type { ForecastRow, PipelineSummaryRow } from "@/app/(app)/forecast/actions"
 
 const toSql = (value: SQL) => new PgDialect().sqlToQuery(value)
 
@@ -49,7 +45,7 @@ describe("project code figures", () => {
 
   it("shows linked quotations before tax, not the tax-inclusive total", async () => {
     execute.mockResolvedValueOnce([{ id: "f", name: "Funnel", accountId: "a", opportunityId: "o" }])
-    await getProjectCode(tx, ctx, "CODE", 0, false)
+    await getProjectCode(tx, ctx, "CODE", 0)
     await listProjectCodeRelatedRecords(tx, ctx, "CODE", "quotations")
     const quotationReads = statements().filter(text => text.includes("'Quotation'"))
     expect(quotationReads).toHaveLength(2)
@@ -63,7 +59,7 @@ describe("project code figures", () => {
     await listProjectCodes(tx, ctx, {})
     expect(statements()[0]).toContain("sum(coalesce(amount, estimated_amount))")
     execute.mockResolvedValueOnce([])
-    await getProjectCode(tx, ctx, "CODE", 0, false, { sort: { id: "estimatedAmount", desc: true } })
+    await getProjectCode(tx, ctx, "CODE", 0, { sort: { id: "estimatedAmount", desc: true } })
     expect(statements()[1]).toContain("f.amount, f.estimated_amount")
     expect(statements()[1]).toContain("coalesce(f.amount, f.estimated_amount) DESC")
   })
@@ -96,13 +92,4 @@ it("leaves voided Funnels out of a product's deals", async () => {
   await listProductDeals("p")
   const query = tx.queries.find(q => q.tables[0] === opportunityProducts)
   expect(toSql(query!.where!).sql).toContain('"funnels"."deleted_at" is null')
-})
-
-it("builds the forecast stage chart from the rows on the page", () => {
-  const row = { funnelId: "f", opportunityName: "Deal", stageName: "Commit", stageCode: "4a", currency: "MYR", forecastMonth: "2026-12-01", weightedValue: "90", recognizedWeightedValue: "90", source: "own" } as ForecastRow
-  const stage = { stageName: "Commit", stageCode: "4a", sortOrder: 5, weightedAmount: "5000", opportunityCount: 9, currency: "MYR" } as PipelineSummaryRow
-  const html = renderToStaticMarkup(createElement(ForecastCharts, { rows: [row], pipeline: [stage, { ...stage, stageName: "KIV", stageCode: "kiv" }] }))
-  expect(html).toMatch(/4a: Commit · RM\s?90\.00/)
-  expect(html).not.toContain("5,000.00")
-  expect(html).not.toContain("KIV")
 })

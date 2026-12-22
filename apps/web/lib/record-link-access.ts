@@ -1,5 +1,5 @@
 /** Records the viewer can open, as serialisable keys a server page can pass to client components. */
-export type LinkKind = "account" | "person" | "lead" | "opportunity" | "funnel" | "quotation" | "project" | "product" | "projectCode"
+export type LinkKind = "account" | "person" | "lead" | "opportunity" | "funnel" | "quotation" | "product" | "projectCode"
 export type LinkRequest = Partial<Record<LinkKind, readonly (string | null | undefined)[]>>
 export type LinkAccess = readonly string[]
 

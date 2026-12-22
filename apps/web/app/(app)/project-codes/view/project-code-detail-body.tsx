@@ -3,7 +3,7 @@
 import * as React from "react"
 import { useRecordTab } from "@/hooks/use-record-tab"
 import Link from "next/link"
-import { BriefcaseIcon, FilterIcon, FileTextIcon, Building2Icon, UsersIcon, FolderKanbanIcon } from "lucide-react"
+import { BriefcaseIcon, FilterIcon, FileTextIcon, Building2Icon, UsersIcon } from "lucide-react"
 import type { ColumnDef } from "@tanstack/react-table"
 import { DataTable, SortableHeader, moneyCell } from "@/components/data-table"
 import { DetailAside, DetailCardHeader, DetailTabs, RelatedCard, CountTab, FieldRow } from "@/components/detail-page"
@@ -23,8 +23,8 @@ import { CodeRoles } from "../project-codes-table"
 import { StageBadge } from "../../funnel/stage-badge"
 
 type FunnelRow = CodeDetail["funnels"][number]
-type Tab = "funnels" | "opportunities" | "quotations" | "accounts" | "contacts" | "projects"
-const VALID_TABS: Tab[] = ["funnels", "opportunities", "quotations", "accounts", "contacts", "projects"]
+type Tab = "funnels" | "opportunities" | "quotations" | "accounts" | "contacts"
+const VALID_TABS: Tab[] = ["funnels", "opportunities", "quotations", "accounts", "contacts"]
 function objectLink(kind: ObjectKind, href: string, name: string) {
   return <Link href={href} title={name} className="flex w-full min-w-0 items-start gap-2 link"><ObjectTile kind={kind} className="size-5" iconClassName="size-3" /><span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{name}</span></Link>
 }
@@ -36,16 +36,15 @@ function RecordTable({ rows, kind, base, tableId, code }: { code:string; rows: C
     quotations: { label: "Quotation", plural: "quotations", object: "quotation" as const, Icon: FileTextIcon },
     accounts: { label: "Account", plural: "accounts", object: "account" as const, Icon: Building2Icon },
     contacts: { label: "Contact", plural: "contacts", object: "contact" as const, Icon: UsersIcon },
-    projects: { label: "Project", plural: "projects", object: "project" as const, Icon: FolderKanbanIcon },
   }[kind]
   const columns = React.useMemo<ColumnDef<CodeRelatedRecord>[]>(() => {
     const result: ColumnDef<CodeRelatedRecord>[] = [
       { accessorKey: "name", header: ({ column }) => <SortableHeader column={column} title={meta.label} />, cell: ({ row }) => objectLink(meta.object, `${base}/${row.original.id}`, row.original.name) },
     ]
-    if (kind === "accounts" || kind === "projects") result.push({ accessorKey: "recordCode", header: "Code", cell: ({ row }) => row.original.recordCode ?? "—" })
+    if (kind === "accounts") result.push({ accessorKey: "recordCode", header: "Code", cell: ({ row }) => row.original.recordCode ?? "—" })
     if (kind === "accounts") result.push({ accessorKey: "role", header: "Relationship", cell: ({ row }) => <Badge variant="outline">{row.original.role}</Badge> })
-    if (kind === "quotations" || kind === "accounts" || kind === "projects") result.push({ accessorKey: "status", header: kind === "accounts" ? "Type" : "Status", cell: ({ row }) => row.original.status ? <StatusBadge status={row.original.status} className="capitalize" /> : "—" })
-    if (kind === "quotations" || kind === "projects") result.push({ accessorKey: "amount", header: kind === "quotations" ? "Net total (excl. tax)" : "Project value (excl. tax)", cell: moneyCell(r => r.amount, r => r.currency ?? "MYR") })
+    if (kind === "quotations" || kind === "accounts") result.push({ accessorKey: "status", header: kind === "accounts" ? "Type" : "Status", cell: ({ row }) => row.original.status ? <StatusBadge status={row.original.status} className="capitalize" /> : "—" })
+    if (kind === "quotations") result.push({ accessorKey: "amount", header: "Net total (excl. tax)", cell: moneyCell(r => r.amount, r => r.currency ?? "MYR") })
     if (kind === "contacts") result.push({ accessorKey: "title", header: "Designation", cell: ({ row }) => row.original.title ?? "—" }, { accessorKey: "email", header: "Email", cell: ({ row }) => row.original.email ?? "—" })
     return result
   }, [base, kind, meta.label, meta.object])
@@ -84,7 +83,6 @@ export function ProjectCodeDetailBody({ initialDetail, initialTab }: { initialDe
     { tab: "quotations", label: "Quotations", kind: "quotation", count: detail.quotations.length },
     { tab: "accounts", label: "Accounts", kind: "account", count: detail.accounts.length },
     { tab: "contacts", label: "Contacts", kind: "contact", count: detail.contacts.length },
-    ...(detail.projects.length ? [{ tab: "projects" as const, label: "Projects", kind: "project" as const, count: detail.projects.length }] : []),
   ]
   return <div className="grid grid-cols-1 gap-4 lg:grid-cols-3 lg:items-start">
     <DetailAside>
@@ -107,7 +105,6 @@ export function ProjectCodeDetailBody({ initialDetail, initialTab }: { initialDe
       <TabsContent value="quotations" className="mt-4"><RecordTable code={detail.code} rows={detail.quotations} kind="quotations" base="/quotations" tableId="code-quotations" /></TabsContent>
       <TabsContent value="accounts" className="mt-4"><RecordTable code={detail.code} rows={detail.accounts} kind="accounts" base="/accounts" tableId="code-accounts" /></TabsContent>
       <TabsContent value="contacts" className="mt-4"><RecordTable code={detail.code} rows={detail.contacts} kind="contacts" base="/persons" tableId="code-contacts" /></TabsContent>
-      {detail.projects.length ? <TabsContent value="projects" className="mt-4"><RecordTable code={detail.code} rows={detail.projects} kind="projects" base="/projects" tableId="code-projects" /></TabsContent> : null}
       <p className="mt-4 text-xs text-muted-foreground">Related lists include accessible records across all active funnels linked to this code.</p>
     </DetailTabs>
   </div>

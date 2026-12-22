@@ -7,8 +7,6 @@ it.each([
   ["lead", "/leads/x", "Lead"],
   ["opportunity", "/funnel/x", "Funnel"],
   ["opportunity_container", "/opportunities/x", "Opportunity"],
-  ["project", "/projects/x", "Project"],
-  ["finance_doc", "/billing/x", "Finance document"],
 ])("links a %s follow-up to its own record page", (entityType, href, label) => {
   expect(followUpHref({ entityType, entityId: "x" })).toBe(href)
   expect(followUpLabel(entityType)).toBe(label)

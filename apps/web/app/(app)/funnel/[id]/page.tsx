@@ -6,7 +6,7 @@ import { sql } from "drizzle-orm"
 import { withTenant } from "@/lib/actions"
 import Link from "next/link"
 import { notFound } from "next/navigation"
-import { FolderPlusIcon, ClockIcon, FileTextIcon } from "lucide-react"
+import { ClockIcon, FileTextIcon } from "lucide-react"
 import { RecordPageHeader } from "@/components/record-page-header"
 import { StageBadge, shouldShowFunnelStatusBadge } from "../stage-badge"
 import { InlineApprovalBar } from "./inline-approval-bar"
@@ -17,7 +17,6 @@ import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
 import { canManageAllRecords, ownsOrManages } from "@/lib/access-scope"
 import { manageableMemberIds } from "@/lib/write-scope"
-import { getEntitledModuleMap } from "@/lib/modules.server"
 import {
   listAccountOptions,
   listFunnelsWithStages,
@@ -25,7 +24,6 @@ import {
   listProductCodes,
   listProjectNatures,
   listCustomFunnelFields,
-  listEntities,
   listCurrencies,
 } from "@/lib/lookups"
 import { PageBody } from "@/components/page-header"
@@ -34,7 +32,6 @@ import { listActivities, type ActivityRow } from "@/app/(app)/_shared/activity-a
 import { listOpportunityDocuments } from "@/app/(app)/_shared/attachment-actions"
 import {
   getOpportunity,
-  listOpportunityProjects,
   listOpportunityProducts,
   listFunnelAccountFamily,
   listPersonsWithAccount,
@@ -44,7 +41,6 @@ import { listFunnelApprovalHistory } from "@/app/(app)/approvals/actions"
 import { buildStageGate } from "@/lib/stage-gate"
 import { StageAdvanceDialog } from "../stage-advance-dialog"
 import { isTerminalKind, selectableTargets } from "../stage-transitions"
-import { listDealCosts } from "../cost-actions"
 import { listContractYears } from "../contract-actions"
 import { pageLinkAccess } from "@/server/services/record-link-access"
 import { FunnelDetailBody } from "./funnel-detail-body"
@@ -70,18 +66,14 @@ export default async function OpportunityDetailPage({
     customFunnelFields,
     activity,
     documents,
-    relatedProjects,
     relatedProducts,
     initialCatalog,
     productCodes,
     productAccountFamily,
-    dealCosts,
     contractYears,
-    entities,
     currencies,
     milestones,
     approvalHistory,
-    modules,
   ] = await Promise.all([
     requireContext(),
     listAccountOptions(),
@@ -91,18 +83,14 @@ export default async function OpportunityDetailPage({
     listCustomFunnelFields(),
     listActivities("opportunity", id),
     listOpportunityDocuments(id),
-    listOpportunityProjects(id),
     listOpportunityProducts(id),
     searchCatalogProducts({ limit: 100 }),
     listProductCodes(),
     listFunnelAccountFamily(id),
-    listDealCosts(id),
     listContractYears(id),
-    listEntities(),
     listCurrencies(),
     listFunnelMilestones(id),
     listFunnelApprovalHistory(id),
-    getEntitledModuleMap(),
   ])
 
   const activityWithApprovals: ActivityRow[] = [
@@ -240,7 +228,7 @@ export default async function OpportunityDetailPage({
     ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW) && milestones.length > 0
       ? await withTenant(PERMISSIONS.PAYMENT_MILESTONE_VIEW, async (tx, tctx) => {
           const lockedRows = await tx.execute<{ id: string }>(
-            sql`select m.id from payment_milestones m where m.funnel_id = ${id} and m.tenant_id = ${tctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))`
+            sql`select m.id from payment_milestones m where m.funnel_id = ${id} and m.tenant_id = ${tctx.tenantId} and m.deleted_at is null and m.status = 'invoiced'`
           )
           return lockedRows.map((r) => r.id)
         })
@@ -307,8 +295,6 @@ export default async function OpportunityDetailPage({
         canManage={canManageFunnelSchedule}
       />
     ) : null
-  const canCreateProject =
-    modules.projects && ctx.can(PERMISSIONS.PROJECT_CREATE)
 
   const canCreateFunnel = ctx.can(PERMISSIONS.OPPORTUNITY_CREATE)
   const canCloneAnyOrForOwner =
@@ -347,20 +333,6 @@ export default async function OpportunityDetailPage({
                 </Button>
               )
             ) : null}
-            {canCreateProject ? (
-              <Button
-                variant="outline"
-                nativeButton={false}
-                render={
-                  <Link
-                    href={`/projects/new?funnelId=${opp.id}&accountId=${opp.accountId}`}
-                  />
-                }
-              >
-                <FolderPlusIcon />
-                Create project
-              </Button>
-            ) : null}
             {pendingApproval ? (
               <Button
                 variant="outline"
@@ -394,7 +366,7 @@ export default async function OpportunityDetailPage({
                   canMarkWon: ctx.can(PERMISSIONS.QUOTATION_ACCEPT),
                   manageAny: ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY),
                   canCreateRevision: ctx.can(PERMISSIONS.QUOTATION_CREATE),
-                  canCreateProject: modules.projects && ctx.can(PERMISSIONS.PROJECT_CREATE),
+                  canCreateProject: false,
                   projectNatures,
                 }))}
                 pendingRevisionQuote={
@@ -518,10 +490,6 @@ export default async function OpportunityDetailPage({
           awardDate={opp.awardDate}
           purchaseOrderNumber={opp.purchaseOrderNumber}
           contract={opp.contract}
-          isIntercompany={opp.isIntercompany}
-          parties={detail.parties}
-          partnerResponses={detail.partnerResponses}
-          entityOptions={entities}
           expectedCloseDate={opp.expectedCloseDate}
           procurementStage={opp.procurementStage}
           negotiationDone={opp.negotiationDone}
@@ -533,7 +501,6 @@ export default async function OpportunityDetailPage({
           stageKind={stage.kind}
           stageProbability={stage.probability}
           quotations={detail.quotations}
-          projects={relatedProjects}
           products={relatedProducts}
           catalogProducts={initialCatalog.items}
           catalogTotal={initialCatalog.total}
@@ -543,17 +510,11 @@ export default async function OpportunityDetailPage({
             name: m.name,
             label: m.code ? `${m.name} (${m.code})` : m.name,
           }))}
-          costs={dealCosts}
-          costRevenue={Number(opp.amount ?? opp.estimatedAmount ?? 0)}
-          canManageCosts={canUpdate}
           canCreateQuote={canCreateQuote}
           canUpdateQuote={ctx.can(PERMISSIONS.QUOTATION_UPDATE)}
-          canCreateProject={canCreateProject}
           canEdit={canUpdate}
           canManageDealScope={canManageDealScope}
           canEnterProjectCode={canEnterProjectCodes(ctx)}
-          financeEnabled={modules.finance}
-          projectsEnabled={modules.projects}
           contractYears={contractYears}
           projectNatureNames={projectNatureNames}
           gate={gate}

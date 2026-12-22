@@ -39,7 +39,6 @@ import { writeAudit } from "@/server/audit"
 import { logActivity } from "@/server/services/activity"
 import { enqueueNotification, lookupMemberName } from "@/server/services/notifications"
 import { scheduleOutboxDrain } from "@/server/services/mailer"
-import { getEntitledModuleMap } from "@/lib/modules.server"
 import { canManageAllRecords } from "@/lib/access-scope"
 import type { ServerContext } from "@/lib/server-context"
 import { normalizeCustomFieldValue } from "@/lib/input-validation"
@@ -475,13 +474,7 @@ async function applyStageMove(
     type: "stage_change",
     subject: `Stage → ${toStage.name}`,
   })
-  // Stage + status feed the partner-facing intercompany mirror (no-op unless
-  // this deal is intercompany). Loaded lazily so this next-free service carries
-  // no static dependency on the finance plugin.
-  if ((await getEntitledModuleMap()).finance) {
-    const { syncIntercompanyMirror } = await import("@/server/services/intercompany")
-    await syncIntercompanyMirror(tx, opp.id)
-  }
+  // Stage change complete.
 }
 
 export type AdvanceOutcome = { moved: boolean; approvalRequestId?: string }
@@ -637,7 +630,7 @@ async function assertWonReopenAllowed(
   const rows = await tx.execute<{
     won_quote: string | null
     has_invoiced_or_finance: boolean
-    has_project: boolean
+    has_invoiced: boolean
   }>(sql`
     select
       (select q.quote_number from quotations q
@@ -648,37 +641,16 @@ async function assertWonReopenAllowed(
         select 1 from payment_milestones m
         where m.tenant_id = ${tenantId} and m.funnel_id = ${funnelId}
           and m.deleted_at is null
-          and (
-            m.status = 'invoiced'
-            or exists(
-              select 1 from finance_docs d
-              where d.tenant_id = m.tenant_id and d.milestone_id = m.id
-                and d.status <> 'cancelled'
-            )
-          )
-      ) as has_invoiced_or_finance,
-      exists(
-        select 1 from projects p
-        where p.tenant_id = ${tenantId} and p.deleted_at is null
-          and (
-            p.funnel_id = ${funnelId}
-            or p.quotation_id in (
-              select q.id from quotations q
-              where q.tenant_id = ${tenantId} and q.funnel_id = ${funnelId}
-            )
-          )
-      ) as has_project
+          and m.status = 'invoiced'
+      ) as has_invoiced
   `)
   const row = rows[0]
   if (!row) return null
   if (row.won_quote) {
     return `Use Undo Won on ${row.won_quote} to reopen this Closed Won Funnel. Sales Admin or an Admin can do this.`
   }
-  if (row.has_invoiced_or_finance) {
-    return "Cannot reopen this Closed Won Funnel because it has invoiced milestones or active finance documents."
-  }
-  if (row.has_project) {
-    return "Cannot reopen this Closed Won Funnel because a delivery Project is linked. Request Void on that Project first."
+  if (row.has_invoiced) {
+    return "Cannot reopen this Closed Won Funnel because it has invoiced milestones."
   }
   return null
 }
@@ -780,17 +752,11 @@ export async function advanceStageInTx(
   }
 
   if (target.kind === "LOST") {
-    const [activeProject] = await tx.execute<{ id: string; project_code: string }>(
-      sql`select id, project_code from projects where tenant_id = ${ctx.tenantId} and funnel_id = ${opp.id} and deleted_at is null limit 1`
-    )
-    if (activeProject) {
-      throw new Error(`Cannot mark Closed Lost while Delivery Project ${activeProject.project_code} is active. Void the Project first.`)
-    }
     const [lockedMs] = await tx.execute<{ id: string }>(
-      sql`select m.id from payment_milestones m where m.tenant_id = ${ctx.tenantId} and m.funnel_id = ${opp.id} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.tenant_id = m.tenant_id and d.milestone_id = m.id and d.status <> 'cancelled')) limit 1`
+      sql`select m.id from payment_milestones m where m.tenant_id = ${ctx.tenantId} and m.funnel_id = ${opp.id} and m.deleted_at is null and m.status = 'invoiced' limit 1`
     )
     if (lockedMs) {
-      throw new Error("Cannot mark Closed Lost while payment milestones are invoiced or linked to finance documents.")
+      throw new Error("Cannot mark Closed Lost while payment milestones are invoiced.")
     }
   }
 

@@ -5,8 +5,7 @@ const dealValue: FieldMeaning = {label:'Deal value (excl. tax)',description:'BOM
 const quoteTotal: FieldMeaning = {label:'Total (incl. tax)',description:'Quotation total after line and header discounts, including tax, in the quotation currency.'}
 const quoteNet: FieldMeaning = {label:'Net total (excl. tax)',description:'Quotation total after line and header discounts, before tax, in the quotation currency. This is the figure Funnels, BOM and payment milestones use.'}
 const childTotal: FieldMeaning = {label:'Deal value total (excl. tax)',description:'Deal values of the linked Funnels, by currency: BOM net; manual estimate if empty. Includes Won and excludes Lost. Not a current-filter or invoiced total.'}
-const documentTotal: FieldMeaning = {label:'Document total (as recorded)',description:'The amount recorded on the finance document in its own currency. Historical tax components are not separately recorded; this is not a net Project value.'}
-const planned: FieldMeaning = {label:'Planned amount (excl. tax)',description:'Scheduled payment milestone amount in its linked quotation, Funnel or Project currency. Planning status does not prove invoice creation or cash received.'}
+const planned: FieldMeaning = {label:'Planned amount (excl. tax)',description:'Scheduled payment milestone amount in its linked quotation or Funnel currency. Planning status does not prove invoice creation or cash received.'}
 const meanings: Record<string, Record<string, FieldMeaning>> = {
   funnel:{
     id:{label:'Funnel / deal name',description:'The commercial deal, within a parent Opportunity and configured sales pipeline.'},
@@ -19,18 +18,9 @@ const meanings: Record<string, Record<string, FieldMeaning>> = {
   'account-pipelines':{amount:dealValue},'person-pipelines':{amount:dealValue},'opp-funnels':{estimatedAmount:dealValue},
   'project-codes':{totalEstimatedFunnelAmount:{label:'Linked deal value total (excl. tax)',description:'Deal values of accessible active linked Funnels, by currency: BOM net; manual estimate if empty. Not invoiced or received money.'}},
   'project-code-funnels':{estimatedAmount:dealValue},
-  'code-quotations':{amount:quoteNet},'code-projects':{amount:{label:'Project value (excl. tax)',description:'Current net Project value, excluding tax.'}},
-  'payment-milestones':{amount:planned},'so-milestones':{amount:planned},
-  'finance-sale':{amount:documentTotal},'finance-purchase':{amount:documentTotal},'so-finance-docs':{amount:documentTotal},
+  'code-quotations':{amount:quoteNet},
+  'payment-milestones':{amount:planned},
   quotations:{total:quoteTotal,subtotal:quoteNet,taxTotal:{label:'Tax',description:'Quotation tax on the net amount after header discount.'}},
   'account-quotations':{subtotal:quoteNet,total:quoteTotal},'opp-quotations':{subtotal:quoteNet,total:quoteTotal},'funnel-quotes':{subtotal:quoteNet,total:quoteTotal},'product-usage':{subtotal:quoteNet,total:quoteTotal},
-  forecast:{
-    opportunityName:{label:'Funnel / deal name',description:'Source Funnel for own records; inbound rows refer to the linked intercompany allocation.'},
-    opportunityValue:{label:'Deal value / allocated basis',description:'Own rows use BOM net; manual estimate if empty. Inbound rows use our allocated share of quoted net, falling back to estimate.'},
-    weightedValue:{label:'Probability-weighted value',description:'The row basis multiplied by its stage probability. Amounts remain separated by currency.'},
-    recognizedWeightedValue:{label:'Our weighted share',description:'Our commercial share of the probability-weighted value. Not accounting revenue recognition, an invoice or a receipt.'},
-  },
-  'intercompany-inbound':{dealValue:{label:'Deal basis (excl. tax)',description:'Origin quotation net amount, falling back to its estimate; no implicit currency conversion.'},yourShare:{label:'Our allocated share (excl. tax)',description:'Our commercial allocation of the origin deal, not realized invoiced or received revenue.'}},
-  projects:{value:{label:'Project value (excl. tax)',description:'Current net Project value, excluding tax. Distinct from finance document totals and receipts.'}},
 }
 export function tableFieldMeaning(listKey:string,fieldId:string):FieldMeaning|undefined{return meanings[listKey]?.[fieldId]}

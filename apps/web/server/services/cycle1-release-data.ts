@@ -120,7 +120,6 @@ async function dependants(tx: Tx, tenantId: string, id: string): Promise<string[
   const checks: [string, ReturnType<typeof sql>][] = [
     ["opportunities", sql`select id from opportunities where tenant_id = ${tenantId} and account_id = ${id} and deleted_at is null`],
     ["funnels", sql`select id from funnels where tenant_id = ${tenantId} and account_id = ${id} and deleted_at is null`],
-    ["projects", sql`select id from projects where tenant_id = ${tenantId} and account_id = ${id} and deleted_at is null`],
     ["contracts", sql`select id from contracts where tenant_id = ${tenantId} and account_id = ${id} and deleted_at is null`],
     ["Bill To quotations", sql`select id from quotations where tenant_id = ${tenantId} and bill_to_account_id = ${id} and deleted_at is null and status <> 'void'`],
     ["quotation line items", sql`select l.id from quotation_line_items l join quotations q on q.id = l.quotation_id and q.tenant_id = l.tenant_id

@@ -19,7 +19,8 @@ import {
 } from "@/components/ui/alert-dialog"
 import { showActionError } from "@/lib/show-action-error"
 import { ApprovalOutcome, ApprovalRequestMetadata, ApprovalReviewFrame, ApprovalSection } from "./approval-review-parts"
-import { decideReversalAction, type ReversalApprovalRow } from "./reversal-actions"
+import { type ReversalApprovalRow } from "./reversal-actions"
+import { decideReversal } from "@/lib/api-v2/client"
 
 export function ReversalReview({ row, incoming }: { row: ReversalApprovalRow; incoming: boolean }) {
   const router = useRouter()
@@ -33,11 +34,15 @@ export function ReversalReview({ row, incoming }: { row: ReversalApprovalRow; in
     if (busy) return
     setBusy(true)
     try {
-      const res = await decideReversalAction({ requestId: row.id, decision, note })
-      if (!res.ok) {
-        showActionError(res)
-        return
-      }
+      await decideReversal(row.id, {
+        decision:
+          decision === "approved"
+            ? "approve"
+            : decision === "rejected"
+              ? "reject"
+              : "cancel",
+        ...(note.trim() ? { note: note.trim() } : {}),
+      })
       toast.success(
         decision === "approved"
           ? `${kindLabel} completed`
@@ -47,6 +52,11 @@ export function ReversalReview({ row, incoming }: { row: ReversalApprovalRow; in
       )
       setCancelOpen(false)
       router.refresh()
+    } catch (err) {
+      showActionError({
+        ok: false,
+        error: err instanceof Error ? err.message : "Could not save decision.",
+      })
     } finally {
       setBusy(false)
     }

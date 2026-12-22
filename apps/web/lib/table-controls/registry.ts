@@ -17,7 +17,7 @@ export const DEFAULT_HIDDEN_COLUMNS: Record<string, readonly string[]> = {
   "project-codes": ["relationship", "funnelCount", "expectedCloseDate"],
   "project-code-funnels": ["relationship", "account", "opportunity"],
 }
-const REQUIRED_IDENTIFIERS:Record<string,string>={'account-quotations':'quoteNumber','opp-quotations':'quoteNumber','funnel-quotes':'quoteNumber','opp-products':'description','product-usage':'quoteNumber','product-deals':'opportunityName','so-milestones':'title','so-finance-docs':'number','funnel-costs':'supplierName','settings-funnel-stages':'name'}
+const REQUIRED_IDENTIFIERS:Record<string,string>={'account-quotations':'quoteNumber','opp-quotations':'quoteNumber','funnel-quotes':'quoteNumber','opp-products':'description','product-usage':'quoteNumber','product-deals':'opportunityName','settings-funnel-stages':'name'}
 const FIELD_LABELS:Record<string,string>={...PRODUCT_FIELD_LABELS,accountId:'Account',accountOwnerMemberId:'Account owner',ownerMemberId:'Salesperson',awardDate:'Award date',opportunityId:'Opportunity',funnelId:'Funnel',ownerName:'Owner',primary:'Primary',totalEstimatedFunnelAmount:'Estimated funnel amount',recordCode:'Code',crmProjectCode:'CRM code',crossDealProjectCode:'Cross-deal reference',crossDealProjectCodes:'Cross-deal references',relationship:'Relationship',from:'From',amountBase:'Amount in base currency'}
 /** Use the same labels in headers, column selection, filters and saved views. */
 const TABLE_FIELD_LABELS: Record<string, Record<string, string>> = {
@@ -28,7 +28,6 @@ const TABLE_FIELD_LABELS: Record<string, Record<string, string>> = {
   "code-quotations": { name: "Quotation" },
   "code-accounts": { name: "Account", role: "Relationship", status: "Type" },
   "code-contacts": { name: "Contact", title: "Designation" },
-  "code-projects": { name: "Project" },
 }
 const empty: FilterOperator[] = ["empty", "not-empty"]
 export const FIELD_OPERATORS: Record<TableFieldType, readonly FilterOperator[]> = {
@@ -52,7 +51,7 @@ export function getTableFields(listKey: string, columnIds?: readonly string[]): 
     const extra = extras.find(field => field.id === id)
     const type = extra?.type ?? FIELD_TYPES[id]
     if ((!entry.fields.includes(id) && !extra) || !type) throw new Error(`Unavailable table field: ${id}`)
-    const milestoneColumnMinWidth = listKey === "funnel-milestones" || listKey === "project-milestones"
+    const milestoneColumnMinWidth = listKey === "funnel-milestones"
       ? ({ expectedInvoice: 152, amount: 144, status: 152, actions: 48 } as Record<string, number>)[id]
       : undefined
     return { id, optional: !!extra && !entry.fields.includes(id), options: tableFieldOptions(listKey,id), description: tableFieldMeaning(listKey,id)?.description, label: tableFieldMeaning(listKey,id)?.label ?? TABLE_FIELD_LABELS[listKey]?.[id] ?? extra?.label ?? (listKey === "funnel" && id === "id" ? "Funnel" : FIELD_LABELS[id] ?? id.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase())), type, operators: id === "order" ? [] : FIELD_OPERATORS[type],

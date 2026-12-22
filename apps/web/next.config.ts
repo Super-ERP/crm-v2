@@ -2,6 +2,27 @@ import type { NextConfig } from "next";
 import path from "node:path";
 
 const nextConfig: NextConfig = {
+  async rewrites() {
+    const apiBase = (process.env.CRM_API_URL ?? "http://127.0.0.1:4000").replace(/\/+$/, "");
+    return [
+      {
+        source: "/api/v2/:path*",
+        destination: `${apiBase}/api/v2/:path*`,
+      },
+      {
+        source: "/api/docs",
+        destination: `${apiBase}/api/docs`,
+      },
+      {
+        source: "/api/docs/:path*",
+        destination: `${apiBase}/api/docs/:path*`,
+      },
+      {
+        source: "/api/openapi.json",
+        destination: `${apiBase}/api/openapi.json`,
+      },
+    ];
+  },
   async redirects() {
     return [
       {

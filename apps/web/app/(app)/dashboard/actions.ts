@@ -13,13 +13,9 @@ import {
   member,
   user,
   tenantSettings,
-  financeDocs,
   opportunityProducts,
 } from "@/db/schema"
-import { getEntitledModuleMap } from "@/lib/modules.server"
-import { DEFAULT_REMINDER_DAYS } from "@/lib/tenant-defaults"
 import { canViewAllRecords, visibleMemberIds, ownerScope } from "@/lib/access-scope"
-import { PERMISSIONS } from "@/lib/permissions"
 import { configuredCurrencies } from "@/server/services/tenant-currency"
 import { listApprovalQueue } from "@/app/(app)/approvals/queue-actions"
 import { APPROVAL_TYPE_LABELS, approvalItemTitle, type ApprovalKind } from "@/lib/approval-queue"
@@ -46,16 +42,6 @@ export type StaleDeal = {
   name: string
   /** Last touch = the later of the funnel's own update and its latest activity. */
   lastTouchAt: Date
-}
-
-export type OverdueInvoice = {
-  id: string
-  number: string
-  partyName: string | null
-  amount: string
-  currency: string
-  dueDate: string
-  reminderStage: number
 }
 
 export type OpenPipeline = {
@@ -137,10 +123,6 @@ export type DashboardData = {
   staleDeals: StaleDeal[]
   /** The configured nudge threshold (null = feature off). */
   staleDealDays: number | null
-  /** Issued customer invoices past their due date (finance module only). */
-  overdueInvoices: OverdueInvoice[]
-  /** Reminder schedule (days after due) for the reminder-stage chips. */
-  reminderSchedule: number[]
   /** The current member's own open funnel rollup ("My"). */
   myOpenPipeline: OpenPipeline
   /** Open funnel rollup for records in the member's visible team; tenant-wide
@@ -203,7 +185,6 @@ export async function getDashboardData(): Promise<DashboardData> {
       .select({
         followUpDueDays: tenantSettings.followUpDueDays,
         staleDealDays: tenantSettings.staleDealDays,
-        invoiceReminderDays: tenantSettings.invoiceReminderDays,
         defaultCurrency: tenantSettings.defaultCurrency,
         currencies: tenantSettings.currencies,
       })
@@ -212,37 +193,6 @@ export async function getDashboardData(): Promise<DashboardData> {
       .limit(1)
     const dueDays = s?.followUpDueDays ?? 7
     const staleDealDays = s?.staleDealDays ?? null
-
-    // Overdue customer invoices — finance add-on, capability-gated.
-    const financeOn =
-      (await getEntitledModuleMap()).finance && ctx.can(PERMISSIONS.FINANCE_VIEW)
-    const reminderSchedule = financeOn
-      ? s?.invoiceReminderDays?.length
-        ? s.invoiceReminderDays
-        : DEFAULT_REMINDER_DAYS
-      : []
-    const overdueInvoices: OverdueInvoice[] = financeOn
-      ? await tx
-          .select({
-            id: financeDocs.id,
-            number: financeDocs.number,
-            partyName: financeDocs.partyName,
-            amount: financeDocs.amount,
-            currency: financeDocs.currency,
-            dueDate: sql<string>`${financeDocs.dueDate}`,
-            reminderStage: financeDocs.reminderStage,
-          })
-          .from(financeDocs)
-          .where(
-            and(
-              eq(financeDocs.kind, "invoice"),
-              eq(financeDocs.status, "issued"),
-              sql`${financeDocs.dueDate} < current_date`
-            )
-          )
-          .orderBy(asc(financeDocs.dueDate))
-          .limit(10)
-      : []
 
     const followUpRows = memberId
       ? (
@@ -268,7 +218,6 @@ export async function getDashboardData(): Promise<DashboardData> {
                     union all select 'lead', id from leads where deleted_at is not null
                     union all select 'opportunity', id from funnels where deleted_at is not null
                     union all select 'opportunity_container', id from opportunities where deleted_at is not null
-                    union all select 'project', id from projects where deleted_at is not null
                   ) voided where voided.kind = ${activities.entityType}::text and voided.id = ${activities.entityId}
                 )`,
                 lte(
@@ -501,8 +450,6 @@ export async function getDashboardData(): Promise<DashboardData> {
       followUpDueDays: dueDays,
       staleDeals,
       staleDealDays,
-      overdueInvoices,
-      reminderSchedule,
       myOpenPipeline,
       orgOpenPipeline,
       canViewAll,

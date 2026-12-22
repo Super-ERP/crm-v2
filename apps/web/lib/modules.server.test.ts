@@ -45,10 +45,6 @@ describe("module registry", () => {
 
   it("creates a complete fail-closed map", () => {
     expect(createDisabledModuleMap()).toEqual({
-      projects: false,
-      salesOrders: false,
-      finance: false,
-      forecast: false,
       audit: false,
       advancedRoles: false,
       documentation: false,
@@ -56,9 +52,8 @@ describe("module registry", () => {
   })
 
   it.each([
-    [["projects", "salesOrders", "finance"], true],
-    [["salesOrders"], false],
-    [["projects", "finance"], false],
+    [["audit"], true],
+    [["audit", "advancedRoles", "documentation"], true],
   ] as const)("checks dependency closure for %j", (ids, expected) => {
     expect(isDependencyClosed([...ids])).toBe(expected)
   })
@@ -66,14 +61,14 @@ describe("module registry", () => {
   it("filters module-owned permission groups from a serialisable map", () => {
     const groups = [
       { group: "Core" },
-      { group: "Projects", module: "projects" as const },
-      { group: "Finance", module: "finance" as const },
+      { group: "Audit", module: "audit" as const },
+      { group: "Roles", module: "advancedRoles" as const },
     ]
-    const modules = { ...createDisabledModuleMap(), projects: true }
+    const modules = { ...createDisabledModuleMap(), audit: true }
 
     expect(filterPermissionGroups(groups, modules)).toEqual([
       { group: "Core" },
-      { group: "Projects", module: "projects" },
+      { group: "Audit", module: "audit" },
     ])
   })
 
@@ -93,14 +88,14 @@ describe("runtime module gate", () => {
     "preserves configured module ownership in %s mode",
     async (mode) => {
       const gate = createEntitledModuleGate(
-        async () => access(["projects", "salesOrders"], mode),
+        async () => access(["audit", "advancedRoles"], mode),
         allCompiled
       )
 
       await expect(gate.getEntitledModuleMap()).resolves.toMatchObject({
-        projects: true,
-        salesOrders: true,
-        finance: false,
+        audit: true,
+        advancedRoles: true,
+        documentation: false,
       })
     }
   )
@@ -133,49 +128,32 @@ describe("runtime module gate", () => {
   })
 
   it("degrades gracefully when entitlement module is missing from the image", async () => {
-    const compiled = { ...allCompiled, projects: false }
+    const compiled = { ...allCompiled, documentation: false }
     const gate = createEntitledModuleGate(
-      async () => access(["projects"]),
-      compiled
-    )
-
-    // Dependency closure check fails (projects alone is not dependency-closed),
-    // so createModuleMap falls back to all-disabled.
-    const result = await gate.getEntitledModuleMap()
-    expect(Object.values(result).every((v) => v === false)).toBe(true)
-  })
-
-  it("degrades gracefully when one of several entitlement modules is missing", async () => {
-    const compiled = { ...allCompiled, projects: false }
-    const gate = createEntitledModuleGate(
-      async () => access(["projects", "salesOrders", "finance"]),
+      async () => access(["documentation", "audit"]),
       compiled
     )
 
     const result = await gate.getEntitledModuleMap()
-    // projects is missing from the image → false in the map.
-    // finance and salesOrders are disabled because their dependency chain
-    // (finance→salesOrders→projects) is broken: projects is absent.
-    expect(result.projects).toBe(false)
-    expect(result.salesOrders).toBe(false)
-    expect(result.finance).toBe(false)
+    expect(result.documentation).toBe(false)
+    expect(result.audit).toBe(true)
   })
 
   it("reads revised ownership again for a fresh entrypoint", async () => {
-    let moduleIds: DeploymentAccess["moduleIds"] = ["projects"]
+    let moduleIds: DeploymentAccess["moduleIds"] = ["audit"]
     const gate = createEntitledModuleGate(async () => access(moduleIds), allCompiled)
 
-    expect((await gate.getEntitledModuleMap()).projects).toBe(true)
+    expect((await gate.getEntitledModuleMap()).audit).toBe(true)
     moduleIds = []
-    expect((await gate.getEntitledModuleMap()).projects).toBe(false)
+    expect((await gate.getEntitledModuleMap()).audit).toBe(false)
   })
 
   it("denies before protected work begins", async () => {
     const work = vi.fn()
     const gate = createEntitledModuleGate(async () => access([]), allCompiled)
 
-    await expect(gate.withEntitledModule("finance", work)).rejects.toEqual(
-      new ModuleAccessDeniedError("finance")
+    await expect(gate.withEntitledModule("audit", work)).rejects.toEqual(
+      new ModuleAccessDeniedError("audit")
     )
     expect(work).not.toHaveBeenCalled()
   })
@@ -185,11 +163,11 @@ describe("optional REST resources", () => {
   it("denies before tenant resource work starts", async () => {
     const work = vi.fn()
     const deny = vi.fn(async () => {
-      throw new ModuleAccessDeniedError("projects")
+      throw new ModuleAccessDeniedError("audit")
     })
 
     await expect(
-      withApiResourceEntitlement({ module: "projects" }, work, deny)
+      withApiResourceEntitlement({ module: "audit" }, work, deny)
     ).rejects.toBeInstanceOf(ModuleAccessDeniedError)
     expect(work).not.toHaveBeenCalled()
   })
@@ -205,19 +183,8 @@ describe("optional REST resources", () => {
 })
 
 describe("module-owned attachments", () => {
-  it.each([
-    ["project", "projects"],
-    ["sales_order", "salesOrders"],
-    ["finance_doc", "finance"],
-  ] as const)("gates %s before file work", async (type, moduleId) => {
-    const deny = vi.fn(async () => {
-      throw new ModuleAccessDeniedError(moduleId)
-    })
-
-    await expect(requireAttachableEntitlement(type, deny)).rejects.toBeInstanceOf(
-      ModuleAccessDeniedError
-    )
-    expect(deny).toHaveBeenCalledWith(moduleId)
+  it("does not gate core attachment types", async () => {
+    await expect(requireAttachableEntitlement("funnel")).resolves.toBeUndefined()
   })
 })
 

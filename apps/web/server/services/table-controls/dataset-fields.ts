@@ -6,24 +6,17 @@ import { OPTIONAL_TABLE_FIELDS } from '@/lib/table-controls/fields'
 /** All identifiers below are developer-owned constants, never request parameters. */
 const roots: Record<string, string> = {
   leads:'leads', accounts:'accounts', persons:'persons', opportunities:'opportunities', funnel:'funnels',
-  quotations:'quotations', products:'products', projects:'projects', 'payment-milestones':'payment_milestones',
-  'sales-orders':'sales_orders', 'finance-sale':'finance_docs', 'finance-purchase':'finance_docs',
+  quotations:'quotations', products:'products', 'payment-milestones':'payment_milestones',
 }
 const direct: Record<string,string> = {
   expectedInvoiceMonth:'expected_invoice_month', expectedInvoiceYear:'expected_invoice_year',
   country:'country', convertedAt:'converted_at', createdAt:'created_at', updatedAt:'updated_at', website:'website', phone:'phone',
   registrationNumber:'registration_number', isCustomer:'is_customer', budgetingDate:'budgeting_date', mobile:'mobile',
   currency:'currency', quoteDate:'quote_date', startDate:'start_date', description:'description', dueDate:'due_date',
-  reviewedAt:'reviewed_at', documentKind:'document_kind', paymentTerm:'payment_term',
 }
 const ref = (table:string, column:string) => `"${table}"."${column}"`
-function projectValue(root:string,column:string) {
-  return `(select tf_p."${column}" from projects tf_p where tf_p.id=${ref(root,'project_id')} and tf_p.tenant_id=${ref(root,'tenant_id')})`
-}
 function funnelId(key:string,root:string) {
   if(key==='funnel')return ref(root,'id')
-  if(key==='payment-milestones')return `coalesce(${ref(root,'funnel_id')},${projectValue(root,'funnel_id')})`
-  if(key==='sales-orders')return projectValue(root,'funnel_id')
   return ref(root,'funnel_id')
 }
 function funnelValue(key:string,root:string,column:string) {
@@ -41,7 +34,7 @@ export function datasetFieldExpressions(key:string): Record<string,SQL> {
     if(key==='quotations'&&field.id==='quoteDate') {
       expression=`coalesce(${ref(root,'quote_date')},${ref(root,'created_at')}::date)`
     } else if(field.id==='salespersonName') {
-      const owner=['opportunities','funnel','projects'].includes(key)?ref(root,'owner_member_id'):funnelValue(key,root,'owner_member_id')
+      const owner=['opportunities','funnel'].includes(key)?ref(root,'owner_member_id'):funnelValue(key,root,'owner_member_id')
       expression=memberName(root,owner)
     } else if(field.id==='funnelStatus')expression=funnelValue(key,root,'status')
     else if(field.id==='funnelStageName'||field.id==='stageName'||field.id==='stage') {
@@ -51,15 +44,11 @@ export function datasetFieldExpressions(key:string): Record<string,SQL> {
       expression=`(select tf_a.name from accounts tf_a where tf_a.id=${funnelValue(key,root,'account_id')} and tf_a.tenant_id=${ref(root,'tenant_id')})`
     } else if(field.id==='quotationStatus') {
       expression=`(select tf_q.status from quotations tf_q where tf_q.id=${ref(root,'quotation_id')} and tf_q.tenant_id=${ref(root,'tenant_id')})`
-    } else if(field.id==='projectName')expression=projectValue(root,'name')
-    else if(field.id==='projectCode')expression=projectValue(root,'project_code')
-    else if(field.id==='funnelName')expression=funnelValue(key,root,'name')
+    } else if(field.id==='funnelName')expression=funnelValue(key,root,'name')
     else if(field.id==='quoteNumber') {
-      const id=key==='sales-orders'?projectValue(root,'quotation_id'):ref(root,'quotation_id')
-      expression=`(select tf_q.quote_number from quotations tf_q where tf_q.id=${id} and tf_q.tenant_id=${ref(root,'tenant_id')})`
-    } else if(field.id==='reviewedByName')expression=memberName(root,ref(root,'reviewed_by_member_id'))
-    else if(key==='payment-milestones'&&field.id==='currency') {
-      expression=`coalesce((select tf_q.currency from quotations tf_q where tf_q.id=${ref(root,'quotation_id')} and tf_q.tenant_id=${ref(root,'tenant_id')}),${funnelValue(key,root,'currency')},${projectValue(root,'currency')})`
+      expression=`(select tf_q.quote_number from quotations tf_q where tf_q.id=${ref(root,'quotation_id')} and tf_q.tenant_id=${ref(root,'tenant_id')})`
+    } else if(key==='payment-milestones'&&field.id==='currency') {
+      expression=`coalesce((select tf_q.currency from quotations tf_q where tf_q.id=${ref(root,'quotation_id')} and tf_q.tenant_id=${ref(root,'tenant_id')}),${funnelValue(key,root,'currency')})`
     } else {
       const column=direct[field.id]
       if(!column)throw new Error(`Missing dataset expression: ${key}.${field.id}`)

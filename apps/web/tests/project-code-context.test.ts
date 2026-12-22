@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { PgDialect } from "drizzle-orm/pg-core"
-import { PERMISSIONS } from "@/lib/permissions"
 const mocks = vi.hoisted(() => ({ requireContext: vi.fn(), runInTenant: vi.fn(), visibleMemberIds: vi.fn(), canAccessAttachable: vi.fn() }))
 vi.mock("@/db", () => ({ runInTenant: mocks.runInTenant }))
 vi.mock("@/lib/server-context", () => ({ requireContext: mocks.requireContext }))
@@ -17,7 +16,7 @@ describe("project codes without the Project module", () => {
     execute.mockResolvedValue([])
   })
   it("uses CRM permissions and owner scope even for shared reseller accounts", async () => {
-    mocks.requireContext.mockResolvedValue({ tenantId: "tenant", memberId: "rep", can: (p: string) => p !== PERMISSIONS.PROJECT_VIEW })
+    mocks.requireContext.mockResolvedValue({ tenantId: "tenant", memberId: "rep", can: () => true })
     await listRelatedProjectCodes("account", "account", 1)
     const query = new PgDialect().sqlToQuery(execute.mock.calls[0][0])
     expect(query.sql).toContain("f.owner_member_id IN")

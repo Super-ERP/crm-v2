@@ -30,10 +30,6 @@ import {
 } from "@/lib/subscription-licensing"
 import { storage } from "@/lib/storage"
 import {
-  getEntitledModuleMap,
-  requireEntitledModule,
-} from "@/lib/modules.server"
-import {
   CUSTOM_FIELD_TYPES,
   REQUIRABLE_FIELD_KEYS,
   type CustomFunnelField,
@@ -61,8 +57,6 @@ export type TenantSettingsView = {
   entityCode: string
   quoteNextNumber: number
   quotePadWidth: number
-  soNextNumber: number
-  soPadWidth: number
   projectNextNumber: number
   projectPadWidth: number
   industries: string[]
@@ -75,12 +69,8 @@ export type TenantSettingsView = {
   customFunnelFields: CustomFunnelField[]
   autoJoinDomains: string[]
   autoJoinRole: string | null
-  /** Allow-listed intercompany partner entity ids (empty = any own entity). */
-  intercompanyPartnerIds: string[]
   /** Tenant currency picklist (empty = built-in defaults). */
   currencies: string[]
-  /** Tenant payment-term picklist for sales orders (empty = built-in defaults). */
-  paymentTerms: string[]
   /** Default quote validity in days (null = no prefill). */
   quoteValidDays: number | null
   /** Dashboard "due soon" follow-up window in days. */
@@ -89,20 +79,8 @@ export type TenantSettingsView = {
   staleDealDays: number | null
   /** Auto "First contact" follow-up N days after lead creation (null = off). */
   leadFollowUpDays: number | null
-  /** Finance is enabled in deployment settings. */
-  financeEnabled: boolean
   /** In-app documentation switch (/documentation). */
   documentationModule: boolean
-  /** Invoice reminder schedule, days after due (empty = built-in default). */
-  invoiceReminderDays: number[]
-  /** Invoice due window in days (null = built-in default). */
-  invoiceDueDays: number | null
-  /** Auto-complete the project when all milestones are paid. */
-  autoCompleteProjectOnPaid: boolean
-  /** Auto-mirror intercompany invoices (partner share pair). */
-  intercoAutoMirror: boolean
-  /** Payment-split template auto-seeded onto new projects with a value. */
-  milestoneTemplate: { title: string; percent: number }[]
   /** Preset country for new account addresses ("" = none). */
   defaultCountry: string
   /** Preset dialing prefix for empty phone fields ("" = none). */
@@ -111,8 +89,6 @@ export type TenantSettingsView = {
   leadSources: string[]
   /** Deal-lost / lead-disqualify reason picklist (empty = built-in defaults). */
   lossReasons: string[]
-  /** Sales-order document kinds (empty = built-in defaults). */
-  soDocumentKinds: string[]
   /** Company profile — printed on customer-facing documents. */
   companyProfile: CompanyProfile
   /** True when a logo has been uploaded (served at /api/tenant-logo). */
@@ -158,10 +134,6 @@ export type UpdateSettingsInput = {
   staleDealDays: number | null
   /** Auto "First contact" follow-up N days after lead creation (null = off). */
   leadFollowUpDays: number | null
-  /** Auto-complete the project when all milestones are paid. */
-  autoCompleteProjectOnPaid: boolean
-  /** Auto-mirror intercompany invoices (partner share pair). */
-  intercoAutoMirror?: boolean
   /** In-app documentation switch (/documentation). */
   documentationModule?: boolean
   subscriptionPlan?: string
@@ -175,15 +147,11 @@ export type UpdateSettingsInput = {
 export type UpdateNumberingInput = {
   quoteNextNumber: number
   quotePadWidth: number
-  soNextNumber: number
-  soPadWidth: number
   // The project running number now resets per year and lives in
   // `project_counters`; only the zero-pad width is configured here.
   projectPadWidth: number
   /** Default quote validity in days (null = don't prefill "Valid until"). */
   quoteValidDays: number | null
-  /** Invoice due window in days (null = built-in default). */
-  invoiceDueDays: number | null
 }
 
 const DEFAULTS = {
@@ -201,7 +169,6 @@ const DEFAULTS = {
 
 /** Tenant settings for the active org. Creates a default row if missing. */
 export async function getSettings(): Promise<TenantSettingsView> {
-  const financeEnabled = (await getEntitledModuleMap()).finance
   const ctx = await requireContext()
   assertCan(ctx, PERMISSIONS.TENANT_SETTINGS)
   return runInTenant(ctx.tenantId, async (tx) => {
@@ -225,9 +192,9 @@ export async function getSettings(): Promise<TenantSettingsView> {
         .insert(tenantSettings)
         .values({ organizationId: ctx.tenantId, ...DEFAULTS })
         .returning()
-      return toView(created, entityName, license, ctx.isSuperadmin, financeEnabled)
+      return toView(created, entityName, license, ctx.isSuperadmin)
     }
-    return toView(row, entityName, license, ctx.isSuperadmin, financeEnabled)
+    return toView(row, entityName, license, ctx.isSuperadmin)
   })
 }
 
@@ -238,8 +205,7 @@ function toView(
     activeMemberCount: 0,
     isSubscriptionActive: true,
   },
-  isPlatformMaster = false,
-  financeEnabled = false
+  isPlatformMaster = false
 ): TenantSettingsView {
   return {
     organizationId: row.organizationId,
@@ -252,8 +218,6 @@ function toView(
     entityCode: row.entityCode ?? "",
     quoteNextNumber: row.quoteNextNumber,
     quotePadWidth: row.quotePadWidth,
-    soNextNumber: row.soNextNumber,
-    soPadWidth: row.soPadWidth,
     projectNextNumber: row.projectNextNumber,
     projectPadWidth: row.projectPadWidth,
     industries: row.industries ?? [],
@@ -266,25 +230,16 @@ function toView(
     customFunnelFields: row.customFunnelFields ?? [],
     autoJoinDomains: row.autoJoinDomains ?? [],
     autoJoinRole: row.autoJoinRole ?? null,
-    intercompanyPartnerIds: row.intercompanyPartnerIds ?? [],
     currencies: row.currencies ?? [],
-    paymentTerms: row.paymentTerms ?? [],
     quoteValidDays: row.quoteValidDays ?? null,
     followUpDueDays: row.followUpDueDays ?? 7,
     staleDealDays: row.staleDealDays ?? null,
     leadFollowUpDays: row.leadFollowUpDays ?? null,
-    financeEnabled,
     documentationModule: row.documentationModule,
-    invoiceReminderDays: row.invoiceReminderDays ?? [],
-    invoiceDueDays: row.invoiceDueDays ?? null,
-    autoCompleteProjectOnPaid: row.autoCompleteProjectOnPaid,
-    intercoAutoMirror: row.intercoAutoMirror,
-    milestoneTemplate: row.milestoneTemplate ?? [],
     defaultCountry: row.defaultCountry ?? "",
     phonePrefix: row.phonePrefix ?? "",
     leadSources: row.leadSources ?? [],
     lossReasons: row.lossReasons ?? [],
-    soDocumentKinds: row.soDocumentKinds ?? [],
     companyProfile: {
       legalName: row.companyLegalName ?? "",
       address: row.companyAddress ?? "",
@@ -326,18 +281,15 @@ async function toViewWithLicense(
   tenantId = row.organizationId
 ): Promise<TenantSettingsView> {
   const license = await getLicenseStateForTenant(tx, tenantId)
-  const financeEnabled = (await getEntitledModuleMap()).finance
-  return toView(row, entityName, license, false, financeEnabled)
+  return toView(row, entityName, license, false)
 }
 
 /** Shared helper: replace one jsonb picklist column with an audited upsert. */
 async function updatePicklist(
   field:
     | "currencies"
-    | "paymentTerms"
     | "leadSources"
-    | "lossReasons"
-    | "soDocumentKinds",
+    | "lossReasons",
   values: string[],
   auditAction: string
 ): Promise<ActionResult<TenantSettingsView>> {
@@ -394,17 +346,6 @@ export async function updateCurrencies(
   )
 }
 
-/** Replace the tenant payment-term picklist for sales orders. */
-export async function updatePaymentTerms(
-  terms: string[]
-): Promise<ActionResult<TenantSettingsView>> {
-  return updatePicklist(
-    "paymentTerms",
-    terms,
-    "settings.payment_terms_updated"
-  )
-}
-
 /** Replace the lead-source picklist. */
 export async function updateLeadSources(
   sources: string[]
@@ -417,17 +358,6 @@ export async function updateLossReasons(
   reasons: string[]
 ): Promise<ActionResult<TenantSettingsView>> {
   return updatePicklist("lossReasons", reasons, "settings.loss_reasons_updated")
-}
-
-/** Replace the sales-order document-kind picklist. */
-export async function updateSoDocumentKinds(
-  kinds: string[]
-): Promise<ActionResult<TenantSettingsView>> {
-  return updatePicklist(
-    "soDocumentKinds",
-    kinds,
-    "settings.so_document_kinds_updated"
-  )
 }
 
 /**
@@ -531,51 +461,6 @@ export async function updateQuoteDefaults(
   })
 }
 
-/** Replace the invoice reminder schedule (days after due; sorted, unique). */
-export async function updateInvoiceReminderDays(
-  days: string[]
-): Promise<ActionResult<TenantSettingsView>> {
-  return runAction(async () => {
-    await requireEntitledModule("finance")
-    const ctx = await requireContext()
-    assertCan(ctx, PERMISSIONS.TENANT_SETTINGS)
-    const parsed = [...new Set(days.map((d) => Number(d.trim())))]
-      .filter((n) => Number.isInteger(n) && n >= 1 && n <= 365)
-      .sort((a, b) => a - b)
-    if (parsed.length !== days.filter((d) => d.trim()).length) {
-      throw new Error("Each reminder must be a whole number of days (1–365).")
-    }
-    const view = await runInTenant(ctx.tenantId, async (tx) => {
-      const [updated] = await tx
-        .insert(tenantSettings)
-        .values({
-          organizationId: ctx.tenantId,
-          ...DEFAULTS,
-          invoiceReminderDays: parsed,
-        })
-        .onConflictDoUpdate({
-          target: tenantSettings.organizationId,
-          set: { invoiceReminderDays: parsed, updatedAt: new Date() },
-        })
-        .returning()
-      await writeAudit(tx, ctx, {
-        action: "settings.invoice_reminders_updated",
-        entityType: "tenant_settings",
-        entityId: ctx.tenantId,
-        after: { invoiceReminderDays: parsed },
-      })
-      const [org] = await tx
-        .select({ name: organization.name })
-        .from(organization)
-        .where(eq(organization.id, ctx.tenantId))
-        .limit(1)
-      return await toViewWithLicense(tx, updated, org?.name ?? "", ctx.tenantId)
-    })
-    revalidatePath("/settings")
-    return view
-  })
-}
-
 const LOGO_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/svg+xml"])
 
 /** Upload (replace) the company logo; served at /api/tenant-logo. */
@@ -666,7 +551,6 @@ export async function updateSettings(
   input: UpdateSettingsInput
 ): Promise<ActionResult<TenantSettingsView>> {
   return runAction(async () => {
-  const financeEnabled = (await getEntitledModuleMap()).finance
   const ctx = await requireContext()
   assertCan(ctx, PERMISSIONS.TENANT_SETTINGS)
   const subscriptionMutationRequested =
@@ -719,14 +603,6 @@ export async function updateSettings(
     taxInclusive: input.taxInclusive,
     staleDealDays: input.staleDealDays,
     leadFollowUpDays: input.leadFollowUpDays,
-    ...(financeEnabled
-      ? {
-          autoCompleteProjectOnPaid: input.autoCompleteProjectOnPaid,
-          ...(input.intercoAutoMirror !== undefined
-            ? { intercoAutoMirror: input.intercoAutoMirror }
-            : {}),
-        }
-      : {}),
     ...(input.documentationModule !== undefined
       ? { documentationModule: input.documentationModule }
       : {}),
@@ -791,19 +667,14 @@ export async function updateNumbering(
   input: UpdateNumberingInput
 ): Promise<ActionResult<TenantSettingsView>> {
   return runAction(async () => {
-  const financeEnabled = (await getEntitledModuleMap()).finance
   const ctx = await requireContext()
   assertCan(ctx, PERMISSIONS.TENANT_SETTINGS)
 
   if (!Number.isInteger(input.quoteNextNumber) || input.quoteNextNumber < 1) {
     throw new Error("Quotation next number must be a positive integer.")
   }
-  if (!Number.isInteger(input.soNextNumber) || input.soNextNumber < 1) {
-    throw new Error("Sales-order next number must be a positive integer.")
-  }
   for (const [label, n] of [
     ["Quotation pad width", input.quotePadWidth],
-    ["Sales-order pad width", input.soPadWidth],
     ["Project pad width", input.projectPadWidth],
   ] as const) {
     if (!Number.isInteger(n) || n < 1 || n > 10) {
@@ -818,52 +689,29 @@ export async function updateNumbering(
   ) {
     throw new Error("Default validity must be between 1 and 365 days.")
   }
-  if (
-    financeEnabled &&
-    input.invoiceDueDays !== null &&
-    (!Number.isInteger(input.invoiceDueDays) ||
-      input.invoiceDueDays < 1 ||
-      input.invoiceDueDays > 365)
-  ) {
-    throw new Error("Invoice due window must be between 1 and 365 days.")
-  }
 
   const values = {
     quoteNextNumber: input.quoteNextNumber,
     quotePadWidth: input.quotePadWidth,
-    soNextNumber: input.soNextNumber,
-    soPadWidth: input.soPadWidth,
     // projectNextNumber is intentionally not written here — the project running
     // number resets per year and is minted from `project_counters`.
     projectPadWidth: input.projectPadWidth,
     quoteValidDays: input.quoteValidDays,
-    ...(financeEnabled ? { invoiceDueDays: input.invoiceDueDays } : {}),
     updatedAt: new Date(),
   }
 
   const view = await runInTenant(ctx.tenantId, async (tx) => {
-    // The stored quote/SO counters are always (highest issued number + 1).
-    // Lowering either below its current value would re-issue numbers already on
-    // live documents and surface later as cryptic unique-constraint failures.
     const [current] = await tx
       .select({
         quoteNextNumber: tenantSettings.quoteNextNumber,
-        soNextNumber: tenantSettings.soNextNumber,
       })
       .from(tenantSettings)
       .where(eq(tenantSettings.organizationId, ctx.tenantId))
       .limit(1)
-    if (current) {
-      if (input.quoteNextNumber < current.quoteNextNumber) {
-        throw new Error(
-          `Quotation next number can't go below ${current.quoteNextNumber} — number ${current.quoteNextNumber - 1} has already been issued.`
-        )
-      }
-      if (input.soNextNumber < current.soNextNumber) {
-        throw new Error(
-          `Sales-order next number can't go below ${current.soNextNumber} — number ${current.soNextNumber - 1} has already been issued.`
-        )
-      }
+    if (current && input.quoteNextNumber < current.quoteNextNumber) {
+      throw new Error(
+        `Quotation next number can't go below ${current.quoteNextNumber} — number ${current.quoteNextNumber - 1} has already been issued.`
+      )
     }
     const [updated] = await tx
       .insert(tenantSettings)
@@ -1395,6 +1243,27 @@ export async function deleteStage(id: string): Promise<ActionResult<void>> {
       .where(eq(pipelineStages.id, id))
       .limit(1)
     if (!before) throw new Error("Stage not found.")
+
+    if (before.code === "4a") {
+      throw new Error('Stage "4a" is required by the commit and reopen workflow and cannot be deleted.')
+    }
+    if (before.kind === "WON") {
+      throw new Error("Won stages cannot be deleted.")
+    }
+    if (before.kind === "LOST") {
+      const lostStages = await tx
+        .select({ id: pipelineStages.id })
+        .from(pipelineStages)
+        .where(
+          and(
+            eq(pipelineStages.pipelineId, before.pipelineId),
+            eq(pipelineStages.kind, "LOST")
+          )
+        )
+      if (lostStages.length <= 1) {
+        throw new Error("The last Lost stage cannot be deleted.")
+      }
+    }
 
     // Refuse to orphan live deals: a stage with non-deleted funnels
     // referencing it can't be hard-deleted (it would break the board + forecast).

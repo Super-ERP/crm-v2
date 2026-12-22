@@ -42,7 +42,7 @@ export function validateBillingSchedule(
 ) {
   if (!rows.length) {
     if (opts?.allowEmpty) return
-    throw new Error("Configure at least one billing schedule row before advancing to 4a.")
+    throw new Error("Configure at least one payment milestone row before advancing to 4a.")
   }
   for (const row of rows) {
     validateMilestoneDetails(row)

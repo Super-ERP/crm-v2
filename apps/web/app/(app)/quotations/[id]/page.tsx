@@ -4,7 +4,6 @@ import { withTenant } from "@/lib/actions"
 import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
 import { milestonePhase } from "@/lib/payment-milestone-lifecycle"
-import { getEntitledModuleMap } from "@/lib/modules.server"
 import { QuotationBillingSchedule } from "@/components/quotation-billing-schedule"
 import { tenantSettings, paymentMilestones, funnels, pipelineStages, quotations } from "@/db/schema"
 import { listTaxOptions, listProjectNatures, listProductOptions } from "@/lib/lookups"
@@ -16,7 +15,6 @@ import {
   canApproveQuotation,
   canDirectlyApproveQuotation,
   getQuotationDocument,
-  getProjectForQuotation,
   getQuotationFormMeta,
 } from "../actions"
 import { pageLinkAccess } from "@/server/services/record-link-access"
@@ -51,9 +49,7 @@ export default async function QuotationDetailPage({
     projectNatures,
     products,
     attachments,
-    project,
     ctx,
-    modules,
     formMeta,
     preview,
     canApprove,
@@ -64,9 +60,7 @@ export default async function QuotationDetailPage({
     listProjectNatures(),
     listProductOptions(),
     listEntityAttachments("quotation", id),
-    getProjectForQuotation(id),
     requireContext(),
-    getEntitledModuleMap(),
     getQuotationFormMeta(detail.quotation.funnelId, detail.quotation.billToAccountId, id),
     getQuotationDocument(id),
     canApproveQuotation(id),
@@ -78,7 +72,6 @@ export default async function QuotationDetailPage({
     account: [detail.accountId],
     opportunity: [detail.container?.id],
     person: [detail.quotation.attentionContactId],
-    project: [project?.id],
     product: detail.lines.map((line) => line.productId),
   })
 
@@ -88,8 +81,7 @@ export default async function QuotationDetailPage({
     canDirectApprove,
     canAccept: ctx.can(PERMISSIONS.QUOTATION_ACCEPT),
     canDelete: ctx.can(PERMISSIONS.QUOTATION_DELETE),
-    canCreateProject:
-      modules.projects && ctx.can(PERMISSIONS.PROJECT_CREATE),
+    canCreateProject: false,
     canCreateRevision: ctx.can(PERMISSIONS.QUOTATION_CREATE),
     canMarkWon: ctx.can(PERMISSIONS.QUOTATION_ACCEPT),
     canUndoWon: ctx.can(PERMISSIONS.QUOTATION_ACCEPTANCE_UNDO),
@@ -190,7 +182,7 @@ export default async function QuotationDetailPage({
     schedule?.length
       ? withTenant(PERMISSIONS.PAYMENT_MILESTONE_VIEW, async (tx, tctx) => {
           const locked = await tx.execute<{ id: string }>(
-            sql`select m.id from payment_milestones m where m.funnel_id = ${detail.quotation.funnelId} and m.tenant_id = ${tctx.tenantId} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.milestone_id = m.id and d.tenant_id = m.tenant_id and d.status <> 'cancelled'))`
+            sql`select m.id from payment_milestones m where m.funnel_id = ${detail.quotation.funnelId} and m.tenant_id = ${tctx.tenantId} and m.deleted_at is null and m.status = 'invoiced'`
           )
           return locked.map((r) => r.id)
         })
@@ -227,9 +219,7 @@ export default async function QuotationDetailPage({
           initialAccountFamily={formMeta.accountFamily}
           bomItems={formMeta.bomItems}
           newerQuote={funnelMeta.newerQuote}
-          project={
-            project ? { id: project.id, projectCode: project.projectCode } : null
-          }
+          project={null}
           documents={attachments.map((a) => ({
             ...a,
             source: "Quotation",

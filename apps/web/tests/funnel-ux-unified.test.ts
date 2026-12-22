@@ -85,8 +85,6 @@ describe("ProjectCodeLink and Funnel qualification tab", () => {
     expect(
       funnelRecordTabs({
         milestoneVisible: true,
-        projectsEnabled: false,
-        financeEnabled: false,
         contractEnabled: false,
         qualificationEnabled: true,
       })
@@ -94,8 +92,6 @@ describe("ProjectCodeLink and Funnel qualification tab", () => {
     expect(
       funnelRecordTabs({
         milestoneVisible: true,
-        projectsEnabled: false,
-        financeEnabled: false,
         contractEnabled: false,
       })
     ).not.toContain("qualification")

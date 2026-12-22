@@ -11,10 +11,6 @@ const mocks = vi.hoisted(() => {
   }
   return {
     map: {
-      projects: false,
-      salesOrders: false,
-      finance: false,
-      forecast: false,
       audit: false,
       advancedRoles: false,
       documentation: false,
@@ -53,10 +49,6 @@ vi.mock("@/db", () => ({
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
 
-import { listSalesOrderPage } from "@/app/(app)/sales-orders/actions"
-import { listFinanceDocPage } from "@/app/(app)/billing/actions"
-import { listInboundIntercompanyDealPage } from "@/app/(app)/intercompany/actions"
-import { getForecast } from "@/app/(app)/forecast/actions"
 import { listAuditPage } from "@/app/(app)/audit/actions"
 
 describe("direct optional action denial matrix", () => {
@@ -66,10 +58,6 @@ describe("direct optional action denial matrix", () => {
   })
 
   it.each([
-    ["sales order", "salesOrders", () => listSalesOrderPage({ pageIndex: 0, pageSize: 25, search: "", sorting: [], filters: [] })],
-    ["billing", "finance", () => listFinanceDocPage("sale", { pageIndex: 0, pageSize: 25, search: "", sorting: [], filters: [] })],
-    ["intercompany", "finance", () => listInboundIntercompanyDealPage({ pageIndex: 0, pageSize: 25, search: "", sorting: [], filters: [] })],
-    ["forecast", "forecast", () => getForecast()],
     ["audit", "audit", () => listAuditPage({ pageIndex: 0, pageSize: 25, search: "", sorting: [], filters: [] })],
   ] as const)("denies the real %s action before context or tenant work", async (_label, moduleId, invoke) => {
     await expect(invoke()).rejects.toMatchObject({ moduleId })

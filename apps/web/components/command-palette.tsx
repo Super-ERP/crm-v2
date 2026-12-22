@@ -12,7 +12,6 @@ import {
   UsersIcon,
   FilterIcon,
   FileTextIcon,
-  FolderKanbanIcon,
   PackageIcon,
   LoaderIcon,
 } from "lucide-react"
@@ -88,7 +87,6 @@ const ICONS: Record<SearchHit["type"], React.ComponentType<{ className?: string 
   contact: UsersIcon,
   opportunity: FilterIcon,
   quotation: FileTextIcon,
-  project: FolderKanbanIcon,
   "project-code": HashIcon,
 }
 
@@ -105,7 +103,6 @@ const QUICK_CREATE: {
   { label: "Funnel", href: "/funnel?new=1", permission: PERMISSIONS.OPPORTUNITY_CREATE, icon: FilterIcon },
   { label: "Quotation", href: "/quotations/new", permission: PERMISSIONS.QUOTATION_CREATE, icon: FileTextIcon },
   { label: "Product", href: "/products?new=1", permission: PERMISSIONS.PRODUCT_CREATE, icon: PackageIcon },
-  { label: "Project", href: "/projects?new=1", permission: PERMISSIONS.PROJECT_CREATE, module: "projects", icon: FolderKanbanIcon },
 ]
 
 /**

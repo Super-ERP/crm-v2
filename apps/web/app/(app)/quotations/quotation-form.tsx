@@ -157,7 +157,7 @@ export function QuotationForm({
   initialAccountFamily = [],
   bomItems: initialBomItems = [],
   newerQuote = null,
-  project = null,
+  project: _project = null,
   documents = [],
   billingSchedule,
   billingScheduleCount = 0,
@@ -207,7 +207,6 @@ export function QuotationForm({
   const canEditDraft = isEditableStatus && perms.canUpdate && editing
   const isLive = isDraft || canEditDraft
   const lapsed = isQuotationLapsed(quotation.validUntil, businessToday())
-  const createProjectHref = `/projects/new?funnelId=${quotation.funnelId}`
   const [busy, setBusy] = React.useState(false)
   const [duplicateOpen, setDuplicateOpen] = React.useState(false)
   const [undoWonOpen, setUndoWonOpen] = React.useState(false)
@@ -248,7 +247,6 @@ export function QuotationForm({
     !returnToDraftBlocker(funnelStatus, !!perms.canManageAny)
   const showCustomerReject =
     isApproved && !bomOutdated && hasQuotationAction("reject_customer") && !pendingWonRequest
-  const showCreateProject = isAccepted && !project && perms.canCreateProject
   const showDuplicate = perms.canCreateRevision && !quotation.deletedAt
   const showRevision =
     perms.canCreateRevision &&
@@ -726,16 +724,6 @@ export function QuotationForm({
                   canCreateProject={perms.canCreateProject}
                   projectNatures={projectNatures}
                 />
-              ) : showCreateProject ? (
-                <Button
-                  variant="default"
-                  size="sm"
-                  disabled={busy}
-                  nativeButton={false}
-                  render={<Link href={createProjectHref} />}
-                >
-                  Create project
-                </Button>
               ) : null}
               <PrintButton quotationId={quotation.id} quoteNumber={quotation.quoteNumber} />
               {showHeaderEdit ? (
@@ -1408,15 +1396,6 @@ export function QuotationForm({
                             kind: "contact" as const,
                             label: `Attention: ${attentionContact.name}`,
                             href: `/persons/${attentionContact.id}`,
-                          },
-                        ]
-                      : []),
-                    ...(project && canOpenRecord(links, "project", project.id)
-                      ? [
-                          {
-                            kind: "project" as const,
-                            label: `Project ${project.projectCode}`,
-                            href: `/projects/${project.id}`,
                           },
                         ]
                       : []),

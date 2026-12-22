@@ -1,11 +1,10 @@
 import "server-only"
 
-import { and, eq, isNull, sql } from "drizzle-orm"
+import { and, eq, isNull } from "drizzle-orm"
 import type { Tx } from "@/db"
 import {
   funnels,
   paymentMilestones,
-  projects,
   quotations,
   reversalRequests,
   type ReversalKind,
@@ -61,7 +60,7 @@ async function loadReversalTarget(
   tenantId: string,
   kind: ReversalKind,
   entityId: string
-): Promise<{ label: string; funnelId: string | null; projectId: string | null; quotationId: string | null; status: string }> {
+): Promise<{ label: string; funnelId: string | null; quotationId: string | null; status: string }> {
   if (kind === "undo_won") {
     const [q] = await tx
       .select({
@@ -74,25 +73,23 @@ async function loadReversalTarget(
       .where(and(eq(quotations.tenantId, tenantId), eq(quotations.id, entityId), isNull(quotations.deletedAt)))
       .limit(1)
     if (!q) throw new Error("Quotation not found")
-    return { label: q.quoteNumber, funnelId: q.funnelId, projectId: null, quotationId: q.id, status: q.status }
+    return { label: q.quoteNumber, funnelId: q.funnelId, quotationId: q.id, status: q.status }
   }
   const [m] = await tx
     .select({
       id: paymentMilestones.id,
       title: paymentMilestones.title,
       funnelId: paymentMilestones.funnelId,
-      projectId: paymentMilestones.projectId,
       quotationId: paymentMilestones.quotationId,
       status: paymentMilestones.status,
     })
     .from(paymentMilestones)
     .where(and(eq(paymentMilestones.tenantId, tenantId), eq(paymentMilestones.id, entityId), isNull(paymentMilestones.deletedAt)))
     .limit(1)
-  if (!m || (!m.funnelId && !m.projectId)) throw new Error("Payment milestone not found")
+  if (!m || !m.funnelId) throw new Error("Payment milestone not found")
   return {
     label: m.title,
     funnelId: m.funnelId,
-    projectId: m.projectId,
     quotationId: m.quotationId,
     status: m.status,
   }
@@ -103,39 +100,23 @@ async function executeRevertInvoicedInTx(
   ctx: ServerContext,
   milestoneId: string,
   reason: string
-): Promise<{ funnelId: string | null; projectId: string | null; quotationId: string | null }> {
+): Promise<{ funnelId: string; quotationId: string | null }> {
   const [existing] = await tx
     .select()
     .from(paymentMilestones)
     .where(and(eq(paymentMilestones.id, milestoneId), eq(paymentMilestones.tenantId, ctx.tenantId), isNull(paymentMilestones.deletedAt)))
     .limit(1)
     .for("update")
-  if (!existing || (!existing.funnelId && !existing.projectId)) throw new Error("Milestone not found")
-  if (existing.funnelId) {
-    const [funnel] = await tx
-      .select({ id: funnels.id })
-      .from(funnels)
-      .where(and(eq(funnels.id, existing.funnelId), eq(funnels.tenantId, ctx.tenantId), isNull(funnels.deletedAt)))
-      .limit(1)
-      .for("update")
-    if (!funnel) throw new Error("Parent Funnel not found")
-  } else if (existing.projectId) {
-    const [project] = await tx
-      .select({ id: projects.id })
-      .from(projects)
-      .where(and(eq(projects.id, existing.projectId), eq(projects.tenantId, ctx.tenantId), isNull(projects.deletedAt)))
-      .limit(1)
-      .for("update")
-    if (!project) throw new Error("Parent Project not found")
-  }
-  const linked = await tx.execute(
-    sql`select 1 from finance_docs where milestone_id = ${milestoneId} and tenant_id = ${ctx.tenantId} and status <> 'cancelled' limit 1`
-  )
-  if (!canRevertInvoicedMilestone({ status: existing.status, hasActiveFinanceDocs: linked.length > 0, canReverse: true })) {
-    if (existing.status !== "invoiced") {
-      throw new Error("Only invoiced milestones can be reverted.")
-    }
-    throw new Error("Reverse or cancel linked finance documents before reverting this milestone.")
+  if (!existing || !existing.funnelId) throw new Error("Milestone not found")
+  const [funnel] = await tx
+    .select({ id: funnels.id })
+    .from(funnels)
+    .where(and(eq(funnels.id, existing.funnelId), eq(funnels.tenantId, ctx.tenantId), isNull(funnels.deletedAt)))
+    .limit(1)
+    .for("update")
+  if (!funnel) throw new Error("Parent Funnel not found")
+  if (!canRevertInvoicedMilestone({ status: existing.status, hasActiveFinanceDocs: false, canReverse: true })) {
+    throw new Error("Only invoiced milestones can be reverted.")
   }
   await tx
     .update(paymentMilestones)
@@ -146,8 +127,8 @@ async function executeRevertInvoicedInTx(
       updatedAt: new Date(),
     })
     .where(and(eq(paymentMilestones.id, milestoneId), isNull(paymentMilestones.deletedAt)))
-  const auditEntityType = existing.funnelId ? "opportunity" : "project"
-  const auditEntityId = existing.funnelId ?? existing.projectId!
+  const auditEntityType = "opportunity"
+  const auditEntityId = existing.funnelId
   await logActivity(tx, ctx, {
     entityType: auditEntityType,
     entityId: auditEntityId,
@@ -162,7 +143,7 @@ async function executeRevertInvoicedInTx(
     before: { milestoneId, status: "invoiced", amount: existing.amount, invoiceNumber: existing.invoiceNumber, invoiceDate: existing.invoiceDate },
     after: { milestoneId, status: "pending_invoicing", reason },
   })
-  return { funnelId: existing.funnelId, projectId: existing.projectId, quotationId: existing.quotationId }
+  return { funnelId: existing.funnelId, quotationId: existing.quotationId }
 }
 
 export async function requestReversal(
@@ -272,7 +253,7 @@ export async function decideReversal(
   ctx: ServerContext,
   input: { requestId: string; decision: "approved" | "rejected" | "cancelled"; note?: string },
   outboxIds?: string[]
-): Promise<{ kind: ReversalKind; entityId: string; funnelId: string | null; projectId: string | null; quotationId: string | null }> {
+): Promise<{ kind: ReversalKind; entityId: string; funnelId: string | null; quotationId: string | null }> {
   await lockRecordVoidGraph(tx, ctx.tenantId)
   const [request] = await tx
     .select()
@@ -305,7 +286,7 @@ export async function decideReversal(
       entityId: request.id,
       after: { kind: request.kind, entityId: request.entityId, note },
     })
-    return { kind: request.kind, entityId: request.entityId, funnelId: target.funnelId, projectId: target.projectId, quotationId: target.quotationId }
+    return { kind: request.kind, entityId: request.entityId, funnelId: target.funnelId, quotationId: target.quotationId }
   }
 
   const requiredPerm = requiredPermissionForReversal(request.kind)
@@ -371,5 +352,5 @@ export async function decideReversal(
     ],
   })
   if (outboxId && outboxIds) outboxIds.push(outboxId)
-  return { kind: request.kind, entityId: request.entityId, funnelId: target.funnelId, projectId: target.projectId, quotationId: target.quotationId }
+  return { kind: request.kind, entityId: request.entityId, funnelId: target.funnelId, quotationId: target.quotationId }
 }

@@ -11,6 +11,6 @@ it('defines access for every registered list and rejects fabricated lists',()=>{
 it('requires record permission and optional module entitlement',async()=>{
  await expect(requireTableAccess({can:()=>false} as unknown as ServerContext,'accounts')).rejects.toThrow('FORBIDDEN')
  checkModule.mockRejectedValueOnce(new Error('Module disabled'))
- await expect(requireTableAccess({can:()=>true} as unknown as ServerContext,'projects')).rejects.toThrow('Module disabled')
- expect(checkModule).toHaveBeenCalledWith('projects')
+ await expect(requireTableAccess({can:()=>true} as unknown as ServerContext,'audit')).rejects.toThrow('Module disabled')
+ expect(checkModule).toHaveBeenCalledWith('audit')
 })

@@ -21,15 +21,11 @@ import {
   stageApprovalRequests,
   persons,
   funnels,
-  projects,
-  financeDocs,
 } from "@/db/schema"
-import { FINANCE_KINDS, type FinanceDocKind } from "@/lib/finance-kinds"
 import { storage } from "@/lib/storage"
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_LABEL } from "@/lib/attachment-limits"
 import { logActivity, type ActivityEntity } from "@/server/services/activity"
 import { writeAudit } from "@/server/audit"
-import { getEntitledModuleMap } from "@/lib/modules.server"
 
 export type AttachmentRow = {
   id: string
@@ -44,7 +40,6 @@ const ACTIVITY_ENTITY: Partial<Record<AttachableType, ActivityEntity>> = {
   person: "person",
   lead: "lead",
   opportunity: "opportunity",
-  project: "project",
 }
 
 export async function listEntityAttachments(
@@ -166,16 +161,13 @@ const SOURCE_LABEL: Record<string, string> = {
   person: "Contact",
   opportunity: "Funnel",
   quotation: "Quotation",
-  project: "Project",
   stage_approval_request: "Approval",
-  sales_order: "Sales Order",
 }
 
 async function docPairs(
   tx: Tx,
-  rootType: "account" | "project" | "person" | "finance_doc",
-  rootId: string,
-  projectsEnabled: boolean
+  rootType: "account" | "person",
+  rootId: string
 ): Promise<{ type: AttachableType; ids: string[] }[]> {
   if (rootType === "account") {
     const personIds = (
@@ -195,34 +187,12 @@ async function docPairs(
             .where(inArray(quotations.funnelId, oppIds))
         ).map((r) => r.id)
       : []
-    const projIds = projectsEnabled
-      ? (
-          await tx.select({ id: projects.id }).from(projects).where(eq(projects.accountId, rootId))
-        ).map((r) => r.id)
-      : []
     return [
       { type: "account", ids: [rootId] },
       { type: "person", ids: personIds },
       { type: "opportunity", ids: oppIds },
       { type: "quotation", ids: quoteIds },
-      { type: "project", ids: projIds },
     ]
-  }
-  if (rootType === "finance_doc") {
-    return [{ type: "finance_doc", ids: [rootId] }]
-  }
-  if (rootType === "project") {
-    const [p] = await tx
-      .select({ oppId: projects.funnelId, quoteId: projects.quotationId })
-      .from(projects)
-      .where(eq(projects.id, rootId))
-      .limit(1)
-    const pairs: { type: AttachableType; ids: string[] }[] = [
-      { type: "project", ids: [rootId] },
-    ]
-    if (p?.oppId) pairs.push({ type: "opportunity", ids: [p.oppId] })
-    if (p?.quoteId) pairs.push({ type: "quotation", ids: [p.quoteId] })
-    return pairs
   }
   // person
   const oppIds = (
@@ -237,19 +207,17 @@ async function docPairs(
   ]
 }
 
-/** Rolled-up documents for an account / project / contact / finance doc and
- *  their children (finance docs roll up nothing — direct attachments only). */
+/** Rolled-up documents for an account or contact and their children. */
 export async function listEntityDocuments(
-  rootType: "account" | "project" | "person" | "finance_doc",
+  rootType: "account" | "person",
   rootId: string
 ): Promise<EntityDocument[]> {
   await requireAttachableEntitlement(rootType)
-  const modules = await getEntitledModuleMap()
   const ctx = await requireContext()
   assertCan(ctx, attachViewPerm(rootType))
   return runInTenant(ctx.tenantId, async (tx) => {
     if (!(await canAccessAttachable(tx, ctx, rootType, rootId, "view"))) return []
-    const pairs = (await docPairs(tx, rootType, rootId, modules.projects)).filter((p) => p.ids.length)
+    const pairs = (await docPairs(tx, rootType, rootId)).filter((p) => p.ids.length)
     if (!pairs.length) return []
     const conds = pairs.map((p) =>
       and(eq(attachments.attachableType, p.type), inArray(attachments.attachableId, p.ids))
@@ -393,35 +361,6 @@ export async function deleteEntityAttachment(
         throw new Error("FORBIDDEN: not permitted on this record")
       }
       await assertNotVoidedAttachmentTarget(tx, ctx.tenantId, type, row.attachableId)
-      // The proof gate outlives issuance: an issued/settled receipt or
-      // payment must keep at least one attachment (its payment proof).
-      if (type === "finance_doc") {
-        const [doc] = await tx
-          .select({ kind: financeDocs.kind, status: financeDocs.status })
-          .from(financeDocs)
-          .where(eq(financeDocs.id, row.attachableId))
-          .limit(1)
-        if (
-          doc &&
-          FINANCE_KINDS[doc.kind as FinanceDocKind].settlesParent &&
-          (doc.status === "issued" || doc.status === "settled" || doc.status === "cancelled")
-        ) {
-          const [c] = await tx
-            .select({ n: sql<number>`count(*)::int` })
-            .from(attachments)
-            .where(
-              and(
-                eq(attachments.attachableType, "finance_doc"),
-                eq(attachments.attachableId, row.attachableId)
-              )
-            )
-          if (Number(c?.n) <= 1) {
-            throw new Error(
-              "This is the payment proof of an issued document — it cannot be removed."
-            )
-          }
-        }
-      }
       await tx.delete(attachments).where(eq(attachments.id, id))
       await writeAudit(tx, ctx, {
         action: "attachment.deleted",

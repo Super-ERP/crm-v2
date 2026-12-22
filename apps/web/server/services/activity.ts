@@ -10,8 +10,6 @@ export type ActivityEntity =
   | "lead"
   | "opportunity"
   | "opportunity_container"
-  | "project"
-  | "finance_doc"
 export type ActivityKind =
   | "note"
   | "call"

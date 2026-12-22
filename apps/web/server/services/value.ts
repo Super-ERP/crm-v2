@@ -3,7 +3,6 @@ import { eq, sql } from "drizzle-orm"
 import type { Tx } from "@/db"
 import { funnels } from "@/db/schema"
 import type { ServerContext } from "@/lib/server-context"
-import { getEntitledModuleMap } from "@/lib/modules.server"
 import { recomputeOpportunityTotal } from "./opportunity-container"
 
 /**
@@ -51,11 +50,6 @@ export async function syncOpportunityAmount(
     })
     .where(eq(funnels.id, funnelId))
   await recomputeOpportunityTotal(tx, ctx.tenantId, opp.opportunityId)
-
-  if ((await getEntitledModuleMap()).finance) {
-    const { syncIntercompanyMirror } = await import("./intercompany")
-    await syncIntercompanyMirror(tx, funnelId)
-  }
 }
 
 /** The current net value to use for a funnel (BOM total, else stored amount). */

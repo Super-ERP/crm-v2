@@ -6,10 +6,6 @@ import {
 export type { ModuleReleaseStage } from "@/modules.config"
 
 export const MODULE_IDS = [
-  "projects",
-  "salesOrders",
-  "finance",
-  "forecast",
   "audit",
   "advancedRoles",
   "documentation",
@@ -27,34 +23,6 @@ export type ModuleMeta = {
 }
 
 export const MODULES: Record<ModuleId, ModuleMeta> = {
-  projects: {
-    id: "projects",
-    label: "Projects",
-    description: "Delivery project workspaces and tracking.",
-    dependsOn: [],
-    releaseStage: MODULE_RELEASE_STAGE.projects,
-  },
-  salesOrders: {
-    id: "salesOrders",
-    label: "Sales Orders",
-    description: "Accepted quotation to sales order conversion and approvals.",
-    dependsOn: ["projects"],
-    releaseStage: MODULE_RELEASE_STAGE.salesOrders,
-  },
-  finance: {
-    id: "finance",
-    label: "Billing & Purchasing",
-    description: "O2C/P2P finance documents, purchasing, and intercompany billing.",
-    dependsOn: ["projects", "salesOrders"],
-    releaseStage: MODULE_RELEASE_STAGE.finance,
-  },
-  forecast: {
-    id: "forecast",
-    label: "Forecast",
-    description: "Probability-weighted billing forecast and executive reporting.",
-    dependsOn: [],
-    releaseStage: MODULE_RELEASE_STAGE.forecast,
-  },
   audit: {
     id: "audit",
     label: "Audit log",

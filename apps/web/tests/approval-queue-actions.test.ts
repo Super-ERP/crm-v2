@@ -1,12 +1,11 @@
 import {beforeEach,expect,it,vi} from 'vitest'
-const mocks=vi.hoisted(()=>({stage:vi.fn(),mine:vi.fn(),quotation:vi.fn(),lead:vi.fn(),voids:vi.fn(),records:vi.fn(),funnels:vi.fn(),salesOrders:vi.fn(),reversals:vi.fn()}))
+const mocks=vi.hoisted(()=>({stage:vi.fn(),mine:vi.fn(),quotation:vi.fn(),lead:vi.fn(),voids:vi.fn(),records:vi.fn(),funnels:vi.fn(),reversals:vi.fn()}))
 vi.mock('@/app/(app)/approvals/actions',()=>({listIncomingApprovals:mocks.stage,listMyApprovals:mocks.mine}))
 vi.mock('@/app/(app)/approvals/quotation-actions',()=>({listQuotationApprovals:mocks.quotation}))
 vi.mock('@/app/(app)/approvals/lead-conversion-actions',()=>({listLeadConversionApprovals:mocks.lead}))
 vi.mock('@/app/(app)/approvals/void-actions',()=>({listFunnelVoidApprovals:mocks.voids}))
 vi.mock('@/app/(app)/_shared/record-void-actions',()=>({listUniversalVoidRequests:mocks.records}))
 vi.mock('@/app/(app)/approvals/funnel-creation-actions',()=>({listFunnelCreationApprovals:mocks.funnels}))
-vi.mock('@/app/(app)/approvals/sales-order-actions',()=>({listSalesOrderApprovals:mocks.salesOrders}))
 vi.mock('@/app/(app)/approvals/reversal-actions',()=>({listReversalApprovals:mocks.reversals}))
 import {listApprovalQueue} from '@/app/(app)/approvals/queue-actions'
 import {decodeApprovalCursor} from '@/lib/approval-queue'
@@ -18,7 +17,7 @@ it('merges bounded candidates from existing scoped readers, newest first across 
  mocks.lead.mockResolvedValue({rows:[{id:id(3),queueSortKey:'3000000'}],total:1})
  const page=await listApprovalQueue()
  expect(page.items.map(i=>i.kind)).toEqual(['lead','stage','quotation'])
- expect(page.counts).toEqual({stage:1,quotation:1,lead:1,void:0,record_void:0,funnel_create:0,sales_order:0,reversal:0})
+ expect(page.counts).toEqual({stage:1,quotation:1,lead:1,void:0,record_void:0,funnel_create:0,reversal:0})
  expect(mocks.stage).toHaveBeenCalledWith(0,{order:'newest',search:'',cursor:null})
 })
 it('includes new Funnel requests in the shared queue',async()=>{

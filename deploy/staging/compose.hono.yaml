@@ -1,0 +1,186 @@
+name: ${COMPOSE_PROJECT_NAME:-crm-staging-hono}
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    ports:
+      - "127.0.0.1:${DB_HOST_PORT:-5434}:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_DB: ${DB_NAME:-crm_staging}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ${DB_NAME:-crm_staging}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    mem_limit: ${DB_MEMORY_LIMIT:-1g}
+    logging: *default-logging
+    restart: unless-stopped
+
+  migrate:
+    image: ${MIGRATOR_IMAGE:?MIGRATOR_IMAGE must be set}
+    profiles: ["deploy"]
+    environment:
+      DATABASE_ADMIN_URL: ${DATABASE_ADMIN_URL:?DATABASE_ADMIN_URL must be set}
+      DATABASE_URL: ${MIGRATOR_DATABASE_URL:?MIGRATOR_DATABASE_URL must be set}
+      CRM_APP_PASSWORD: ${CRM_APP_PASSWORD:?CRM_APP_PASSWORD must be set}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?BETTER_AUTH_SECRET must be set}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:8082}
+      PLATFORM_MASTER_EMAIL: ${PLATFORM_MASTER_EMAIL:?PLATFORM_MASTER_EMAIL must be set}
+      PLATFORM_MASTER_PASSWORD: ${PLATFORM_MASTER_PASSWORD:?PLATFORM_MASTER_PASSWORD must be set}
+      BOOTSTRAP_OWNER_EMAIL: ${BOOTSTRAP_OWNER_EMAIL:-}
+      SEED_SAMPLE_DATA: ${SEED_SAMPLE_DATA:-true}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - backend
+    logging: *default-logging
+    restart: "no"
+
+  api:
+    image: ${CRM_API_IMAGE:?CRM_API_IMAGE must be set}
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      TZ: ${TZ:-Asia/Kuala_Lumpur}
+      DATABASE_URL: ${APP_DATABASE_URL:?APP_DATABASE_URL must be set}
+      APP_DATABASE_URL: ${APP_DATABASE_URL:?APP_DATABASE_URL must be set}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?BETTER_AUTH_SECRET must be set}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:8082}
+      APP_URL: ${APP_URL:-http://localhost:8082}
+      EMAIL_ENABLED: ${EMAIL_ENABLED:-false}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-auto}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      DISABLE_WORKERS: "false"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - frontend
+      - backend
+    expose:
+      - "4000"
+    ports:
+      - "127.0.0.1:${API_HOST_PORT:-4000}:4000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4000/api/v2/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    mem_limit: 512m
+    logging: *default-logging
+    restart: unless-stopped
+
+  web:
+    image: ${WEB_IMAGE:?WEB_IMAGE must be set}
+    environment:
+      NODE_ENV: production
+      TZ: ${TZ:-Asia/Kuala_Lumpur}
+      DATABASE_URL: ${APP_DATABASE_URL:?APP_DATABASE_URL must be set}
+      DATABASE_ADMIN_URL: ${DATABASE_ADMIN_URL:?DATABASE_ADMIN_URL must be set}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?BETTER_AUTH_SECRET must be set}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:8082}
+      APP_URL: ${APP_URL:-http://localhost:8082}
+      CRM_API_URL: http://api:4000
+      PLATFORM_MASTER_EMAIL: ${PLATFORM_MASTER_EMAIL:?PLATFORM_MASTER_EMAIL must be set}
+      DEPLOYMENT_ENV: staging
+      EMAIL_ENABLED: ${EMAIL_ENABLED:-false}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-auto}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      BOOTSTRAP_OWNER_EMAIL: ${BOOTSTRAP_OWNER_EMAIL:-}
+      STORAGE_DRIVER: local
+      STORAGE_LOCAL_DIR: /data/uploads
+      BACKUP_DIR: /backups
+      GOTENBERG_URL: http://gotenberg:3000
+    volumes:
+      - appfiles:/data/uploads
+      - backups:/backups
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+      gotenberg:
+        condition: service_started
+    networks:
+      - frontend
+      - backend
+    expose:
+      - "3000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    mem_limit: ${WEB_MEMORY_LIMIT:-1g}
+    logging: *default-logging
+    restart: unless-stopped
+
+  gotenberg:
+    image: gotenberg/gotenberg@sha256:9ced40d1b764b4538d79a7597137f42f0c187499d0f283208b227d1e62c55c3f
+    expose:
+      - "3000"
+    networks:
+      - backend
+    mem_limit: ${GOTENBERG_MEMORY_LIMIT:-512m}
+    logging: *default-logging
+    restart: unless-stopped
+
+  gateway:
+    image: ${CADDY_IMAGE:-caddy:2-alpine}
+    ports:
+      - "0.0.0.0:${GATEWAY_HOST_PORT:-8082}:8081"
+    volumes:
+      - ./Caddyfile.hono:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on:
+      - api
+      - web
+    networks:
+      - frontend
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777
+    pids_limit: 128
+    mem_limit: ${GATEWAY_MEMORY_LIMIT:-128m}
+    logging: *default-logging
+    restart: unless-stopped
+
+networks:
+  frontend:
+  backend:
+    internal: true
+
+volumes:
+  pgdata:
+  appfiles:
+  backups:
+  caddydata:
+  caddyconfig:

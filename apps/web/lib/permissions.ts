@@ -64,26 +64,10 @@ export const PERMISSIONS = {
   PRODUCT_CREATE: "product.create",
   PRODUCT_UPDATE: "product.update",
   PRODUCT_DELETE: "product.delete",
-  // projects
-  PROJECT_VIEW: "project.view",
-  PROJECT_CREATE: "project.create",
-  PROJECT_UPDATE: "project.update",
-  PROJECT_DELETE: "project.delete",
-  // sales orders
-  SALES_ORDER_VIEW: "sales_order.view",
-  SALES_ORDER_SUBMIT: "sales_order.submit",
-  SALES_ORDER_APPROVE: "sales_order.approve",
-  // finance docs (O2C/P2P add-on, gated by tenant_settings.finance_module)
-  FINANCE_VIEW: "finance.view",
-  FINANCE_MANAGE: "finance.manage",
   // Internal documentation (/documentation). Deliberately NOT in any template
   // below Owner/Admin and NOT in the app nav — hidden from end users; grant
   // per-role in the matrix when someone needs it.
   DOCS_VIEW: "docs.view",
-  // reporting
-  FORECAST_VIEW: "forecast.view",
-  /** Inbound intercompany deals — deals sibling entities assigned to this entity. */
-  INTERCOMPANY_VIEW: "intercompany.view",
   // tenant administration
   TENANT_MANAGE_USERS: "tenant.manage_users",
   TENANT_MANAGE_ROLES: "tenant.manage_roles",
@@ -110,11 +94,7 @@ const VIEW_ONLY: PermissionKey[] = [
   PERMISSIONS.QUOTATION_VIEW,
   PERMISSIONS.PAYMENT_MILESTONE_VIEW,
   PERMISSIONS.TAX_VIEW,
-  PERMISSIONS.FORECAST_VIEW,
   PERMISSIONS.PRODUCT_VIEW,
-  PERMISSIONS.PROJECT_VIEW,
-  PERMISSIONS.SALES_ORDER_VIEW,
-  PERMISSIONS.FINANCE_VIEW,
 ]
 
 const REP_BASE: PermissionKey[] = [
@@ -134,9 +114,6 @@ const REP_BASE: PermissionKey[] = [
   PERMISSIONS.QUOTATION_SEND,
   PERMISSIONS.QUOTATION_ACCEPT,
   PERMISSIONS.PAYMENT_MILESTONE_MANAGE,
-  PERMISSIONS.PROJECT_CREATE,
-  PERMISSIONS.PROJECT_UPDATE,
-  PERMISSIONS.SALES_ORDER_SUBMIT,
 ]
 
 const MANAGER: PermissionKey[] = [
@@ -144,12 +121,10 @@ const MANAGER: PermissionKey[] = [
   PERMISSIONS.RECORD_VOID_APPROVE,
   ...REP_BASE,
   PERMISSIONS.RECORDS_VIEW_TEAM,
-  PERMISSIONS.SALES_ORDER_APPROVE,
   PERMISSIONS.LEAD_DELETE,
   PERMISSIONS.ACCOUNT_DELETE,
   PERMISSIONS.PERSON_DELETE,
   PERMISSIONS.OPPORTUNITY_DELETE,
-  PERMISSIONS.PROJECT_DELETE,
   PERMISSIONS.PRODUCT_CREATE,
   PERMISSIONS.PRODUCT_UPDATE,
   PERMISSIONS.PRODUCT_DELETE,
@@ -159,8 +134,6 @@ const MANAGER: PermissionKey[] = [
   PERMISSIONS.TAX_CONFIGURE,
   PERMISSIONS.FUNNEL_MANAGE,
   PERMISSIONS.AUDIT_VIEW,
-  PERMISSIONS.INTERCOMPANY_VIEW,
-  PERMISSIONS.FINANCE_MANAGE,
 ]
 
 // Product developers can exercise every business module and read internal
@@ -283,48 +256,6 @@ export const ALL_PERMISSION_GROUPS: PermissionGroup[] = [
     ],
   },
   {
-    group: "Projects",
-    module: "projects",
-    items: [
-      { key: PERMISSIONS.PROJECT_VIEW, label: "View projects" },
-      { key: PERMISSIONS.PROJECT_CREATE, label: "Create projects" },
-      { key: PERMISSIONS.PROJECT_UPDATE, label: "Edit projects" },
-      { key: PERMISSIONS.PROJECT_DELETE, label: "Delete projects" },
-    ],
-  },
-  {
-    group: "Sales Orders",
-    module: "salesOrders",
-    items: [
-      { key: PERMISSIONS.SALES_ORDER_VIEW, label: "View sales orders" },
-      { key: PERMISSIONS.SALES_ORDER_SUBMIT, label: "Submit sales orders" },
-      { key: PERMISSIONS.SALES_ORDER_APPROVE, label: "Approve / reject sales orders" },
-    ],
-  },
-  {
-    group: "Billing & Purchasing",
-    module: "finance",
-    items: [
-      { key: PERMISSIONS.FINANCE_VIEW, label: "View billing & purchasing documents" },
-      { key: PERMISSIONS.FINANCE_MANAGE, label: "Create / issue / cancel documents" },
-    ],
-  },
-  {
-    group: "Forecast",
-    module: "forecast",
-    items: [{ key: PERMISSIONS.FORECAST_VIEW, label: "View forecast" }],
-  },
-  {
-    group: "Intercompany",
-    module: "finance",
-    items: [
-      {
-        key: PERMISSIONS.INTERCOMPANY_VIEW,
-        label: "View inbound intercompany deals",
-      },
-    ],
-  },
-  {
     group: "Audit",
     module: "audit",
     items: [{ key: PERMISSIONS.AUDIT_VIEW, label: "View audit log" }],
@@ -376,7 +307,6 @@ const HIDDEN_MATRIX_PERMISSIONS = new Set<PermissionKey>([
   PERMISSIONS.OPPORTUNITY_DELETE,
   PERMISSIONS.QUOTATION_DELETE,
   PERMISSIONS.PRODUCT_DELETE,
-  PERMISSIONS.PROJECT_DELETE,
   PERMISSIONS.QUOTATION_SEND,
 ])
 

@@ -23,7 +23,7 @@ function access(
     maintenanceMessage: null,
     writeAllowed,
     seatLimit: 25,
-    moduleIds: ["projects"],
+    moduleIds: ["documentation"],
     revision: 7,
   }
 }

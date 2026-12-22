@@ -69,9 +69,8 @@ export type MilestoneUpdateValues = {
 }
 
 /**
- * Shared readable milestone list + explicit expanded-row edit/add controls. Used for both
- * project-scoped milestones (app/(app)/projects/[id]/milestones-panel.tsx)
- * and funnel-scoped milestones (the funnel detail page's Payment Milestones
+ * Shared readable milestone list + explicit expanded-row edit/add controls. Used for
+ * funnel-scoped milestones (the funnel detail page's Payment Milestones
  * tab) — the parent supplies the create/update/reorder callbacks
  * already bound to its own id, so this component stays entity-agnostic.
  */

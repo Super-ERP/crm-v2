@@ -5,9 +5,8 @@ import { recordFilterRelated, recordSort } from "@/server/services/table-control
 import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm"
 import type { RecordListQuery } from "@/lib/record-list-query"
 import type { Tx, ServerContext } from "@/lib/actions"
-import { getEntitledModuleMap } from "@/lib/modules.server"
 import { visibleMemberIds, ownerScope, accountReadScope, ownsOrManages } from "@/lib/access-scope"
-import { accounts, persons, pipelineStages, funnels, projects } from "@/db/schema"
+import { accounts, persons, pipelineStages, funnels } from "@/db/schema"
 import { countOf, type PagingOpts, type ReadResult } from "./shared"
 
 // ---------------------------------------------------------------------------
@@ -92,7 +91,6 @@ export async function personsGet(
   ctx: ServerContext,
   id: string
 ): Promise<PersonDetail | null> {
-  const projectsEnabled = (await getEntitledModuleMap()).projects
   const visible = await visibleMemberIds(tx, ctx)
   const [row] = await tx
     .select({
@@ -127,25 +125,10 @@ export async function personsGet(
     .where(and(eq(funnels.primaryPersonId, id), isNull(funnels.deletedAt), ownerScope(funnels.ownerMemberId, visible)))
     .orderBy(desc(funnels.updatedAt))
 
-  // Projects that belong to this contact's pipelines (the deals they're on).
-  const oppIds = opps.map((o) => o.id)
-  const projs = projectsEnabled && oppIds.length
-    ? await tx
-        .select({
-          id: projects.id,
-          name: projects.name,
-          projectCode: projects.projectCode,
-          status: projects.status,
-        })
-        .from(projects)
-        .where(and(inArray(projects.funnelId, oppIds), isNull(projects.deletedAt), ownerScope(projects.ownerMemberId, visible)))
-        .orderBy(desc(projects.updatedAt))
-    : []
-
   return {
     person: row.person,
     accountName: row.accountName,
     funnels: opps,
-    projects: projs,
+    projects: [],
   }
 }

@@ -18,8 +18,7 @@ export type SettingsNavGroup = {
 
 /**
  * Grouped settings sub-nav. Pure + server-importable (no client imports) so the
- * layout can read it too. Invoicing remains finance-gated in-page; quotation
- * defaults live in Documents so CRM tenants have a non-finance route.
+ * layout can read it too. Quotation defaults live in Documents.
  */
 export const SETTINGS_NAV: SettingsNavGroup[] = [
   {
@@ -57,14 +56,8 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
     ],
   },
   {
-    label: "Billing & Tax",
+    label: "Quotations & Tax",
     items: [
-      {
-        label: "Invoicing",
-        href: "/settings/billing/invoicing",
-        permission: PERMISSIONS.FINANCE_MANAGE,
-        module: "finance",
-      },
       {
         label: "Numbering",
         href: "/settings/billing/numbering",

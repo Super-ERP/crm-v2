@@ -1,5 +1,6 @@
 import { AppTopBar } from "@/components/app-top-bar"
 import { BusinessTimezoneProvider } from "@/components/table-controls/business-timezone"
+import { QueryProvider } from "@/components/query-provider"
 import type { CSSProperties } from "react"
 import { headers } from "next/headers"
 import { redirect } from "next/navigation"
@@ -146,7 +147,7 @@ export default async function AppLayout({
         ) : null}
         <HeaderActionsProvider permissions={[...ctx.permissions]} modules={modules} isSuperadmin={ctx.isSuperadmin}>
           <AppTopBar />
-          <BusinessTimezoneProvider identity={`${ctx.tenantId}:${ctx.memberId}`} timezone={process.env.TZ || "UTC"}>{children}</BusinessTimezoneProvider>
+          <BusinessTimezoneProvider identity={`${ctx.tenantId}:${ctx.memberId}`} timezone={process.env.TZ || "UTC"}><QueryProvider>{children}</QueryProvider></BusinessTimezoneProvider>
         </HeaderActionsProvider>
       </SidebarInset>
     </SidebarProvider>

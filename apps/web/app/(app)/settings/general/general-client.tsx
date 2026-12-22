@@ -65,7 +65,6 @@ const generalSchema = z.object({
     .transform((v) => v.toUpperCase()),
   fiscalYearStartMonth: z.coerce.number().int().min(1, "1–12").max(12, "1–12"),
   followUpDueDays: z.coerce.number().int().min(1, "1–90").max(90, "1–90"),
-  autoCompleteProjectOnPaid: z.boolean(),
   /** Empty = feature off. */
   staleDealDays: z
     .string()
@@ -96,12 +95,8 @@ const generalSchema = z.object({
 type GeneralValues = z.input<typeof generalSchema>
 type GeneralParsed = z.output<typeof generalSchema>
 
-const FINANCE_SWITCHES = new Set(["autoCompleteProjectOnPaid"])
-
 const SWITCHES: {
-  name:
-    | "taxInclusive"
-    | "autoCompleteProjectOnPaid"
+  name: "taxInclusive"
   label: string
   description: string
 }[] = [
@@ -109,12 +104,6 @@ const SWITCHES: {
     name: "taxInclusive",
     label: "Tax-inclusive pricing",
     description: "Quotation unit prices already include tax.",
-  },
-  {
-    name: "autoCompleteProjectOnPaid",
-    label: "Auto-complete project when fully paid",
-    description:
-      "Move a project to Completed automatically once every payment milestone is paid (via billing receipts).",
   },
 ]
 
@@ -132,7 +121,6 @@ function GeneralForm({
       defaultCurrency: settings.defaultCurrency,
       fiscalYearStartMonth: settings.fiscalYearStartMonth,
       followUpDueDays: settings.followUpDueDays,
-      autoCompleteProjectOnPaid: settings.autoCompleteProjectOnPaid,
       staleDealDays:
         settings.staleDealDays == null ? "" : String(settings.staleDealDays),
       leadFollowUpDays:
@@ -154,7 +142,6 @@ function GeneralForm({
         defaultCurrency: parsed.defaultCurrency,
         fiscalYearStartMonth: parsed.fiscalYearStartMonth,
         followUpDueDays: parsed.followUpDueDays,
-        autoCompleteProjectOnPaid: parsed.autoCompleteProjectOnPaid,
         staleDealDays:
           parsed.staleDealDays === "" ? null : Number(parsed.staleDealDays),
         leadFollowUpDays:
@@ -177,7 +164,6 @@ function GeneralForm({
         defaultCurrency: updated.defaultCurrency,
         fiscalYearStartMonth: updated.fiscalYearStartMonth,
         followUpDueDays: updated.followUpDueDays,
-        autoCompleteProjectOnPaid: updated.autoCompleteProjectOnPaid,
         staleDealDays:
           updated.staleDealDays == null ? "" : String(updated.staleDealDays),
         leadFollowUpDays:
@@ -332,9 +318,7 @@ function GeneralForm({
             <CardTitle>Behavior</CardTitle>
           </CardHeader>
           <CardContent className="grid gap-1">
-            {SWITCHES.filter(
-              (s) => settings.financeEnabled || !FINANCE_SWITCHES.has(s.name)
-            ).map((s, i) => (
+            {SWITCHES.map((s, i) => (
               <React.Fragment key={s.name}>
                 {i > 0 ? <Separator className="my-1" /> : null}
                 <FormField

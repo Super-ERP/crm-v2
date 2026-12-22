@@ -6,7 +6,7 @@ import { db, runInTenant, type Tx } from "@/db"
 import { requireContext, assertCan, type ServerContext } from "@/lib/actions"
 import { type ActionResult, runAction } from "@/lib/action-result"
 import { writeAudit } from "@/server/audit"
-import { managerApproverQuery } from "@/server/services/approval-routing"
+import { findActiveApproverMember, findManagerApprover, managerApproverQuery } from "@/server/services/approval-routing"
 import { PERMISSIONS, permLabel } from "@/lib/permissions"
 import {
   canEditRolePermissions,
@@ -882,7 +882,7 @@ export async function updateMember(
     roleIds?: string[]
     managerMemberId?: string | null
   }
-): Promise<ActionResult<void>> {
+): Promise<ActionResult<{ managerApprovalWarning?: string }>> {
   return runAction(async () => {
   const advancedRoles = (await getEntitledModuleMap()).advancedRoles
   const ctx = await requireContext()
@@ -898,6 +898,7 @@ export async function updateMember(
   }
 
   const isSelf = ctx.memberId === memberId
+  let managerApprovalWarning: string | undefined
 
   await runInTenant(ctx.tenantId, async (tx) => {
     const [target] = await tx
@@ -1009,6 +1010,21 @@ export async function updateMember(
         .update(membershipProfiles)
         .set({ managerMemberId: input.managerMemberId, updatedAt: new Date() })
         .where(eq(membershipProfiles.memberId, memberId))
+
+      if (input.managerMemberId && typeof (tx as { execute?: unknown }).execute === "function") {
+        const directApprover = await findActiveApproverMember(
+          tx,
+          input.managerMemberId,
+          PERMISSIONS.STAGE_ADVANCE_APPROVE
+        )
+        const uplineApprover = directApprover
+          ? directApprover
+          : await findManagerApprover(tx, input.managerMemberId, PERMISSIONS.STAGE_ADVANCE_APPROVE)
+        if (!uplineApprover) {
+          managerApprovalWarning =
+            "The selected manager does not have an active stage-approval upline (stage.advance.approve). Approvals routed through them may be blocked until an eligible approver is assigned."
+        }
+      }
     }
 
     if (input.roleIds !== undefined || input.managerMemberId !== undefined) {
@@ -1026,6 +1042,7 @@ export async function updateMember(
   revalidatePath("/team")
   if (input.roleIds !== undefined || input.managerMemberId !== undefined) revalidatePath("/approvals")
   if (displayName) revalidatePath("/funnel")
+  return managerApprovalWarning ? { managerApprovalWarning } : {}
   })
 }
 

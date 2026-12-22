@@ -1,8 +1,6 @@
 "use client"
 
 import * as React from "react"
-import { ProjectCodeLink } from "@/components/project-code-link"
-import { canOpenRecord, type LinkAccess } from "@/lib/record-link-access"
 import { contactRecordTabs } from "@/lib/crm-record-tabs"
 import { useRecordTab } from "@/hooks/use-record-tab"
 import { useRecordEditor } from "@/hooks/use-record-editor"
@@ -14,7 +12,6 @@ import type { ColumnDef } from "@tanstack/react-table"
 
 import { Card, CardContent } from "@/components/ui/card"
 import { Switch } from "@/components/ui/switch"
-import { StatusBadge } from "@/components/status-badge"
 import { TabsContent, TabsList } from "@/components/ui/tabs"
 import {
   DataTable,
@@ -41,7 +38,6 @@ import {
   updatePerson,
   type PersonInput,
   type PersonOpportunity,
-  type PersonProject,
 } from "../actions"
 
 // Status pills render via the app-wide <StatusBadge> tone map.
@@ -75,16 +71,12 @@ export type PersonDetailData = {
   /** Account picker options for the linked-account inline combobox. */
   accounts: { id: string; name: string }[]
   funnels: PersonOpportunity[]
-  projects: PersonProject[]
-  links?: LinkAccess
-  /** projects module entitlement, resolved server-side. */
-  projectsEnabled: boolean
   activity: React.ComponentProps<typeof ActivityTimeline>["items"]
   documents: React.ComponentProps<typeof DocumentsSection>["documents"]
 }
 
 /** Contact detail: a highlights + related-links panel on the left; tabbed
- *  Funnels / Projects / Activity / Documents on the right (each top-5 + search). */
+ *  Funnels / Activity / Documents on the right. */
 export function PersonDetailBody({
   personId,
   projectCodes,projectCodeCount,
@@ -93,13 +85,10 @@ export function PersonDetailBody({
   canEdit,
   accounts,
   funnels,
-  projects,
-  links,
-  projectsEnabled,
   activity,
   documents,
 }: PersonDetailData) {
-  const availableTabs = contactRecordTabs(projectsEnabled, !!projectCodes)
+  const availableTabs = contactRecordTabs(!!projectCodes)
   const [tab, setTab] = useRecordTab<string>("pipelines", availableTabs)
   const revalidate = `/persons/${personId}`
 
@@ -150,31 +139,6 @@ export function PersonDetailBody({
       },
     ],
     []
-  )
-
-  const projectColumns = React.useMemo<ColumnDef<PersonProject>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        header: ({ column }) => <SortableHeader column={column} title="Name" />,
-        cell: linkCell((r) => `/projects/${r.id}`, (r) => r.name),
-      },
-      {
-        accessorKey: "projectCode",
-        header: "Code",
-        cell: ({ row }) => (
-          canOpenRecord(links, "projectCode", row.original.projectCode)
-            ? <ProjectCodeLink code={row.original.projectCode} />
-            : <span className="font-mono text-xs">{row.original.projectCode}</span>
-        ),
-      },
-      {
-        accessorKey: "status",
-        header: "Status",
-        cell: ({ row }) => <StatusBadge status={row.original.status} />,
-      },
-    ],
-    [links]
   )
 
   return (
@@ -238,9 +202,6 @@ export function PersonDetailBody({
         <RelatedCard
           items={[
             { kind: "funnel", label: "Funnels", count: funnels.length, onSelect: () => setTab("pipelines") },
-            ...(projectsEnabled
-              ? [{ kind: "project" as const, label: "Projects", count: projects.length, onSelect: () => setTab("projects") }]
-              : []),
           ]}
         />
       </DetailAside>
@@ -251,11 +212,6 @@ export function PersonDetailBody({
           <CountTab value="pipelines" count={funnels.length}>
             Funnels
           </CountTab>
-          {availableTabs.includes("projects") ? (
-            <CountTab value="projects" count={projects.length}>
-              Projects
-            </CountTab>
-          ) : null}
           {availableTabs.includes("project-codes") ? <CountTab value="project-codes" count={projectCodeCount}>Project codes</CountTab> : null}
           <CountTab value="activity">Activity</CountTab>
           <CountTab value="documents" count={documents.length}>
@@ -279,23 +235,6 @@ export function PersonDetailBody({
           />
           </div>
         </TabsContent>
-
-        {availableTabs.includes("projects") ? <TabsContent value="projects" className="mt-4">
-          <div>
-          <p className="mb-3 text-xs text-muted-foreground">Projects from Funnels where this person is the primary contact.</p>
-          <DataTable
-            columns={projectColumns}
-            data={projects}
-            tableId="person-projects"
-            searchColumn="name"
-            searchPlaceholder="Search projects…"
-            emptyMessage="No projects for this contact yet."
-            emptyDescription="Only Projects from this person’s primary-contact Funnels appear here."
-            emptyAction={accountLink}
-            pageSize={5}
-          />
-          </div>
-        </TabsContent> : null}
 
         {availableTabs.includes("project-codes") ? <TabsContent value="project-codes" className="mt-4">{projectCodes}</TabsContent> : null}
 

@@ -55,7 +55,6 @@ import { computeQuotation } from "@/server/services/quotation-math"
 import { convertLead, decideLeadConversion } from "@/server/services/conversion"
 import { updateAccount } from "@/app/(app)/accounts/actions"
 import { deleteRole, removeMember, setRolePermissions } from "@/app/(app)/team/actions"
-import { saveFunnelBillingScheduleAction } from "@/app/(app)/payment-milestones/actions"
 
 const url = process.env.TEST_DATABASE_ADMIN_URL
 
@@ -560,46 +559,36 @@ describe.skipIf(!url)("Realised Quotations, BOM & Cycle 1 Fixes E2E (PostgreSQL)
       )
     ).rejects.toThrow("cannot be less than already invoiced milestones")
 
-    // Edit Y3..Y5 down to RM 80k each -> BOM RM 440k directly.
+    // Tier 1 Lockout Fix #3: editing BOM lines referenced by an active Won quotation is blocked.
     const existingRows = await pg`
       SELECT id, description FROM opportunity_products
       WHERE funnel_id = ${funnelId} ORDER BY sort_order
     `
-    await inTx((tx) =>
-      saveFunnelProducts(
-        tx,
-        saCtx,
-        funnelId,
-        existingRows.map((r, i) => ({
-          id: r.id,
-          description: r.description,
-          quantity: "1",
-          unitPrice: i < 2 ? "100000.00" : "80000.00",
-          discount: "0",
-        }))
+    await expect(
+      inTx((tx) =>
+        saveFunnelProducts(
+          tx,
+          saCtx,
+          funnelId,
+          existingRows.map((r, i) => ({
+            id: r.id,
+            description: r.description,
+            quantity: "1",
+            unitPrice: i < 2 ? "100000.00" : "80000.00",
+            discount: "0",
+          }))
+        )
       )
-    )
-    expect((await pg`SELECT amount::text FROM funnels WHERE id = ${funnelId}`)[0].amount).toBe("440000.00")
+    ).rejects.toThrow("referenced by an active Won quotation")
 
-    // Update unlocked Y3..Y5 milestones cleanly using saveFunnelBillingScheduleAction.
-    runtime.ctx = saCtx
-    const scheduleRes = await saveFunnelBillingScheduleAction(funnelId, [
-      { id: savedSchedule[0].id, title: "Y1 Billing", amount: "100000.00", expectedInvoiceMonth: "January", expectedInvoiceYear: 2027 },
-      { id: savedSchedule[1].id, title: "Y2 Billing", amount: "100000.00", expectedInvoiceMonth: "January", expectedInvoiceYear: 2028 },
-      { id: savedSchedule[2].id, title: "Y3 Billing", amount: "80000.00", expectedInvoiceMonth: "January", expectedInvoiceYear: 2029 },
-      { id: savedSchedule[3].id, title: "Y4 Billing", amount: "80000.00", expectedInvoiceMonth: "January", expectedInvoiceYear: 2030 },
-      { id: savedSchedule[4].id, title: "Y5 Billing", amount: "80000.00", expectedInvoiceMonth: "January", expectedInvoiceYear: 2031 },
-    ])
-    expect(scheduleRes.ok).toBe(true)
-
-    // Add RM 30k BOM line (spawns draft automatically) and realise it as Addendum -> RM 470k total.
+    // Add RM 30k BOM line (spawns draft automatically) while keeping Won lines unchanged, then realise as Addendum -> RM 530k total.
     const addendumSaved = await inTx((tx) =>
       saveFunnelProducts(tx, saCtx, funnelId, [
-        ...existingRows.map((r, i) => ({
+        ...existingRows.map((r) => ({
           id: r.id,
           description: r.description,
           quantity: "1",
-          unitPrice: i < 2 ? "100000.00" : "80000.00",
+          unitPrice: "100000.00",
           discount: "0",
         })),
         { description: "Extra Managed Services", quantity: "1", unitPrice: "30000.00", discount: "0" },
@@ -627,16 +616,16 @@ describe.skipIf(!url)("Realised Quotations, BOM & Cycle 1 Fixes E2E (PostgreSQL)
       })
     )
 
-    expect((await pg`SELECT amount::text FROM funnels WHERE id = ${funnelId}`)[0].amount).toBe("470000.00")
-    expect((await pg`SELECT coalesce(sum(total_price),0)::numeric(14,2)::text AS sum FROM opportunity_products WHERE funnel_id=${funnelId}`)[0].sum).toBe("470000.00")
-    expect((await pg`SELECT coalesce(sum(amount),0)::numeric(14,2)::text AS sum FROM payment_milestones WHERE funnel_id=${funnelId} AND deleted_at IS NULL`)[0].sum).toBe("470000.00")
+    expect((await pg`SELECT amount::text FROM funnels WHERE id = ${funnelId}`)[0].amount).toBe("530000.00")
+    expect((await pg`SELECT coalesce(sum(total_price),0)::numeric(14,2)::text AS sum FROM opportunity_products WHERE funnel_id=${funnelId}`)[0].sum).toBe("530000.00")
+    expect((await pg`SELECT coalesce(sum(amount),0)::numeric(14,2)::text AS sum FROM payment_milestones WHERE funnel_id=${funnelId} AND deleted_at IS NULL`)[0].sum).toBe("530000.00")
 
-    // Undo Addendum -> soft-deletes addendum milestone while BOM stays RM 470k.
+    // Undo Addendum -> soft-deletes addendum milestone while BOM stays RM 530k.
     const undoAdd = await inTx((tx) =>
       undoQuotationWon(tx, saCtx, { quotationId: qAdd, reason: "Addendum superseded" })
     )
     expect(undoAdd.funnelReopened).toBe(false)
-    expect((await pg`SELECT coalesce(sum(amount),0)::numeric(14,2)::text AS sum FROM payment_milestones WHERE funnel_id=${funnelId} AND deleted_at IS NULL`)[0].sum).toBe("440000.00")
+    expect((await pg`SELECT coalesce(sum(amount),0)::numeric(14,2)::text AS sum FROM payment_milestones WHERE funnel_id=${funnelId} AND deleted_at IS NULL`)[0].sum).toBe("500000.00")
   })
 
   it("E2E 4: Return-to-Draft rules, BOM-triggered revisions & below-4a deferred seeding", async () => {

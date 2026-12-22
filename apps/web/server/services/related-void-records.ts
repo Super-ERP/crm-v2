@@ -9,7 +9,7 @@ import { accountReadScope, canManageAllRecords, visibleMemberIds } from "@/lib/a
 import type { VoidRecord, VoidTarget } from "@/lib/record-void"
 import { canRequestRecordVoid, loadVoidRecord, voidEntityCatalog } from "./record-void-registry"
 
-const RELATED_VOID_TYPES = ["contract", "contract_year", "deal_cost"] as const
+const RELATED_VOID_TYPES = ["contract", "contract_year"] as const
 export const relatedVoidCursorSchema = z.object({
   type: z.enum(RELATED_VOID_TYPES),
   id: z.string().uuid(),

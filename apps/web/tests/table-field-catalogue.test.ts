@@ -15,7 +15,7 @@ describe('universal table field catalogue', () => {
   expect(fields.find(f=>f.id==='funnelStatus')?.options?.map(x=>x.value)).toContain('won')
  })
  it('supports every registered adapter, without enabling truncated client filtering', () => {
-  expect(tableSupportsAdvancedFilters('so-milestones')).toBe(true)
+  expect(tableSupportsAdvancedFilters('payment-milestones')).toBe(true)
   expect(tableSupportsAdvancedFilters('settings-api-keys')).toBe(true)
   expect(tableSupportsAdvancedFilters('private-users')).toBe(false)
  })

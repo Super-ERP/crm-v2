@@ -1,7 +1,7 @@
 import "server-only"
 import { and, eq, inArray, isNull, sql } from "drizzle-orm"
 import type { Tx } from "@/db"
-import { accounts, persons, funnels, opportunities, projects, contracts, quotations, stageApprovalRequests } from "@/db/schema"
+import { accounts, persons, funnels, opportunities, contracts, quotations, stageApprovalRequests } from "@/db/schema"
 
 /**
  * When an account's owner changes, its active subaccounts and owned records
@@ -81,19 +81,6 @@ export async function cascadeAccountOwner(
     )
     .returning({ id: funnels.id })
 
-  const updatedProjects = await tx
-    .update(projects)
-    .set({ ownerMemberId: newOwnerMemberId })
-    .where(
-      and(
-        eq(projects.tenantId, tenantId),
-        inArray(projects.accountId, targetAccountIds),
-        isNull(projects.deletedAt),
-        isSharedReseller && prevOwner ? eq(projects.ownerMemberId, prevOwner) : undefined
-      )
-    )
-    .returning({ id: projects.id })
-
   const updatedContracts = await tx
     .update(contracts)
     .set({ ownerMemberId: newOwnerMemberId })
@@ -154,7 +141,7 @@ export async function cascadeAccountOwner(
     persons: updatedPersons.length,
     opportunities: updatedOpportunities.length,
     funnels: updatedFunnels.length,
-    projects: updatedProjects.length,
+    projects: 0,
     contracts: updatedContracts.length,
     stageApprovals: cancelledStageApprovals.length,
     quotationApprovals: resetQuotations.length,

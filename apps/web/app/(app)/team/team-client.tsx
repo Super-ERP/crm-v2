@@ -259,6 +259,9 @@ function EditMemberDialog({
       return
     }
     toast.success("Member updated")
+    if (res.data?.managerApprovalWarning) {
+      toast.warning(res.data.managerApprovalWarning)
+    }
     onOpenChange(false)
     router.refresh()
   }

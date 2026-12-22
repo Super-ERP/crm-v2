@@ -10,7 +10,7 @@ import { requireEntitledModule } from "@/lib/modules.server"
  * gate a route.
  *
  *   export default async function Page() {
- *     await requireEntitledRoute("projects")
+ *     await requireEntitledRoute("audit")
  *     ...
  *   }
  */

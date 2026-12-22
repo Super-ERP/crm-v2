@@ -171,7 +171,7 @@ integration("local deployment_settings PostgreSQL boundary", () => {
         serviceMode: "read_only",
         maintenanceMessage: "Year-end close freeze",
         seatLimit: 30,
-        moduleIds: ["projects", "salesOrders", "advancedRoles", "documentation"],
+        moduleIds: ["audit", "advancedRoles", "documentation"],
         expectedRevision: 1,
       }),
       serviceB.updateDeploymentSettings({

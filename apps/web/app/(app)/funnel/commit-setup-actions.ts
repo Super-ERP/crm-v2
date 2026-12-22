@@ -11,7 +11,6 @@ import { revalidatePath } from 'next/cache'
 import { quoteNet } from '@/server/services/value'
 import { listFunnelProducts } from '@/server/services/funnel-products'
 import { buildStageGate, type StageGate } from '@/lib/stage-gate'
-import { getEntitledModuleMap } from '@/lib/modules.server'
 import { listProjectNatures } from '@/lib/lookups'
 import type { StageWonQuotation } from './stage-advance-dialog'
 import { getAccountFamily } from '@/server/services/account-family'
@@ -30,7 +29,7 @@ export type StageAdvanceContext = {
 export async function getStageAdvanceContext(funnelId: string): Promise<StageAdvanceContext> {
   return withTenant(PERMISSIONS.STAGE_ADVANCE, async (tx, ctx) => {
     const opp = await assertFunnelCodeAccess(tx, ctx, funnelId)
-    const [containerRows, settingsRows, milestoneRows, funnelQuotes, modules, projectNatures] = await Promise.all([
+    const [containerRows, settingsRows, milestoneRows, funnelQuotes, projectNatures] = await Promise.all([
       tx
         .select()
         .from(opportunities)
@@ -61,7 +60,6 @@ export async function getStageAdvanceContext(funnelId: string): Promise<StageAdv
             .where(and(eq(quotations.funnelId, funnelId), isNull(quotations.deletedAt)))
             .orderBy(asc(quotations.createdAt))
         : Promise.resolve([]),
-      getEntitledModuleMap(),
       listProjectNatures(),
     ])
     const container = containerRows[0]
@@ -119,7 +117,7 @@ export async function getStageAdvanceContext(funnelId: string): Promise<StageAdv
         canMarkWon: ctx.can(PERMISSIONS.QUOTATION_ACCEPT),
         manageAny: ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY),
         canCreateRevision: ctx.can(PERMISSIONS.QUOTATION_CREATE),
-        canCreateProject: modules.projects && ctx.can(PERMISSIONS.PROJECT_CREATE),
+        canCreateProject: false,
         projectNatures,
       }))
     const pendingRev = !eligibleWonQuotations.length
@@ -144,7 +142,7 @@ export async function getCommitSetup(funnelId:string) {
   const codes=await availableProjectCodes(tx,ctx,funnel.accountId)
   const rows=await tx.select().from(paymentMilestones).where(and(eq(paymentMilestones.funnelId,funnelId),isNull(paymentMilestones.deletedAt))).orderBy(asc(paymentMilestones.sortOrder))
   const quote=ctx.can(PERMISSIONS.QUOTATION_VIEW) ? (await tx.select().from(quotations).where(and(eq(quotations.funnelId,funnelId),isNull(quotations.deletedAt),isNull(quotations.bomSupersededAt))).orderBy(asc(quotations.createdAt))).find((q) => q.status === "approved" || q.status === "won") ?? null : null
-  const financialHistory=await tx.execute<{ id: string }>(sql`select m.id from payment_milestones m where m.funnel_id=${funnelId} and m.tenant_id=${ctx.tenantId} and m.deleted_at is null and (m.status='invoiced' or exists(select 1 from finance_docs d where d.milestone_id=m.id and d.tenant_id=m.tenant_id and d.status<>'cancelled'))`)
+  const financialHistory=await tx.execute<{ id: string }>(sql`select m.id from payment_milestones m where m.funnel_id=${funnelId} and m.tenant_id=${ctx.tenantId} and m.deleted_at is null and m.status='invoiced'`)
   const lockedIds = financialHistory.map(row => row.id)
   const [funnelProducts, family] = await Promise.all([
     listFunnelProducts(tx, ctx, funnelId),

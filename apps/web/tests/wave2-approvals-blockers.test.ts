@@ -7,37 +7,11 @@ import { createModuleMap, MODULE_IDS } from "@/lib/module-registry"
 import { getPermissionGroups, PERMISSION_LABELS, PERMISSIONS, ROLE_TEMPLATES } from "@/lib/permissions"
 
 describe("Wave 2 approvals, blockers & permission hygiene", () => {
-  it("includes sales_order and reversal in the unified approval queue", () => {
-    expect(APPROVAL_KINDS).toContain("sales_order")
+  it("includes reversal in the unified approval queue and omits retired sales_order", () => {
+    expect(APPROVAL_KINDS).not.toContain("sales_order")
     expect(APPROVAL_KINDS).toContain("reversal")
-    expect(APPROVAL_TYPE_LABELS.sales_order).toBe("Sales Order")
     expect(APPROVAL_TYPE_LABELS.reversal).toBe("Reversal")
-    expect(approvalObjectKind("sales_order")).toBe("salesOrder")
     expect(approvalObjectKind("reversal")).toBe("funnel")
-    expect(
-      approvalItemTitle({
-        kind: "sales_order",
-        id: "11111111-1111-4111-8111-111111111111",
-        queueSortKey: "1",
-        row: {
-          id: "11111111-1111-4111-8111-111111111111",
-          projectId: "p1",
-          projectCode: "PC-1",
-          projectName: "Alpha",
-          soNumber: "SO-001",
-          status: "submitted",
-          notes: null,
-          rejectReason: null,
-          requesterMemberId: "m1",
-          requesterName: "Sam",
-          approverName: null,
-          requestedAt: null,
-          decidedAt: null,
-          canApprove: true,
-          canCancel: false,
-        },
-      })
-    ).toBe("SO-001")
     expect(
       approvalItemTitle({
         kind: "reversal",
@@ -82,7 +56,6 @@ describe("Wave 2 approvals, blockers & permission hygiene", () => {
 
   it("syncs approvals nav permissions with page participation", () => {
     expect(APPROVALS_NAV_PERMISSIONS).toContain(PERMISSIONS.OPPORTUNITY_CREATE)
-    expect(APPROVALS_NAV_PERMISSIONS).toContain(PERMISSIONS.SALES_ORDER_APPROVE)
     expect(APPROVALS_NAV_PERMISSIONS).toContain(PERMISSIONS.QUOTATION_ACCEPTANCE_UNDO)
     expect(APPROVALS_NAV_PERMISSIONS).toContain(PERMISSIONS.FINANCE_REVERSE)
     expect(APPROVALS_NAV_PERMISSIONS).not.toContain(PERMISSIONS.PAYMENT_MILESTONE_MANAGE)

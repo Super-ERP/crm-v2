@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
   ChevronDown,
+  Lock,
   Package,
   PackagePlus,
   Pencil,
@@ -45,11 +46,16 @@ import {
 import type { ProductCategory } from "@/app/(app)/settings/constants"
 import type { ProductOption, SearchCatalogProductsFilter } from "@/lib/lookups"
 import type { ActionResult } from "@/lib/action-result"
+import { saveFunnelBom } from "@/lib/api-v2/client"
 import type {
   FunnelProductRow,
   FunnelProductInput,
   SaveFunnelProductsResult,
 } from "@/server/services/funnel-products"
+
+type FunnelProductDisplayRow = FunnelProductRow & {
+  wonQuoteNumber?: string | null
+}
 
 type ProjectNatureOption = { code: string; name: string }
 
@@ -68,6 +74,7 @@ type EditableProductRow = {
   discount: string
   totalPrice: string
   quoteNumber?: string | null
+  wonQuoteNumber?: string | null
   manualTotal?: boolean
 }
 
@@ -100,7 +107,7 @@ function effectiveRowDiscountCents(
   return Math.max(0, gross - net)
 }
 
-function toDraftRows(rows: FunnelProductRow[], unitPriceTaxInclusive = false): EditableProductRow[] {
+function toDraftRows(rows: FunnelProductDisplayRow[], unitPriceTaxInclusive = false): EditableProductRow[] {
   return rows.map((r, i) => {
     const discCents = effectiveRowDiscountCents(r, unitPriceTaxInclusive)
     const discountStr = formatCents(discCents)
@@ -119,6 +126,7 @@ function toDraftRows(rows: FunnelProductRow[], unitPriceTaxInclusive = false): E
       discount: discountStr,
       totalPrice: Number(r.totalPrice).toFixed(2),
       quoteNumber: r.quoteNumber,
+      wonQuoteNumber: r.wonQuoteNumber ?? null,
       manualTotal:
         toCents(r.totalPrice) !==
         Math.max(0, Math.round(Number(r.quantity) * Number(r.unitPrice) * 100) - discCents),
@@ -146,7 +154,7 @@ export function FunnelProductsPanel({
   onSave,
 }: {
   funnelId: string
-  initialRows: FunnelProductRow[]
+  initialRows: FunnelProductDisplayRow[]
   /** Related records this viewer can open. */
   links?: LinkAccess
   currency: string
@@ -167,7 +175,7 @@ export function FunnelProductsPanel({
   onSearchCatalog?: (
     filter: SearchCatalogProductsFilter
   ) => Promise<{ items: ProductOption[]; total: number }>
-  onSave: (
+  onSave?: (
     funnelId: string,
     rows: FunnelProductInput[]
   ) => Promise<ActionResult<SaveFunnelProductsResult>>
@@ -175,8 +183,8 @@ export function FunnelProductsPanel({
   const router = useRouter()
   const [editing, setEditing] = React.useState(initialEditing && canEdit)
   const [saving, setSaving] = React.useState(false)
-  const [savedRows, setSavedRows] = React.useState<FunnelProductRow[]>(initialRows)
-  const [prevInitial, setPrevInitial] = React.useState<FunnelProductRow[]>(initialRows)
+  const [savedRows, setSavedRows] = React.useState<FunnelProductDisplayRow[]>(initialRows)
+  const [prevInitial, setPrevInitial] = React.useState<FunnelProductDisplayRow[]>(initialRows)
   const [draft, setDraft] = React.useState<EditableProductRow[]>(() =>
     toDraftRows(initialRows, unitPriceTaxInclusive)
   )
@@ -443,21 +451,33 @@ export function FunnelProductsPanel({
       return
     }
     setSaving(true)
-    const res = await onSave(
-      funnelId,
-      draft.map((r) => ({
-        id: r.id,
-        accountId: r.accountId || null,
-        productId: r.productId || null,
-        projectNatureCode: r.projectNatureCode || null,
-        description: r.description.trim(),
-        uom: r.uom.trim() || null,
-        quantity: r.quantity || "1",
-        unitPrice: r.unitPrice || "0",
-        discount: r.discount || "0",
-        totalPrice: r.totalPrice || "0.00",
-      }))
-    )
+    const payload: FunnelProductInput[] = draft.map((r) => ({
+      id: r.id,
+      accountId: r.accountId || null,
+      productId: r.productId || null,
+      projectNatureCode: r.projectNatureCode || null,
+      description: r.description.trim(),
+      uom: r.uom.trim() || null,
+      quantity: r.quantity || "1",
+      unitPrice: r.unitPrice || "0",
+      discount: r.discount || "0",
+      totalPrice: r.totalPrice || "0.00",
+    }))
+    let res: ActionResult<SaveFunnelProductsResult>
+    if (onSave) {
+      res = await onSave(funnelId, payload)
+    } else {
+      try {
+        const data = await saveFunnelBom<SaveFunnelProductsResult>(funnelId, payload)
+        res = { ok: true, data }
+        router.refresh()
+      } catch (err) {
+        res = {
+          ok: false,
+          error: err instanceof Error ? err.message : "Could not save BOM.",
+        }
+      }
+    }
     setSaving(false)
     if (!res.ok) {
       showActionError(res)
@@ -834,6 +854,17 @@ export function FunnelProductsPanel({
                             </button>
                           </>
                         )}
+                        {row.wonQuoteNumber ? (
+                          <Badge
+                            variant="outline"
+                            data-bom-won-lock
+                            title="Linked to a Won quotation — substantive edits are blocked on save"
+                            className="h-5 gap-1 px-1.5 text-[10px] font-medium text-muted-foreground"
+                          >
+                            <Lock className="size-2.5" aria-hidden />
+                            Won · {row.wonQuoteNumber}
+                          </Badge>
+                        ) : null}
                       </div>
 
                       <Button

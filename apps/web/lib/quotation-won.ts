@@ -268,7 +268,7 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
       ? `Payment milestones are planned against ${i.milestones.plannedAgainst}. Adjust the milestones first.`
       : realisationKind === "addendum"
         ? "Plan the baseline payment milestones so they match BOM before closing this open Funnel with an addendum."
-        : "The billing schedule total doesn’t match BOM. Adjust the payment milestones so they add up.")
+        : "The payment milestones total doesn’t match BOM. Adjust the payment milestones so they add up.")
   }
 
   if (lapsed && i.manageAny) {

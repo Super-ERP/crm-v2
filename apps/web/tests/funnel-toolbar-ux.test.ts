@@ -137,7 +137,6 @@ const sampleFunnelCard: OpportunityListRow = {
   recognizedPercent: "100",
   description: null,
   projectYear: 2028,
-  isIntercompany: false,
   parties: [],
   currency: "MYR",
   status: "open",

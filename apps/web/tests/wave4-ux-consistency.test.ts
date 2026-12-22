@@ -34,11 +34,10 @@ const DETAIL_BODIES = [
   "app/(app)/payment-milestones/payment-milestone-detail-body.tsx",
   "app/(app)/persons/[id]/person-detail-body.tsx",
   "app/(app)/products/product-detail-body.tsx",
-  "app/(app)/projects/[id]/project-detail-body.tsx",
 ]
 
 describe("Wave 4 UX consistency", () => {
-  it("replaces InlineValue, InlineCombobox, and local DraftValue across all 8 detail bodies", () => {
+  it("replaces InlineValue, InlineCombobox, and local DraftValue across all 7 detail bodies", () => {
     for (const rel of DETAIL_BODIES) {
       const source = readFileSync(resolve(process.cwd(), rel), "utf8")
       expect(source, rel).not.toContain("InlineValue")

@@ -128,7 +128,6 @@ const funnel = {
   currency: "MYR",
   amount: null,
   estimatedAmount: null,
-  isIntercompany: false,
   customFields: null,
   projectNatureCode: "WEB",
   projectNatures: ["WEB"],

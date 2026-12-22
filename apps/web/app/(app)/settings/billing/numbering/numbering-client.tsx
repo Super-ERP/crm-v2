@@ -33,21 +33,9 @@ import {
 const numberingSchema = z.object({
   quoteNextNumber: z.coerce.number().int().min(1, "≥ 1"),
   quotePadWidth: z.coerce.number().int().min(1, "1–10").max(10, "1–10"),
-  soNextNumber: z.coerce.number().int().min(1, "≥ 1"),
-  soPadWidth: z.coerce.number().int().min(1, "1–10").max(10, "1–10"),
   projectPadWidth: z.coerce.number().int().min(1, "1–10").max(10, "1–10"),
   /** Empty = no default validity prefill. */
   quoteValidDays: z
-    .string()
-    .trim()
-    .refine(
-      (v) =>
-        v === "" ||
-        (Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 365),
-      "1–365 days"
-    ),
-  /** Empty = built-in default (30 days). */
-  invoiceDueDays: z
     .string()
     .trim()
     .refine(
@@ -72,13 +60,9 @@ function NumberingForm({ settings }: { settings: TenantSettingsView }) {
     defaultValues: {
       quoteNextNumber: settings.quoteNextNumber,
       quotePadWidth: settings.quotePadWidth,
-      soNextNumber: settings.soNextNumber,
-      soPadWidth: settings.soPadWidth,
       projectPadWidth: settings.projectPadWidth,
       quoteValidDays:
         settings.quoteValidDays == null ? "" : String(settings.quoteValidDays),
-      invoiceDueDays:
-        settings.invoiceDueDays == null ? "" : String(settings.invoiceDueDays),
     },
   })
 
@@ -89,14 +73,6 @@ function NumberingForm({ settings }: { settings: TenantSettingsView }) {
     Number(values.quoteNextNumber) || 0,
     Number(values.quotePadWidth) || 1
   )}`
-  // SO numbers mint as {ENTITY}SO-{running} (see nextSoNumber).
-  const soPreview = `${entityCode}SO-${pad(
-    Number(values.soNextNumber) || 0,
-    Number(values.soPadWidth) || 1
-  )}`
-  const soBelowIssued =
-    Number(values.soNextNumber) > 0 &&
-    Number(values.soNextNumber) < settings.soNextNumber
   // Project codes are {YY}-{Entity}-{Account}-{ProjectNature}-{NNN}; the running
   // number (NNN) resets to 1 each year, so the preview always shows the first.
   const projectPreview = `${String(currentYear).slice(-2)}-${entityCode}-ACME-WEB-${pad(
@@ -115,8 +91,6 @@ function NumberingForm({ settings }: { settings: TenantSettingsView }) {
         ...parsed,
         quoteValidDays:
           parsed.quoteValidDays === "" ? null : Number(parsed.quoteValidDays),
-        invoiceDueDays:
-          parsed.invoiceDueDays === "" ? null : Number(parsed.invoiceDueDays),
       })
       if (!res.ok) {
         showActionError(res)
@@ -126,13 +100,9 @@ function NumberingForm({ settings }: { settings: TenantSettingsView }) {
       form.reset({
         quoteNextNumber: updated.quoteNextNumber,
         quotePadWidth: updated.quotePadWidth,
-        soNextNumber: updated.soNextNumber,
-        soPadWidth: updated.soPadWidth,
         projectPadWidth: updated.projectPadWidth,
         quoteValidDays:
           updated.quoteValidDays == null ? "" : String(updated.quoteValidDays),
-        invoiceDueDays:
-          updated.invoiceDueDays == null ? "" : String(updated.invoiceDueDays),
       })
       toast.success("Numbering saved")
     })
@@ -217,89 +187,6 @@ function NumberingForm({ settings }: { settings: TenantSettingsView }) {
                   <FormDescription>
                     Prefills “Valid until” on new quotes. Empty = no prefill.
                   </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            {settings.financeEnabled ? (
-              <FormField
-                control={form.control}
-                name="invoiceDueDays"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Invoice due window (days)</FormLabel>
-                    <FormControl>
-                      <Input
-                        type="number"
-                        min={1}
-                        max={365}
-                        placeholder="30"
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      Prefills the due date on new invoices. Empty = 30.
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-            ) : null}
-          </CardContent>
-        </Card>
-
-        <Card className="hidden">
-          <CardHeader>
-            <CardTitle>Sales-order numbering</CardTitle>
-            <CardDescription>Next sales order: <span className="font-mono">{soPreview}</span></CardDescription>
-          </CardHeader>
-          <CardContent className="grid gap-5 sm:grid-cols-3">
-            <FormField
-              control={form.control}
-              name="soNextNumber"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Next number</FormLabel>
-                  <FormControl>
-                    <Input
-                      type="number"
-                      min={1}
-                      name={field.name}
-                      onBlur={field.onBlur}
-                      ref={field.ref}
-                      value={String(field.value ?? "")}
-                      onChange={(e) => field.onChange(e.target.value)}
-                    />
-                  </FormControl>
-                  {soBelowIssued ? (
-                    <p className="text-sm text-destructive">
-                      Number {settings.soNextNumber - 1} has already been issued.
-                      Saving a value below {settings.soNextNumber} will collide
-                      with existing sales orders.
-                    </p>
-                  ) : null}
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="soPadWidth"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Pad width</FormLabel>
-                  <FormControl>
-                    <Input
-                      type="number"
-                      min={1}
-                      max={10}
-                      name={field.name}
-                      onBlur={field.onBlur}
-                      ref={field.ref}
-                      value={String(field.value ?? "")}
-                      onChange={(e) => field.onChange(e.target.value)}
-                    />
-                  </FormControl>
                   <FormMessage />
                 </FormItem>
               )}

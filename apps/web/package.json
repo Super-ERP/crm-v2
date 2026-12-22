@@ -26,12 +26,15 @@
     "test:unit": "vitest run --project unit --fileParallelism=true",
     "test:db": "sh -c 'pnpm run test:db:isolated; s1=$?; pnpm run test:db:shared; s2=$?; exit $((s1 || s2))'",
     "test:db:isolated": "vitest run --project db-isolated --fileParallelism=true --maxWorkers=4",
-    "test:db:shared": "vitest run --project db-shared --fileParallelism=false"
+    "test:db:shared": "vitest run --project db-shared --fileParallelism=false",
+    "api:sync": "openapi-typescript \"${CRM_BE_OPENAPI_PATH:-/home/jienweng/projects/crm-be/openapi/openapi.json}\" -o lib/api-v2/schema.d.ts",
+    "api:check": "node -e 'import(\"node:child_process\").then(async ({execSync}) => { const fs = await import(\"node:fs\"); const src = process.env.CRM_BE_OPENAPI_PATH || \"/home/jienweng/projects/crm-be/openapi/openapi.json\"; execSync(`pnpm exec openapi-typescript \"${src}\" -o lib/api-v2/.schema.check.d.ts`, {stdio:\"inherit\"}); const a = fs.readFileSync(\"lib/api-v2/schema.d.ts\",\"utf8\"), b = fs.readFileSync(\"lib/api-v2/.schema.check.d.ts\",\"utf8\"); fs.unlinkSync(\"lib/api-v2/.schema.check.d.ts\"); if (a !== b) { console.error(\"api-v2 schema drift!\"); process.exit(1); } console.log(\"api-v2 schema up to date\"); })'"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",
     "@dnd-kit/core": "^6.3.1",
     "@hookform/resolvers": "^5.4.0",
+    "@tanstack/react-query": "^5.108.9",
     "@tanstack/react-table": "^8.21.3",
     "@uiw/react-md-editor": "^4.1.2",
     "better-auth": "1.6.20",
@@ -44,6 +47,7 @@
     "markdown-it-ins": "^4.0.0",
     "next": "16.4.5",
     "nodemailer": "10.6.1",
+    "openapi-fetch": "^0.17.0",
     "postgres": "3.4.9",
     "react": "19.2.4",
     "react-dom": "19.2.4",
@@ -68,6 +72,7 @@
     "esbuild": "^0.28.1",
     "eslint": "^9",
     "eslint-config-next": "16.2.11",
+    "openapi-typescript": "^7.13.0",
     "react-test-renderer": "19.2.4",
     "tailwindcss": "^4",
     "tsx": "^4.22.4",

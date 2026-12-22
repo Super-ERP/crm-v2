@@ -1,6 +1,6 @@
 import type { TableFieldDefinition, TableFieldType } from './types'
 import { MILESTONE_PHASE_OPTIONS } from "@/lib/payment-milestone-lifecycle"
-import { LEAD_STATUS_OPTIONS, MILESTONE_STATUS_OPTIONS, PROJECT_STATUS_OPTIONS } from '@/lib/status-meta'
+import { LEAD_STATUS_OPTIONS, MILESTONE_STATUS_OPTIONS } from '@/lib/status-meta'
 import { QUOTATION_STATUSES } from '@/lib/quotation-transitions'
 
 export type OptionalTableField = Pick<TableFieldDefinition, 'id' | 'label' | 'type'> & { dateOnly?: boolean }
@@ -19,11 +19,7 @@ export const OPTIONAL_TABLE_FIELDS: Record<string, readonly OptionalTableField[]
   quotations: [owner, ...funnel, field('quoteDate', 'Quotation date', 'date', true), currency, ...dates],
   products: [currency, ...dates],
   'product-usage': [field('createdAt', 'Created date', 'date')],
-  projects: [owner, ...funnel, field('quoteNumber', 'Quotation number'), field('startDate', 'Start date', 'date', true), currency, ...dates],
-  'payment-milestones': [field('expectedInvoiceMonth', 'Expected invoice month'), field('expectedInvoiceYear', 'Expected invoice year', 'number'), field('description', 'Description'), field('dueDate', 'Payment due date', 'date', true), ...funnel, field('quotationStatus', 'Quotation → Status', 'enum'), field('customerName', 'Funnel → Customer', 'relation'), owner, field('projectName', 'Delivery project', 'relation'), currency, ...dates],
-  'sales-orders': [field('projectCode', 'Project code'), field('funnelName', 'Funnel', 'relation'), ...funnel, field('quoteNumber', 'Quotation number'), field('reviewedByName', 'Reviewed by', 'relation'), field('reviewedAt', 'Reviewed date', 'date'), field('documentKind', 'Document kind'), field('paymentTerm', 'Payment terms'), ...dates],
-  'finance-sale': [field('dueDate', 'Due date', 'date', true), currency, ...dates],
-  'finance-purchase': [field('dueDate', 'Due date', 'date', true), currency, ...dates],
+  'payment-milestones': [field('expectedInvoiceMonth', 'Expected invoice month'), field('expectedInvoiceYear', 'Expected invoice year', 'number'), field('description', 'Description'), field('dueDate', 'Payment due date', 'date', true), ...funnel, field('quotationStatus', 'Quotation → Status', 'enum'), field('customerName', 'Funnel → Customer', 'relation'), owner, currency, ...dates],
   'account-contacts': [field('country','Country'), ...dates],
   'account-opportunities': [currency],
   'account-pipelines': [field('status','Funnel status','enum'),field('stageCode','Stage code','enum'),currency],
@@ -33,10 +29,7 @@ export const OPTIONAL_TABLE_FIELDS: Record<string, readonly OptionalTableField[]
   'opp-quotations': [currency],
   'opp-products': [currency],
   'funnel-quotes': [currency],
-  'funnel-projects': [field('status','Project status','enum')],
   'funnel-contract': [field('notes','Notes'),currency,...dates],
-  'funnel-costs': [field('poNumber','PO number'),field('contractYear','Contract year','number'),field('notes','Notes'),currency,...dates],
-  'so-finance-docs': [field('dueDate','Due date','date',true),field('docDate','Document date','date',true),currency],
   'team-members': [field('email','Email'),field('status','Membership status','enum')],
   'settings-api-keys': [field('revokedAt','Revoked date','date')],
 }
@@ -52,10 +45,7 @@ export function tableFieldOptions(listKey: string, fieldId: string): TableFieldD
   if (['leads'].includes(listKey)) return LEAD_STATUS_OPTIONS
   if (['funnel','account-pipelines','person-pipelines','opp-funnels'].includes(listKey)) return funnelStatuses
   if (['quotations','account-quotations','opp-quotations','funnel-quotes','code-quotations','product-usage'].includes(listKey)) return quotationStatuses
-  if (['projects','account-projects','person-projects','funnel-projects','code-projects'].includes(listKey)) return PROJECT_STATUS_OPTIONS
-  if (['payment-milestones','so-milestones','funnel-milestones','project-milestones'].includes(listKey)) return MILESTONE_STATUS_OPTIONS
+  if (['payment-milestones','funnel-milestones'].includes(listKey)) return MILESTONE_STATUS_OPTIONS
   if (listKey === 'team-members') return choices(['active','invited','disabled'])
-  if (listKey === 'sales-orders') return choices(['submitted','approved','rejected','void'])
-  if (['finance-sale','finance-purchase','so-finance-docs'].includes(listKey)) return choices(['draft','issued','settled','cancelled'])
   return undefined
 }

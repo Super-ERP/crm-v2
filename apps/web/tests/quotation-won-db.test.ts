@@ -179,7 +179,7 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
 
   it("refuses a mismatched billing schedule", async () => {
     const { funnel, quote } = await makeFunnel({ stage: s4a, code: `ACME-${randomUUID().slice(0, 6)}`, milestone: 90 })
-    await expect(mark(repCtx, input(quote))).rejects.toThrow("billing schedule total doesn’t match")
+    await expect(mark(repCtx, input(quote))).rejects.toThrow("payment milestones total doesn’t match")
     expect((await quoteRow(quote)).status).toBe("approved")
     expect((await funnelRow(funnel)).current_stage_id).toBe(s4a)
     expect(await pg`select id from attachments where attachable_id=${quote}`).toHaveLength(0)
@@ -585,18 +585,6 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
     const result = await undo(saCtx, quote)
     expect(result).toMatchObject({ status: "approved", funnelReopened: true })
     expect(await funnelRow(funnel)).toMatchObject({ status: "open", current_stage_id: s4a })
-  })
-
-  it("is blocked when a Project is linked", async () => {
-    const { funnel, quote } = await makeFunnel({ stage: s4a, code: `ACME-${randomUUID().slice(0, 6)}` })
-    await mark(repCtx, input(quote))
-    const project = randomUUID()
-    await pg`insert into projects(id,tenant_id,project_code,name,account_id,funnel_id) values(${project},${tenant},${`P-${project.slice(0, 8)}`},'Proj',${account},${funnel})`
-    await expect(undo(saCtx, quote)).rejects.toThrow("Void that Project first")
-    await pg`update projects set deleted_at=now() where id=${project}`
-    await pg`insert into projects(id,tenant_id,project_code,name,account_id,quotation_id) values(${randomUUID()},${tenant},${`P-${randomUUID().slice(0, 8)}`},'Proj2',${account},${quote})`
-    await expect(undo(saCtx, quote)).rejects.toThrow("Void that Project first")
-    expect((await quoteRow(quote)).status).toBe("won")
   })
 
   it("is blocked when a milestone is invoiced", async () => {
