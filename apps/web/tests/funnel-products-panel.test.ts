@@ -231,9 +231,9 @@ describe("FunnelProductsPanel direct UX", () => {
     // Resolved product name & category badge
     expect(html).toContain("Coaching - Business Intelligence")
     expect(html).toContain(">Coaching<")
-    // Read-only catalog UOM comes from catalog product ("Day"), with no input for row-1
-    expect(html).toContain('data-bom-uom-readonly="true"')
-    expect(html).toContain(">Day<")
+    // Catalog row hides UOM field box and shows unit in Qty label
+    expect(html).toContain("Qty (Day)")
+    expect(html).not.toContain('data-bom-uom-readonly="true"')
     expect(html).not.toContain('id="bom-uom-row-1"')
     // Custom row keeps editable UOM input
     expect(html).toContain('id="bom-uom-row-2"')

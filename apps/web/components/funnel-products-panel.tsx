@@ -480,11 +480,6 @@ export function FunnelProductsPanel({
     }
   }
 
-  const pricingGridClass = cn(
-    "grid grid-cols-2 gap-2",
-    hasSubaccounts ? "sm:grid-cols-5" : "sm:grid-cols-4"
-  )
-
   const filteredDraftEntries = draft
     .map((row, index) => ({ row, index }))
     .filter(({ row }) => matchesBomFilter(row))
@@ -863,13 +858,24 @@ export function FunnelProductsPanel({
                     </div>
 
                     {/* Row 2: Pricing & classification strip */}
-                    <div className={cn("sm:pl-7.5", pricingGridClass)}>
+                    <div
+                      className={cn(
+                        "grid grid-cols-2 gap-2 sm:pl-7.5",
+                        row.productId
+                          ? hasSubaccounts
+                            ? "sm:grid-cols-4"
+                            : "sm:grid-cols-3"
+                          : hasSubaccounts
+                            ? "sm:grid-cols-5"
+                            : "sm:grid-cols-4"
+                      )}
+                    >
                       <div className="grid gap-1">
                         <label
                           htmlFor={`bom-qty-${row.localKey}`}
                           className="text-[11px] text-muted-foreground"
                         >
-                          Qty
+                          {catalogUom ? `Qty (${catalogUom})` : "Qty"}
                         </label>
                         <Input
                           id={`bom-qty-${row.localKey}`}
@@ -924,22 +930,14 @@ export function FunnelProductsPanel({
                         />
                       </div>
 
-                      <div className="grid gap-1">
-                        <label
-                          htmlFor={row.productId ? undefined : `bom-uom-${row.localKey}`}
-                          className="text-[11px] text-muted-foreground"
-                        >
-                          UOM
-                        </label>
-                        {row.productId ? (
-                          <div
-                            data-bom-uom-readonly="true"
-                            title="Inherited from product catalog"
-                            className="flex h-8 items-center rounded-md border border-dashed bg-muted/30 px-2.5 text-xs text-muted-foreground"
+                      {!row.productId ? (
+                        <div className="grid gap-1">
+                          <label
+                            htmlFor={`bom-uom-${row.localKey}`}
+                            className="text-[11px] text-muted-foreground"
                           >
-                            {catalogUom || "—"}
-                          </div>
-                        ) : (
+                            UOM
+                          </label>
                           <Input
                             id={`bom-uom-${row.localKey}`}
                             className="h-8 text-xs"
@@ -949,8 +947,8 @@ export function FunnelProductsPanel({
                             }
                             placeholder="Unit"
                           />
-                        )}
-                      </div>
+                        </div>
+                      ) : null}
 
                       {hasSubaccounts ? (
                         <div className="grid gap-1">
