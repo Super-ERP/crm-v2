@@ -66,6 +66,11 @@ export function OpportunityAnalysis({
   opportunity,
   contact,
   contactCanView = false,
+  ownerContact,
+  ownerContactCanView = false,
+  showOpportunityOwner = false,
+  headerNotice,
+  headerActions,
   contactOptions,
   canEdit,
   onSave,
@@ -73,6 +78,11 @@ export function OpportunityAnalysis({
   opportunity: Opportunity
   contact?: OpportunityContainerDetail["powerSponsorContact"]
   contactCanView?: boolean
+  ownerContact?: OpportunityContainerDetail["ownerContact"]
+  ownerContactCanView?: boolean
+  showOpportunityOwner?: boolean
+  headerNotice?: React.ReactNode
+  headerActions?: React.ReactNode
   contactOptions: { value: string; label: string }[]
   canEdit: boolean
   onSave: (patch: OpportunityContainerUpdateInput) => Promise<void>
@@ -83,9 +93,66 @@ export function OpportunityAnalysis({
   ) : (
     "—"
   )
+  const ownerContactDisplay = ownerContact ? (
+    <>
+      <RecordReference href={`/persons/${ownerContact.id}`} label={ownerContact.name} available={ownerContactCanView} />
+      {ownerContact.designation ? (
+        <span className="text-muted-foreground"> · {ownerContact.designation}</span>
+      ) : null}
+    </>
+  ) : (
+    "—"
+  )
 
   return (
     <div className="grid gap-5">
+      {headerNotice || headerActions ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+          {headerNotice ? (
+            <div className="text-xs text-muted-foreground">{headerNotice}</div>
+          ) : (
+            <div />
+          )}
+          {headerActions ? (
+            <div className="flex flex-wrap items-center gap-2">{headerActions}</div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {showOpportunityOwner ? (
+        <AnalysisSection title="Opportunity Owner">
+          <AnalysisRow label="Opportunity Owner Contact">
+            {canEdit ? (
+              <Combobox
+                value={o.ownerContactId ?? ""}
+                options={contactOptions}
+                onChange={(next) => onSave({ ownerContactId: next || null })}
+                placeholder="Optional"
+                searchPlaceholder="Search contacts…"
+                emptyMessage="No contacts for this account."
+                aria-label="Opportunity owner contact"
+              />
+            ) : (
+              ownerContactDisplay
+            )}
+          </AnalysisRow>
+          <AnalysisRow label="Opportunity Owner Budget Limit">
+            {canEdit ? (
+              <Input
+                aria-label="opportunity owner budget limit"
+                type="number"
+                value={o.ownerBudgetLimit ?? ""}
+                onChange={(event) => void onSave({ ownerBudgetLimit: event.target.value || null })}
+              />
+            ) : o.ownerBudgetLimit === null ? (
+              "Not set"
+            ) : (
+              formatMoney(o.ownerBudgetLimit, o.currency)
+            )}
+          </AnalysisRow>
+        </AnalysisSection>
+      ) : null}
+
       <AnalysisSection title="1-P: Power Sponsor (PS)">
         <AnalysisRow label="Power Sponsor Contact">
           {canEdit ? (
@@ -145,6 +212,18 @@ export function OpportunityAnalysis({
       </AnalysisSection>
 
       <AnalysisSection title="5-C: Control">
+        <AnalysisRow label="Control">
+          {canEdit ? (
+            <Input
+              aria-label="control"
+              type="text"
+              value={o.control ?? ""}
+              onChange={(event) => void onSave({ control: event.target.value || null })}
+            />
+          ) : (
+            o.control || "—"
+          )}
+        </AnalysisRow>
         <AnalysisRow label="Estimated Budget">
           {canEdit ? (
             <Input aria-label="estimated budget" type="number" value={o.estimatedBudget ?? ""} onChange={event => void onSave({ estimatedBudget: event.target.value || null })} />

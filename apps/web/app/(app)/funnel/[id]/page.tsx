@@ -212,7 +212,7 @@ export default async function OpportunityDetailPage({
     ? `/approvals?tab=${pendingApproval.requesterMemberId === ctx.memberId ? "mine" : "incoming"}&kind=stage&id=${pendingApproval.id}`
     : "/approvals"
   const links = await pageLinkAccess({
-    person: [container?.powerSponsorContactId, opp.primaryPersonId],
+    person: [container?.powerSponsorContactId, container?.ownerContactId, opp.primaryPersonId],
     product: relatedProducts.map((row) => row.productId),
     quotation: relatedProducts.map((row) => row.quotationId),
     account: [opp.accountId, ...relatedProducts.map((row) => row.accountId)],
@@ -445,6 +445,11 @@ export default async function OpportunityDetailPage({
                 <ProjectCodeLink code={opp.projectCode || detail.container?.projectCode} />
               ) : null}
               {ownerName ? <span>Owner: {ownerName}</span> : null}
+              {opp.purchaseOrderNumber?.trim() ? (
+                <span>
+                  PO: <span className="font-mono text-foreground/90">{opp.purchaseOrderNumber}</span>
+                </span>
+              ) : null}
             </>
           }
           actions={workflowActions}

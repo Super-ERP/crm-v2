@@ -52,10 +52,25 @@ import type { Option, ProductOption } from "@/lib/lookups"
 import {
   formatCustomFieldValue,
   groupCustomFields,
+  OPPORTUNITY_STAGE_FIELD_KEYS,
   requirementsFromKeys,
   type StageGate,
   type CustomFunnelField,
 } from "@/lib/stage-gate"
+
+const PROCUREMENT_FIELD_KEYS = new Set([
+  "procurementStage",
+  "negotiationDone",
+  "negotiationDate",
+  "expectedInvoice",
+])
+
+const AWARD_FIELD_KEYS = new Set([
+  "awardDate",
+  "purchaseOrderNumber",
+  "contract",
+  "projectYear",
+])
 import { StagePath } from "../stage-path"
 import { CostsPanel } from "./costs-panel"
 import { ContractPanel } from "./contract-panel"
@@ -409,6 +424,16 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     () => stageKind === "WON" || Number(stageProbability) >= 75
   )
   const showProcurement = procurementOpen || editor.editing
+  const awardFilledCount = [
+    Boolean(awardDate),
+    Boolean(purchaseOrderNumber),
+    Boolean(contract),
+    projectYear != null,
+  ].filter(Boolean).length
+  const [awardOpen, setAwardOpen] = React.useState(
+    () => stageKind === "WON" || Number(stageProbability) >= 75 || awardFilledCount > 0
+  )
+  const showAward = awardOpen || editor.editing
   const revalidate = `/funnel/${funnelId}`
 
   // Recognized Amount = deal value × Recognized % (the tenant's cut). BOM
@@ -624,6 +649,15 @@ export function FunnelDetailBody(props: FunnelDetailData) {
   const missingRequirements = stageRequirements.filter((req) => !req.ok)
   const missingFieldRequirements = missingRequirements.filter(
     (req) => req.key !== "quote"
+  )
+  const hasMissingProcurement = missingFieldRequirements.some((req) =>
+    PROCUREMENT_FIELD_KEYS.has(req.key)
+  )
+  const hasMissingAward = missingFieldRequirements.some((req) =>
+    AWARD_FIELD_KEYS.has(req.key)
+  )
+  const hasMissingQualification = missingFieldRequirements.some((req) =>
+    OPPORTUNITY_STAGE_FIELD_KEYS.has(req.key)
   )
   const metCount = stageRequirements.length - missingRequirements.length
   const customFieldByKey = new Map(customFieldDefs.map((field) => [field.key, field]))
@@ -1334,7 +1368,12 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   Procurement &amp; Commit
                 </span>
                 {!showProcurement ? (
-                  <span className="text-xs font-normal text-muted-foreground">
+                  <span className="flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
+                    {hasMissingProcurement ? (
+                      <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning">
+                        Needed next
+                      </span>
+                    ) : null}
                     {procurementFilledCount}/4 filled
                   </span>
                 ) : null}
@@ -1453,6 +1492,94 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                 )
               )}
             </FieldRow>
+                </>
+              ) : null}
+            </div>
+
+            <Separator />
+
+            <div className="grid gap-3">
+              <button
+                type="button"
+                id="award-closing"
+                aria-expanded={showAward}
+                onClick={() => setAwardOpen((open) => !open)}
+                className="flex w-full items-center justify-between gap-2 text-left text-sm font-semibold hover:text-foreground/80"
+              >
+                <span className="flex items-center gap-1.5">
+                  <ChevronDown
+                    className={cn(
+                      "size-4 shrink-0 text-muted-foreground transition-transform",
+                      !showAward && "-rotate-90"
+                    )}
+                    aria-hidden
+                  />
+                  Award &amp; Closing
+                </span>
+                {!showAward ? (
+                  <span className="flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
+                    {hasMissingAward ? (
+                      <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning">
+                        Needed next
+                      </span>
+                    ) : null}
+                    {awardFilledCount}/4 filled
+                  </span>
+                ) : null}
+              </button>
+              {showAward ? (
+                <>
+                  <FieldRow label="Award Date">
+                    {canDirectEdit ? (
+                      <DraftField
+                        value={awardDate ?? ""}
+                        type="date"
+                        label="award date"
+                        commitMode={editor.editing ? "change" : "blur"}
+                        onChange={(next) => { void saveFieldDirect({ awardDate: next || null }) }}
+                      />
+                    ) : (
+                      formatDate(awardDate)
+                    )}
+                  </FieldRow>
+                  <FieldRow label="Purchase Order Number">
+                    {canDirectEdit ? (
+                      <DraftField
+                        value={purchaseOrderNumber ?? ""}
+                        label="purchase order number"
+                        commitMode={editor.editing ? "change" : "blur"}
+                        onChange={(next) => { void saveFieldDirect({ purchaseOrderNumber: next || null }) }}
+                      />
+                    ) : (
+                      purchaseOrderNumber || "—"
+                    )}
+                  </FieldRow>
+                  <FieldRow label="Contract">
+                    {canDirectEdit ? (
+                      <DraftField
+                        value={contract ?? ""}
+                        label="contract"
+                        commitMode={editor.editing ? "change" : "blur"}
+                        onChange={(next) => { void saveFieldDirect({ contract: next || null }) }}
+                      />
+                    ) : (
+                      contract || "—"
+                    )}
+                  </FieldRow>
+                  <FieldRow label="Project / License Year">
+                    {canDirectEdit ? (
+                      <DraftField
+                        value={projectYear == null ? "" : String(projectYear)}
+                        type="number"
+                        step="1"
+                        label="project / license year"
+                        commitMode={editor.editing ? "change" : "blur"}
+                        onChange={(next) => { void saveFieldDirect({ projectYear: next ? Number(next) : null }) }}
+                      />
+                    ) : (
+                      projectYear ?? "—"
+                    )}
+                  </FieldRow>
                 </>
               ) : null}
             </div>
@@ -1592,6 +1719,8 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                               setTab("milestones")
                               tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
                             } else {
+                              if (PROCUREMENT_FIELD_KEYS.has(req.key)) setProcurementOpen(true)
+                              if (AWARD_FIELD_KEYS.has(req.key)) setAwardOpen(true)
                               setQuickFillOpen(true)
                             }
                           }}
@@ -1637,7 +1766,16 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   <CountTab value="milestones" count={milestones.length}>Payment Milestones</CountTab>
                 ) : null}
                 {availableTabs.includes("qualification") ? (
-                  <CountTab value="qualification">Qualification</CountTab>
+                  <CountTab value="qualification">
+                    Qualification
+                    {hasMissingQualification ? (
+                      <span
+                        className="ml-1.5 inline-block size-1.5 rounded-full bg-warning"
+                        title="Missing fields for next stage"
+                        aria-label="Missing fields for next stage"
+                      />
+                    ) : null}
+                  </CountTab>
                 ) : null}
                 {availableTabs.includes("projects") ? (
                   <CountTab value="projects" count={projects.length}>
@@ -1785,6 +1923,52 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                         : null
                     }
                     contactCanView={canOpenRecord(props.links, "person", container.powerSponsorContactId)}
+                    ownerContact={
+                      ownerContact
+                        ? {
+                            id: ownerContact.id,
+                            name: ownerContact.name,
+                            designation: ownerContact.designation,
+                          }
+                        : null
+                    }
+                    ownerContactCanView={canOpenRecord(props.links, "person", container.ownerContactId)}
+                    showOpportunityOwner
+                    headerNotice="Shared with parent Opportunity"
+                    headerActions={
+                      props.canEdit ? (
+                        editor.editing ? (
+                          <>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={editor.cancel}
+                              disabled={editor.saving}
+                            >
+                              Cancel
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={editor.save}
+                              disabled={editor.saving}
+                            >
+                              {editor.saving ? "Saving…" : "Save changes"}
+                            </Button>
+                          </>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={editor.start}
+                          >
+                            Edit
+                          </Button>
+                        )
+                      ) : undefined
+                    }
                     contactOptions={contactOptions}
                     canEdit={canEdit}
                     onSave={async (patch) => {
