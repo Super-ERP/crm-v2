@@ -51,6 +51,44 @@ export async function requireManagerApprover(tx: Tx, memberId: string, permissio
   return approver
 }
 
+export async function findActiveApproverMember(tx: Tx, memberId: string, permission: string): Promise<string | null> {
+  const rows = await tx.execute<{ memberId: string }>(sql`
+    SELECT profile.member_id AS "memberId"
+    FROM membership_profiles profile
+    WHERE profile.member_id = ${memberId} AND profile.status = 'active' AND EXISTS (
+      SELECT 1 FROM role_permissions rp
+      JOIN permissions perm ON perm.id = rp.permission_id
+      WHERE perm.key = ${permission} AND rp.role_id IN (
+        SELECT mr.role_id FROM member_roles mr WHERE mr.member_id = profile.member_id
+        UNION ALL
+        SELECT profile.role_id WHERE NOT EXISTS (
+          SELECT 1 FROM member_roles mr WHERE mr.member_id = profile.member_id
+        )
+      )
+    )
+    LIMIT 1
+  `)
+  return rows[0]?.memberId ?? null
+}
+
+/** Shared stage/owner-fallback approver resolution used by stage moves and inbox routing. */
+export async function resolveApprover(
+  tx: Tx,
+  requesterMemberId: string,
+  permission: string,
+  opts?: { funnelOwnerMemberId?: string | null; allowOwnerFallback?: boolean }
+): Promise<string | null> {
+  const direct = await findManagerApprover(tx, requesterMemberId, permission)
+  if (direct) return direct
+  if (opts?.allowOwnerFallback && opts.funnelOwnerMemberId && opts.funnelOwnerMemberId !== requesterMemberId) {
+    const ownerManager = await findManagerApprover(tx, opts.funnelOwnerMemberId, permission)
+    if (ownerManager && ownerManager !== requesterMemberId) return ownerManager
+    const ownerSelf = await findActiveApproverMember(tx, opts.funnelOwnerMemberId, permission)
+    if (ownerSelf) return ownerSelf
+  }
+  return null
+}
+
 /** Only active approvers at the top of their reporting line may act directly.
  * A missing/ineligible superior is a configuration error, not a bypass.
  * Platform superadmins retain the existing operational override.

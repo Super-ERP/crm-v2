@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { MoreHorizontal } from 'lucide-react'
@@ -14,7 +15,7 @@ import { VOID_ENTITY_LABELS, type VoidTarget,type VoidImpact,type VoidRecord } f
 import type { RelatedVoidCursor } from '@/server/services/related-void-records'
 
 export function VoidImpactDetails({impact}:{impact:VoidImpact}) {
- return <div className="grid gap-3 text-sm"><p className="font-medium">{impact.target.label}</p>{impact.target.amount&&impact.target.currency?<p>{impact.target.amount} {impact.target.currency}</p>:null}<ul className="list-disc space-y-1 pl-5">{impact.effects.map(effect=><li key={effect}>{effect}</li>)}</ul>{impact.blockers.length?<div className="rounded-md border p-3"><p className="font-medium">Resolve before approval</p><ul className="list-disc space-y-1 pl-5">{impact.blockers.map((blocker,index)=><li key={`${blocker.code}-${index}`}>{blocker.message}</li>)}</ul></div>:null}</div>
+ return <div className="grid gap-3 text-sm"><p className="font-medium">{impact.target.label}</p>{impact.target.amount&&impact.target.currency?<p>{impact.target.amount} {impact.target.currency}</p>:null}<ul className="list-disc space-y-1 pl-5">{impact.effects.map(effect=><li key={effect}>{effect}</li>)}</ul>{impact.blockers.length?<div className="rounded-md border border-destructive/30 bg-destructive/5 p-3"><p className="font-medium text-destructive">Resolve before voiding</p><ul className="mt-1 space-y-2 pl-0">{impact.blockers.map((blocker,index)=><li key={`${blocker.code}-${index}`} className="grid gap-1"><span>{blocker.message}</span>{blocker.records?.length?<span className="flex flex-wrap gap-1.5">{blocker.records.map(rec=>rec.href?<Link key={`${rec.type}-${rec.id}`} href={rec.href} className="rounded border bg-background px-2 py-0.5 text-xs font-medium text-foreground hover:underline">{rec.label} ↗</Link>:<span key={`${rec.type}-${rec.id}`} className="rounded border bg-background px-2 py-0.5 text-xs">{rec.label}</span>)}{blocker.moreCount?<span className="self-center text-xs text-muted-foreground">+{blocker.moreCount} more</span>:null}</span>:null}</li>)}</ul></div>:null}</div>
 }
 
 /** Record-local More menu. The same reviewed Void dialog handles every target. */
@@ -59,12 +60,13 @@ export function RecordVoidButton({target,allowVoid=true,allowRelated=target.type
  }
  async function submit(event:React.FormEvent) {
   event.preventDefault()
-  if(!impact||busy)return
+  if(!impact||busy||impact.blockers.length>0)return
   setBusy(true);setError('')
   try {
    const result=await submitRecordVoid({target:dialogTarget,reason,fingerprint:impact.fingerprint})
    if(!result.ok){setError(result.error);return}
-   toast.success('Void request sent for review');setOpen(false);router.push('/approvals?tab=mine');router.refresh()
+   if(result.data.completedDirectly){toast.success('Record voided');setOpen(false);router.refresh()}
+   else{toast.success('Void request sent for review');setOpen(false);router.push('/approvals?tab=mine');router.refresh()}
   }catch{setError('Could not submit the request. Reopen to refresh the impact and try again.')}
   finally{setBusy(false)}
  }
@@ -86,7 +88,7 @@ export function RecordVoidButton({target,allowVoid=true,allowRelated=target.type
      <div className="grid gap-2"><Label htmlFor={`${id}-reason`} required>Reason</Label><Textarea id={`${id}-reason`} required value={reason} maxLength={1000} disabled={busy} onChange={event=>setReason(event.target.value)}/></div>
      {error?<p role="alert" className="text-sm text-destructive">{error}</p>:null}
     </form>
-    <DialogFooter><Button variant="outline" disabled={busy} onClick={()=>setOpen(false)}>Cancel</Button><Button type="submit" variant="destructive" form={id} disabled={busy||loading||!impact||!reason.trim()}>{busy?'Submitting…':'Submit request'}</Button></DialogFooter>
+    <DialogFooter><Button variant="outline" disabled={busy} onClick={()=>setOpen(false)}>Cancel</Button><Button type="submit" variant="destructive" form={id} disabled={busy||loading||!impact||impact.blockers.length>0||!reason.trim()}>{busy?'Submitting…':'Submit request'}</Button></DialogFooter>
    </DialogContent>
   </Dialog>
   <Dialog open={relatedOpen} onOpenChange={setRelatedOpen}>

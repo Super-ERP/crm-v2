@@ -69,6 +69,7 @@ export function validateConversionInput(input: LeadConversionInput, accountRevie
 }
 
 export type LeadConversionReview = {
+  existingAccountId?: string | null
   newAccount?: LeadConversionInput["newAccount"]
   parentAccountId?: string | null
   accountCode?: string
@@ -82,6 +83,15 @@ export function normalizeRegistrationNumber(value?: string | null): string {
 }
 
 export function validateConversionReview(input: LeadConversionInput, review?: LeadConversionReview): LeadConversionInput {
+  if (review?.existingAccountId) {
+    return {
+      ...input,
+      accountMode: "existing",
+      existingAccountId: review.existingAccountId,
+      parentAccountId: null,
+      newAccount: null,
+    }
+  }
   if (input.existingAccountId) return input
   const code = (review?.accountCode ?? "").trim().toUpperCase()
   if (!/^[A-Z0-9]{2,6}$/.test(code)) throw new Error("A company code (2–6 letters/digits) is required for the new account")

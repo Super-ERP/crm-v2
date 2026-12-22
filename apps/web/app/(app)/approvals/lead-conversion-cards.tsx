@@ -37,7 +37,8 @@ function ConversionDecision({ row, decision, unavailable = false }: { row: LeadC
   const [accountCode, setAccountCode] = React.useState("")
   const [pending, startTransition] = React.useTransition()
   const accountReview = !row.accountConfirmedBy
-  const needsNewAccount = accountReview && !row.inputSnapshot.existingAccountId
+  const [existingAccountId, setExistingAccountId] = React.useState<string>(row.inputSnapshot.existingAccountId ?? "")
+  const needsNewAccount = accountReview && !existingAccountId
   const [selectedParentId, setSelectedParentId] = React.useState<string>(row.inputSnapshot.parentAccountId ?? "")
   const [parentOptions, setParentOptions] = React.useState<{ id: string; name: string }[]>(() =>
     row.inputSnapshot.parentAccountId && row.parentAccountName
@@ -46,7 +47,7 @@ function ConversionDecision({ row, decision, unavailable = false }: { row: LeadC
   )
   const parentAccountId = selectedParentId || null
   React.useEffect(() => {
-    if (!open || !needsNewAccount || typeof listConversionParentOptionsAction !== "function") return
+    if (!open || !accountReview || typeof listConversionParentOptionsAction !== "function") return
     let active = true
     listConversionParentOptionsAction()
       .then((rows) => {
@@ -56,7 +57,7 @@ function ConversionDecision({ row, decision, unavailable = false }: { row: LeadC
     return () => {
       active = false
     }
-  }, [open, needsNewAccount])
+  }, [open, accountReview])
   const [newType, setNewType] = React.useState<"client" | "reseller">(row.inputSnapshot.newAccount?.accountType ?? "client")
   const [registrationNumber, setRegistrationNumber] = React.useState(row.inputSnapshot.newAccount?.registrationNumber ?? "")
   const [newPhone, setNewPhone] = React.useState(row.inputSnapshot.newAccount?.phone ?? "")
@@ -86,7 +87,9 @@ function ConversionDecision({ row, decision, unavailable = false }: { row: LeadC
           row.id,
           decision === "approved" && accountReview ? "confirmed" : decision,
           reason,
-          { accountCode, parentAccountId, newAccount: { accountType: newType, registrationNumber, phone: newPhone, address: addr } }
+          existingAccountId && !row.inputSnapshot.existingAccountId
+            ? { existingAccountId }
+            : { accountCode, parentAccountId, newAccount: { accountType: newType, registrationNumber, phone: newPhone, address: addr } }
         )
         if (!result.ok) { showActionError(result); return }
         toast.success(decision === "approved" ? (accountReview ? "Account confirmed. Sent to Sales Manager." : "Lead converted") : decision === "rejected" ? "Conversion rejected" : "Conversion request cancelled")
@@ -111,6 +114,22 @@ function ConversionDecision({ row, decision, unavailable = false }: { row: LeadC
                 : "Existing account"} — {row.accountName || row.companyName || row.leadName}
             </p>
           </div>
+          {accountReview && !row.inputSnapshot.existingAccountId && parentOptions.length > 0 ? (
+            <div className="grid gap-2">
+              <Label htmlFor={`review-existing-${row.id}`}>Use existing account instead (if duplicate SSM / company)</Label>
+              <Combobox
+                id={`review-existing-${row.id}`}
+                value={existingAccountId || STANDALONE_PARENT}
+                onChange={(v) => setExistingAccountId(v && v !== STANDALONE_PARENT ? v : "")}
+                options={[
+                  { value: STANDALONE_PARENT, label: "Create new account" },
+                  ...parentOptions.map((p) => ({ value: p.id, label: p.name })),
+                ]}
+                placeholder="Create new account"
+                searchPlaceholder="Search existing accounts…"
+              />
+            </div>
+          ) : null}
           {needsNewAccount && parentOptions.length > 0 ? (
             <div className="grid gap-2">
               <Label htmlFor={`review-parent-${row.id}`}>Parent account (subaccount classification)</Label>

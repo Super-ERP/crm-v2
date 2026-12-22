@@ -22,6 +22,8 @@ import {
 import { pageLinkAccess } from "@/server/services/record-link-access"
 import { QuotationForm } from "../quotation-form"
 import { pendingWonRequestFor } from "@/server/services/quotation-won"
+import { getPendingReversalFor } from "@/server/services/reversal-requests"
+import { canManageAllRecords } from "@/lib/access-scope"
 
 async function getTaxInclusive(): Promise<boolean> {
   return withTenant(PERMISSIONS.QUOTATION_VIEW, async (tx, ctx) => {
@@ -138,6 +140,7 @@ export default async function QuotationDetailPage({
         .filter((q) => q.id !== id && q.status === "approved" && q.bomSupersededAt === null)
         .map((q) => ({ id: q.id, quoteNumber: q.quoteNumber }))
       const pendingWon = await pendingWonRequestFor(tx, tctx.tenantId, id)
+      const pendingUndoWon = await getPendingReversalFor(tx, tctx.tenantId, "undo_won", id)
       return {
         funnelCurrency: funnel?.currency ?? null,
         funnelStatus: funnel?.status ?? null,
@@ -148,6 +151,23 @@ export default async function QuotationDetailPage({
         swapCandidates,
         newerQuote: newerQuote ? { id: newerQuote.id, quoteNumber: newerQuote.quoteNumber } : null,
         pendingWonRequest: !!pendingWon,
+        pendingWonRequestInfo: pendingWon
+          ? {
+              id: pendingWon.id,
+              requesterMemberId: pendingWon.requesterMemberId,
+              canApprove:
+                tctx.isSuperadmin ||
+                (tctx.can(PERMISSIONS.STAGE_ADVANCE_APPROVE) &&
+                  tctx.memberId !== pendingWon.requesterMemberId),
+              canCancel:
+                tctx.isSuperadmin ||
+                canManageAllRecords(tctx) ||
+                tctx.memberId === pendingWon.requesterMemberId,
+            }
+          : null,
+        pendingUndoWonRequest: pendingUndoWon
+          ? { id: pendingUndoWon.id, reason: pendingUndoWon.reason }
+          : null,
       }
     }),
     ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW)
@@ -219,6 +239,8 @@ export default async function QuotationDetailPage({
           funnelCurrency={funnelMeta.funnelCurrency}
           funnelStatus={funnelMeta.funnelStatus}
           pendingWonRequest={funnelMeta.pendingWonRequest}
+          pendingWonRequestInfo={funnelMeta.pendingWonRequestInfo}
+          pendingUndoWonRequest={funnelMeta.pendingUndoWonRequest}
           billingSchedule={
             schedule ? (
               <QuotationBillingSchedule

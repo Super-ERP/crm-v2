@@ -47,6 +47,7 @@ import {
   updateFunnelMilestone,
   type PaymentMilestoneDetail,
 } from "./actions"
+import { requestReversalAction } from "@/app/(app)/approvals/reversal-actions"
 
 /** Planning-only milestone detail. Finance documents are intentionally absent. */
 export function PaymentMilestoneDetailBody({
@@ -102,6 +103,8 @@ export function PaymentMilestoneDetailBody({
   const [markInvoicedOpen, setMarkInvoicedOpen] = React.useState(false)
   const [revertOpen, setRevertOpen] = React.useState(false)
   const [revertReason, setRevertReason] = React.useState("")
+  const [requestRevertOpen, setRequestRevertOpen] = React.useState(false)
+  const [requestRevertReason, setRequestRevertReason] = React.useState("")
   const canRevert =
     canManage &&
     canRevertInvoicedMilestone({
@@ -109,6 +112,11 @@ export function PaymentMilestoneDetailBody({
       hasActiveFinanceDocs: !!milestone.hasFinanceHistory,
       canReverse: resolvedCanReverse,
     })
+  const canRequestRevert =
+    canManage &&
+    !canRevert &&
+    milestone.status === "invoiced" &&
+    !milestone.hasFinanceHistory
   const historyLocked = milestone.status === "invoiced" || !!milestone.hasFinanceHistory
   const editable = canManage && !historyLocked
   const canEditPeriod = canManage && editor.editing
@@ -288,6 +296,70 @@ export function PaymentMilestoneDetailBody({
                       }}
                     >
                       {pending ? "Undoing…" : "Undo invoiced"}
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            ) : null}
+            {canRequestRevert ? (
+              <AlertDialog open={requestRevertOpen} onOpenChange={setRequestRevertOpen}>
+                <AlertDialogTrigger
+                  render={
+                    <Button variant="outline" className="mt-4" disabled={pending || editor.editing}>
+                      Request undo invoiced
+                    </Button>
+                  }
+                />
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Request undo invoiced?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      Sends a reversal request to an authorised financial reviewer in Approvals. Nothing changes until approved.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <div className="grid gap-2">
+                    <Label htmlFor={`request-revert-reason-${milestone.id}`} required>
+                      Reason for reversal
+                    </Label>
+                    <Textarea
+                      id={`request-revert-reason-${milestone.id}`}
+                      value={requestRevertReason}
+                      onChange={(e) => setRequestRevertReason(e.target.value)}
+                      placeholder="Why should this invoiced milestone be reverted?"
+                      maxLength={2000}
+                      rows={3}
+                      disabled={pending}
+                    />
+                  </div>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel disabled={pending}>Back</AlertDialogCancel>
+                    <AlertDialogAction
+                      variant="destructive"
+                      disabled={pending || requestRevertReason.trim().length < 3}
+                      onClick={(e) => {
+                        e.preventDefault()
+                        startTransition(async () => {
+                          const res = await requestReversalAction({
+                            kind: "revert_invoiced",
+                            entityId: milestone.id,
+                            reason: requestRevertReason.trim(),
+                          })
+                          if (!res.ok) {
+                            showActionError(res)
+                            return
+                          }
+                          toast.success(
+                            res.data.completedDirectly
+                              ? "Milestone is no longer marked invoiced"
+                              : "Reversal request sent for approval"
+                          )
+                          setRequestRevertOpen(false)
+                          setRequestRevertReason("")
+                          router.refresh()
+                        })
+                      }}
+                    >
+                      {pending ? "Submitting…" : "Submit request"}
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </AlertDialogContent>

@@ -15,7 +15,7 @@ export type FunnelCreationApprovalRow = ApprovalQueueMeta & {
   estimatedAmount: string | null; currency: string | null; expectedCloseDate: string | null
   description: string | null; status: string; funnelId: string | null
   requesterName: string | null; approverName: string | null
-  requestedAt: string | null; decidedAt: string | null; rejectionReason: string | null; canCancel: boolean
+  requestedAt: string | null; decidedAt: string | null; rejectionReason: string | null; canApprove: boolean; canCancel: boolean
 }
 
 /** Funnel creation requests for the shared Approvals queue.
@@ -40,6 +40,13 @@ export async function listFunnelCreationApprovals(tab: "incoming" | "mine", queu
     const cancelExpr = memberId
       ? sql`(r.status = 'pending' AND (r.requester = ${memberId} OR ${adminCancelOverride}))`
       : sql`(r.status = 'pending' AND ${adminCancelOverride})`
+    const canApproveExpr = tab === "incoming"
+      ? ctx.isSuperadmin
+        ? sql`(r.status = 'pending')`
+        : memberId
+          ? sql`(r.status = 'pending' AND ${ctx.can(PERMISSIONS.STAGE_ADVANCE_APPROVE)} AND r.requester <> ${memberId} AND (${managerApproverQuery(sql`coalesce(r.route_member, r.requester)`, PERMISSIONS.STAGE_ADVANCE_APPROVE)}) = ${memberId})`
+          : sql`false`
+      : sql`false`
     const source = sql`
       SELECT floor(extract(epoch from r.requested_at)*1000000)::bigint::text AS "queueSortKey",
         concat_ws(' ', r.input->>'name', a.name, o.name, requester.name) AS "queueSearch",
@@ -50,6 +57,7 @@ export async function listFunnelCreationApprovals(tab: "incoming" | "mine", queu
         r.status::text AS status, r.funnel_id::text AS "funnelId",
         requester.name AS "requesterName", approver.name AS "approverName",
         r.requested_at AS "requestedAt", r.decided_at AS "decidedAt", r.decision_note AS "rejectionReason",
+        ${canApproveExpr} AS "canApprove",
         ${cancelExpr} AS "canCancel"
       FROM funnel_creation_requests r
       LEFT JOIN accounts a ON a.id::text = r.input->>'accountId' AND a.tenant_id = r.tenant_id

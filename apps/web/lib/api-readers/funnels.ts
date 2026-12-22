@@ -516,7 +516,7 @@ export async function funnelsGet(
     .where(eq(pipelineStages.pipelineId, opp.pipelineId))
     .orderBy(asc(pipelineStages.sortOrder))
 
-  const quotes = await tx
+  const rawQuotes = await tx
     .select({
       id: quotations.id,
       quoteNumber: quotations.quoteNumber,
@@ -535,6 +535,11 @@ export async function funnelsGet(
     .from(quotations)
     .where(eq(quotations.funnelId, id))
     .orderBy(desc(quotations.version))
+  const liveQuoteIds = new Set(rawQuotes.filter((q) => !q.deletedAt).map((q) => q.id))
+  const quotes = rawQuotes.map((q) => ({
+    ...q,
+    bomSupersededById: q.bomSupersededById && liveQuoteIds.has(q.bomSupersededById) ? q.bomSupersededById : null,
+  }))
 
   const toStage = alias(pipelineStages, "to_stage")
   const historyRows = await tx

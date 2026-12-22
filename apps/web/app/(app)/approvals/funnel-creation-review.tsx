@@ -64,7 +64,7 @@ export function FunnelCreationReview({ row, incoming, links }: { row: FunnelCrea
   const recordHref = opensFunnel ? `/funnel/${row.funnelId}` : canOpenRecord(links, "account", row.accountId) ? `/accounts/${row.accountId}` : undefined
   return <ApprovalReviewFrame kind="funnel_create" title={row.funnelName} subtitle={row.accountName} status={row.status} statusLabel={pending ? "Awaiting manager" : undefined}
     recordHref={recordHref} recordLabel={opensFunnel ? "View funnel" : "View account"}
-    actions={incoming && pending ? <><FunnelCreationDecision row={row} decision="rejected"/><FunnelCreationDecision row={row} decision="approved"/></> : row.canCancel ? <FunnelCreationDecision row={row} decision="cancelled"/> : null}>
+    actions={incoming && pending ? <>{row.canCancel ? <FunnelCreationDecision row={row} decision="cancelled"/> : null}{row.canApprove ? <><FunnelCreationDecision row={row} decision="rejected"/><FunnelCreationDecision row={row} decision="approved"/></> : null}</> : row.canCancel ? <FunnelCreationDecision row={row} decision="cancelled"/> : null}>
     {pending ? <ApprovalSection title="What approval does">
       <p className="text-sm text-muted-foreground">Creates this Funnel{row.opportunityName ? ` under ${row.opportunityName}` : " with its own Opportunity"} using the submitted details. Nothing is created until the manager approves.</p>
     </ApprovalSection> : null}

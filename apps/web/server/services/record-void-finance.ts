@@ -20,9 +20,9 @@ export async function getFinanceVoidImpact(tx: Tx, ctx: ServerContext, target: V
     const [so] = await tx.select().from(salesOrders).where(and(eq(salesOrders.id, target.id),eq(salesOrders.tenantId,ctx.tenantId))).limit(1)
     if (!so) throw new Error("Sales order not found")
     if (so.status === "void") blockers.push({ code: "already_void", message: "Sales order is already void" })
-    const children = await tx.select({ number: financeDocs.number, status: financeDocs.status }).from(financeDocs)
+    const children = await tx.select({ id: financeDocs.id, number: financeDocs.number, status: financeDocs.status }).from(financeDocs)
       .where(and(eq(financeDocs.tenantId,ctx.tenantId),eq(financeDocs.salesOrderId, so.id), ne(financeDocs.status, "cancelled")))
-    for (const child of children) blockers.push({ code: "live_finance_document", message: `Resolve a linked finance document (${child.status}) first` })
+    for (const child of children) blockers.push({ code: "live_finance_document", message: `Resolve linked finance document ${child.number} (${child.status}) first`, records: [{ id: child.id, type: "finance_doc", label: child.number, href: `/billing/${child.id}` }] })
     effects.push(`Sales order ${so.soNumber ?? so.id} becomes void; its number, attachments and history remain`)
     return { blockers, effects }
   }
@@ -31,9 +31,9 @@ export async function getFinanceVoidImpact(tx: Tx, ctx: ServerContext, target: V
   const [doc] = await tx.select().from(financeDocs).where(and(eq(financeDocs.id, target.id),eq(financeDocs.tenantId,ctx.tenantId))).limit(1)
   if (!doc) throw new Error("Finance document not found")
   if (doc.status === "cancelled") blockers.push({ code: "already_void", message: "Document is already cancelled" })
-  const children = await tx.select({ number: financeDocs.number, status: financeDocs.status }).from(financeDocs)
+  const children = await tx.select({ id: financeDocs.id, number: financeDocs.number, status: financeDocs.status }).from(financeDocs)
     .where(and(eq(financeDocs.tenantId,ctx.tenantId),eq(financeDocs.parentId, doc.id), ne(financeDocs.status, "cancelled")))
-  for (const child of children) blockers.push({ code: "live_finance_child", message: `Resolve a linked finance document (${child.status}) first` })
+  for (const child of children) blockers.push({ code: "live_finance_child", message: `Resolve linked finance document ${child.number} (${child.status}) first`, records: [{ id: child.id, type: "finance_doc", label: child.number, href: `/billing/${child.id}` }] })
   let intercompany = !!(doc.intercompanyDealId || doc.counterpartDocId)
   if (doc.projectId) {
     const [project] = await tx.select({ deal: projects.intercompanyDealId, intercompany: funnels.isIntercompany })

@@ -34,6 +34,7 @@ import { RelatedQuickLinks } from "@/components/object-tile"
 import { DocumentsSection, type SectionDocument } from "@/components/documents-section"
 import { Separator } from "@/components/ui/separator"
 import { MarkWonDialog, SwapWonDialog, UndoWonDialog } from "./mark-won-dialog"
+import { requestReversalAction } from "@/app/(app)/approvals/reversal-actions"
 import { canSeeMarkAsWon, PENDING_WON_LOCK_MESSAGE, realisationKindLabel } from "@/lib/quotation-won"
 import { showActionError } from "@/lib/show-action-error"
 import {
@@ -161,6 +162,8 @@ export function QuotationForm({
   billingScheduleCount = 0,
   funnelStatus,
   pendingWonRequest = false,
+  pendingWonRequestInfo = null,
+  pendingUndoWonRequest = null,
   swapCandidates = [],
   perms = ALL_QUOTATION_PERMS,
   links,
@@ -182,6 +185,8 @@ export function QuotationForm({
   funnelCurrency?: string | null
   funnelStatus?: string | null
   pendingWonRequest?: boolean
+  pendingWonRequestInfo?: { id: string; requesterMemberId: string; canApprove: boolean; canCancel: boolean } | null
+  pendingUndoWonRequest?: { id: string; reason: string } | null
   swapCandidates?: { id: string; quoteNumber: string }[]
   documents?: SectionDocument[]
   perms?: QuotationPerms
@@ -205,6 +210,8 @@ export function QuotationForm({
   const [busy, setBusy] = React.useState(false)
   const [duplicateOpen, setDuplicateOpen] = React.useState(false)
   const [undoWonOpen, setUndoWonOpen] = React.useState(false)
+  const [requestUndoWonOpen, setRequestUndoWonOpen] = React.useState(false)
+  const [requestUndoWonReason, setRequestUndoWonReason] = React.useState("")
   const [swapWonOpen, setSwapWonOpen] = React.useState(false)
   const [confirmAction, setConfirmAction] = React.useState<
     | null
@@ -262,9 +269,10 @@ export function QuotationForm({
     canSeeMarkAsWon(quoteStatus, "open", !!perms.canManageAny, lapsed, bomOutdated) &&
     quotation.status !== "won"
   const showUndoWon = !!perms.canUndoWon && isAccepted && !quotation.deletedAt
+  const showRequestUndoWon = !perms.canUndoWon && perms.canUpdate && isAccepted && !quotation.deletedAt && !pendingUndoWonRequest
   const showSwapWon = showUndoWon && perms.canAccept && swapCandidates.length > 0 && !pendingWonRequest
   const hasCopyGroup = showDuplicate || showRevision
-  const hasReversalGroup = showRecall || showReset || showCustomerReject || showUndoWon || showSwapWon || showDeleteDraft
+  const hasReversalGroup = showRecall || showReset || showCustomerReject || showUndoWon || showRequestUndoWon || showSwapWon || showDeleteDraft
   const hasMoreMenu = hasCopyGroup || hasReversalGroup || showVoid
 
   const initialSelectedBomIds = React.useMemo(() => {
@@ -807,6 +815,15 @@ export function QuotationForm({
                             Undo Won
                           </DropdownMenuItem>
                         ) : null}
+                        {showRequestUndoWon ? (
+                          <DropdownMenuItem
+                            variant="destructive"
+                            disabled={busy}
+                            onClick={() => setRequestUndoWonOpen(true)}
+                          >
+                            Request Undo Won…
+                          </DropdownMenuItem>
+                        ) : null}
                         {showDeleteDraft ? (
                           <DropdownMenuItem
                             variant="destructive"
@@ -898,7 +915,33 @@ export function QuotationForm({
       ) : null}
 
       {pendingWonRequest ? (
-        <StatusCallout tone="warning">{PENDING_WON_LOCK_MESSAGE}</StatusCallout>
+        <StatusCallout tone="warning" className="flex flex-wrap items-center justify-between gap-2">
+          <span>{PENDING_WON_LOCK_MESSAGE}</span>
+          {pendingWonRequestInfo ? (
+            <Link
+              href={`/approvals?tab=${pendingWonRequestInfo.canApprove ? "incoming" : "mine"}&kind=stage&id=${pendingWonRequestInfo.id}`}
+              className="shrink-0 font-medium underline underline-offset-4"
+            >
+              {pendingWonRequestInfo.canApprove ? "Review Won request" : "View request"}
+            </Link>
+          ) : null}
+        </StatusCallout>
+      ) : null}
+
+      {pendingUndoWonRequest ? (
+        <StatusCallout tone="warning" className="flex flex-wrap items-center justify-between gap-2">
+          <span>An Undo Won reversal request is awaiting review.</span>
+          <Link href={`/approvals?tab=mine&kind=reversal&id=${pendingUndoWonRequest.id}`} className="shrink-0 font-medium underline underline-offset-4">
+            View request
+          </Link>
+        </StatusCallout>
+      ) : null}
+
+      {quotation.rejectionReason && (isDraft || quoteStatus === "rejected") ? (
+        <StatusCallout tone="danger">
+          <span className="font-medium">{quoteStatus === "rejected" ? "Rejected:" : "Previous rejection reason:"}</span>{" "}
+          {quotation.rejectionReason}
+        </StatusCallout>
       ) : null}
 
       {showReopenFirst ? (
@@ -1681,6 +1724,57 @@ export function QuotationForm({
           quotationId={quotation.id}
           quoteNumber={quotation.quoteNumber}
         />
+      ) : null}
+
+      {showRequestUndoWon ? (
+        <AlertDialog open={requestUndoWonOpen} onOpenChange={(next) => { if (!busy) setRequestUndoWonOpen(next) }}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Request Undo Won on {quotation.quoteNumber}?</AlertDialogTitle>
+              <AlertDialogDescription>
+                An authorised reviewer will decide this request in Approvals before anything changes.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <div className="grid gap-2">
+              <Label htmlFor={`request-undo-won-${quotation.id}`} required>Reason</Label>
+              <Textarea
+                id={`request-undo-won-${quotation.id}`}
+                value={requestUndoWonReason}
+                onChange={(e) => setRequestUndoWonReason(e.target.value)}
+                rows={3}
+                maxLength={2000}
+                disabled={busy}
+              />
+            </div>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                variant="destructive"
+                disabled={busy || requestUndoWonReason.trim().length < 3}
+                onClick={async (e) => {
+                  e.preventDefault()
+                  setBusy(true)
+                  try {
+                    const res = await requestReversalAction({
+                      kind: "undo_won",
+                      entityId: quotation.id,
+                      reason: requestUndoWonReason.trim(),
+                    })
+                    if (!res.ok) return showActionError(res)
+                    toast.success(res.data.completedDirectly ? "Won undone" : "Undo Won request sent for approval")
+                    setRequestUndoWonOpen(false)
+                    setRequestUndoWonReason("")
+                    router.refresh()
+                  } finally {
+                    setBusy(false)
+                  }
+                }}
+              >
+                {busy ? "Submitting…" : "Submit request"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       ) : null}
 
       {showSwapWon ? (

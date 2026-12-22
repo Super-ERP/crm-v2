@@ -12,7 +12,6 @@ import { VOID_ENTITY_TYPES,voidTargetSchema,type VoidTarget,type VoidImpact,type
 import { voidEntityCatalog } from '@/server/services/record-void-registry'
 import { getRecordVoidImpact,requestRecordVoid,decideRecordVoid,cancelRecordVoid } from '@/server/services/record-void'
 import { scheduleOutboxDrain } from '@/server/services/mailer'
-import { lockRecordVoidGraph } from '@/server/services/record-void-lock'
 import { canManageAllRecords,visibleMemberIds } from '@/lib/access-scope'
 import { getEntitledModuleMap } from '@/lib/modules.server'
 import { approvalQueueSql } from '@/server/services/approval-queue-query'
@@ -22,7 +21,6 @@ export async function previewRecordVoid(target:VoidTarget):Promise<ActionResult<
  try {
   const parsed=voidTargetSchema.parse(target),ctx=await requireContext()
   const data=await runInTenant(ctx.tenantId,async tx=>{
-   await lockRecordVoidGraph(tx,ctx.tenantId)
    return getRecordVoidImpact(tx,ctx,parsed,ctx.can('record.void.approve')?'review':'request')
   })
   return {ok:true,data}
@@ -36,10 +34,11 @@ export async function submitRecordVoid(input:unknown) {
  return runAction(async()=>{
   const ctx=await requireContext()
   const outboxIds:string[]=[]
-  const requestId=await runInTenant(ctx.tenantId,tx=>requestRecordVoid(tx,ctx,input,outboxIds),{deadlockRetries:2})
+  const outcome=await runInTenant(ctx.tenantId,tx=>requestRecordVoid(tx,ctx,input,outboxIds),{deadlockRetries:2})
   scheduleOutboxDrain(ctx.tenantId,outboxIds)
-  revalidatePath('/approvals')
-  return {requestId}
+  if(outcome.completedDirectly)revalidatePath('/','layout')
+  else revalidatePath('/approvals')
+  return outcome
  })
 }
 export async function decideUniversalVoid(input:{requestId:string;approve:boolean;note:string;fingerprint?:string}) {

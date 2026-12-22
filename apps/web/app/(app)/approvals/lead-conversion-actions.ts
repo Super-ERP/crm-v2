@@ -41,7 +41,10 @@ export async function listLeadConversionApprovals(tab: "incoming" | "mine", page
     const scope = visible === null ? sql`true` : sql`l.owner_member_id IN (${sql.join(visible.map(id => sql`${id}`), sql`, `)})`
     const canDecideSql = sql`(r.status = 'pending' AND r.requester_member_id IS DISTINCT FROM ${ctx.memberId} AND (
       (r.account_confirmed_by IS NULL AND EXISTS (SELECT 1 FROM (${leadConversionReviewPoolQuery(ctx.tenantId)}) pool WHERE pool."memberId" = ${ctx.memberId})
-        AND (${managerApproverQuery(sql`r.requester_member_id`, PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE)}) IS DISTINCT FROM ${ctx.memberId})
+        AND (
+          (${managerApproverQuery(sql`r.requester_member_id`, PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE)}) IS DISTINCT FROM ${ctx.memberId}
+          OR NOT EXISTS (SELECT 1 FROM (${leadConversionReviewPoolQuery(ctx.tenantId)}) p2 WHERE p2."memberId" <> r.requester_member_id AND p2."memberId" IS DISTINCT FROM (${managerApproverQuery(sql`r.requester_member_id`, PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE)}))
+        ))
       OR (r.account_confirmed_by IS NOT NULL AND r.account_confirmed_by <> ${ctx.memberId}
         AND (${managerApproverQuery(sql`r.requester_member_id`, PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE)}) = ${ctx.memberId})
     ))`
@@ -117,7 +120,10 @@ export async function getLatestLeadConversionForLead(leadId: string): Promise<Le
     const canDecideSql = memberId
       ? sql`(r.status = 'pending' AND r.requester_member_id IS DISTINCT FROM ${memberId} AND (
           (r.account_confirmed_by IS NULL AND EXISTS (SELECT 1 FROM (${leadConversionReviewPoolQuery(ctx.tenantId)}) pool WHERE pool."memberId" = ${memberId})
-            AND (${managerApproverQuery(sql`r.requester_member_id`, PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE)}) IS DISTINCT FROM ${memberId})
+            AND (
+              (${managerApproverQuery(sql`r.requester_member_id`, PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE)}) IS DISTINCT FROM ${memberId}
+              OR NOT EXISTS (SELECT 1 FROM (${leadConversionReviewPoolQuery(ctx.tenantId)}) p2 WHERE p2."memberId" <> r.requester_member_id AND p2."memberId" IS DISTINCT FROM (${managerApproverQuery(sql`r.requester_member_id`, PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE)}))
+            ))
           OR (r.account_confirmed_by IS NOT NULL AND r.account_confirmed_by <> ${memberId}
             AND (${managerApproverQuery(sql`r.requester_member_id`, PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE)}) = ${memberId})
         ))`

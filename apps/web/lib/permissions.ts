@@ -171,6 +171,8 @@ const DEVELOPER_DENIED = new Set<PermissionKey>([
   PERMISSIONS.PROJECT_CODE_RENAME,
   PERMISSIONS.PROJECT_CODE_ENTER,
   PERMISSIONS.ACCOUNT_CODE_MANAGE,
+  PERMISSIONS.FINANCE_REVERSE,
+  PERMISSIONS.RECORD_VOID_APPROVE,
   PERMISSIONS.LEAD_CONVERT_APPROVE,
   PERMISSIONS.TENANT_MANAGE_USERS,
   PERMISSIONS.TENANT_MANAGE_ROLES,
@@ -367,8 +369,24 @@ export const ALL_PERMISSION_GROUPS: PermissionGroup[] = [
  * Groups to render in the role matrix — only those with signed entitlement
  * (untagged groups are core, always shown).
  */
+const HIDDEN_MATRIX_PERMISSIONS = new Set<PermissionKey>([
+  PERMISSIONS.LEAD_DELETE,
+  PERMISSIONS.ACCOUNT_DELETE,
+  PERMISSIONS.PERSON_DELETE,
+  PERMISSIONS.OPPORTUNITY_DELETE,
+  PERMISSIONS.QUOTATION_DELETE,
+  PERMISSIONS.PRODUCT_DELETE,
+  PERMISSIONS.PROJECT_DELETE,
+  PERMISSIONS.QUOTATION_SEND,
+])
+
 export function getPermissionGroups(modules: ModuleMap): PermissionGroup[] {
   return filterPermissionGroups(ALL_PERMISSION_GROUPS, modules)
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => !HIDDEN_MATRIX_PERMISSIONS.has(item.key)),
+    }))
+    .filter((group) => group.items.length > 0)
 }
 
 /**

@@ -103,13 +103,20 @@ export async function convertLead(ctx: ServerContext, input: LeadConversionInput
       .catch(() => { throw new Error("You have no reporting Sales Manager who can approve conversions. Ask an administrator to set your reporting manager before converting.") })
     const manager = route.approverMemberId
     const pool = await tx.execute<{ memberId: string }>(leadConversionReviewPoolQuery(ctx.tenantId))
-    const eligibleAdmins = pool.map(p => p.memberId).filter(id => id !== ctx.memberId && id !== manager)
+    const poolIds = pool.map(p => p.memberId)
+    let eligibleAdmins = poolIds.filter(id => id !== ctx.memberId && id !== manager)
+    let singleReviewerFallback = false
+    if (eligibleAdmins.length === 0) {
+      // Small 2-person tenant fallback: allow the other pool member (even if manager) without permitting self-approval.
+      eligibleAdmins = poolIds.filter(id => id !== ctx.memberId)
+      if (eligibleAdmins.length > 0) singleReviewerFallback = true
+    }
     if (eligibleAdmins.length === 0) throw new Error("No independent Sales Admin can review this conversion. The reviewer must be someone other than you and your Sales Manager. Ask an administrator to configure the review pool.")
     const [request] = await tx.execute<{ id: string }>(sql`
       INSERT INTO lead_conversion_approval_requests (tenant_id, lead_id, requester_member_id, approver_member_id, input_snapshot, lead_snapshot)
       VALUES (${ctx.tenantId}, ${lead.id}, ${ctx.memberId}, ${null}, ${JSON.stringify(input)}::jsonb, ${JSON.stringify(lead)}::jsonb) RETURNING id
     `)
-    await writeAudit(tx, ctx, { action: "lead.conversion_requested", entityType: "lead", entityId: lead.id, after: { requestId: request.id, input, approverMemberId: null } })
+    await writeAudit(tx, ctx, { action: "lead.conversion_requested", entityType: "lead", entityId: lead.id, after: { requestId: request.id, input, approverMemberId: null, ...(singleReviewerFallback ? { singleReviewerFallback: true } : {}) } })
     const requesterName = await lookupMemberName(tx, ctx.tenantId, ctx.memberId)
     const leadLabel = [lead.name, lead.companyName].filter(Boolean).join(" — ") || lead.name
     const { outboxIds: queued } = await enqueueNotificationsForMembers(tx, eligibleAdmins, {
@@ -380,11 +387,16 @@ export async function decideLeadConversion(ctx: ServerContext, requestId: string
         // so the independent Sales Admin confirmation completes the conversion.
         const route = await resolveApprovalRoute(tx, requesterCtx, PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE)
         const manager = route.approverMemberId
-        if (manager === ctx.memberId) throw new Error("A different Sales Admin must confirm this request because you are its final approver")
+        const pool = await tx.execute<{ memberId: string }>(leadConversionReviewPoolQuery(ctx.tenantId))
+        const hasIndependentAdmin = pool.some(p => p.memberId !== request.requester_member_id && p.memberId !== manager)
+        if (manager === ctx.memberId && hasIndependentAdmin) {
+          throw new Error("A different Sales Admin must confirm this request because you are its final approver")
+        }
+        const singleReviewerFallback = manager === ctx.memberId && !hasIndependentAdmin
         if (options.dryRun) throw new ReadinessPassed()
         await tx.execute(sql`UPDATE lead_conversion_approval_requests SET input_snapshot=${JSON.stringify(reviewedInput)}::jsonb, account_confirmed_by=${ctx.memberId}, account_confirmed_at=now(), reviewed_account_code=${code}, approver_member_id=${manager} WHERE tenant_id=${ctx.tenantId} AND id=${requestId}`)
-        await writeAudit(tx, ctx, { action: "lead.conversion_account_confirmed", entityType: "lead", entityId: lead.id, after: { requestId, manager, code, managerStepSkipped: route.direct } })
-        if (!route.direct) {
+        await writeAudit(tx, ctx, { action: "lead.conversion_account_confirmed", entityType: "lead", entityId: lead.id, after: { requestId, manager, code, managerStepSkipped: route.direct || singleReviewerFallback, ...(singleReviewerFallback ? { singleReviewerFallback: true } : {}) } })
+        if (!route.direct && !singleReviewerFallback) {
           if (manager) {
             const reviewerName = await lookupMemberName(tx, ctx.tenantId, ctx.memberId)
             const requesterName = await lookupMemberName(tx, ctx.tenantId, request.requester_member_id)

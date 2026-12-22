@@ -2,7 +2,7 @@ import "server-only"
 import { requiresCommitSetup, type ProjectCodeChoice } from "@/lib/commit-stage"
 import { assignFunnelProjectCode, assertCommitNature, assertFunnelCodeAccess } from "./project-code-assignment"
 import { assertBillingScheduleForFunnel, saveBillingSchedule, type BillingScheduleInput } from "./billing-schedule"
-import { findManagerApprover, resolveApprovalRoute } from "./approval-routing"
+import { findActiveApproverMember, findManagerApprover, resolveApprover, resolveApprovalRoute } from "./approval-routing"
 import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm"
 import { runInTenant, type Tx } from "@/db"
 import {
@@ -512,27 +512,6 @@ export type AdvanceInput = {
 /** The public stage-move input: never carries the Mark as Won fields. */
 export type StageAdvanceRequest = Omit<AdvanceInput, "source" | "wonQuotationId" | "wonRequest" | "wonSeededMilestone" | "allowWonReopen">
 
-/** Approvers with no superior act directly; everyone else routes to their reporting manager (with Sales Admin fallback to Funnel owner's line). */
-async function findActiveApproverMember(tx: Tx, memberId: string, permission: string): Promise<string | null> {
-  const rows = await tx.execute<{ memberId: string }>(sql`
-    SELECT profile.member_id AS "memberId"
-    FROM membership_profiles profile
-    WHERE profile.member_id = ${memberId} AND profile.status = 'active' AND EXISTS (
-      SELECT 1 FROM role_permissions rp
-      JOIN permissions perm ON perm.id = rp.permission_id
-      WHERE perm.key = ${permission} AND rp.role_id IN (
-        SELECT mr.role_id FROM member_roles mr WHERE mr.member_id = profile.member_id
-        UNION ALL
-        SELECT profile.role_id WHERE NOT EXISTS (
-          SELECT 1 FROM member_roles mr WHERE mr.member_id = profile.member_id
-        )
-      )
-    )
-    LIMIT 1
-  `)
-  return rows[0]?.memberId ?? null
-}
-
 async function stageApprovalRoute(
   tx: Tx,
   ctx: ServerContext,
@@ -547,25 +526,12 @@ async function stageApprovalRoute(
   try {
     return await resolveApprovalRoute(tx, ctx, PERMISSIONS.STAGE_ADVANCE_APPROVE)
   } catch (error) {
-    if (
-      ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY) &&
-      funnelOwnerMemberId &&
-      funnelOwnerMemberId !== ctx.memberId
-    ) {
-      const ownerManager = await findManagerApprover(
-        tx,
+    if (ctx.memberId && ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY)) {
+      const fallback = await resolveApprover(tx, ctx.memberId, PERMISSIONS.STAGE_ADVANCE_APPROVE, {
         funnelOwnerMemberId,
-        PERMISSIONS.STAGE_ADVANCE_APPROVE
-      )
-      if (ownerManager && ownerManager !== ctx.memberId) {
-        return { direct: false, approverMemberId: ownerManager }
-      }
-      const ownerSelf = await findActiveApproverMember(
-        tx,
-        funnelOwnerMemberId,
-        PERMISSIONS.STAGE_ADVANCE_APPROVE
-      )
-      if (ownerSelf) return { direct: false, approverMemberId: ownerSelf }
+        allowOwnerFallback: true,
+      })
+      if (fallback) return { direct: false, approverMemberId: fallback }
     }
     throw error
   }

@@ -1295,6 +1295,7 @@ async function isQuotationApprover(tx: Tx, ctx: Parameters<typeof visibleMemberI
   if ((ctx.memberId && requesterId === ctx.memberId) || submission?.userId === ctx.userId) return false
   if (ctx.isSuperadmin) return true
   if (!requesterId || !ctx.memberId || !ctx.can(PERMISSIONS.QUOTATION_APPROVE)) return false
+  if (canManageAllRecords(ctx)) return true
   return await findManagerApprover(tx, requesterId, PERMISSIONS.QUOTATION_APPROVE) === ctx.memberId
 }
 
@@ -1317,6 +1318,7 @@ export async function canApproveQuotation(id: string): Promise<boolean> {
 export async function canDirectlyApproveQuotation(): Promise<boolean> {
   return withTenant(PERMISSIONS.QUOTATION_VIEW, async (tx, ctx) => {
     if (!ctx.can(PERMISSIONS.QUOTATION_UPDATE)) return false
+    if (ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY)) return true
     try { return (await resolveApprovalRoute(tx, ctx, PERMISSIONS.QUOTATION_APPROVE)).direct }
     catch { return false }
   })
