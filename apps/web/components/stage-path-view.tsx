@@ -8,17 +8,17 @@ import { StatusBadge } from "@/components/status-badge"
 // Depth of the chevron arrow (px) and the overlap between segments. Overlapping
 // slightly less than the arrow depth leaves a thin sliver of card background
 // between segments, which reads as a clean separator.
-const ARROW = 14
-const OVERLAP = 12
+const ARROW = 10
+const OVERLAP = 8
 
 function clipFor(i: number, last: boolean): string {
   if (i === 0) {
-    return "polygon(0 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 0 100%)"
+    return "polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%)"
   }
   if (last) {
-    return "polygon(0 0, 100% 0, 100% 100%, 0 100%, 14px 50%)"
+    return "polygon(0 0, 100% 0, 100% 100%, 0 100%, 10px 50%)"
   }
-  return "polygon(0 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 0 100%, 14px 50%)"
+  return "polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%, 10px 50%)"
 }
 
 export type PathStepState = "done" | "current" | "upcoming"
@@ -89,10 +89,10 @@ export function StagePathView({
               style={{
                 clipPath: clipFor(i, last),
                 marginLeft: i === 0 ? 0 : -OVERLAP,
-                paddingLeft: i === 0 ? undefined : ARROW + 6,
+                paddingLeft: i === 0 ? undefined : ARROW + 4,
               }}
               className={cn(
-                "relative flex min-w-[6.5rem] flex-1 items-center justify-center gap-1.5 py-2 pr-4 pl-4 text-xs font-medium transition-colors outline-none",
+                "relative flex min-w-0 flex-1 items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium transition-colors outline-none",
                 "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
                 won && "bg-success text-primary-foreground",
                 danger && "bg-destructive text-destructive-foreground",

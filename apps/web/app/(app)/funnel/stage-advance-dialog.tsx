@@ -3,7 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { ArrowLeft, ChevronRight } from "lucide-react"
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, FileText } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import { showActionError } from "@/lib/show-action-error"
@@ -21,7 +21,6 @@ import {
   type CustomFunnelField,
 } from "@/lib/stage-gate"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
 import { canSeeMarkAsWon, closedWonRoute } from "@/lib/quotation-won"
 import { isQuotationLapsed } from "@/lib/quotation-role-rules"
 import { businessToday } from "@/lib/dates"
@@ -43,7 +42,6 @@ import {
 import { AttachmentUpload } from "@/components/attachments/attachment-upload"
 import { formatPercent } from "@/lib/format"
 import type { PpvvcPatch } from "@/lib/ppvvc"
-import { StageBadge } from "./stage-badge"
 import { requiresCommitSetup, type ProjectCodeChoice } from "@/lib/commit-stage"
 import { ProjectCodePicker } from "@/components/project-code-picker"
 import { MilestoneAllocation } from "@/components/payment-milestone-table"
@@ -51,7 +49,8 @@ import { BillingScheduleEditor, type ScheduleErrors } from "@/components/billing
 import { BILLING_MONTHS, validateBillingSchedule, type BillingScheduleInput } from "@/lib/billing-schedule"
 import { getCommitSetup, getStageAdvanceContext, type StageAdvanceContext } from "./commit-setup-actions"
 import { advanceStageAction, canMoveStageDirectly } from "./actions"
-import { selectableTargets } from "./stage-transitions"
+import { nextLadderStage, selectableTargets } from "./stage-transitions"
+export { nextLadderStage }
 
 type Stage = {
   id: string
@@ -133,6 +132,46 @@ export function computeAdvanceSteps({
   return steps
 }
 
+/** Partitions selectable targets into Next, Other forward, Close/Park, and Rollback groups. */
+export function partitionTargetStages<T extends Stage>(
+  stages: readonly T[],
+  currentStageId: string
+): {
+  nextStage: T | null
+  otherForward: T[]
+  closeOptions: T[]
+  rollbackStages: T[]
+} {
+  const ordered = [...stages].sort((a, b) => a.sortOrder - b.sortOrder)
+  const from = ordered.find((s) => s.id === currentStageId)
+  const selectable = selectableTargets(ordered, currentStageId)
+  const candidateNext = nextLadderStage(ordered, currentStageId)
+  const nextStage = candidateNext && selectable.some((s) => s.id === candidateNext.id)
+    ? candidateNext
+    : null
+  const otherForward: T[] = []
+  const closeOptions: T[] = []
+  const rollbackStages: T[] = []
+  for (const stage of selectable) {
+    if (nextStage && stage.id === nextStage.id) continue
+    if (stage.kind === "LOST" || stage.kind === "PARKED") {
+      closeOptions.push(stage)
+    } else if (from && isRollbackTransition(from, stage)) {
+      rollbackStages.push(stage)
+    } else {
+      otherForward.push(stage)
+    }
+  }
+  return { nextStage, otherForward, closeOptions, rollbackStages }
+}
+
+function stageDotClass(kind: string): string {
+  if (kind === "WON") return "bg-success"
+  if (kind === "LOST") return "bg-destructive"
+  if (kind === "PARKED") return "bg-warning"
+  return "bg-primary"
+}
+
 function displayStageTitle(s: Stage): string {
   if (s.kind === "WON" || s.kind === "LOST") return s.name
   return s.name.toLowerCase().startsWith(s.code.toLowerCase() + " —")
@@ -195,9 +234,20 @@ export function StageAdvanceDialog({
     [isControlled, onOpenChange]
   )
 
-  const [targetStageId, setTargetStageId] = React.useState(initialTargetStageId ?? "")
+  const ordered = React.useMemo(
+    () => [...stages].sort((a, b) => a.sortOrder - b.sortOrder),
+    [stages]
+  )
+  const { nextStage, otherForward, closeOptions, rollbackStages } = React.useMemo(
+    () => partitionTargetStages(ordered, currentStageId),
+    [ordered, currentStageId]
+  )
+  const defaultTargetStageId = initialTargetStageId ?? nextStage?.id ?? ""
+
+  const [targetStageId, setTargetStageId] = React.useState(defaultTargetStageId)
   const [stepId, setStepId] = React.useState<AdvanceStepId | null>(null)
   const [changingStage, setChangingStage] = React.useState(false)
+  const [showRollbacks, setShowRollbacks] = React.useState(false)
   const [reason, setReason] = React.useState("")
   const [submitting, setSubmitting] = React.useState(false)
   const [approvalRequestId, setApprovalRequestId] = React.useState<string | null>(null)
@@ -207,12 +257,6 @@ export function StageAdvanceDialog({
   const [projectCodeChoice, setProjectCodeChoice] = React.useState<ProjectCodeChoice | null>(null)
   const [billingSchedule, setBillingSchedule] = React.useState<BillingScheduleInput[] | undefined>(undefined)
   const [selectedWonQuoteId, setSelectedWonQuoteId] = React.useState("")
-
-  const ordered = React.useMemo(
-    () => [...stages].sort((a, b) => a.sortOrder - b.sortOrder),
-    [stages]
-  )
-  const selectable = selectableTargets(ordered, currentStageId)
   const target = ordered.find((s) => s.id === targetStageId)
   const from = ordered.find((s) => s.id === currentStageId)
   const rollback = !!from && !!target && isRollbackTransition(from, target)
@@ -332,7 +376,7 @@ export function StageAdvanceDialog({
   const needsReason = !!from && !!target && requiresTransitionReason(from, target)
   const showReason = needsApproval || needsReason
 
-  const hasPreselectedTarget = !!initialTargetStageId && !changingStage
+  const hasPreselectedTarget = Boolean(initialTargetStageId || nextStage) && !changingStage
   const isWonBlockedTarget = !wonMode && !!target && (needsApprovedQuoteForWon || (wonRedirect && !canMarkWonHere))
   const steps = target
     ? isWonBlockedTarget
@@ -380,9 +424,10 @@ export function StageAdvanceDialog({
   function reset() {
     setAttempted(false)
     setValidationError("")
-    setTargetStageId(initialTargetStageId ?? "")
+    setTargetStageId(defaultTargetStageId)
     setStepId(null)
     setChangingStage(false)
+    setShowRollbacks(false)
     setProjectCodeChoice(null)
     setBillingSchedule(undefined)
     setReason("")
@@ -658,11 +703,13 @@ export function StageAdvanceDialog({
               />
             ) : null}
 
-            {activeStep !== "target" && target && activeStep !== "won" && hasPreselectedTarget ? (
-              <div className="flex items-center justify-between gap-2 rounded-md border bg-muted/30 px-3 py-1.5 text-xs">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="text-muted-foreground">Target</span>
-                  <StageBadge name={target.name} kind={target.kind} probability={target.probability} />
+            {activeStep !== "target" && target && activeStep !== "won" ? (
+              <div className="flex items-center justify-between gap-2 border-b pb-3 text-xs">
+                <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                  <span className="truncate">{from ? displayStageTitle(from) : "Current"}</span>
+                  <ArrowRight className="size-3 shrink-0" aria-hidden />
+                  <span className={cn("size-2 shrink-0 rounded-full", stageDotClass(target.kind))} aria-hidden />
+                  <span className="truncate font-medium text-foreground">{displayStageTitle(target)}</span>
                 </div>
                 <button
                   type="button"
@@ -670,7 +717,7 @@ export function StageAdvanceDialog({
                     setChangingStage(true)
                     setStepId("target")
                   }}
-                  className="shrink-0 font-medium text-primary hover:underline"
+                  className="shrink-0 font-medium text-muted-foreground transition-colors hover:text-foreground"
                 >
                   Change stage
                 </button>
@@ -680,53 +727,78 @@ export function StageAdvanceDialog({
             {contextError ? <StatusCallout tone="danger">{contextError}</StatusCallout> : null}
 
             {activeStep === "target" ? (
-              <div className="grid gap-2">
-                {selectable.map((stage) => {
-                  const stageWon = stage.kind === "WON"
-                  const stageRollback = !!from && isRollbackTransition(from, stage)
-                  const stageApproval = !!from && requiresApprovalForTransition(from, stage, ordered) && !movesDirectly
-                  const stageCommit = !stageWon && !!from && !stageRollback && requiresCommitSetup(from, stage, ordered)
-                  const selected = stage.id === targetStageId
-                  return (
-                    <button
-                      key={stage.id}
-                      type="button"
-                      onClick={() => selectTargetStage(stage)}
-                      className={cn(
-                        "flex w-full items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                        selected ? "border-primary bg-primary/5 ring-1 ring-primary" : "border-border bg-card"
-                      )}
-                    >
-                      <div className="grid min-w-0 gap-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <StageBadge name={stage.name} kind={stage.kind} probability={stage.probability} />
-                          <span className="text-sm font-medium text-foreground">
+              <div className="grid gap-3">
+                {(() => {
+                  const renderStageRow = (stage: Stage, spotlight = false) => {
+                    const stageWon = stage.kind === "WON"
+                    const stageRollback = !!from && isRollbackTransition(from, stage)
+                    const stageApproval = !!from && requiresApprovalForTransition(from, stage, ordered) && !movesDirectly
+                    const stageCommit = !stageWon && !!from && !stageRollback && requiresCommitSetup(from, stage, ordered)
+                    const metaNote = [
+                      stageWon ? "Closes deal" : null,
+                      stageApproval ? "Approval" : null,
+                      stageCommit ? "Setup" : null,
+                    ].filter(Boolean).join(" · ")
+                    return (
+                      <button
+                        key={stage.id}
+                        type="button"
+                        onClick={() => selectTargetStage(stage)}
+                        className={cn(
+                          "flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                          spotlight && "rounded-lg border border-primary/40 bg-primary/5 py-3 hover:bg-primary/10"
+                        )}
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span className={cn("size-2 shrink-0 rounded-full", stageDotClass(stage.kind))} aria-hidden />
+                          <span className="truncate text-sm font-medium text-foreground">
                             {displayStageTitle(stage)}
                           </span>
-                          <span className="text-xs tabular-nums text-muted-foreground">
-                            {formatPercent(stage.probability)}
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {stageWon ? (
-                            <Badge variant="secondary" className="text-[11px] font-normal">Closes deal</Badge>
-                          ) : null}
-                          {stageApproval ? (
-                            <Badge variant="secondary" className="text-[11px] font-normal">Approval required</Badge>
-                          ) : null}
-                          {stageCommit ? (
-                            <Badge variant="secondary" className="text-[11px] font-normal">Setup required</Badge>
-                          ) : null}
-                          {stageRollback ? (
-                            <Badge variant="outline" className="text-[11px] font-normal">Move back</Badge>
+                          {spotlight ? (
+                            <span className="shrink-0 text-[11px] font-medium text-primary">Next</span>
                           ) : null}
                         </div>
-                      </div>
-                      <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                    </button>
+                        <div className="flex shrink-0 items-center gap-2.5 text-xs text-muted-foreground">
+                          {metaNote ? <span>{metaNote}</span> : null}
+                          <span className="tabular-nums">{formatPercent(stage.probability)}</span>
+                          <ChevronRight className="size-3.5" aria-hidden />
+                        </div>
+                      </button>
+                    )
+                  }
+                  return (
+                    <>
+                      {nextStage ? renderStageRow(nextStage, true) : null}
+                      {otherForward.length > 0 || closeOptions.length > 0 ? (
+                        <div className="divide-y overflow-hidden rounded-lg border">
+                          {[...otherForward, ...closeOptions].map((stage) => renderStageRow(stage))}
+                        </div>
+                      ) : null}
+                      {rollbackStages.length > 0 ? (
+                        <div className="grid gap-2">
+                          <button
+                            type="button"
+                            aria-expanded={showRollbacks}
+                            onClick={() => setShowRollbacks((prev) => !prev)}
+                            className="flex items-center gap-1.5 justify-self-start text-xs text-muted-foreground transition-colors hover:text-foreground"
+                          >
+                            <ChevronDown
+                              className={cn("size-3.5 transition-transform", !showRollbacks && "-rotate-90")}
+                              aria-hidden
+                            />
+                            Move back to an earlier stage ({rollbackStages.length})
+                          </button>
+                          {showRollbacks ? (
+                            <div className="divide-y overflow-hidden rounded-lg border">
+                              {rollbackStages.map((stage) => renderStageRow(stage))}
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </>
                   )
-                })}
-                <DialogFooter className="pt-2">
+                })()}
+                <DialogFooter className="pt-1">
                   <Button
                     type="button"
                     variant="outline"
@@ -969,59 +1041,49 @@ export function StageAdvanceDialog({
                 {contextLoading ? (
                   <p role="status" className="py-4 text-sm text-muted-foreground">Loading stage requirements…</p>
                 ) : needsApprovedQuoteForWon ? (
-                  <StatusCallout tone="info" className="grid gap-2 p-3.5">
-                    <p className="font-medium">
-                      {resolvedPendingRevision
-                        ? `Approve ${resolvedPendingRevision.quoteNumber} before marking as Won`
-                        : "Approve a quotation before marking as Won"}
-                    </p>
-                    <p className="text-sm text-muted-foreground">
-                      {resolvedPendingRevision
-                        ? "This Funnel has an updated quotation waiting for approval."
-                        : "Create and approve a quotation from the Funnel’s BOM first."}
-                    </p>
-                    {resolvedPendingRevision ? (
-                      <Link href={`/quotations/${resolvedPendingRevision.id}`} className="text-xs font-medium underline">
-                        Open {resolvedPendingRevision.quoteNumber} →
-                      </Link>
-                    ) : (
-                      <Link href={`/quotations/new?funnelId=${funnelId}`} className="text-xs font-medium underline">
-                        New quotation →
-                      </Link>
-                    )}
-                  </StatusCallout>
+                  <div className="flex items-start gap-3 py-1">
+                    <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                      <FileText className="size-4" aria-hidden />
+                    </span>
+                    <div className="grid gap-0.5">
+                      <p className="text-sm font-medium text-foreground">
+                        {resolvedPendingRevision
+                          ? `Approve ${resolvedPendingRevision.quoteNumber} first`
+                          : "Approved quotation needed"}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {resolvedPendingRevision
+                          ? "An updated quotation is awaiting approval."
+                          : "Create and approve a quotation from the Funnel’s BOM."}
+                      </p>
+                    </div>
+                  </div>
                 ) : wonRedirect && resolvedWonQuotation && !canMarkWonHere ? (
-                  <StatusCallout tone="info" className="grid gap-2 p-3.5">
-                    <p className="font-medium">Close this Funnel from {resolvedWonQuotation.quoteNumber}</p>
-                    <p className="text-sm text-muted-foreground">
-                      {resolvedWonQuotation.canMarkWon
-                        ? `${resolvedWonQuotation.quoteNumber} can’t be marked as Won by you right now (it may have passed its Valid Until date or isn’t approved yet).`
-                        : `You don’t have permission to mark ${resolvedWonQuotation.quoteNumber} as Won. Ask your manager or Sales Admin.`}
-                    </p>
-                    <Link href={`/quotations/${resolvedWonQuotation.id}`} className="text-xs font-medium underline">
-                      Open {resolvedWonQuotation.quoteNumber} ↗
-                    </Link>
-                  </StatusCallout>
+                  <div className="flex items-start gap-3 py-1">
+                    <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                      <FileText className="size-4" aria-hidden />
+                    </span>
+                    <div className="grid gap-0.5">
+                      <p className="text-sm font-medium text-foreground">
+                        Close from {resolvedWonQuotation.quoteNumber}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {resolvedWonQuotation.canMarkWon
+                          ? "Not eligible right now (expired or awaiting approval)."
+                          : "Ask your manager or Sales Admin to mark it as Won."}
+                      </p>
+                    </div>
+                  </div>
                 ) : (
                   <>
-                    {target ? (
-                      <div className="grid gap-2 rounded-lg border bg-card p-3.5 text-sm">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-muted-foreground">From</span>
-                          <span className="font-medium">{from ? displayStageTitle(from) : "Current stage"}</span>
+                    {target && commitRequired && effectiveProjectCodeChoice ? (
+                      <div className="divide-y border-y text-sm">
+                        <div className="flex items-center justify-between gap-2 py-2.5">
+                          <span className="text-muted-foreground">Project Code</span>
+                          <span className="font-mono text-xs font-medium">
+                            {effectiveProjectCodeChoice.mode === "new" ? "Generate new code" : effectiveProjectCodeChoice.code}
+                          </span>
                         </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-muted-foreground">To</span>
-                          <StageBadge name={target.name} kind={target.kind} probability={target.probability} />
-                        </div>
-                        {commitRequired && effectiveProjectCodeChoice ? (
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-muted-foreground">Project Code</span>
-                            <span className="font-mono text-xs font-medium">
-                              {effectiveProjectCodeChoice.mode === "new" ? "Generate new code" : effectiveProjectCodeChoice.code}
-                            </span>
-                          </div>
-                        ) : null}
                       </div>
                     ) : null}
 
@@ -1063,9 +1125,9 @@ export function StageAdvanceDialog({
                     type="button"
                     variant="outline"
                     onClick={() => {
-                      if (isWonBlockedNotice || (stepIndex > 0 && !hasPreselectedTarget)) {
-                        setChangingStage(true)
-                        setStepId("target")
+                      if (isWonBlockedNotice) {
+                        setOpen(false)
+                        reset()
                       } else if (stepIndex > 0) {
                         goBack()
                       } else {
@@ -1074,9 +1136,37 @@ export function StageAdvanceDialog({
                       }
                     }}
                   >
-                    {isWonBlockedNotice ? "Change stage" : stepIndex > 0 ? "Back" : "Cancel"}
+                    {isWonBlockedNotice ? "Close" : stepIndex > 0 ? "Back" : "Cancel"}
                   </Button>
-                  {isWonBlockedNotice ? null : (
+                  {isWonBlockedNotice ? (
+                    needsApprovedQuoteForWon ? (
+                      resolvedPendingRevision ? (
+                        <Button
+                          type="button"
+                          nativeButton={false}
+                          render={<Link href={`/quotations/${resolvedPendingRevision.id}`} />}
+                        >
+                          Open {resolvedPendingRevision.quoteNumber}
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          nativeButton={false}
+                          render={<Link href={`/quotations/new?funnelId=${funnelId}`} />}
+                        >
+                          New quotation
+                        </Button>
+                      )
+                    ) : resolvedWonQuotation ? (
+                      <Button
+                        type="button"
+                        nativeButton={false}
+                        render={<Link href={`/quotations/${resolvedWonQuotation.id}`} />}
+                      >
+                        Open {resolvedWonQuotation.quoteNumber}
+                      </Button>
+                    ) : null
+                  ) : (
                     <Button
                       type="button"
                       onClick={onSubmit}

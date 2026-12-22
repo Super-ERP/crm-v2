@@ -1,11 +1,12 @@
 "use client"
 
 import Link from "next/link"
-import { AlertTriangle, ArrowUpRight, Lock } from "lucide-react"
+import { ArrowUpRight, Lock } from "lucide-react"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { QuotationDescriptionEditor } from "@/components/quotation-description"
 import { QuotationDescription } from "@/components/quotation-description-view"
 import { conciseProductLabel } from "@/lib/billing-schedule"
@@ -105,6 +106,10 @@ export function QuotationBomSelector({
     .reduce((sum, item) => sum + toCents(item.totalPrice), 0)
   const showPartialDraftBanner =
     !useFallback && !frozen && bomItems.length > 0 && selectedIds.length < bomItems.length
+  const coveredCount = showMismatchBanner ? fallbackLines!.length : selectedIds.length
+  const coveredTotalCents = showMismatchBanner ? fallbackTotalCents : selectedTotalCents
+  const fillPct = bomItems.length > 0 ? Math.min(100, Math.round((coveredCount / bomItems.length) * 100)) : 0
+  const uncheckedBomItems = showPartialDraftBanner ? bomItems.filter((item) => !selectedSet.has(item.id)) : []
 
   return (
     <Card>
@@ -122,123 +127,148 @@ export function QuotationBomSelector({
               Frozen snapshot
             </Badge>
           ) : null}
+          {showOutdatedBanner ? (
+            <Popover>
+              <PopoverTrigger
+                render={
+                  <button
+                    type="button"
+                    data-bom-tally-hint="outdated"
+                    className="inline-flex h-5 items-center gap-1.5 rounded-full border border-border bg-secondary/70 px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-secondary"
+                  >
+                    <span className="size-1.5 rounded-full bg-warning" aria-hidden />
+                    BOM updated
+                  </button>
+                }
+              />
+              <PopoverContent align="start" className="grid w-72 gap-2 p-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-foreground">Current Funnel BOM</span>
+                  <span className="tabular-nums font-medium text-foreground">
+                    {formatMoney(bomTotalCents / 100, currency)}
+                  </span>
+                </div>
+                <p className="text-muted-foreground">
+                  Snapshot frozen before update · {bomItems.length} item{bomItems.length === 1 ? "" : "s"} now on Funnel BOM.
+                </p>
+              </PopoverContent>
+            </Popover>
+          ) : showMismatchBanner || showPartialDraftBanner ? (
+            <Popover>
+              <PopoverTrigger
+                render={
+                  <button
+                    type="button"
+                    data-bom-tally-hint={showMismatchBanner ? "mismatch" : "partial"}
+                    className="inline-flex h-5 items-center gap-1.5 rounded-full border border-border bg-secondary/70 px-2 text-[11px] font-medium tabular-nums text-foreground transition-colors hover:bg-secondary"
+                  >
+                    <span className="size-1.5 rounded-full bg-warning" aria-hidden />
+                    <span>{coveredCount}/{bomItems.length} BOM</span>
+                    <span className="h-1 w-9 overflow-hidden rounded-full bg-muted" aria-hidden>
+                      <span
+                        className="block h-full rounded-full bg-warning"
+                        style={{ width: `${fillPct}%` }}
+                      />
+                    </span>
+                  </button>
+                }
+              />
+              <PopoverContent align="start" className="grid w-80 gap-2.5 p-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-foreground">
+                    {coveredCount} of {bomItems.length} BOM items
+                  </span>
+                  <span className="tabular-nums text-muted-foreground">
+                    {formatMoney(coveredTotalCents / 100, currency)} / {formatMoney(bomTotalCents / 100, currency)}
+                  </span>
+                </div>
+                {(showMismatchBanner ? missingBomItems : uncheckedBomItems).length > 0 ? (
+                  <div className="grid gap-1.5 border-t pt-2">
+                    <span className="text-[11px] text-muted-foreground">Not included</span>
+                    <ul className="grid gap-1">
+                      {(showMismatchBanner ? missingBomItems : uncheckedBomItems).slice(0, 5).map((item) => (
+                        <li key={item.id} className="flex items-center justify-between gap-2">
+                          <span className="truncate text-foreground">
+                            {conciseProductLabel({ productName: item.productName, description: item.description })}
+                          </span>
+                          <span className="shrink-0 tabular-nums text-muted-foreground">
+                            {formatMoney(item.totalPrice, currency)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    {(showMismatchBanner ? missingBomItems : uncheckedBomItems).length > 5 ? (
+                      <span className="text-[11px] text-muted-foreground">
+                        +{(showMismatchBanner ? missingBomItems : uncheckedBomItems).length - 5} more
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+                {showMismatchBanner && canCreateQuote && funnelId ? (
+                  <div className="border-t pt-2">
+                    <Link
+                      href={`/quotations/new?funnelId=${funnelId}`}
+                      className="font-medium text-primary hover:underline"
+                    >
+                      Quote remaining BOM →
+                    </Link>
+                  </div>
+                ) : showPartialDraftBanner && editable && onToggleAll ? (
+                  <div className="flex justify-end border-t pt-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-xs"
+                      onClick={() => onToggleAll(true)}
+                    >
+                      Select all
+                    </Button>
+                  </div>
+                ) : null}
+              </PopoverContent>
+            </Popover>
+          ) : null}
         </div>
-        {funnelId ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            nativeButton={false}
-            render={<Link href={`/funnel/${funnelId}?tab=products`} />}
-          >
-            {frozen ? "View Funnel BOM" : "Edit BOM"}
-            <ArrowUpRight className="ml-1 size-3.5" />
-          </Button>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {showMismatchBanner && canCreateQuote && funnelId ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 text-xs"
+              nativeButton={false}
+              render={<Link href={`/quotations/new?funnelId=${funnelId}`} />}
+            >
+              Quote remaining →
+            </Button>
+          ) : showPartialDraftBanner && editable && onToggleAll ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 text-xs"
+              onClick={() => onToggleAll(true)}
+            >
+              Select all
+            </Button>
+          ) : null}
+          {funnelId ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              nativeButton={false}
+              render={<Link href={`/funnel/${funnelId}?tab=products`} />}
+            >
+              {frozen ? "View Funnel BOM" : "Edit BOM"}
+              <ArrowUpRight className="ml-1 size-3.5" />
+            </Button>
+          ) : null}
+        </div>
       </CardHeader>
       <CardContent className="grid gap-3">
         {error ? <p className="text-sm text-destructive">{error}</p> : null}
-
-        {showOutdatedBanner ? (
-          <div
-            data-bom-tally-banner="outdated"
-            className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-xs"
-          >
-            <div className="flex min-w-0 items-start gap-2">
-              <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />
-              <p className="text-foreground">
-                Snapshot frozen before BOM update · Current Funnel BOM is{" "}
-                <strong className="font-semibold tabular-nums">
-                  {formatMoney(bomTotalCents / 100, currency)}
-                </strong>{" "}
-                ({bomItems.length} item{bomItems.length === 1 ? "" : "s"}).
-              </p>
-            </div>
-          </div>
-        ) : showMismatchBanner ? (
-          <div
-            data-bom-tally-banner="mismatch"
-            className="grid gap-1.5 rounded-lg border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-xs"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 font-medium text-foreground">
-                <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-hidden />
-                <span>Does not match full Funnel BOM</span>
-              </div>
-              {canCreateQuote && funnelId ? (
-                <Link
-                  href={`/quotations/new?funnelId=${funnelId}`}
-                  className="font-medium text-primary hover:underline"
-                >
-                  Quote remaining BOM →
-                </Link>
-              ) : null}
-            </div>
-            <p className="text-muted-foreground">
-              This quotation covers{" "}
-              <strong className="font-medium text-foreground tabular-nums">
-                {fallbackLines!.length} of {bomItems.length}
-              </strong>{" "}
-              BOM item{bomItems.length === 1 ? "" : "s"} (
-              <span className="font-medium text-foreground tabular-nums">
-                {formatMoney(fallbackTotalCents / 100, currency)}
-              </span>{" "}
-              of{" "}
-              <span className="font-medium text-foreground tabular-nums">
-                {formatMoney(bomTotalCents / 100, currency)}
-              </span>
-              ).
-            </p>
-            {missingBomItems.length > 0 ? (
-              <p className="text-muted-foreground">
-                Not included:{" "}
-                {missingBomItems
-                  .slice(0, 3)
-                  .map(
-                    (item) =>
-                      `${conciseProductLabel({ productName: item.productName, description: item.description })} · ${formatMoney(item.totalPrice, currency)}`
-                  )
-                  .join(", ")}
-                {missingBomItems.length > 3 ? ` +${missingBomItems.length - 3} more` : ""}
-              </p>
-            ) : null}
-          </div>
-        ) : showPartialDraftBanner ? (
-          <div
-            data-bom-tally-banner="partial"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-xs"
-          >
-            <div className="flex min-w-0 items-center gap-2 text-foreground">
-              <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-hidden />
-              <span>
-                Partial BOM selected ·{" "}
-                <strong className="font-semibold tabular-nums">
-                  {selectedIds.length} of {bomItems.length}
-                </strong>{" "}
-                item{bomItems.length === 1 ? "" : "s"} (
-                <span className="tabular-nums">
-                  {formatMoney(selectedTotalCents / 100, currency)}
-                </span>{" "}
-                of{" "}
-                <span className="tabular-nums">
-                  {formatMoney(bomTotalCents / 100, currency)}
-                </span>
-                ).
-              </span>
-            </div>
-            {editable && onToggleAll ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 text-xs"
-                onClick={() => onToggleAll(true)}
-              >
-                Select all
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
 
         {loading ? (
           <p className="text-sm text-muted-foreground">Loading BOM items…</p>

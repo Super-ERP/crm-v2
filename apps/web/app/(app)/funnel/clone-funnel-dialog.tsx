@@ -40,12 +40,14 @@ export function CloneFunnelDialog({
   sourceFunnelName,
   compact = false,
   label = "Clone funnel",
+  variant = "outline",
 }: {
   sourceFunnelId: string
   sourceFunnelName: string
   compact?: boolean
   /** Trigger text for the full-size button. */
   label?: string
+  variant?: "outline" | "ghost"
 }) {
   const router = useRouter()
   const formId = React.useId()
@@ -166,7 +168,7 @@ export function CloneFunnelDialog({
               <CopyPlus className="size-4" />
             </Button>
           ) : (
-            <Button type="button" variant="outline">
+            <Button type="button" variant={variant}>
               <CopyPlus className="size-4" />
               {label}
             </Button>

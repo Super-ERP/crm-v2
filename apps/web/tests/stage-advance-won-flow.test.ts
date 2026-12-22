@@ -24,7 +24,7 @@ vi.mock("@/app/(app)/quotations/won-actions", () => ({
 }))
 vi.mock("@/app/(app)/funnel/clone-funnel-dialog", () => ({ CloneFunnelDialog: () => null }))
 
-import { computeAdvanceSteps } from "@/app/(app)/funnel/stage-advance-dialog"
+import { computeAdvanceSteps, nextLadderStage, partitionTargetStages } from "@/app/(app)/funnel/stage-advance-dialog"
 import { computeWonSteps, StepProgress } from "@/app/(app)/quotations/mark-won-dialog"
 
 describe("computeAdvanceSteps", () => {
@@ -132,8 +132,28 @@ describe("StepProgress and zero-useEffect invariant", () => {
         activeIndex: 1,
       })
     )
-    expect(html).toContain("Step 2 of 3")
+    expect(html).toContain("2 / 3")
     expect(html).toContain("Details")
+  })
+
+  it("picks the immediate next ladder stage and partitions rollbacks cleanly", () => {
+    const stages = [
+      { id: "s0", code: "0e", name: "0e — Identified", kind: "OPEN", probability: "0", sortOrder: 0, requiresApprovalToEnter: false, requiredFields: [] },
+      { id: "s1", code: "1d", name: "1d — Qualified", kind: "OPEN", probability: "25", sortOrder: 1, requiresApprovalToEnter: false, requiredFields: [] },
+      { id: "s2", code: "2c", name: "2c — Proposal", kind: "OPEN", probability: "50", sortOrder: 2, requiresApprovalToEnter: false, requiredFields: [] },
+      { id: "sw", code: "won", name: "Closed Won", kind: "WON", probability: "100", sortOrder: 3, requiresApprovalToEnter: false, requiredFields: [] },
+      { id: "sl", code: "lost", name: "Closed Lost", kind: "LOST", probability: "0", sortOrder: 4, requiresApprovalToEnter: false, requiredFields: [] },
+      { id: "sp", code: "KIV", name: "KIV — Keep In View", kind: "PARKED", probability: "0", sortOrder: 5, requiresApprovalToEnter: false, requiredFields: [] },
+    ]
+    expect(nextLadderStage(stages, "s1")?.id).toBe("s2")
+    expect(nextLadderStage(stages, "s2")?.id).toBe("sw")
+    expect(nextLadderStage(stages, "sw")).toBeNull()
+    expect(nextLadderStage(stages, "sl")).toBeNull()
+    const groups = partitionTargetStages(stages, "s1")
+    expect(groups.nextStage?.id).toBe("s2")
+    expect(groups.otherForward.map((s) => s.id)).toEqual(["sw"])
+    expect(groups.closeOptions.map((s) => s.id)).toEqual(["sl", "sp"])
+    expect(groups.rollbackStages.map((s) => s.id)).toEqual(["s0"])
   })
 
   it("keeps missing-stage-fields-form, stage-advance-dialog, and mark-won-dialog free of useEffect", () => {

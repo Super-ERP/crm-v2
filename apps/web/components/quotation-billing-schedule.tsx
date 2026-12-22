@@ -4,7 +4,7 @@ import { useRef, useState, useTransition } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
-import { PencilIcon, PlusIcon } from "lucide-react"
+import { LockIcon, PencilIcon, PlusIcon } from "lucide-react"
 import { formatMoney } from "@/lib/format"
 import type { MilestonePhase } from "@/lib/payment-milestone-lifecycle"
 import {
@@ -314,36 +314,54 @@ export function QuotationBillingSchedule({
       {!hideSummary || editing || remaining !== 0 ? (
         <PaymentPlanSummary rows={displayed} net={netValue} netLabel={`${netLabel} (excl. tax)`} currency={currency} />
       ) : null}
-      {!editing && initial.length > 0 && remaining !== 0 ? (
-        <p
-          role="status"
-          className="rounded-md border border-amber-300/60 bg-amber-50/70 px-3 py-2 text-sm text-amber-900 dark:border-amber-700/50 dark:bg-amber-950/30 dark:text-amber-200"
-        >
-          {remaining > 0
-            ? `Payment milestones are short by ${formatMoney(remaining, currency)} against the BOM total. Edit the payment plan to allocate the difference.`
-            : `Payment milestones exceed the BOM total by ${formatMoney(Math.abs(remaining), currency)}. Edit the payment plan or BOM to align.`}
-        </p>
-      ) : null}
-      {editing && remaining !== 0 ? (
-        <p role="status" className="text-sm text-warning">
-          {amountsUnchanged
-            ? "Amounts are unchanged, so forecast dates and product links can still be saved."
-            : remaining > 0
-              ? "Allocate the remaining amount to save."
-              : "Reduce the allocation to save."}
-        </p>
-      ) : null}
-      {allRowsLocked ? (
-        <p className="text-sm text-muted-foreground">
-          {dateOnly
-            ? "Invoice history is preserved. Only forecast month and year can be corrected."
-            : remaining > 0
-              ? "Existing invoiced rows are locked (only forecast month and year can change). You can still add new milestones for the remaining balance."
-              : "Invoice history is preserved. Existing invoiced rows only allow forecast month and year updates."}
-        </p>
-      ) : hasLockedSubset ? (
-        <p className="text-sm text-muted-foreground">
-          Locked rows (invoiced or with finance history) only allow forecast month and year changes. Pending rows remain flexible.
+      {remaining !== 0 && (editing || initial.length > 0) ? (() => {
+        const target = Math.max(0, Number(netValue || 0))
+        const denom = Math.max(target, scheduled, 1)
+        const isShort = remaining > 0
+        const filledPct = Math.min(100, Math.round(((isShort ? scheduled : target) / denom) * 1000) / 10)
+        const gapPct = Math.min(100 - filledPct, Math.round((Math.abs(remaining) / denom) * 1000) / 10)
+        return (
+          <div role="status" data-milestone-diff-meter className="grid gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 tabular-nums">
+                <span className={isShort ? "size-1.5 rounded-full bg-warning" : "size-1.5 rounded-full bg-destructive"} aria-hidden />
+                <span className="text-muted-foreground">
+                  {formatMoney(scheduled, currency)} / {formatMoney(netValue, currency)}
+                </span>
+                <span className={isShort ? "font-semibold text-warning" : "font-semibold text-destructive"}>
+                  {isShort ? `−${formatMoney(remaining, currency)}` : `+${formatMoney(Math.abs(remaining), currency)}`}
+                </span>
+              </div>
+              {!editing && canManage ? (
+                <button
+                  type="button"
+                  onClick={beginEdit}
+                  className="font-medium text-primary hover:underline"
+                >
+                  Align
+                </button>
+              ) : editing && amountsUnchanged ? (
+                <span className="text-muted-foreground">Dates still saveable</span>
+              ) : null}
+            </div>
+            <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden>
+              <div className="h-full bg-primary transition-[width] duration-200" style={{ width: `${filledPct}%` }} />
+              <div
+                className={isShort ? "h-full bg-warning/45 transition-[width] duration-200" : "h-full bg-destructive/80 transition-[width] duration-200"}
+                style={{ width: `${gapPct}%` }}
+              />
+            </div>
+          </div>
+        )
+      })() : null}
+      {allRowsLocked || hasLockedSubset ? (
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <LockIcon className="size-3 shrink-0" aria-hidden />
+          <span>
+            {allRowsLocked && !dateOnly && remaining > 0
+              ? "Invoiced rows locked · add new milestones for the remaining balance"
+              : "Invoiced milestones are locked · forecast dates stay editable"}
+          </span>
         </p>
       ) : null}
 

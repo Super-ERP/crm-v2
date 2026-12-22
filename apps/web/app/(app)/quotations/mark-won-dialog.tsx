@@ -3,7 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { Check, CheckCircle2, FileUp, Paperclip, RefreshCw, X } from "lucide-react"
+import { CheckCircle2, FileUp, Paperclip, RefreshCw, X } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import { showActionError } from "@/lib/show-action-error"
@@ -72,7 +72,7 @@ export function computeWonSteps({
   return steps
 }
 
-/** Clean Cococart-style top progress strip (hidden when there is only 1 step). */
+/** Minimalist top progress hairline (hidden when there is only 1 step). */
 export function StepProgress({
   steps,
   activeIndex,
@@ -83,46 +83,20 @@ export function StepProgress({
   if (steps.length <= 1) return null
   const pct = Math.round(((activeIndex + 1) / steps.length) * 100)
   return (
-    <div className="grid gap-2" aria-label={`Step ${activeIndex + 1} of ${steps.length}`}>
-      <div className="flex items-center justify-between gap-2 text-xs">
+    <div className="grid gap-1.5" aria-label={`Step ${activeIndex + 1} of ${steps.length}`}>
+      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
         <span className="font-medium text-foreground">
           {steps[activeIndex]?.label}
         </span>
-        <span className="tabular-nums text-muted-foreground">
-          Step {activeIndex + 1} of {steps.length}
+        <span className="tabular-nums">
+          {activeIndex + 1} / {steps.length}
         </span>
       </div>
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+      <div className="h-1 w-full overflow-hidden rounded-full bg-muted">
         <div
           className="h-full rounded-full bg-primary transition-[width] duration-200"
           style={{ width: `${pct}%` }}
         />
-      </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-        {steps.map((step, idx) => (
-          <span
-            key={step.id}
-            className={cn(
-              "inline-flex items-center gap-1",
-              idx === activeIndex && "font-medium text-foreground",
-              idx < activeIndex && "text-primary"
-            )}
-          >
-            {idx < activeIndex ? (
-              <Check className="size-3" aria-hidden />
-            ) : (
-              <span
-                className={cn(
-                  "inline-flex size-3.5 items-center justify-center rounded-full text-[10px]",
-                  idx === activeIndex ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
-                )}
-              >
-                {idx + 1}
-              </span>
-            )}
-            {step.label}
-          </span>
-        ))}
       </div>
     </div>
   )
@@ -453,7 +427,7 @@ export function MarkWonFlow({
           ) : null}
 
           {hasStageFieldsBlocker ? (
-            <section className="grid gap-3 rounded-lg border bg-card p-4">
+            <section className="grid gap-3 border-t pt-4">
               <div className="grid gap-0.5">
                 <h3 className="text-sm font-medium">Complete required fields</h3>
                 <p className="text-xs text-muted-foreground">Fill these in right here to keep moving.</p>
@@ -674,7 +648,7 @@ export function MarkWonFlow({
           ) : null}
 
           {askCode ? (
-            <section className="grid gap-3 rounded-lg border p-4" aria-labelledby="won-code-title">
+            <section className="grid gap-3 border-t pt-4" aria-labelledby="won-code-title">
               <h3 id="won-code-title" className="text-sm font-medium">Project Code <span className="text-destructive">*</span></h3>
               <ProjectCodePicker
                 funnelId={preflight.funnel.id}
@@ -700,26 +674,26 @@ export function MarkWonFlow({
 
       {activeStep === "confirm" ? (
         <div className="grid gap-4">
-          <div className="grid gap-2 rounded-lg border bg-card p-3.5 text-sm">
-            <div className="flex items-center justify-between gap-2">
+          <div className="divide-y border-y text-sm">
+            <div className="flex items-center justify-between gap-2 py-2">
               <span className="text-muted-foreground">Quotation</span>
               <span className="font-medium">{preflight.quotation.quoteNumber}</span>
             </div>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 py-2">
               <span className="text-muted-foreground">Funnel</span>
               <span className="truncate font-medium">{preflight.funnel.name}</span>
             </div>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 py-2">
               <span className="text-muted-foreground">Stage move</span>
               <span className="font-medium">{preflight.funnel.stageName} → Closed Won</span>
             </div>
             {!funnelOnly ? (
               <>
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 py-2">
                   <span className="text-muted-foreground">Accepted on</span>
                   <span className="tabular-nums font-medium">{acceptedOn}</span>
                 </div>
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 py-2">
                   <span className="text-muted-foreground">Proof</span>
                   <span className="truncate font-medium">
                     {usingNoProof ? "No proof (reason logged)" : file?.name ?? "—"}
@@ -728,13 +702,13 @@ export function MarkWonFlow({
               </>
             ) : null}
             {askNature && nature ? (
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 py-2">
                 <span className="text-muted-foreground">Project Nature</span>
                 <span className="font-medium">{projectNatures.find((n) => n.code === nature)?.name ?? nature}</span>
               </div>
             ) : null}
             {askCode && codeChoice ? (
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 py-2">
                 <span className="text-muted-foreground">Project Code</span>
                 <span className="font-mono text-xs font-medium">
                   {codeChoice.mode === "new" ? "Generate new code" : codeChoice.code}

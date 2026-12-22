@@ -60,3 +60,20 @@ export function stagePathInstruction(
   if (actions.size === 1) return `Click a stage to ${[...actions][0]}.`
   return "Click a stage to Move back or Advance."
 }
+
+/** Returns the immediate next stage on the OPEN/WON ladder, or null when terminal/parked/last. */
+export function nextLadderStage<T extends { id: string; kind: string; sortOrder: number }>(
+  stages: readonly T[],
+  currentStageId: string
+): T | null {
+  const current = stages.find((s) => s.id === currentStageId)
+  if (!current || current.kind === "WON" || current.kind === "LOST" || current.kind === "PARKED") {
+    return null
+  }
+  const ladder = [...stages]
+    .filter((s) => s.kind === "OPEN" || s.kind === "WON")
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+  const idx = ladder.findIndex((s) => s.id === currentStageId)
+  if (idx < 0 || idx >= ladder.length - 1) return null
+  return ladder[idx + 1]
+}

@@ -40,7 +40,7 @@ import { listFunnelMilestones } from "@/app/(app)/payment-milestones/actions"
 import { listFunnelApprovalHistory } from "@/app/(app)/approvals/actions"
 import { buildStageGate } from "@/lib/stage-gate"
 import { StageAdvanceDialog } from "../stage-advance-dialog"
-import { isTerminalKind, selectableTargets } from "../stage-transitions"
+import { isTerminalKind, nextLadderStage, selectableTargets } from "../stage-transitions"
 import { listContractYears } from "../contract-actions"
 import { pageLinkAccess } from "@/server/services/record-link-access"
 import { FunnelDetailBody } from "./funnel-detail-body"
@@ -307,10 +307,11 @@ export default async function OpportunityDetailPage({
       opp.ownerMemberId === ctx.memberId ||
       ownsOrManages(manageableForClone, opp.ownerMemberId))
 
+  const nextStage = nextLadderStage(detail.funnelStagesList, opp.currentStageId)
   const workflowActions = (
         <div key="workflow-actions" className="flex flex-wrap items-center gap-2" aria-label="Workflow actions">
             {canCloneFunnel ? (
-              <CloneFunnelDialog sourceFunnelId={opp.id} sourceFunnelName={opp.name} />
+              <CloneFunnelDialog sourceFunnelId={opp.id} sourceFunnelName={opp.name} variant="ghost" />
             ) : null}
             {canCreateQuote ? (
               relatedProducts.length === 0 ? (
@@ -350,6 +351,15 @@ export default async function OpportunityDetailPage({
                 currentStageId={opp.currentStageId}
                 stages={detail.funnelStagesList}
                 gate={gate}
+                trigger={
+                  <Button>
+                    {nextStage
+                      ? nextStage.kind === "WON"
+                        ? "Close as Won"
+                        : `Move to ${nextStage.code}`
+                      : "Change stage"}
+                  </Button>
+                }
                 customFieldDefs={customFunnelFields}
                 customValues={(opp.customFields ?? {}) as Record<string, string>}
                 opportunityId={container?.id}

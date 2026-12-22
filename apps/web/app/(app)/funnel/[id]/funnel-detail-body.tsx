@@ -612,7 +612,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     projectYear != null,
   ].filter(Boolean).length
   const [awardOpen, setAwardOpen] = React.useState(
-    () => stageKind === "WON" || Number(stageProbability) >= 75 || awardFilledCount > 0
+    () => stageKind === "WON" || Boolean(awardDate || purchaseOrderNumber || contract)
   )
   const showAward = awardOpen
   const revalidate = `/funnel/${funnelId}`
@@ -787,7 +787,6 @@ export function FunnelDetailBody(props: FunnelDetailData) {
   const hasMissingQualification = missingFieldRequirements.some((req) =>
     OPPORTUNITY_STAGE_FIELD_KEYS.has(req.key)
   )
-  const metCount = stageRequirements.length - missingRequirements.length
   const customFieldByKey = new Map(customFieldDefs.map((field) => [field.key, field]))
   const powerSponsor = persons.find(
     (person) => person.id === container?.powerSponsorContactId
@@ -1382,13 +1381,13 @@ export function FunnelDetailBody(props: FunnelDetailData) {
             <FieldRow label={milestones.length ? "Invoice plan" : "Expected Invoice"}>
               {milestones.length ? <button type="button" className="link text-left" onClick={()=>setTab("milestones")}>{milestones.length} payment milestones — view periods</button> : (
                 canDirectEdit ? (
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-nowrap items-center gap-1.5">
                     <InlineSelectField
                       value={expectedInvoiceMonth ?? "__none__"}
                       display={expectedInvoiceMonth || "Month"}
                       label="Expected invoice month"
                       options={[{ value: "__none__", label: "Month" }, ...INVOICE_MONTHS]}
-                      className="w-[7.5rem]"
+                      className="w-auto min-w-0"
                       onSave={(next) =>
                         saveFieldDirect({ expectedInvoiceMonth: next === "__none__" ? null : next })
                       }
@@ -1401,7 +1400,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                         { value: "__none__", label: "Year" },
                         ...yearOpts.map((y) => ({ value: y, label: y })),
                       ]}
-                      className="w-[5.25rem]"
+                      className="w-auto min-w-0"
                       onSave={(next) =>
                         saveFieldDirect({
                           expectedInvoiceYear: next === "__none__" ? null : Number(next),
@@ -1546,39 +1545,70 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                 setQuickFillOpen(false)
               }}
             />
-            {activeReadinessStage && (stageRequirements.length > 0 || isInspectingOther) ? (
+            {activeReadinessStage && (stageRequirements.length > 0 || isInspectingOther) ? (() => {
+              const nonFieldMissing = missingRequirements.filter(
+                (req) => req.key === "quote" || (req.key === "expectedInvoice" && milestones.length > 0)
+              )
+              const hasMissingQuote = nonFieldMissing.some((r) => r.key === "quote")
+              const needsBom = hasMissingQuote && products.length === 0
+              const missingSummaryParts = [
+                missingFieldRequirements.length > 0
+                  ? `${missingFieldRequirements.length} field${missingFieldRequirements.length === 1 ? "" : "s"}`
+                  : null,
+                hasMissingQuote ? (needsBom ? "BOM" : "quotation") : null,
+                nonFieldMissing.some((r) => r.key === "expectedInvoice") ? "invoice plan" : null,
+              ].filter(Boolean)
+              const readyCount = stageRequirements.length - missingRequirements.length
+              const tickItems = stageRequirements.slice(0, 10)
+              return (
               <div className="grid gap-3 border-t pt-3" data-stage-readiness>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="font-medium text-foreground">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+                    <span className="truncate font-medium text-foreground">
                       {isInspectingOther
                         ? activeReadinessStage.kind === "WON"
-                          ? `${activeReadinessStage.name} closing criteria`
-                          : `To exit ${activeReadinessStage.name}`
-                        : `To reach ${activeReadinessStage.name}`}
+                          ? `${activeReadinessStage.name} criteria`
+                          : activeReadinessStage.name
+                        : missingRequirements.length === 0
+                          ? `Ready for ${activeReadinessStage.name}`
+                          : `Next: ${activeReadinessStage.name}`}
                     </span>
-                    {isInspectingPassed ? (
-                      <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                        Passed
+                    {stageRequirements.length > 0 ? (
+                      <span
+                        className="inline-flex items-center gap-1"
+                        aria-label={`${readyCount} of ${stageRequirements.length} ready`}
+                      >
+                        {tickItems.map((req) => (
+                          <span
+                            key={req.key}
+                            title={req.label}
+                            className={cn(
+                              "h-1.5 w-3.5 rounded-full",
+                              req.ok ? "bg-success" : "bg-warning/75"
+                            )}
+                          />
+                        ))}
+                        <span className="ml-1 tabular-nums text-muted-foreground">
+                          {readyCount}/{stageRequirements.length}
+                        </span>
                       </span>
                     ) : null}
-                    {stageRequirements.length > 0 ? (
+                    {isInspectingPassed ? (
+                      <span className="text-muted-foreground">· Passed</span>
+                    ) : stageRequirements.length > 0 ? (
                       missingRequirements.length === 0 ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success">
-                          <CheckCircle2 className="size-3" />
-                          {isInspectingOther ? "All met" : "Ready to advance"}
-                        </span>
+                        isInspectingOther ? <span className="text-muted-foreground">· All met</span> : null
                       ) : (
-                        <span className="text-muted-foreground tabular-nums">
-                          {metCount}/{stageRequirements.length} ready
+                        <span className="truncate text-muted-foreground">
+                          · {missingSummaryParts.join(" & ")}
                         </span>
                       )
                     ) : (
-                      <span className="text-muted-foreground">No criteria configured</span>
+                      <span className="text-muted-foreground">· No criteria</span>
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-2">
                     {missingFieldRequirements.length > 0 && canDirectEdit ? (
                       <Button
                         type="button"
@@ -1588,8 +1618,28 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                         onClick={() => setQuickFillOpen((open) => !open)}
                       >
                         {quickFillOpen
-                          ? "Hide missing fields"
+                          ? "Hide"
                           : `Complete missing (${missingFieldRequirements.length})`}
+                      </Button>
+                    ) : !isInspectingOther && hasMissingQuote ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2.5 text-xs"
+                        onClick={() => jumpToRequirement("quote")}
+                      >
+                        {needsBom ? "Open BOM" : "Open Quotations"}
+                      </Button>
+                    ) : !isInspectingOther && nonFieldMissing.some((r) => r.key === "expectedInvoice") ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2.5 text-xs"
+                        onClick={() => jumpToRequirement("expectedInvoice")}
+                      >
+                        Open milestones
                       </Button>
                     ) : null}
                     {isInspectingOther ? (
@@ -1603,13 +1653,13 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                           setQuickFillOpen(false)
                         }}
                       >
-                        {nextStage ? "Back to next stage" : "Close"}
+                        Done
                       </Button>
                     ) : null}
                   </div>
                 </div>
 
-                {stageRequirements.length > 0 && (isInspectingOther || missingRequirements.length > 0) ? (
+                {stageRequirements.length > 0 && (isInspectingOther || quickFillOpen) ? (
                   <div className="flex flex-wrap items-center gap-1.5">
                     {(isInspectingOther ? stageRequirements : missingRequirements).map((req) =>
                       req.ok ? (
@@ -1618,7 +1668,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                           type="button"
                           onClick={() => jumpToRequirement(req.key)}
                           title="Open field section"
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
                         >
                           <CheckCircle2 className="size-3.5 shrink-0 text-success" />
                           {req.label}
@@ -1639,19 +1689,14 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                               setQuickFillOpen(true)
                             }
                           }}
-                          className={cn(
-                            "inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors",
-                            isInspectingPassed
-                              ? "border-border bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground"
-                              : "border-warning/40 bg-warning/10 text-warning hover:bg-warning/20"
-                          )}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs text-foreground transition-colors hover:bg-muted/60"
                           title={
                             req.key === "quote"
                               ? quoteChipTitle
                               : "Click to complete this field"
                           }
                         >
-                          <CircleAlert className="size-3.5 shrink-0" />
+                          <CircleAlert className="size-3.5 shrink-0 text-warning" />
                           {req.key === "quote" ? quoteChipLabel : req.label}
                         </button>
                       )
@@ -1660,7 +1705,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                 ) : null}
 
                 {quickFillOpen && (isInspectingOther ? stageRequirements : missingFieldRequirements).length > 0 ? (
-                  <div className="grid gap-3 rounded-lg border bg-muted/20 p-3">
+                  <div className="grid gap-3 border-t pt-3">
                     {(isInspectingOther ? stageRequirements : missingFieldRequirements).map((requirement) => (
                       <React.Fragment key={requirement.key}>
                         {stageField(requirement.key, requirement.label)}
@@ -1669,7 +1714,8 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   </div>
                 ) : null}
               </div>
-            ) : null}
+              )
+            })() : null}
           </CardContent>
         </Card>
 
