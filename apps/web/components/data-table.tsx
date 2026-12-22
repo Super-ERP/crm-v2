@@ -642,9 +642,11 @@ export function DataTable<TData, TValue>({
     }catch(error){toast.error(error instanceof Error?error.message:'Export failed. Please try again.')}finally{setExporting(false);setExportProgress(null)}
   }
   function resetColumnLayout(){layoutChanged.current=true;applyLayout(normalizeTableLayout({},fieldDefinitions))}
+  const hasManualLayout = Object.keys(columnSizing).length > 0 || columnPinning.left.length > 0 || columnPinning.right.length > 0
   function columnStyle(column:Column<TData,unknown>):React.CSSProperties {
     const pin=isMobile?false:column.getIsPinned()
-    return {width:column.getSize(),minWidth:column.getSize(),maxWidth:column.getSize(),position:pin?'sticky':undefined,left:pin==='left'?column.getStart('left'):undefined,right:pin==='right'?column.getAfter('right'):undefined,zIndex:pin?1:undefined,background:pin?'var(--background)':undefined}
+    const size = hasManualLayout ? column.getSize() : undefined
+    return {width:size,minWidth:hasManualLayout ? size : column.columnDef.minSize,maxWidth:size,position:pin?'sticky':undefined,left:pin==='left'?column.getStart('left'):undefined,right:pin==='right'?column.getAfter('right'):undefined,zIndex:pin?1:undefined,background:pin?'var(--background)':undefined}
   }
 
   // Search is shown whenever a caller opts in via `searchColumn` (kept as the
@@ -772,7 +774,7 @@ export function DataTable<TData, TValue>({
       <div className="flex flex-wrap items-center gap-2">
         {leading ? (
           <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {leading}
+            <span className="contents">{leading}</span>
           </div>
         ) : null}
         {showSearch ? (
@@ -875,7 +877,7 @@ export function DataTable<TData, TValue>({
             <ColumnControls table={table} onReset={resetColumnLayout} labels={Object.fromEntries(fieldDefinitions.map(field=>[field.id,field.label]))} />
           ) : null}
           <Button variant="outline" onClick={()=>void exportMatchingRows()} disabled={exporting || !!filterError || !!effectiveFilters.error} title="Export all matching rows with the current filters and visible columns"><Download className="size-4" />{exporting ? (exportProgress ? `Exporting ${exportProgress.loaded.toLocaleString()} / ${exportProgress.total.toLocaleString()}…` : "Exporting…") : "Export"}</Button>
-          {toolbar ? <React.Fragment>{toolbar}</React.Fragment> : null}
+          {toolbar ? <span className="contents">{toolbar}</span> : null}
         </div>
       </div>
 
@@ -897,7 +899,7 @@ export function DataTable<TData, TValue>({
         pageIndex: pagination.pageIndex, pageSize: pagination.pageSize, search: globalFilter,
         sorting, ...(advancedEnabled?{filterTree:effectiveFilters.tree}:{}), filters: (advancedEnabled?columnFilters.filter(filter=>!fieldDefinitions.some(field=>field.id===filter.id)):columnFilters) as ServerTableQuery["filters"],
       }) : <div className="overflow-x-auto rounded-lg border">
-        <Table style={{tableLayout:"fixed",width:table.getTotalSize(),minWidth:"100%"}}>
+        <Table style={hasManualLayout ? {tableLayout:"fixed",width:table.getTotalSize(),minWidth:"100%"} : {tableLayout:"auto",minWidth:"100%"}}>
           <TableHeader>
             {table.getHeaderGroups().map((headerGroup) => (
               <TableRow key={headerGroup.id}>
@@ -905,7 +907,7 @@ export function DataTable<TData, TValue>({
                   const field = fieldDefinitions.find((item) => item.id === header.column.id)
                   const isNumeric = numericFieldIds.has(header.column.id)
                   return (
-                  <TableHead title={field?.description} aria-sort={header.column.getIsSorted() === "asc" ? "ascending" : header.column.getIsSorted() === "desc" ? "descending" : header.column.getCanSort() ? "none" : undefined} aria-label={header.column.getIsSorted() ? `${field?.label ?? header.column.id}, sort priority ${header.column.getSortIndex() + 1}` : undefined} key={header.id} style={columnStyle(header.column)} className={cn("relative", isNumeric && "text-right")}>
+                  <TableHead title={field?.description} aria-sort={header.column.getIsSorted() === "asc" ? "ascending" : header.column.getIsSorted() === "desc" ? "descending" : header.column.getCanSort() ? "none" : undefined} aria-label={header.column.getIsSorted() ? `${field?.label ?? header.column.id}, sort priority ${header.column.getSortIndex() + 1}` : undefined} key={header.id} style={columnStyle(header.column)} className={cn("relative", !hasManualLayout && "whitespace-nowrap", isNumeric && "text-right")}>
                     {header.isPlaceholder
                       ? null
                       : advancedEnabled && filterFields.find(field=>field.id===header.column.id)?.operators.length ? <AdvancedFilterEditor

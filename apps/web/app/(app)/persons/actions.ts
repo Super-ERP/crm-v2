@@ -203,13 +203,15 @@ export async function updatePerson(
 
       const manageable = await manageableMemberIds(tx, ctx)
       const [account] = await tx
-        .select({ ownerMemberId: accounts.ownerMemberId })
+        .select({ ownerMemberId: accounts.ownerMemberId, accountType: accounts.accountType })
         .from(accounts)
         .where(eq(accounts.id, before.accountId))
         .limit(1)
+      const isSharedReseller = account?.accountType === "reseller"
       if (
         !canManageAllRecords(ctx) &&
-        !ownsOrManages(manageable, account?.ownerMemberId ?? null)
+        !ownsOrManages(manageable, account?.ownerMemberId ?? null) &&
+        !(isSharedReseller && before.ownerMemberId && ownsOrManages(manageable, before.ownerMemberId))
       ) {
         throw new Error("FORBIDDEN: not permitted on this account")
       }
@@ -235,7 +237,18 @@ export async function updatePerson(
         }
       }
 
-      if (input.isPrimary) await clearOtherPrimaries(tx, input.accountId, id)
+      if (input.isPrimary) {
+        await clearOtherPrimaries(tx, input.accountId, id)
+      } else if (before.isPrimary && input.accountId === before.accountId) {
+        const [other] = await tx
+          .select({ id: persons.id })
+          .from(persons)
+          .where(and(eq(persons.accountId, input.accountId), ne(persons.id, id), isNull(persons.deletedAt)))
+          .limit(1)
+        if (other) {
+          throw new Error("Choose another primary contact before removing primary status.")
+        }
+      }
 
       const updated = {
         accountId: input.accountId,
@@ -294,13 +307,15 @@ export async function setPrimaryPerson(id: string): Promise<ActionResult<void>> 
 
       const manageable = await manageableMemberIds(tx, ctx)
       const [account] = await tx
-        .select({ ownerMemberId: accounts.ownerMemberId })
+        .select({ ownerMemberId: accounts.ownerMemberId, accountType: accounts.accountType })
         .from(accounts)
         .where(eq(accounts.id, before.accountId))
         .limit(1)
+      const isSharedReseller = account?.accountType === "reseller"
       if (
         !canManageAllRecords(ctx) &&
-        !ownsOrManages(manageable, account?.ownerMemberId ?? null)
+        !ownsOrManages(manageable, account?.ownerMemberId ?? null) &&
+        !(isSharedReseller && before.ownerMemberId && ownsOrManages(manageable, before.ownerMemberId))
       ) {
         throw new Error("FORBIDDEN: not permitted on this account")
       }

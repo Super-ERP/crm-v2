@@ -49,9 +49,23 @@ describe("lead conversion service approval boundary", () => {
     expect(query.params).toContain(JSON.stringify(lead))
     expect(query.params).toContain(JSON.stringify(input))
   })
-  it("blocks submission when the only Sales Admin is also the requester's Sales Manager", async () => {
-    execute.mockImplementation(async q => new PgDialect().sqlToQuery(q).sql.includes('FROM membership_profiles profile') ? [{ memberId: "manager" }] : [])
-    await expect(convertLead(ctx, input)).rejects.toThrow("other than you and your Sales Manager")
+  it("uses singleReviewerFallback when the only Sales Admin is also the requester's Sales Manager", async () => {
+    execute.mockImplementation(async q => {
+      const s = new PgDialect().sqlToQuery(q).sql
+      if (s.includes("FROM membership_profiles profile")) return [{ memberId: "manager" }]
+      if (s.includes("INSERT INTO lead_conversion_approval_requests")) return [{ id: "request" }]
+      return []
+    })
+    const result = await convertLead(ctx, input)
+    expect(result).toMatchObject({ pending: true, requestId: "request" })
+    expect(mocks.audit).toHaveBeenCalledWith(
+      expect.anything(),
+      ctx,
+      expect.objectContaining({
+        action: "lead.conversion_requested",
+        after: expect.objectContaining({ singleReviewerFallback: true }),
+      })
+    )
   })
   it("blocks submission when the requester has no Sales Manager", async () => {
     mocks.route.mockRejectedValue(new Error("No eligible manager is available."))

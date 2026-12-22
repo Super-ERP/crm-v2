@@ -9,6 +9,7 @@ import { normalizeRecordListQuery } from "@/lib/record-list-query"
 import type { ServerTableQuery } from "@/lib/table-pagination"
 import { revalidatePath } from "next/cache"
 import { withModule } from "@/lib/actions"
+import { canManageAllRecords } from "@/lib/access-scope"
 import { PERMISSIONS } from "@/lib/permissions"
 import { runAction, type ActionResult } from "@/lib/action-result"
 import { writeAudit } from "@/server/audit"
@@ -250,5 +251,74 @@ export async function ensureOriginEntityAccount(
 
       throw new Error(`Ask Sales Admin to create the reseller account "${entityName}" with a unique Account Code first, then retry.`)
     })
+  })
+}
+
+/**
+ * Audited reconciliation / unlink for an intercompany Funnel so it, its Delivery
+ * Project, and its Finance Docs are no longer permanently deadlocked from Void.
+ * Requires `records.manage_all` + `finance.reverse` and zero active issued/settled
+ * intercompany finance documents.
+ */
+export async function reconcileIntercompanyDeal(
+  funnelId: string,
+  reason: string
+): Promise<ActionResult<{ unlinkedDeals: number; unlinkedParties: number }>> {
+  return runAction(async () => {
+    const trimmed = reason.trim()
+    if (trimmed.length < 3) throw new Error("Enter a reason for reconciling this intercompany link.")
+    const result = await withModule("finance", PERMISSIONS.FINANCE_REVERSE, async (tx, ctx) => {
+      if (!canManageAllRecords(ctx)) {
+        throw new Error("FORBIDDEN: records.manage_all permission required to reconcile intercompany deals.")
+      }
+      const [activeDoc] = await tx.execute<{ id: string; number: string }>(sql`
+        select d.id, d.number
+        from finance_docs d
+        where d.tenant_id = ${ctx.tenantId}
+          and d.status not in ('cancelled', 'draft')
+          and (
+            d.intercompany_deal_id in (select id from intercompany_deals where tenant_id = ${ctx.tenantId} and funnel_id = ${funnelId})
+            or d.project_id in (select id from projects where tenant_id = ${ctx.tenantId} and funnel_id = ${funnelId})
+          )
+        limit 1
+      `)
+      if (activeDoc) {
+        throw new Error(`Cancel or void intercompany finance document ${activeDoc.number} before reconciling.`)
+      }
+      await tx.execute(sql`
+        update finance_docs
+        set intercompany_deal_id = null, counterpart_doc_id = null, updated_at = now()
+        where tenant_id = ${ctx.tenantId}
+          and (
+            intercompany_deal_id in (select id from intercompany_deals where tenant_id = ${ctx.tenantId} and funnel_id = ${funnelId})
+            or project_id in (select id from projects where tenant_id = ${ctx.tenantId} and funnel_id = ${funnelId})
+          )
+      `)
+      await tx.execute(sql`
+        update projects
+        set intercompany_deal_id = null, updated_at = now()
+        where tenant_id = ${ctx.tenantId} and funnel_id = ${funnelId}
+      `)
+      const deletedDeals = await tx.execute<{ id: string }>(sql`
+        delete from intercompany_deals where tenant_id = ${ctx.tenantId} and funnel_id = ${funnelId} returning id
+      `)
+      const deletedParties = await tx.execute<{ id: string }>(sql`
+        delete from intercompany_deal_parties where tenant_id = ${ctx.tenantId} and funnel_id = ${funnelId} returning id
+      `)
+      await tx.execute(sql`
+        update funnels set is_intercompany = false, updated_at = now()
+        where tenant_id = ${ctx.tenantId} and id = ${funnelId}
+      `)
+      await writeAudit(tx, ctx, {
+        action: "intercompany.reconciled",
+        entityType: "opportunity",
+        entityId: funnelId,
+        after: { unlinkedDeals: deletedDeals.length, unlinkedParties: deletedParties.length, reason: trimmed },
+      })
+      return { unlinkedDeals: deletedDeals.length, unlinkedParties: deletedParties.length }
+    })
+    revalidatePath("/intercompany")
+    revalidatePath(`/funnel/${funnelId}`)
+    return result
   })
 }

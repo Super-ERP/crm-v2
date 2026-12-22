@@ -6,7 +6,8 @@ import { sql } from "drizzle-orm"
 import { withTenant } from "@/lib/actions"
 import Link from "next/link"
 import { notFound } from "next/navigation"
-import { FolderPlusIcon, ClockIcon, FileTextIcon, ChevronRightIcon } from "lucide-react"
+import { FolderPlusIcon, ClockIcon, FileTextIcon } from "lucide-react"
+import { RecordPageHeader } from "@/components/record-page-header"
 import { StageBadge, shouldShowFunnelStatusBadge } from "../stage-badge"
 import { InlineApprovalBar } from "./inline-approval-bar"
 import { StatusBadge } from "@/components/status-badge"
@@ -20,7 +21,8 @@ import { getEntitledModuleMap } from "@/lib/modules.server"
 import {
   listAccountOptions,
   listFunnelsWithStages,
-  listProductOptions,
+  searchCatalogProducts,
+  listProductCodes,
   listProjectNatures,
   listCustomFunnelFields,
   listEntities,
@@ -70,7 +72,8 @@ export default async function OpportunityDetailPage({
     documents,
     relatedProjects,
     relatedProducts,
-    catalogProducts,
+    initialCatalog,
+    productCodes,
     productAccountFamily,
     dealCosts,
     contractYears,
@@ -90,7 +93,8 @@ export default async function OpportunityDetailPage({
     listOpportunityDocuments(id),
     listOpportunityProjects(id),
     listOpportunityProducts(id),
-    listProductOptions(),
+    searchCatalogProducts({ limit: 100 }),
+    listProductCodes(),
     listFunnelAccountFamily(id),
     listDealCosts(id),
     listContractYears(id),
@@ -208,7 +212,7 @@ export default async function OpportunityDetailPage({
     ? `/approvals?tab=${pendingApproval.requesterMemberId === ctx.memberId ? "mine" : "incoming"}&kind=stage&id=${pendingApproval.id}`
     : "/approvals"
   const links = await pageLinkAccess({
-    person: [container?.powerSponsorContactId, opp.primaryPersonId],
+    person: [container?.powerSponsorContactId, container?.ownerContactId, opp.primaryPersonId],
     product: relatedProducts.map((row) => row.productId),
     quotation: relatedProducts.map((row) => row.quotationId),
     account: [opp.accountId, ...relatedProducts.map((row) => row.accountId)],
@@ -247,6 +251,7 @@ export default async function OpportunityDetailPage({
     ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW) &&
     (dealScopeTotal !== null || milestones.length > 0) ? (
       <QuotationBillingSchedule
+        key="billing-schedule"
         funnelId={id}
         currency={opp.currency}
         netValue={scheduleNetValue}
@@ -284,6 +289,7 @@ export default async function OpportunityDetailPage({
           invoiceNumber: row.invoiceNumber,
           invoiceDate: row.invoiceDate,
           status: row.status,
+          hasFinanceHistory: row.hasFinanceHistory,
           phase: milestonePhase({
             status: row.status,
             stageCode: stage.code,
@@ -318,21 +324,28 @@ export default async function OpportunityDetailPage({
       ownsOrManages(manageableForClone, opp.ownerMemberId))
 
   const workflowActions = (
-        <div className="flex flex-wrap items-center gap-2" aria-label="Workflow actions">
+        <div key="workflow-actions" className="flex flex-wrap items-center gap-2" aria-label="Workflow actions">
             {canCloneFunnel ? (
               <CloneFunnelDialog sourceFunnelId={opp.id} sourceFunnelName={opp.name} />
             ) : null}
             {canCreateQuote ? (
-              <Button
-                variant="outline"
-                nativeButton={false}
-                render={
-                  <Link href={`/quotations/new?funnelId=${opp.id}`} />
-                }
-              >
-                <FileTextIcon />
-                New quotation
-              </Button>
+              relatedProducts.length === 0 ? (
+                <Button variant="outline" disabled title="Add BOM items first">
+                  <FileTextIcon />
+                  New quotation
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  nativeButton={false}
+                  render={
+                    <Link href={`/quotations/new?funnelId=${opp.id}`} />
+                  }
+                >
+                  <FileTextIcon />
+                  New quotation
+                </Button>
+              )
             ) : null}
             {canCreateProject ? (
               <Button
@@ -402,49 +415,45 @@ export default async function OpportunityDetailPage({
   return (
     <>
       <PageBody>
-        <div className="flex flex-col gap-3 border-b pb-4">
-          <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-            <Link href="/funnel" className="hover:text-foreground hover:underline">
-              Funnel
-            </Link>
-            {container ? (
-              <>
-                <ChevronRightIcon className="size-3.5 shrink-0" aria-hidden />
-                <Link href={`/opportunities/${container.id}`} className="truncate hover:text-foreground hover:underline">
-                  {container.name}
+        <RecordPageHeader
+          breadcrumbs={[
+            { label: "Funnel", href: "/funnel" },
+            ...(container ? [{ label: container.name, href: `/opportunities/${container.id}` }] : []),
+            { label: opp.name },
+          ]}
+          title={opp.name}
+          badges={
+            <>
+              <StageBadge
+                name={stage.name}
+                kind={stage.kind}
+                probability={stage.probability}
+              />
+              {shouldShowFunnelStatusBadge(opp.status, stage.kind) ? (
+                <StatusBadge status={opp.status} />
+              ) : null}
+            </>
+          }
+          meta={
+            <>
+              {accountName ? (
+                <Link href={`/accounts/${opp.accountId}`} className="font-medium text-foreground/80 hover:underline">
+                  {accountName}
                 </Link>
-              </>
-            ) : null}
-          </nav>
-
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-xl font-semibold tracking-tight break-words">{opp.name}</h1>
-                <StageBadge
-                  name={stage.name}
-                  kind={stage.kind}
-                  probability={stage.probability}
-                />
-                {shouldShowFunnelStatusBadge(opp.status, stage.kind) ? (
-                  <StatusBadge status={opp.status} />
-                ) : null}
-              </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                {accountName ? (
-                  <Link href={`/accounts/${opp.accountId}`} className="font-medium text-foreground/80 hover:underline">
-                    {accountName}
-                  </Link>
-                ) : null}
-                {opp.projectCode || detail.container?.projectCode ? (
-                  <ProjectCodeLink code={opp.projectCode || detail.container?.projectCode} />
-                ) : null}
-                {ownerName ? <span>Owner: {ownerName}</span> : null}
-              </div>
-            </div>
-            <div className="shrink-0">{workflowActions}</div>
-          </div>
-        </div>
+              ) : null}
+              {opp.projectCode || detail.container?.projectCode ? (
+                <ProjectCodeLink code={opp.projectCode || detail.container?.projectCode} />
+              ) : null}
+              {ownerName ? <span>Owner: {ownerName}</span> : null}
+              {opp.purchaseOrderNumber?.trim() ? (
+                <span>
+                  PO: <span className="font-mono text-foreground/90">{opp.purchaseOrderNumber}</span>
+                </span>
+              ) : null}
+            </>
+          }
+          actions={workflowActions}
+        />
 
 
         {pendingApproval ? (
@@ -476,7 +485,6 @@ export default async function OpportunityDetailPage({
         ) : null}
 
         <FunnelDetailBody
-          workflowActions={workflowActions}
           links={links}
           crmProjectCode={detail.container?.projectCode}
           projectCode={opp.projectCode}
@@ -527,7 +535,9 @@ export default async function OpportunityDetailPage({
           quotations={detail.quotations}
           projects={relatedProjects}
           products={relatedProducts}
-          catalogProducts={catalogProducts}
+          catalogProducts={initialCatalog.items}
+          catalogTotal={initialCatalog.total}
+          productCategories={productCodes}
           productAccountFamily={productAccountFamily.map((m) => ({
             id: m.id,
             name: m.name,
@@ -553,9 +563,6 @@ export default async function OpportunityDetailPage({
           documents={documents}
           milestones={milestones}
           billingSchedule={inlineBillingSchedule}
-          canManageMilestones={canManageMilestones}
-          milestoneValueCeiling={dealScopeTotal ?? opp.estimatedAmount ?? null}
-          milestoneEligible={milestoneEligible}
           canViewMilestones={ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW)}
         />
       </PageBody>

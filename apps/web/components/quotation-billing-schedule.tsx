@@ -30,6 +30,7 @@ import { MilestoneRowActions } from "./milestone-row-actions"
 type ScheduleRow = BillingScheduleInput & {
   id?: string
   status?: string
+  hasFinanceHistory?: boolean
   phase?: MilestonePhase
   description?: string | null
   dueDate?: string | null
@@ -265,7 +266,7 @@ export function QuotationBillingSchedule({
   return (
     <section
       ref={container}
-      className="grid gap-3 rounded-lg border bg-card p-4 sm:p-5"
+      className={hideSummary ? "grid gap-3" : "grid gap-3 rounded-lg border bg-card p-4 sm:p-5"}
       aria-labelledby="quotation-milestones-heading"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">

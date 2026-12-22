@@ -66,20 +66,16 @@ integration('universal void with actual migrations and PostgreSQL lifecycle guar
   const foreign={...rep,tenantId:'other-tenant'}
   await expect(work(tx=>getRecordVoidImpact(tx,foreign,target))).rejects.toThrow(/not available/)
  })
- it('allows blocked requests but never executes unresolved dependencies or stale impacts',async()=>{
+ it('rejects blocked requests and never executes unresolved dependencies or stale impacts',async()=>{
   const impact=await work(tx=>getRecordVoidImpact(tx,rep,target))
   expect(impact.blockers.length).toBeGreaterThan(0)
-  const id=await work(tx=>requestRecordVoid(tx,rep,{target,reason:'Wrong deal',fingerprint:impact.fingerprint}))
-  await expect(work(tx=>decideRecordVoid(tx,admin,{requestId:id,approve:true,note:'',fingerprint:impact.fingerprint}))).rejects.toThrow(/Resolve/)
-  await expect(work(tx=>requestRecordVoid(tx,rep,{target,reason:'Duplicate request',fingerprint:impact.fingerprint}))).rejects.toThrow(/already awaiting/)
-  await expect(work(tx=>decideRecordVoid(tx,{...admin,memberId:'sales'},{requestId:id,approve:true,note:'',fingerprint:impact.fingerprint}))).rejects.toThrow(/own request/)
-  await work(tx=>decideRecordVoid(tx,admin,{requestId:id,approve:false,note:'Resolve linked records first'}))
+  await expect(work(tx=>requestRecordVoid(tx,rep,{target,reason:'Wrong deal',fingerprint:impact.fingerprint}))).rejects.toThrow(/Resolve/)
   expect((await pg`select deleted_at from funnels where id=${funnel}`)[0].deleted_at).toBeNull()
  })
  it('rejects stale previews, owner changes and inactive requesters without changing records',async()=>{
   const value={type:'lead' as const,id:lead}
   let impact=await work(tx=>getRecordVoidImpact(tx,rep,value))
-  let id=await work(tx=>requestRecordVoid(tx,rep,{target:value,reason:'Mistaken source',fingerprint:impact.fingerprint}))
+  let {requestId:id}=await work(tx=>requestRecordVoid(tx,rep,{target:value,reason:'Mistaken source',fingerprint:impact.fingerprint}))
   await pg`update leads set name='Changed source',updated_at=now() where id=${lead}`
   await expect(work(tx=>decideRecordVoid(tx,admin,{requestId:id,approve:true,note:'',fingerprint:impact.fingerprint}))).rejects.toThrow(/Impact changed/)
   impact=await work(tx=>getRecordVoidImpact(tx,admin,value,'review'))
@@ -89,7 +85,7 @@ integration('universal void with actual migrations and PostgreSQL lifecycle guar
   await pg`update leads set owner_member_id='sales' where id=${lead}`
   await work(tx=>decideRecordVoid(tx,admin,{requestId:id,approve:false,note:'Resubmit current source'}))
   impact=await work(tx=>getRecordVoidImpact(tx,rep,value))
-  id=await work(tx=>requestRecordVoid(tx,rep,{target:value,reason:'Current source',fingerprint:impact.fingerprint}))
+  ;({requestId:id}=await work(tx=>requestRecordVoid(tx,rep,{target:value,reason:'Current source',fingerprint:impact.fingerprint})))
   await pg`update membership_profiles set status='disabled' where member_id='sales'`
   await expect(work(tx=>decideRecordVoid(tx,admin,{requestId:id,approve:true,note:'',fingerprint:impact.fingerprint}))).rejects.toThrow(/Requester is no longer active/)
   await pg`update membership_profiles set status='active' where member_id='sales'`
@@ -99,7 +95,7 @@ integration('universal void with actual migrations and PostgreSQL lifecycle guar
   for(const type of ['finance_doc','sales_order','project','quotation','contract_year','contract','deal_cost','funnel','opportunity'] as const) {
    const value={type,id:targets[type]},impact=await work(tx=>getRecordVoidImpact(tx,rep,value))
    expect(impact.blockers,`${type} blockers`).toEqual([])
-   const id=await work(tx=>requestRecordVoid(tx,rep,{target:value,reason:'Correct mistaken records',fingerprint:impact.fingerprint}))
+   const {requestId:id}=await work(tx=>requestRecordVoid(tx,rep,{target:value,reason:'Correct mistaken records',fingerprint:impact.fingerprint}))
    await work(tx=>decideRecordVoid(tx,admin,{requestId:id,approve:true,note:'Reviewed',fingerprint:impact.fingerprint}))
   }
   expect((await pg`select amount,deleted_at from payment_milestones where id=${milestone}`)[0]).toMatchObject({amount:'100.00',deleted_at:expect.anything()})
@@ -118,7 +114,7 @@ integration('universal void with actual migrations and PostgreSQL lifecycle guar
   const impact=await work(tx=>getRecordVoidImpact(tx,rep,value))
   expect(impact.blockers).toEqual([])
   expect(impact.requiredPermissions).toContain('finance.reverse')
-  const id=await work(tx=>requestRecordVoid(tx,rep,{target:value,reason:'Reverse mistaken receipt posting; no external money movement',fingerprint:impact.fingerprint}))
+  const {requestId:id}=await work(tx=>requestRecordVoid(tx,rep,{target:value,reason:'Reverse mistaken receipt posting; no external money movement',fingerprint:impact.fingerprint}))
   const noReverse={...admin,can:(key:string)=>key!=='finance.reverse'&&admin.can(key)}
   await expect(work(tx=>decideRecordVoid(tx,noReverse,{requestId:id,approve:true,note:'',fingerprint:impact.fingerprint}))).rejects.toThrow(/permissions/)
   await expect(work(tx=>decideRecordVoid(tx,noReverse,{requestId:id,approve:false,note:'Unauthorised rejection'}))).rejects.toThrow(/permissions/)
@@ -135,12 +131,12 @@ integration('universal void with actual migrations and PostgreSQL lifecycle guar
   await pg`insert into projects(id,tenant_id,project_code,name,account_id,owner_member_id,status) values (${p},${tenant},'P-CANCELLED','Cancelled project',${account},'sales','cancelled')`
   const target={type:'project' as const,id:p},impact=await work(tx=>getRecordVoidImpact(tx,rep,target))
   expect(impact.blockers).toEqual([])
-  const id=await work(tx=>requestRecordVoid(tx,rep,{target,reason:'Archive cancelled correction',fingerprint:impact.fingerprint}))
+  const {requestId:id}=await work(tx=>requestRecordVoid(tx,rep,{target,reason:'Archive cancelled correction',fingerprint:impact.fingerprint}))
   await work(tx=>decideRecordVoid(tx,admin,{requestId:id,approve:true,note:'Confirmed',fingerprint:impact.fingerprint}))
   for(const type of ['person','product','lead'] as const) {
    const target={type,id:targets[type]},impact=await work(tx=>getRecordVoidImpact(tx,rep,target))
    expect(impact.blockers).toEqual([])
-   const id=await work(tx=>requestRecordVoid(tx,rep,{target,reason:'Archive master correction',fingerprint:impact.fingerprint}))
+   const {requestId:id}=await work(tx=>requestRecordVoid(tx,rep,{target,reason:'Archive master correction',fingerprint:impact.fingerprint}))
    await work(tx=>decideRecordVoid(tx,admin,{requestId:id,approve:true,note:'Confirmed',fingerprint:impact.fingerprint}))
   }
   expect((await work(tx=>getRecordVoidImpact(tx,rep,{type:'account',id:account}))).blockers.length).toBeGreaterThan(0)
@@ -148,7 +144,7 @@ integration('universal void with actual migrations and PostgreSQL lifecycle guar
   for(const target of [{type:'finance_doc' as const,id:invoice.id},{type:'sales_order' as const,id:invoice.sales_order_id},{type:'project' as const,id:invoice.project_id},{type:'account' as const,id:account}]) {
    const impact=await work(tx=>getRecordVoidImpact(tx,rep,target))
    expect(impact.blockers).toEqual([])
-   const id=await work(tx=>requestRecordVoid(tx,rep,{target,reason:'Resolve final references',fingerprint:impact.fingerprint}))
+   const {requestId:id}=await work(tx=>requestRecordVoid(tx,rep,{target,reason:'Resolve final references',fingerprint:impact.fingerprint}))
    await work(tx=>decideRecordVoid(tx,admin,{requestId:id,approve:true,note:'Confirmed',fingerprint:impact.fingerprint}))
   }
   expect((await pg`select deleted_at from accounts where id=${account}`)[0].deleted_at).not.toBeNull()
@@ -173,8 +169,8 @@ integration('universal void with actual migrations and PostgreSQL lifecycle guar
   expect(grants.map(row=>row.key)).toEqual(['record.void.approve'])
  })
 
- it('blocks voiding a won quotation, marks invoiced cascades for finance.reverse, and allows admin cancel',async()=>{
-  const freshAccount=randomUUID(),freshOpp=randomUUID(),wonQuote=randomUUID(),pendingQuote=randomUUID(),invoicedFunnel=randomUUID(),invMilestone=randomUUID()
+ it('blocks voiding a won quotation or a quotation with invoiced milestones, marks invoiced cascades for finance.reverse, and allows admin cancel',async()=>{
+  const freshAccount=randomUUID(),freshOpp=randomUUID(),wonQuote=randomUUID(),pendingQuote=randomUUID(),invoicedFunnel=randomUUID(),invMilestone=randomUUID(),invoicedProject=randomUUID(),projInvMilestone=randomUUID()
   await pg`insert into accounts(id,tenant_id,name,owner_member_id) values (${freshAccount},${tenant},'Fresh Account','sales')`
   await pg`insert into opportunities(id,tenant_id,account_id,owner_member_id,opportunity_year,opportunity_number,code,name) values (${freshOpp},${tenant},${freshAccount},'sales',2026,2,'OPP-26-2','Fresh Pursuit')`
   await pg`insert into funnels(id,tenant_id,opportunity_id,name,account_id,pipeline_id,current_stage_id,owner_member_id,status,estimated_amount) values (${invoicedFunnel},${tenant},${freshOpp},'Invoiced funnel',${freshAccount},${pipeline},${stage},'sales','open',100)`
@@ -183,11 +179,17 @@ integration('universal void with actual migrations and PostgreSQL lifecycle guar
   const wonImpact=await work(tx=>getRecordVoidImpact(tx,rep,{type:'quotation',id:wonQuote}))
   expect(wonImpact.blockers.some(b=>b.message.includes('Undo Won'))).toBe(true)
   const qImpact=await work(tx=>getRecordVoidImpact(tx,rep,{type:'quotation',id:pendingQuote}))
-  expect(qImpact.requiredPermissions).toContain('finance.reverse')
+  expect(qImpact.blockers.some(b=>b.message.includes('invoiced or tied to finance documents'))).toBe(true)
+  await expect(work(tx=>requestRecordVoid(tx,rep,{target:{type:'quotation',id:pendingQuote},reason:'Cancelled deal',fingerprint:qImpact.fingerprint}))).rejects.toThrow(/invoiced or tied to finance documents/)
+  await pg`insert into projects(id,tenant_id,project_code,name,account_id,owner_member_id,status) values (${invoicedProject},${tenant},'P-INV-CASCADE','Invoiced project',${freshAccount},'sales','active')`
+  await pg`insert into payment_milestones(id,tenant_id,project_id,quotation_id,title,amount,status) values (${projInvMilestone},${tenant},${invoicedProject},null,'Proj Inv Row',100,'invoiced')`
+  const pImpact=await work(tx=>getRecordVoidImpact(tx,rep,{type:'project',id:invoicedProject}))
+  expect(pImpact.blockers).toEqual([])
+  expect(pImpact.requiredPermissions).toContain('finance.reverse')
   const noReverse={...admin,can:(key:string)=>key!=='finance.reverse'&&admin.can(key)}
-  await expect(work(tx=>requestRecordVoid(tx,rep,{target:{type:'quotation',id:pendingQuote},reason:'Cancelled deal',fingerprint:qImpact.fingerprint}))).resolves.toBeTruthy()
-  const [req]=await pg`select id from record_void_requests where entity_id=${pendingQuote} and status='pending'`
-  await expect(work(tx=>decideRecordVoid(tx,noReverse,{requestId:req.id,approve:true,note:'',fingerprint:qImpact.fingerprint}))).rejects.toThrow(/permissions/)
+  await expect(work(tx=>requestRecordVoid(tx,rep,{target:{type:'project',id:invoicedProject},reason:'Cancelled project',fingerprint:pImpact.fingerprint}))).resolves.toBeTruthy()
+  const [req]=await pg`select id from record_void_requests where entity_id=${invoicedProject} and status='pending'`
+  await expect(work(tx=>decideRecordVoid(tx,noReverse,{requestId:req.id,approve:true,note:'',fingerprint:pImpact.fingerprint}))).rejects.toThrow(/permissions/)
   await work(tx=>cancelRecordVoid(tx,admin,req.id,'Stuck void cleaned up'))
   expect((await pg`select status::text,decision_note from record_void_requests where id=${req.id}`)[0]).toMatchObject({status:'cancelled',decision_note:'Stuck void cleaned up'})
  })

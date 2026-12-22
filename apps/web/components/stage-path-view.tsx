@@ -51,12 +51,14 @@ export function StagePathView({
   steps,
   note,
   hint,
+  selectedId,
   onStepClick,
   onStepSelect,
 }: {
   steps: PathStep[]
   note?: PathNote
   hint?: string
+  selectedId?: string | null
   onStepClick?: (id: string) => void
   onStepSelect?: (id: string) => void
 }) {
@@ -68,12 +70,14 @@ export function StagePathView({
           const clickable = !!s.clickable && (!!onStepClick || !!onStepSelect)
           const won =
             s.tone === "won" && (s.state === "done" || s.state === "current")
+          const selected = !!onStepSelect && selectedId === s.id
           return (
             <button
               key={s.id}
               type="button"
               disabled={!clickable}
               aria-current={s.state === "current" ? "step" : undefined}
+              aria-pressed={onStepSelect ? selected : undefined}
               onClick={() => {
                 if (!clickable) return
                 onStepSelect?.(s.id)
@@ -89,11 +93,13 @@ export function StagePathView({
                 "relative flex min-w-[6.5rem] flex-1 items-center justify-center gap-1.5 py-2 pr-4 pl-4 text-xs font-medium transition-colors outline-none",
                 "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
                 won && "bg-success text-primary-foreground",
-                !won && s.state === "done" && "bg-primary text-primary-foreground",
-                !won && s.state === "current" && "bg-foreground text-background",
-                !won && s.state === "upcoming" && "bg-muted text-muted-foreground",
-                clickable &&
-                  "cursor-pointer hover:bg-accent hover:text-accent-foreground",
+                !won && s.state === "done" && "bg-primary/15 text-primary dark:bg-primary/20",
+                !won && s.state === "current" && "bg-primary font-semibold text-primary-foreground",
+                !won && s.state === "upcoming" && "bg-muted/70 text-muted-foreground",
+                clickable && won && "cursor-pointer hover:bg-success/90",
+                clickable && !won && s.state === "done" && "cursor-pointer hover:bg-primary/25 dark:hover:bg-primary/30",
+                clickable && !won && s.state === "current" && "cursor-pointer hover:bg-primary/90",
+                clickable && !won && s.state === "upcoming" && "cursor-pointer hover:bg-muted",
                 !clickable && "cursor-default"
               )}
             >
@@ -101,6 +107,15 @@ export function StagePathView({
                 <CheckIcon className="size-3.5 shrink-0" />
               ) : null}
               <span className="truncate">{s.label}</span>
+              {selected ? (
+                <span
+                  aria-hidden
+                  className={cn(
+                    "pointer-events-none absolute inset-x-4 bottom-0 h-0.5 rounded-full",
+                    won || s.state === "current" ? "bg-primary-foreground/90" : "bg-primary"
+                  )}
+                />
+              ) : null}
             </button>
           )
         })}

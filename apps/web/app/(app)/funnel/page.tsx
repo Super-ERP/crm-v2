@@ -40,6 +40,7 @@ export default async function OpportunitiesPage() {
 
   const newButton = canCreate ? (
     <OpportunityForm
+      key="new-funnel"
       accounts={accounts}
       persons={persons}
       members={members}

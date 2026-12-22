@@ -20,7 +20,14 @@ vi.mock("@/app/(app)/projects/[id]/billing-panel", () => ({ BillingPanel: () => 
 vi.mock("@/app/(app)/sales-orders/project-sales-orders", () => ({ ProjectSalesOrders: () => null }))
 vi.mock("@/components/phone-input", () => ({ PhoneNumberDisplay: ({value}: {value: string}) => createElement("span", null, value) }))
 vi.mock("@/components/record-phone-field", () => ({ RecordPhoneField: ({value}: {value: string}) => createElement("input", {"aria-label": "Phone", value, readOnly: true}) }))
-vi.mock("@/components/inline-combobox", () => ({ InlineCombobox: ({title}: {title: string}) => createElement("select", {"aria-label": title}) }))
+vi.mock("@/components/draft-fields", () => ({
+  DraftField: ({ value, label, multiline }: { value: string; label?: string; multiline?: boolean }) =>
+    createElement(multiline ? "textarea" : "input", { "aria-label": label, value, readOnly: true }),
+  DraftSelect: ({ value, label }: { value: string; label?: string }) =>
+    createElement("select", { "aria-label": label, value, readOnly: true }),
+  DraftCombobox: ({ value, label }: { value: string; label?: string }) =>
+    createElement("select", { "aria-label": label, value, readOnly: true }),
+}))
 vi.mock("@/components/data-table", () => ({ DataTable: () => null, SortableHeader: () => null, linkCell: () => null, moneyCell: () => null, rightHeader: () => null }))
 vi.mock("@/components/ui/tabs", () => {
   const container = ({children}: {children: ReactNode}) => createElement("div", null, children)

@@ -27,10 +27,12 @@ type Stage = {
 export function StagePath({
   currentStageId,
   stages,
+  selectedId,
   onStageSelect,
 }: {
   currentStageId: string
   stages: Stage[]
+  selectedId?: string | null
   onStageSelect?: (id: string) => void
 }) {
   const { steps, note } = React.useMemo(() => {
@@ -70,6 +72,7 @@ export function StagePath({
       <StagePathView
         steps={steps}
         note={note}
+        selectedId={selectedId}
         onStepSelect={onStageSelect}
       />
     </>

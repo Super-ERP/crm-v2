@@ -80,10 +80,10 @@ export async function requestFunnelVoid(tx: Tx, ctx: ServerContext, input: VoidD
 }
 
 export async function decideFunnelVoid(tx: Tx, ctx: ServerContext, requestId: string, approve: boolean, note: string, outboxIds?: string[]) {
-  if (!ctx.memberId || !ctx.can(PERMISSIONS.FUNNEL_VOID_APPROVE)) throw new Error("FORBIDDEN: Sales Admin approval permission required")
+  if ((!ctx.memberId && !ctx.isSuperadmin) || (!ctx.isSuperadmin && !ctx.can(PERMISSIONS.FUNNEL_VOID_APPROVE))) throw new Error("FORBIDDEN: Sales Admin approval permission required")
   const [request] = await tx.select().from(funnelVoidRequests).where(and(eq(funnelVoidRequests.id, requestId), eq(funnelVoidRequests.tenantId, ctx.tenantId))).for("update")
   if (!request) throw new Error("Request not available")
-  const decisionNote = validateVoidDecision(request, ctx.memberId, approve, note)
+  const decisionNote = validateVoidDecision(request, ctx.memberId ?? null, approve, note)
   // Both records must remain inside the reviewer's scope, including for rejection.
   const visible = await visibleMemberIds(tx, ctx)
   const records = await tx.select({ id: funnels.id, name: funnels.name, ownerMemberId: funnels.ownerMemberId }).from(funnels).where(and(eq(funnels.tenantId, ctx.tenantId), inArray(funnels.id, [request.funnelId, request.retainedFunnelId]))).orderBy(asc(funnels.id)).for("update")
@@ -101,15 +101,15 @@ export async function decideFunnelVoid(tx: Tx, ctx: ServerContext, requestId: st
     // All current stage, relationship and financial blockers are rechecked here.
     await voidDuplicateWonFunnel(tx, ctx, request)
   }
-  await tx.update(funnelVoidRequests).set({ status: approve ? "approved" : "rejected", decidedAt: new Date(), decidedByMemberId: ctx.memberId, decisionNote }).where(eq(funnelVoidRequests.id, request.id))
+  await tx.update(funnelVoidRequests).set({ status: approve ? "approved" : "rejected", decidedAt: new Date(), decidedByMemberId: ctx.memberId ?? null, decisionNote }).where(eq(funnelVoidRequests.id, request.id))
   await writeAudit(tx, ctx, { action: approve ? "funnel.void_approved" : "funnel.void_rejected", entityType: "opportunity", entityId: request.funnelId, after: { requestId, requesterMemberId: request.requesterMemberId, decisionNote } })
   if (!approve) await logActivity(tx, ctx, { entityType: "opportunity", entityId: request.funnelId, type: "system", subject: "Void request rejected", body: decisionNote })
   const sourceName = records.find(r => r.id === request.funnelId)?.name ?? "Funnel"
-  const deciderName = await lookupMemberName(tx, ctx.tenantId, ctx.memberId)
+  const deciderName = ctx.memberId ? await lookupMemberName(tx, ctx.tenantId, ctx.memberId) : "Platform Admin"
   const { outboxId } = await enqueueNotification(tx, {
     tenantId: ctx.tenantId,
     recipientMemberId: request.requesterMemberId,
-    actorMemberId: ctx.memberId,
+    actorMemberId: ctx.memberId ?? null,
     kind: "approval.decided",
     title: `Funnel void ${approve ? "approved" : "rejected"}: ${sourceName}`,
     body: `${deciderName} ${approve ? "approved" : "rejected"} your duplicate funnel void request for "${sourceName}".`,

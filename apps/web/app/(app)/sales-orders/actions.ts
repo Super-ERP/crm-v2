@@ -27,6 +27,7 @@ import {
   funnels,
   quotations,
   tenantSettings,
+  financeDocs,
 } from "@/db/schema"
 import {
   DEFAULT_PAYMENT_TERMS,
@@ -36,6 +37,9 @@ import { storage } from "@/lib/storage"
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_LABEL } from "@/lib/attachment-limits"
 import { nextSoNumber, isDuplicateNumberError } from "@/server/services/numbering"
 import { logActivity } from "@/server/services/activity"
+import { enqueueNotification, enqueueNotificationsForMembers, lookupMemberName } from "@/server/services/notifications"
+import { scheduleOutboxDrain } from "@/server/services/mailer"
+import { activeVoidMembers } from "@/server/services/record-void"
 import { requireEntitledModule } from "@/lib/modules.server"
 import {
   visibleMemberIds,
@@ -319,10 +323,11 @@ export async function submitSalesOrderWithDocument(
   const buf = Buffer.from(await file.arrayBuffer())
   const stored = await storage.put(ctx.tenantId, file.name, buf)
 
+  const outboxIds: string[] = []
   const result = await runInTenant(ctx.tenantId, async (tx) => {
     await lockRecordVoidGraph(tx, ctx.tenantId)
     const [proj] = await tx
-      .select({ id: projects.id, ownerMemberId: projects.ownerMemberId })
+      .select({ id: projects.id, name: projects.name, ownerMemberId: projects.ownerMemberId })
       .from(projects)
       .where(and(eq(projects.id, projectId), isNull(projects.deletedAt), ne(projects.status, "cancelled")))
       .limit(1)
@@ -372,11 +377,37 @@ export async function submitSalesOrderWithDocument(
       entityId: created.id,
       after: { projectId },
     })
+    const approverIds = (await activeVoidMembers(tx, ctx))
+      .filter((m) => m.memberId && m.memberId !== ctx.memberId && m.can(PERMISSIONS.SALES_ORDER_APPROVE))
+      .map((m) => m.memberId!)
+    if (approverIds.length) {
+      const requesterName = await lookupMemberName(tx, ctx.tenantId, ctx.memberId)
+      const { outboxIds: queued } = await enqueueNotificationsForMembers(tx, approverIds, {
+        tenantId: ctx.tenantId,
+        actorMemberId: ctx.memberId,
+        kind: "approval.requested",
+        title: `Sales order submitted: ${proj.name}`,
+        body: `${requesterName} submitted a sales order for "${proj.name}".`,
+        href: `/approvals?tab=incoming&kind=sales_order&id=${created.id}`,
+        entityType: "sales_order",
+        entityId: created.id,
+        sendEmail: true,
+        emailSubject: `[Approval Needed] Sales order: ${proj.name}`,
+        emailCtaLabel: "Review sales order",
+        emailDetails: [
+          { label: "Project", value: proj.name },
+          { label: "Submitted By", value: requesterName },
+        ],
+      })
+      outboxIds.push(...queued)
+    }
     return { id: created.id }
   })
+  scheduleOutboxDrain(ctx.tenantId, outboxIds)
 
   revalidatePath("/sales-orders")
   revalidatePath(`/projects/${projectId}`)
+  revalidatePath("/approvals")
   return result
   })
 }
@@ -397,7 +428,13 @@ export async function resubmitSalesOrder(
       await lockRecordVoidGraph(tx, ctx.tenantId)
       // Lock the SO row so a concurrent resubmit/approve can't double-act on it.
       const [so] = await tx
-        .select({ status: salesOrders.status, projectId: salesOrders.projectId, ownerMemberId: projects.ownerMemberId })
+        .select({
+          status: salesOrders.status,
+          projectId: salesOrders.projectId,
+          submittedByMemberId: salesOrders.submittedByMemberId,
+          projectName: projects.name,
+          ownerMemberId: projects.ownerMemberId,
+        })
         .from(salesOrders)
         .innerJoin(projects, eq(salesOrders.projectId, projects.id))
         .where(and(eq(salesOrders.id, id), isNull(projects.deletedAt), ne(projects.status, "cancelled")))
@@ -450,6 +487,72 @@ export async function resubmitSalesOrder(
   })
 }
 
+export async function withdrawSalesOrder(id: string, reason = "Withdrawn by submitter"): Promise<ActionResult<void>> {
+  return runAction(async () => {
+    const projectId = await withModule(
+      "salesOrders",
+      PERMISSIONS.SALES_ORDER_SUBMIT,
+      async (tx, ctx) => {
+        await lockRecordVoidGraph(tx, ctx.tenantId)
+        const [so] = await tx
+          .select({
+            id: salesOrders.id,
+            status: salesOrders.status,
+            projectId: salesOrders.projectId,
+            submittedByMemberId: salesOrders.submittedByMemberId,
+            ownerMemberId: projects.ownerMemberId,
+          })
+          .from(salesOrders)
+          .innerJoin(projects, eq(salesOrders.projectId, projects.id))
+          .where(and(eq(salesOrders.id, id), isNull(projects.deletedAt)))
+          .limit(1)
+          .for("update", { of: salesOrders })
+        if (!so) throw new Error("Sales order not found")
+        if (so.status !== "submitted") {
+          throw new Error("Only submitted sales orders can be withdrawn before approval.")
+        }
+        const visible = await visibleMemberIds(tx, ctx)
+        const canWithdraw =
+          canManageAllRecords(ctx) ||
+          so.submittedByMemberId === ctx.memberId ||
+          ownsOrManages(visible, so.ownerMemberId)
+        if (!canWithdraw) throw new Error("FORBIDDEN: not permitted to withdraw this sales order")
+        const [doc] = await tx
+          .select({ id: financeDocs.id, number: financeDocs.number })
+          .from(financeDocs)
+          .where(and(eq(financeDocs.salesOrderId, id), ne(financeDocs.status, "cancelled")))
+          .limit(1)
+        if (doc) throw new Error(`Cancel linked finance document ${doc.number} first.`)
+        await tx
+          .update(salesOrders)
+          .set({
+            status: "rejected",
+            rejectReason: reason.trim().slice(0, 500) || "Withdrawn by submitter",
+            reviewedAt: new Date(),
+          })
+          .where(and(eq(salesOrders.id, id), eq(salesOrders.status, "submitted")))
+        await logActivity(tx, ctx, {
+          entityType: "project",
+          entityId: so.projectId,
+          type: "system",
+          subject: "Sales order withdrawn for revision",
+        })
+        await writeAudit(tx, ctx, {
+          action: "sales_order.withdrawn",
+          entityType: "sales_order",
+          entityId: id,
+          after: { projectId: so.projectId, reason: reason.trim().slice(0, 500) },
+        })
+        return so.projectId
+      }
+    )
+    revalidatePath("/sales-orders")
+    revalidatePath(`/sales-orders/${id}`)
+    revalidatePath(`/projects/${projectId}`)
+    revalidatePath("/approvals")
+  })
+}
+
 export async function approveSalesOrder(
   id: string
 ): Promise<ActionResult<{ soNumber: string; milestonesGenerated: number }>> {
@@ -463,7 +566,12 @@ export async function approveSalesOrder(
       // status must be atomic so a concurrent approve can't burn a second
       // number or double the activity/audit trail.
       const [so] = await tx
-        .select({ status: salesOrders.status, projectId: salesOrders.projectId, ownerMemberId: projects.ownerMemberId })
+        .select({
+          status: salesOrders.status,
+          projectId: salesOrders.projectId,
+          submittedByMemberId: salesOrders.submittedByMemberId,
+          ownerMemberId: projects.ownerMemberId,
+        })
         .from(salesOrders)
         .innerJoin(projects, eq(salesOrders.projectId, projects.id))
         .where(and(eq(salesOrders.id, id), isNull(projects.deletedAt), ne(projects.status, "cancelled")))
@@ -476,6 +584,9 @@ export async function approveSalesOrder(
       }
       if (so.status !== "submitted")
         throw new Error("Only submitted sales orders can be approved")
+      if (ctx.memberId && so.submittedByMemberId === ctx.memberId && !ctx.isSuperadmin && !canManageAllRecords(ctx)) {
+        throw new Error("Another authorised approver must approve a sales order you submitted.")
+      }
 
       // Never mint an official SO number for a submission with no proof.
       const [doc] = await tx
@@ -537,12 +648,35 @@ export async function approveSalesOrder(
         entityId: id,
         after: { soNumber, projectId: so.projectId },
       })
+      const outboxIds: string[] = []
+      if (so.submittedByMemberId) {
+        const deciderName = ctx.memberId ? await lookupMemberName(tx, ctx.tenantId, ctx.memberId) : "Platform Admin"
+        const { outboxId } = await enqueueNotification(tx, {
+          tenantId: ctx.tenantId,
+          recipientMemberId: so.submittedByMemberId,
+          actorMemberId: ctx.memberId ?? null,
+          kind: "approval.decided",
+          title: `Sales order approved: ${soNumber}`,
+          body: `${deciderName} approved sales order ${soNumber}.`,
+          href: `/sales-orders/${id}`,
+          entityType: "sales_order",
+          entityId: id,
+          sendEmail: true,
+          emailSubject: `[Approved] Sales order ${soNumber}`,
+          emailCtaLabel: "View sales order",
+          emailDetails: [{ label: "Sales Order", value: soNumber }],
+        })
+        if (outboxId) outboxIds.push(outboxId)
+      }
 
-      return { soNumber, projectId: so.projectId }
+      return { soNumber, projectId: so.projectId, tenantId: ctx.tenantId, outboxIds }
     }
   )
+  scheduleOutboxDrain(result.tenantId, result.outboxIds)
   revalidatePath("/sales-orders")
+  revalidatePath(`/sales-orders/${id}`)
   revalidatePath(`/projects/${result.projectId}`)
+  revalidatePath("/approvals")
   return { soNumber: result.soNumber, milestonesGenerated: 0 }
   })
 }
@@ -561,7 +695,13 @@ export async function rejectSalesOrder(
       await lockRecordVoidGraph(tx, ctx.tenantId)
       // Lock the SO row so a concurrent approve/reject can't double-act on it.
       const [so] = await tx
-        .select({ status: salesOrders.status, projectId: salesOrders.projectId, ownerMemberId: projects.ownerMemberId })
+        .select({
+          status: salesOrders.status,
+          projectId: salesOrders.projectId,
+          submittedByMemberId: salesOrders.submittedByMemberId,
+          projectName: projects.name,
+          ownerMemberId: projects.ownerMemberId,
+        })
         .from(salesOrders)
         .innerJoin(projects, eq(salesOrders.projectId, projects.id))
         .where(and(eq(salesOrders.id, id), isNull(projects.deletedAt), ne(projects.status, "cancelled")))
@@ -603,11 +743,37 @@ export async function rejectSalesOrder(
         entityId: id,
         after: { reason: trimmed, projectId: so.projectId },
       })
-      return so.projectId
+      const outboxIds: string[] = []
+      if (so.submittedByMemberId) {
+        const deciderName = ctx.memberId ? await lookupMemberName(tx, ctx.tenantId, ctx.memberId) : "Platform Admin"
+        const { outboxId } = await enqueueNotification(tx, {
+          tenantId: ctx.tenantId,
+          recipientMemberId: so.submittedByMemberId,
+          actorMemberId: ctx.memberId ?? null,
+          kind: "approval.decided",
+          title: `Sales order rejected: ${so.projectName}`,
+          body: `${deciderName} rejected your sales order for "${so.projectName}".`,
+          href: `/sales-orders/${id}`,
+          entityType: "sales_order",
+          entityId: id,
+          sendEmail: true,
+          emailSubject: `[Rejected] Sales order: ${so.projectName}`,
+          emailCtaLabel: "View sales order",
+          emailDetails: [
+            { label: "Project", value: so.projectName },
+            { label: "Reason", value: trimmed },
+          ],
+        })
+        if (outboxId) outboxIds.push(outboxId)
+      }
+      return { projectId: so.projectId, tenantId: ctx.tenantId, outboxIds }
     }
   )
+  scheduleOutboxDrain(projectId.tenantId, projectId.outboxIds)
   revalidatePath("/sales-orders")
-  revalidatePath(`/projects/${projectId}`)
+  revalidatePath(`/sales-orders/${id}`)
+  revalidatePath(`/projects/${projectId.projectId}`)
+  revalidatePath("/approvals")
   })
 }
 

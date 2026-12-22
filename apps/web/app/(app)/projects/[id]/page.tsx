@@ -3,7 +3,7 @@ import Link from "next/link"
 import { notFound } from "next/navigation"
 
 import { PageBody } from "@/components/page-header"
-import { Button } from "@/components/ui/button"
+import { RecordPageHeader } from "@/components/record-page-header"
 import { StatusBadge } from "@/components/status-badge"
 import { requireContext } from "@/lib/server-context"
 import { requireEntitledRoute } from "@/lib/module-guard"
@@ -62,13 +62,13 @@ export default async function ProjectDetailPage({
     {
       label: "Status",
       editKey: "status",
-      value: <StatusBadge status={project.status} />,
+      value: <StatusBadge key="status" status={project.status} />,
     },
     {
       label: "Project value (excl. tax)",
       editKey: "value",
       value: (
-        <span className="font-semibold tabular-nums">
+        <span key="value" className="font-semibold tabular-nums">
           {project.value ? formatMoney(project.value, project.currency) : "—"}
         </span>
       ),
@@ -78,6 +78,7 @@ export default async function ProjectDetailPage({
       label: "Account",
       value: accountName ? (
         <Link
+          key="account"
           href={`/accounts/${project.accountId}`}
           className="font-medium link"
         >
@@ -90,7 +91,7 @@ export default async function ProjectDetailPage({
     {
       label: "Related sales funnels",
       value: detail.relatedFunnels.length ? (
-        <div className="flex flex-col gap-1">
+        <div key="related-funnels" className="flex flex-col gap-1">
           {detail.relatedFunnels.map((funnel) => (
             <Link key={funnel.id} href={`/funnel/${funnel.id}`} className="font-medium link">{funnel.name}</Link>
           ))}
@@ -102,6 +103,7 @@ export default async function ProjectDetailPage({
       editKey: "quotationId",
       value: project.quotationId ? (
         <Link
+          key="quotation"
           href={`/quotations/${project.quotationId}`}
           className="font-medium link"
         >
@@ -117,7 +119,26 @@ export default async function ProjectDetailPage({
   return (
     <>
       <PageBody>
-        <h1 className="text-xl font-semibold tracking-tight break-words">{detail.project.name}</h1>
+        <RecordPageHeader
+          breadcrumbs={[
+            { label: "Projects", href: "/projects" },
+            ...(accountName
+              ? [{ label: accountName, href: `/accounts/${project.accountId}` }]
+              : []),
+            { label: project.name },
+          ]}
+          title={project.name}
+          badges={<StatusBadge status={project.status} />}
+          meta={
+            <>
+              {project.projectCode ? <span className="font-mono">{project.projectCode}</span> : null}
+              {ownerName ? <span>Owner: {ownerName}</span> : null}
+              {project.value ? (
+                <span className="tabular-nums">{formatMoney(project.value, project.currency)}</span>
+              ) : null}
+            </>
+          }
+        />
         <ProjectDetailBody
           projectId={id}
           fields={fields}
@@ -136,12 +157,6 @@ export default async function ProjectDetailPage({
           documents={documents}
           billing={billing}
         />
-
-        <div>
-          <Button variant="outline" nativeButton={false} render={<Link href="/projects" />}>
-            Back to projects
-          </Button>
-        </div>
       </PageBody>
     </>
   )

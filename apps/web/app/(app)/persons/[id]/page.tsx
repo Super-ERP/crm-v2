@@ -5,9 +5,13 @@ import { ProjectCodePanel } from "@/app/(app)/_shared/project-code-panel"
 import { notFound } from "next/navigation"
 
 import { PageBody } from "@/components/page-header"
+import { RecordPageHeader } from "@/components/record-page-header"
 import { Badge } from "@/components/ui/badge"
 import { formatDate } from "@/lib/format"
 import { requireContext } from "@/lib/server-context"
+import { canManageAllRecords, ownsOrManages } from "@/lib/access-scope"
+import { manageableMemberIds } from "@/lib/write-scope"
+import { withTenant } from "@/lib/actions"
 import { PERMISSIONS } from "@/lib/permissions"
 import { listAccountOptions } from "@/lib/lookups"
 import { getEntitledModuleMap } from "@/lib/modules.server"
@@ -53,6 +57,7 @@ export default async function PersonDetailPage({
       editKey: "email",
       value: person.email ? (
         <a
+          key="email"
           href={`mailto:${person.email}`}
           className="link"
         >
@@ -68,6 +73,7 @@ export default async function PersonDetailPage({
       editKey: "accountId",
       value: person.accountId ? (
         <Link
+          key="account"
           href={`/accounts/${person.accountId}`}
           className="link"
         >
@@ -81,7 +87,7 @@ export default async function PersonDetailPage({
       label: "Primary",
       editKey: "isPrimary",
       value: person.isPrimary ? (
-        <Badge variant="secondary">Primary</Badge>
+        <Badge key="primary" variant="secondary">Primary</Badge>
       ) : (
         "—"
       ),
@@ -106,17 +112,44 @@ export default async function PersonDetailPage({
     isPrimary: person.isPrimary,
   }
 
+  const fullName = [person.firstName, person.lastName].filter(Boolean).join(" ")
+
   return (
     <>
       <PageBody>
-        <h1 className="text-xl font-semibold tracking-tight break-words">{[person.firstName, person.lastName].filter(Boolean).join(" ")}</h1>
+        <RecordPageHeader
+          breadcrumbs={[
+            { label: "Contacts", href: "/persons" },
+            ...(person.accountId && accountName
+              ? [{ label: accountName, href: `/accounts/${person.accountId}` }]
+              : []),
+            { label: fullName },
+          ]}
+          title={fullName}
+          badges={person.isPrimary ? <Badge variant="secondary">Primary</Badge> : null}
+          meta={
+            <>
+              {person.title ? <span>{person.title}</span> : null}
+              {person.department ? <span>{person.department}</span> : null}
+              {person.email ? <span>{person.email}</span> : null}
+            </>
+          }
+        />
         <PersonDetailBody
-          projectCodes={projectCodes ? <ProjectCodePanel kind="person" recordId={id} initialPage={projectCodes} /> : null}
+          projectCodes={projectCodes ? <ProjectCodePanel key="project-codes" kind="person" recordId={id} initialPage={projectCodes} /> : null}
           projectCodeCount={projectCodes?.total}
           personId={id}
           sections={sections}
           record={record}
-          canEdit={ctx.can(PERMISSIONS.PERSON_UPDATE)}
+          canEdit={
+            ctx.can(PERMISSIONS.PERSON_UPDATE) &&
+            (canManageAllRecords(ctx) ||
+              person.ownerMemberId === ctx.memberId ||
+              ownsOrManages(
+                await withTenant(PERMISSIONS.PERSON_UPDATE, (tx, tctx) => manageableMemberIds(tx, tctx)),
+                person.ownerMemberId ?? null
+              ))
+          }
           accounts={accounts}
           funnels={funnels}
           projects={projects}

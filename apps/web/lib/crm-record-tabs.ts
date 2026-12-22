@@ -1,8 +1,9 @@
 /** These lists also gate each conditional trigger and panel, so stale URLs cannot select hidden work. */
-export function funnelRecordTabs({milestoneVisible, projectsEnabled, financeEnabled, contractEnabled}: {
-  milestoneVisible: boolean; projectsEnabled: boolean; financeEnabled: boolean; contractEnabled: boolean
+export function funnelRecordTabs({milestoneVisible, projectsEnabled, financeEnabled, contractEnabled, qualificationEnabled = false}: {
+  milestoneVisible: boolean; projectsEnabled: boolean; financeEnabled: boolean; contractEnabled: boolean; qualificationEnabled?: boolean
 }): string[] {
   return ["products", "quotations", ...(milestoneVisible ? ["milestones"] : []),
+    ...(qualificationEnabled ? ["qualification"] : []),
     ...(projectsEnabled ? ["projects"] : []), ...(financeEnabled ? ["costs"] : []),
     ...(contractEnabled ? ["contract"] : []), "activity", "documents"]
 }

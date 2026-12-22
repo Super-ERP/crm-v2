@@ -21,15 +21,20 @@ describe('milestone progressive disclosure',()=>{
   expect(html).toContain('Expected invoice');expect(html).toContain('Not yet invoiced');expect(html).toContain('Show details for Deposit')
   expect(html).not.toContain('Secondary remarks');expect(html).not.toContain('/payment-milestones/m');expect(html).not.toContain('Payment due date')
  })
- it('uses identical column structure and statuses for read and edit modes',()=>{
+ it('uses matching stacked fields and statuses for read and edit modes without horizontal scrolling tables',()=>{
   const props={rows:[row],onChange:()=>{},currency:'USD',lines:[{id:'l',description:'Platform'}]}
   const read=renderToStaticMarkup(createElement(BillingScheduleEditor,{...props,readOnly:true}))
   const edit=renderToStaticMarkup(createElement(BillingScheduleEditor,props))
-  const headers=(html:string)=>html.match(/<thead[\s\S]*?<\/thead>/)?.[0]
-  expect(headers(read)).toBe(headers(edit))
-  expect(read).toContain('Not yet invoiced');expect(edit).toContain('Not yet invoiced')
+  for(const html of [read,edit]){
+   expect(html).toContain('data-billing-editor="stacked"')
+   expect(html).toContain('Expected invoice')
+   expect(html).toContain('Quotation item')
+   expect(html).toContain('Amount (USD)')
+   expect(html).toContain('Not yet invoiced')
+   expect(html).not.toContain('<table')
+  }
   expect(read).not.toContain('<input');expect(edit).toContain('data-slot="select-trigger"')
-  expect(edit).toContain('sticky left-0');expect(edit).toContain('required=""')
+  expect(edit).toContain('required=""')
  })
  it('associates inline errors with their specific row control',()=>{
   const html=renderToStaticMarkup(createElement(BillingScheduleEditor,{rows:[row],onChange:()=>{},errors:{0:{title:'Row 1: enter a title.'}}}))

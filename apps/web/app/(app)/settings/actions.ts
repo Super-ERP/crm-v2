@@ -35,6 +35,7 @@ import {
 } from "@/lib/modules.server"
 import {
   CUSTOM_FIELD_TYPES,
+  REQUIRABLE_FIELD_KEYS,
   type CustomFunnelField,
   type CustomFieldType,
 } from "@/lib/stage-gate"
@@ -1244,8 +1245,8 @@ async function allowedRequiredKeys(
     .from(tenantSettings)
     .where(eq(tenantSettings.organizationId, tenantId))
     .limit(1)
-  // Only the tenant's own custom fields can gate a stage (no preset fields).
-  const keys = new Set<string>()
+  // Keep preset system criteria (e.g. quote, negotiationDone) and tenant custom fields.
+  const keys = new Set<string>(REQUIRABLE_FIELD_KEYS)
   for (const f of s?.c ?? []) keys.add(f.key)
   return keys
 }

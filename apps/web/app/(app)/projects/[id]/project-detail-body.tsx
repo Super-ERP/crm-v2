@@ -4,8 +4,7 @@ import * as React from "react"
 import { useRecordTab } from "@/hooks/use-record-tab"
 import { useRecordEditor } from "@/hooks/use-record-editor"
 import { RecordHeaderActions } from "@/components/record-header-actions"
-import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
+import { DraftField, DraftSelect } from "@/components/draft-fields"
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { TabsContent, TabsList } from "@/components/ui/tabs"
@@ -19,9 +18,7 @@ import {
   CountTab,
   FieldRow,
 } from "@/components/detail-page"
-import type { InlineValue } from "@/components/inline-value"
 import { PROJECT_STATUS_OPTIONS } from "@/lib/status-meta"
-import { formatDate } from "@/lib/format"
 import { ProjectSalesOrders } from "@/app/(app)/sales-orders/project-sales-orders"
 import { updateProject } from "../actions"
 import { MilestonesPanel } from "./milestones-panel"
@@ -84,12 +81,32 @@ export function ProjectDetailBody({
   const saveField = editor.stage
 
 
+  const statusItems = React.useMemo(
+    () =>
+      PROJECT_STATUS_OPTIONS.filter((option) => option.value !== "cancelled" || record.status === "cancelled").map((option) => ({
+        value: option.value,
+        label: option.label,
+      })),
+    [record.status]
+  )
+  const quotationItems = React.useMemo(
+    () => [
+      { value: "__none__", label: "No quotation" },
+      ...(record.quotationId && !quotationOptions.some((option) => option.id === record.quotationId)
+        ? [{ value: record.quotationId, label: "Current quotation" }]
+        : []),
+      ...quotationOptions.map((option) => ({ value: option.id, label: option.quoteNumber })),
+    ],
+    [record.quotationId, quotationOptions]
+  )
+  const quotationVal = record.quotationId ?? "__none__"
+
   return (
     <fieldset key={editor.session} disabled={editor.saving} className="grid min-w-0 gap-4 lg:grid-cols-3 lg:items-start" onInputCapture={editor.markDirty}>
       {/* Left column — project details */}
       <DetailAside>
         <Card>
-          <DetailCardHeader kind="project" eyebrow="Project" title={record.name} actions={<RecordHeaderActions canEdit={canManage} editing={editor.editing} saving={editor.saving} onEdit={editor.start} onSave={editor.save} onCancel={editor.cancel} voidTarget={canManage ? { type: "project", id: projectId } : undefined} />} />
+          <DetailCardHeader kind="project" eyebrow="Project" title="Details" actions={<RecordHeaderActions canEdit={canManage} editing={editor.editing} saving={editor.saving} onEdit={editor.start} onSave={editor.save} onCancel={editor.cancel} voidTarget={canManage ? { type: "project", id: projectId } : undefined} />} />
           {editor.error ? <p role="alert" className="px-6 text-sm text-destructive">{editor.error}</p> : null}
           <CardContent className="grid gap-3 text-sm">
             {fields.map((d) => {
@@ -99,34 +116,37 @@ export function ProjectDetailBody({
                   {!key ? (
                     d.value
                   ) : key === "status" ? (
-                    <select aria-label="Status" className="h-9 rounded-md border bg-background px-3" value={record.status} onChange={event => saveField({ status: event.target.value })}>
-                      {PROJECT_STATUS_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                    </select>
+                    <DraftSelect
+                      value={record.status}
+                      label="Status"
+                      options={statusItems}
+                      onChange={(next) => {
+                        if (next) void saveField({ status: next })
+                      }}
+                    />
                   ) : key === "quotationId" ? (
-                    <select aria-label="Quotation" className="h-9 rounded-md border bg-background px-3" value={record.quotationId ?? ""} onChange={event => saveField({ quotationId: event.target.value || null })}>
-                      <option value="">No quotation</option>
-                      {record.quotationId && !quotationOptions.some(option => option.id === record.quotationId) ? <option value={record.quotationId}>Current quotation</option> : null}
-                      {quotationOptions.map(option => <option key={option.id} value={option.id}>{option.quoteNumber}</option>)}
-                    </select>
+                    <DraftSelect
+                      value={quotationVal}
+                      label="Quotation"
+                      options={quotationItems}
+                      onChange={(next) => {
+                        void saveField({ quotationId: !next || next === "__none__" ? null : next })
+                      }}
+                    />
                   ) : key === "value" ? (
-                    <DraftValue value={record.value ?? ""} display={record.value ?? "—"} type="number" title="Click to edit value" onSave={next => saveField({ value: next || null })} />
+                    <DraftField value={record.value ?? ""} type="number" label="value" onChange={next => saveField({ value: next || null })} />
                   ) : key === "startDate" ? (
-                    <DraftValue
+                    <DraftField
                       value={record.startDate ?? ""}
-                      display={formatDate(record.startDate)}
-                      formatDraft={(v) => (v ? formatDate(v) : "—")}
                       type="date"
-                      title="Click to edit start date"
-                      onSave={(next) => saveField({ startDate: next || null })}
+                      label="start date"
+                      onChange={(next) => saveField({ startDate: next || null })}
                     />
                   ) : (
-                    <DraftValue
+                    <DraftField
                       value={record.name}
-                      display={record.name}
-                      title="Click to edit name"
-                      onSave={(next) => {
-                        return saveField({ name: next })
-                      }}
+                      label="name"
+                      onChange={(next) => saveField({ name: next })}
                     />
                   )}
                 </FieldRow>
@@ -152,16 +172,11 @@ export function ProjectDetailBody({
             </CardHeader>
             <CardContent>
               {canManage && editor.editing ? (
-                <DraftValue
+                <DraftField
                   value={notes ?? ""}
                   multiline
-                  display={
-                    <span className="text-sm whitespace-pre-wrap text-muted-foreground">
-                      {notes || "Add notes"}
-                    </span>
-                  }
-                  title="Click to edit notes"
-                  onSave={(next) => saveField({ notes: next || null })}
+                  label="notes"
+                  onChange={(next) => saveField({ notes: next || null })}
                 />
               ) : (
                 <p className="text-sm whitespace-pre-wrap text-muted-foreground">
@@ -244,10 +259,4 @@ export function ProjectDetailBody({
       </DetailTabs>
     </fieldset>
   )
-}
-
-/** Controlled scalar input: all edits belong to the record's Save/Cancel draft. */
-function DraftValue({ value, type = "text", multiline, title, onSave }: React.ComponentProps<typeof InlineValue>) {
-  const props = { value, "aria-label": title?.replace(/^Click to (edit|change) /, ""), onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { void onSave(event.target.value) } }
-  return multiline ? <Textarea {...props} rows={3} /> : <Input {...props} type={type} step={type === "number" ? "0.01" : undefined} />
 }

@@ -29,6 +29,10 @@ export default async function ApprovalsPage({
       ctx.can(PERMISSIONS.STAGE_ADVANCE) ||
       ctx.can(PERMISSIONS.QUOTATION_APPROVE) ||
       ctx.can(PERMISSIONS.QUOTATION_UPDATE) ||
+      ctx.can(PERMISSIONS.QUOTATION_ACCEPTANCE_UNDO) ||
+      ctx.can(PERMISSIONS.SALES_ORDER_SUBMIT) ||
+      ctx.can(PERMISSIONS.SALES_ORDER_APPROVE) ||
+      ctx.can(PERMISSIONS.FINANCE_REVERSE) ||
       ctx.can(PERMISSIONS.LEAD_CONVERT) ||
       ctx.can(PERMISSIONS.LEAD_CONVERT_APPROVE) ||
       ctx.can(PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE))
@@ -74,18 +78,15 @@ export default async function ApprovalsPage({
   }
 
   return (
-    <>
-      <SiteHeader title="Approvals" />
-      <PageBody>
-        <ApprovalsClient
-          key={`${tab}:${initialType}:${initialSelectedKey ?? ""}`}
-          tab={tab}
-          initialPage={queue}
-          initialType={initialType}
-          linked={linked}
-        />
-        <StageChangeNotices rows={notices} />
-      </PageBody>
-    </>
+    <PageBody>
+      <ApprovalsClient
+        key={`${tab}:${initialType}:${initialSelectedKey ?? ""}`}
+        tab={tab}
+        initialPage={queue}
+        initialType={initialType}
+        linked={linked}
+      />
+      <StageChangeNotices rows={notices} />
+    </PageBody>
   )
 }

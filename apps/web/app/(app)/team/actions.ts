@@ -846,6 +846,32 @@ async function resyncPendingStageApprovers(tx: Tx, tenantId: string) {
     updated_at = now()
     WHERE r.tenant_id = ${tenantId} AND r.status = 'pending'
   `)
+  await tx.execute(sql`
+    UPDATE lead_conversion_approval_requests r
+    SET approver_member_id = (${managerApproverQuery(sql`r.requester_member_id`, PERMISSIONS.LEAD_CONVERSION_MANAGER_APPROVE)})
+    WHERE r.tenant_id = ${tenantId}
+      AND r.status = 'pending'
+      AND r.account_confirmed_by IS NOT NULL
+  `)
+  await tx.execute(sql`
+    UPDATE quotations q
+    SET approver_member_id = (
+      SELECT (${managerApproverQuery(sql`COALESCE(submission.actor_member_id, f.owner_member_id)`, PERMISSIONS.QUOTATION_APPROVE)})
+      FROM funnels f
+      LEFT JOIN LATERAL (
+        SELECT a.actor_member_id FROM audit_log a
+        WHERE a.tenant_id = q.tenant_id AND a.entity_type = 'quotation'
+          AND a.entity_id = q.id::text AND a.action = 'quotation.submitted_for_approval'
+          AND a.outcome = 'success'
+        ORDER BY a.created_at DESC, a.id DESC LIMIT 1
+      ) submission ON true
+      WHERE f.id = q.funnel_id AND f.tenant_id = q.tenant_id
+    ),
+    updated_at = now()
+    WHERE q.tenant_id = ${tenantId}
+      AND q.status = 'pending_approval'
+      AND q.deleted_at IS NULL
+  `)
 }
 
 export async function updateMember(

@@ -121,6 +121,9 @@ export async function updateContractYear(
         .limit(1)
       if (!before) throw new Error("Contract year not found")
       await assertOppAccess(tx, ctx, before.funnelId, true)
+      if (input.status === "cancelled" && before.status === "invoiced") {
+        throw new Error("Use Void with financial reversal approval to cancel an invoiced contract year.")
+      }
       const [updated] = await tx
         .update(contractYears)
         .set({

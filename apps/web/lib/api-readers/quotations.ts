@@ -86,7 +86,18 @@ export async function quotationsList(
     query?.accountOwnerIds?.length ? inArray(accounts.ownerMemberId, query.accountOwnerIds) : undefined,
     query?.opportunityIds?.length ? inArray(opportunities.id, query.opportunityIds) : undefined,
     query?.funnelIds?.length ? inArray(funnels.id, query.funnelIds) : undefined,
-    query?.statuses?.length ? inArray(quotations.status, query.statuses) : undefined
+    query?.statuses?.length
+      ? (() => {
+          const wantsExpired = query.statuses.includes("expired")
+          const nonExpired = query.statuses.filter((s) => s !== "expired")
+          if (!wantsExpired) return inArray(quotations.status, query.statuses)
+          const expiredCond = or(
+            eq(quotations.status, "expired"),
+            sql`(${quotations.status} in ('draft','approved') and ${quotations.validUntil} < current_date)`
+          )
+          return nonExpired.length ? or(inArray(quotations.status, nonExpired), expiredCond) : expiredCond
+        })()
+      : undefined
   )
   const lineItemCount = sql<number>`(
     select count(*) from ${quotationLineItems}
@@ -129,6 +140,7 @@ export async function quotationsList(
         opportunityCode: opportunities.code,
         opportunityName: opportunities.name,
         lineItemCount,
+        liveSupersededById: sql<string | null>`case when ${quotations.bomSupersededById} is not null and exists(select 1 from quotations nq where nq.id = ${quotations.bomSupersededById} and nq.tenant_id = ${quotations.tenantId} and nq.deleted_at is null) then ${quotations.bomSupersededById} else null end`,
       })
       .from(quotations)
       .leftJoin(funnels, eq(quotations.funnelId, funnels.id))
@@ -155,6 +167,7 @@ export async function quotationsList(
   return {
     rows: await enrichTableRows(tx, "quotations", rows.map((r) => ({
       ...r.q,
+      bomSupersededById: r.liveSupersededById,
       accountId: r.accountId,
       accountName: r.accountName,
       accountCode: r.accountCode,

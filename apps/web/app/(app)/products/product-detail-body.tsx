@@ -4,8 +4,8 @@ import { CRM_TERMS } from "@/lib/crm-terminology"
 import * as React from "react"
 import { useRecordEditor } from "@/hooks/use-record-editor"
 import { RecordHeaderActions } from "@/components/record-header-actions"
-import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
+import { DraftCombobox, DraftField, DraftSelect } from "@/components/draft-fields"
+import { DEFAULT_CURRENCIES } from "@/lib/tenant-defaults"
 import Link from "next/link"
 import type { ColumnDef } from "@tanstack/react-table"
 
@@ -29,8 +29,6 @@ import {
   CountTab,
   FieldRow,
 } from "@/components/detail-page"
-import type { InlineValue } from "@/components/inline-value"
-import { InlineCombobox } from "@/components/inline-combobox"
 import { formatMoney } from "@/lib/format"
 import type { ProductCategory } from "@/app/(app)/settings/constants"
 import {
@@ -54,6 +52,7 @@ export function ProductDetailBody({
   usage,
   deals,
   productCodes,
+  currencies = DEFAULT_CURRENCIES,
   canEdit,
 }: {
   product: ProductRow
@@ -62,11 +61,17 @@ export function ProductDetailBody({
   deals: ProductDealRow[]
   /** Product-line picker options for the inline category combobox. */
   productCodes: ProductCategory[]
+  /** Tenant currency picklist for inline currency editing. */
+  currencies?: string[]
   /** Gates every inline editor (PRODUCT_UPDATE, resolved server-side). */
   canEdit: boolean
 }) {
   const editor = useRecordEditor<ProductRow>({ initial: initialProduct, onSave: draft => updateProduct(initialProduct.id, draft) })
   const product = editor.record
+  const currencyItems = React.useMemo(
+    () => (currencies.includes(product.currency) ? currencies : [...currencies, product.currency]).map((c) => ({ value: c, label: c })),
+    [currencies, product.currency]
+  )
   const codeName = productCodes.find(category => category.code === product.productCode)?.name ?? initialCodeName
   const saveField = editor.stage
   const loadUsage = React.useCallback((query:import("@/lib/table-pagination").ServerTableQuery)=>listProductUsagePage(initialProduct.id,query),[initialProduct.id])
@@ -197,26 +202,21 @@ export function ProductDetailBody({
       {/* Left column — the price + key facts, in plain language */}
       <DetailAside>
         <Card>
-          <DetailCardHeader kind="product" eyebrow="Product" title="Details" actions={<RecordHeaderActions canEdit={canEdit} editing={editor.editing} saving={editor.saving} onEdit={editor.start} onSave={editor.save} onCancel={editor.cancel} voidTarget={canEdit ? { type: "product", id: initialProduct.id } : undefined} />} />
+          <DetailCardHeader kind="product" eyebrow="Product" title="Details" actions={<RecordHeaderActions canEdit={canEdit} editing={editor.editing} saving={editor.saving} onEdit={editor.start} onSave={editor.save} onCancel={editor.cancel} voidTarget={canEdit && usage.length === 0 && deals.length === 0 ? { type: "product", id: initialProduct.id } : undefined} />} />
+          {canEdit && (usage.length > 0 || deals.length > 0) ? (
+            <p className="px-6 text-xs text-muted-foreground">
+              Used in existing deals/quotations — toggle Active off in Edit mode to retire it from new quotations.
+            </p>
+          ) : null}
           {editor.error ? <p role="alert" className="px-6 text-sm text-destructive">{editor.error}</p> : null}
           <CardContent className="grid gap-3">
             <div>
               {canEdit && editor.editing ? (
-                <DraftValue
+                <DraftField
                   value={product.standardPrice}
-                  display={
-                    <span className="text-2xl font-semibold tabular-nums">
-                      {formatMoney(product.standardPrice, product.currency)}
-                    </span>
-                  }
-                  formatDraft={(v) => (
-                    <span className="text-2xl font-semibold tabular-nums">
-                      {formatMoney(v || "0", product.currency)}
-                    </span>
-                  )}
                   type="number"
-                  title="Click to edit standard price"
-                  onSave={(next) => saveField({ standardPrice: next })}
+                  label="standard price"
+                  onChange={(next) => saveField({ standardPrice: next })}
                 />
               ) : (
                 <div className="text-2xl font-semibold tabular-nums">
@@ -251,35 +251,34 @@ export function ProductDetailBody({
           </CardHeader>
           <CardContent className="grid gap-3 text-sm">
             <FieldRow label="Product name">
-              {canEdit && editor.editing ? <DraftValue value={product.name} display={product.name} title="Click to edit name" onSave={next => saveField({ name: next })} /> : product.name}
+              {canEdit && editor.editing ? <DraftField value={product.name} label="name" onChange={next => saveField({ name: next })} /> : product.name}
             </FieldRow>
-            <FieldRow label="Currency">{product.currency}</FieldRow>
+            <FieldRow label="Currency">
+              {canEdit && editor.editing ? (
+                <DraftSelect
+                  value={product.currency}
+                  label="Currency"
+                  options={currencyItems}
+                  onChange={(next) => { if (next) void saveField({ currency: next }) }}
+                />
+              ) : (
+                product.currency
+              )}
+            </FieldRow>
             <FieldRow label="Description">
-              {canEdit && editor.editing ? <DraftValue value={product.description ?? ""} display={product.description || "—"} multiline title="Click to edit description" onSave={next => saveField({ description: next || null })} /> : <span className="whitespace-pre-wrap text-muted-foreground">{product.description || "No description added."}</span>}
+              {canEdit && editor.editing ? <DraftField value={product.description ?? ""} multiline label="description" onChange={next => saveField({ description: next || null })} /> : <span className="whitespace-pre-wrap text-muted-foreground">{product.description || "No description added."}</span>}
             </FieldRow>
             <FieldRow label={CRM_TERMS.productCategory}>
               {canEdit && editor.editing ? (
-                <InlineCombobox
+                <DraftCombobox
                   value={product.productCode ?? ""}
-                  display={
-                    product.productCode ? (
-                      <span>
-                        <span className="font-mono text-xs">{product.productCode}</span>
-                        {codeName ? (
-                          <span className="text-muted-foreground"> · {codeName}</span>
-                        ) : null}
-                      </span>
-                    ) : (
-                      "—"
-                    )
-                  }
+                  label="product category"
                   options={codeOptions}
-                  onSave={(next) =>
+                  onChange={(next) =>
                     saveField({ productCode: next || null, subcategory: null })
                   }
                   searchPlaceholder="Search product categories…"
                   emptyMessage="No product categories configured."
-                  title="Click to change product category"
                 />
               ) : product.productCode ? (
                 <span>
@@ -294,25 +293,13 @@ export function ProductDetailBody({
             </FieldRow>
             <FieldRow label={CRM_TERMS.productSubcategory}>
               {canEdit && editor.editing ? (
-                <InlineCombobox
+                <DraftCombobox
                   value={product.subcategory ?? ""}
-                  display={
-                    product.subcategory ? (
-                      <span>
-                        {product.subcategory}
-                        {subcategoryName ? (
-                          <span className="text-muted-foreground"> · {subcategoryName}</span>
-                        ) : null}
-                      </span>
-                    ) : (
-                      "—"
-                    )
-                  }
+                  label="product subcategory"
                   options={subcategoryOptions}
                   searchPlaceholder="Search subcategories…"
                   emptyMessage="No product subcategories configured for this category."
-                  title="Click to change product subcategory"
-                  onSave={(next) => saveField({ subcategory: next || null })}
+                  onChange={(next) => saveField({ subcategory: next || null })}
                 />
               ) : (
                 product.subcategory ? (
@@ -329,11 +316,10 @@ export function ProductDetailBody({
             </FieldRow>
             <FieldRow label={CRM_TERMS.unitOfMeasure}>
               {canEdit && editor.editing ? (
-                <DraftValue
+                <DraftField
                   value={product.uom ?? ""}
-                  display={product.uom || "—"}
-                  title="Click to edit unit"
-                  onSave={(next) => saveField({ uom: next || null })}
+                  label="unit"
+                  onChange={(next) => saveField({ uom: next || null })}
                 />
               ) : (
                 (product.uom ?? "—")
@@ -398,10 +384,4 @@ export function ProductDetailBody({
       </DetailTabs>
     </fieldset>
   )
-}
-
-/** Controlled scalar input: all edits belong to the record's Save/Cancel draft. */
-function DraftValue({ value, type = "text", multiline, title, onSave }: React.ComponentProps<typeof InlineValue>) {
-  const props = { value, "aria-label": title?.replace(/^Click to (edit|change) /, ""), onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { void onSave(event.target.value) } }
-  return multiline ? <Textarea {...props} rows={3} /> : <Input {...props} type={type} step={type === "number" ? "0.01" : undefined} />
 }

@@ -42,7 +42,9 @@ import {
   ApproveSalesOrderDialog,
   DeclineSalesOrderDialog,
 } from "../so-review-dialogs"
-import type { SalesOrderRow } from "../actions"
+import { withdrawSalesOrder, type SalesOrderRow } from "../actions"
+import { toast } from "sonner"
+import { showActionError } from "@/lib/show-action-error"
 
 export function SalesOrderDetailBody({
   order,
@@ -110,6 +112,7 @@ export function SalesOrderDetailBody({
   ]
 
   const showApprove = canApprove && order.status === "submitted"
+  const showWithdraw = canSubmit && order.status === "submitted"
   const showResubmit = canSubmit && order.status === "rejected"
 
   const milestoneColumns = React.useMemo<ColumnDef<MilestoneItem>[]>(
@@ -191,7 +194,7 @@ export function SalesOrderDetailBody({
       {/* Left — sales-order details + related quick links */}
       <DetailAside>
         <Card>
-          <DetailCardHeader kind="salesOrder" eyebrow="Sales order" title={order.soNumber ?? order.projectCode} actions={<RecordHeaderActions canEdit={false} voidTarget={(canSubmit || canApprove) && order.status !== "void" ? { type: "sales_order", id: order.id } : undefined} />} />
+          <DetailCardHeader kind="salesOrder" eyebrow="Sales order" title="Details" actions={<RecordHeaderActions canEdit={false} voidTarget={(canSubmit || canApprove) && order.status !== "void" ? { type: "sales_order", id: order.id } : undefined} />} />
           <CardContent className="grid gap-3 text-sm">
             {fields.map((d) => (
               <FieldRow key={d.label} label={d.label}>
@@ -260,7 +263,7 @@ export function SalesOrderDetailBody({
               </div>
             ) : null}
 
-            {showApprove || showResubmit ? (
+            {showApprove || showWithdraw || showResubmit ? (
               <div className="flex flex-wrap items-center gap-2 border-t pt-4">
                 <span className="w-full text-sm font-semibold">Workflow actions</span>
                 {showApprove ? (
@@ -279,6 +282,21 @@ export function SalesOrderDetailBody({
                       Decline
                     </Button>
                   </>
+                ) : null}
+                {showWithdraw ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={async () => {
+                      const res = await withdrawSalesOrder(order.id)
+                      if (!res.ok) return showActionError(res)
+                      toast.success("Sales order withdrawn for revision")
+                      window.location.reload()
+                    }}
+                  >
+                    Withdraw
+                  </Button>
                 ) : null}
                 {showResubmit ? (
                   <Button

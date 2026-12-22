@@ -4,8 +4,7 @@ import * as React from "react"
 import { useRecordTab } from "@/hooks/use-record-tab"
 import { useRecordEditor } from "@/hooks/use-record-editor"
 import { RecordHeaderActions } from "@/components/record-header-actions"
-import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
+import { DraftField } from "@/components/draft-fields"
 import { RecordPhoneField } from "@/components/record-phone-field"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
@@ -23,7 +22,6 @@ import {
   RelatedCard,
   TabsCard,
 } from "@/components/detail-page"
-import type { InlineValue } from "@/components/inline-value"
 import { PhoneNumberDisplay } from "@/components/phone-input"
 import { usePermissions } from "@/components/command-palette"
 import { PERMISSIONS } from "@/lib/permissions"
@@ -185,18 +183,16 @@ export function LeadDetailBody({
                           onChange={(next) => saveField({ phone: next || null })}
                         />
                       ) : (
-                        <DraftValue
+                        <DraftField
                           value={record[key] ?? ""}
-                          display={
-                            record[key] || "—"
-                          }
-                          title={`Click to edit ${d.label.toLowerCase()}`}
-                          onSave={(next) => {
+                          label={d.label.toLowerCase()}
+                          onChange={(next) => {
                             // Keep invalid drafts so Save can surface server validation.
                             if (key === "name" || key === "email") {
-                              return saveField({ [key]: next })
+                              saveField({ [key]: next })
+                              return
                             }
-                            return saveField({ [key]: next || null })
+                            saveField({ [key]: next || null })
                           }}
                         />
                       )}
@@ -316,10 +312,4 @@ export function LeadDetailBody({
       </div>
     </fieldset>
   )
-}
-
-/** Controlled scalar input: all edits belong to the record's Save/Cancel draft. */
-function DraftValue({ value, type = "text", multiline, title, onSave }: React.ComponentProps<typeof InlineValue>) {
-  const props = { value, "aria-label": title?.replace(/^Click to (edit|change) /, ""), onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { void onSave(event.target.value) } }
-  return multiline ? <Textarea {...props} rows={3} /> : <Input {...props} type={type} step={type === "number" ? "0.01" : undefined} />
 }

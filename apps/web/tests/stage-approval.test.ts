@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ServerContext } from "@/lib/server-context"
 
 const runInTenant = vi.hoisted(() => vi.fn())
-const routing = vi.hoisted(() => ({ findManagerApprover: vi.fn(), resolveApprovalRoute: vi.fn() }))
+const routing = vi.hoisted(() => ({ findManagerApprover: vi.fn(), findActiveApproverMember: vi.fn(), resolveApprover: vi.fn(), resolveApprovalRoute: vi.fn() }))
 vi.mock("@/server/services/approval-routing", () => routing)
 
 vi.mock("@/db", () => ({ runInTenant }))

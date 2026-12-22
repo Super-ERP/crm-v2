@@ -25,7 +25,14 @@ export function RecordVoidReview({row,incoming}:{row:UniversalVoidRow;incoming:b
   setBusy(true);setError('')
   try {
    const result=await decideUniversalVoid({requestId:row.id,approve,note,fingerprint:approve?impact!.fingerprint:undefined})
-   if(!result.ok){setError(result.error);return}
+   if(!result.ok){
+    if(approve&&/impact changed|refresh/i.test(result.error)){
+     setLoading(true);setImpact(null);setRefresh(value=>value+1)
+     setError('Linked records changed while you were reviewing. Impact has been refreshed — review it and approve again.')
+     return
+    }
+    setError(result.error);return
+   }
    toast.success(approve?'Record voided':'Void request rejected');router.refresh()
   }catch{setError('Could not save the decision. Refresh the impact and try again.')}
   finally{setBusy(false)}

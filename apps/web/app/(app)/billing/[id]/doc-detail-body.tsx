@@ -28,11 +28,22 @@ import { formatDate, formatMoney } from "@/lib/format"
 import { reminderStageDue, daysOverdue } from "@/lib/reminders"
 import { FINANCE_KINDS, type FinanceDocKind } from "@/lib/finance-kinds"
 import {
+  deleteDraftFinanceDoc,
   logReminder,
   setFinanceDocStatus,
   type FinanceDocDetail,
   type FinanceDocStatus,
 } from "../actions"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { CreateDocDialog } from "../finance-docs-table"
 
 const EMPTY_SOURCES = { salesOrders: [], docs: [], milestones: [] }
@@ -59,6 +70,8 @@ export function DocDetailBody({
   const reminderPending = doc.status === "issued" && stageDue > doc.reminderStage
 
   const [busy, setBusy] = React.useState(false)
+  const [confirmSettle, setConfirmSettle] = React.useState(false)
+  const [confirmDeleteDraft, setConfirmDeleteDraft] = React.useState(false)
 
   async function move(next: FinanceDocStatus) {
     setBusy(true)
@@ -96,8 +109,8 @@ export function DocDetailBody({
       {/* Left: facts + actions */}
       <DetailAside>
         <Card>
-          <DetailCardHeader kind="document" eyebrow={meta.label} title={doc.number}
-            actions={<div className="flex min-w-0 flex-wrap items-center gap-2"><StatusBadge status={doc.status} /><RecordHeaderActions canEdit={false} voidTarget={canManage && doc.status !== "cancelled" ? { type: "finance_doc", id: doc.id } : undefined} /></div>} />
+          <DetailCardHeader kind="document" eyebrow={meta.label} title="Details"
+            actions={<RecordHeaderActions canEdit={false} voidTarget={canManage && doc.status !== "cancelled" ? { type: "finance_doc", id: doc.id } : undefined} />} />
           <CardContent className="grid gap-2.5">
             <FieldRow inline label="Type">
               <Badge variant="outline">{meta.label}</Badge>
@@ -197,6 +210,13 @@ export function DocDetailBody({
                   >
                     Issue
                   </Button>
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => setConfirmDeleteDraft(true)}
+                  >
+                    Delete draft
+                  </Button>
 
                 </>
               ) : null}
@@ -206,12 +226,59 @@ export function DocDetailBody({
                     <BellRingIcon className="size-4" />
                     Log reminder {doc.reminderStage + 1}
                   </Button>
-                  <Button variant="outline" disabled={busy} onClick={() => move("settled")}>
+                  <Button variant="outline" disabled={busy} onClick={() => setConfirmSettle(true)}>
                     Mark settled
                   </Button>
 
                 </>
               ) : null}
+              <AlertDialog open={confirmSettle} onOpenChange={setConfirmSettle}>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Mark {doc.number} as settled?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      Manual settlement cannot be flipped back to issued without a Finance reversal Void request. Record a Receipt/Payment instead if you want automatic settlement linked to proof.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+                    <AlertDialogAction disabled={busy} onClick={() => { setConfirmSettle(false); void move("settled") }}>
+                      Mark settled
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+              <AlertDialog open={confirmDeleteDraft} onOpenChange={setConfirmDeleteDraft}>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Delete draft {doc.number}?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      Cancels this unposted draft immediately without requiring a two-person Void approval.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+                    <AlertDialogAction
+                      disabled={busy}
+                      onClick={async (e) => {
+                        e.preventDefault()
+                        setBusy(true)
+                        try {
+                          const res = await deleteDraftFinanceDoc(doc.id)
+                          if (!res.ok) return showActionError(res)
+                          setConfirmDeleteDraft(false)
+                          toast.success(`Draft ${doc.number} cancelled`)
+                          router.refresh()
+                        } finally {
+                          setBusy(false)
+                        }
+                      }}
+                    >
+                      Delete draft
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
               {needsProof && doc.attachCount === 0 ? (
                 <p className="w-full text-xs text-warning">
                   Attach the payment proof (Documents tab) to enable Issue.

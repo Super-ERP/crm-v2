@@ -28,8 +28,8 @@ describe("account detail view and edit modes", () => {
     navigation.edit = false
     const html = render()
     expect(html).toContain(">Edit</button>")
-    expect(html).not.toContain("Click to edit name")
-    expect(html).not.toContain("Click to change account type")
+    expect(html).not.toContain("<input")
+    expect(html).not.toContain('role="combobox"')
     expect(html).not.toContain("Save changes")
     expect(html.match(/Sample/g)).toHaveLength(1)
     expect(html).not.toContain("Account details</h2>")
@@ -37,8 +37,8 @@ describe("account detail view and edit modes", () => {
   it("enables in-place editors and shared Save/Cancel without a replacement form", () => {
     navigation.edit = true
     const html = render()
-    expect(html.match(/Click to edit name/g)).toHaveLength(1)
-    expect(html.match(/Click to change account type/g)).toHaveLength(1)
+    expect(html).toContain('aria-label="name"')
+    expect(html).toContain('aria-label="Account type"')
     expect(html).toContain("Save changes")
     expect(html).toContain("Cancel")
     expect(html).not.toContain("<form")
@@ -47,6 +47,6 @@ describe("account detail view and edit modes", () => {
     navigation.edit = true
     const html = render(false)
     expect(html).not.toContain("Save changes")
-    expect(html).not.toContain("Click to change account type")
+    expect(html).not.toContain('aria-label="Account type"')
   })
 })

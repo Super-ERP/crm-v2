@@ -12,7 +12,17 @@ import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_LABEL } from "@/lib/attachment-lim
 import { businessToday } from "@/lib/dates"
 import { backfillAcceptanceDate, classifyBackfill, type BackfillAction, type RealisationKind } from "@/lib/quotation-won"
 import type { QuotationStatus } from "@/lib/quotation-transitions"
-import { getWonPreflight, markQuotationWon, undoQuotationWon, type MarkWonResult, type StoredFile, type WonPreflight } from "@/server/services/quotation-won"
+import {
+  getUndoWonPreflight,
+  getWonPreflight,
+  markQuotationWon,
+  swapWonQuotation,
+  undoQuotationWon,
+  type MarkWonResult,
+  type StoredFile,
+  type UndoWonPreflight,
+  type WonPreflight,
+} from "@/server/services/quotation-won"
 import type { ProjectCodeChoice } from "@/lib/commit-stage"
 import { scheduleOutboxDrain } from "@/server/services/mailer"
 
@@ -77,7 +87,7 @@ function projectCodeChoiceFrom(formData: FormData): ProjectCodeChoice | undefine
  * past Valid Until, Draft/Approved/Expired) come from `quotation.manage_any`
  * inside the service.
  */
-export async function markQuotationWonAction(formData: FormData): Promise<ActionResult<{ outcome: MarkWonResult["outcome"]; funnelId: string; quoteNumber: string; approverName: string | null }>> {
+export async function markQuotationWonAction(formData: FormData): Promise<ActionResult<{ outcome: MarkWonResult["outcome"]; funnelId: string; quoteNumber: string; approverName: string | null; needsReplan: boolean }>> {
   return runAction(async () => {
     const ctx = await requireContext()
     assertCan(ctx, PERMISSIONS.QUOTATION_ACCEPT)
@@ -97,16 +107,30 @@ export async function markQuotationWonAction(formData: FormData): Promise<Action
       const stored = await storage.put(ctx.tenantId, file.name, Buffer.from(await file.arrayBuffer()))
       proof = { fileName: file.name, contentType: file.type || "application/octet-stream", byteSize: stored.size, storageKey: stored.key }
     }
-    const result = await withTenant(PERMISSIONS.QUOTATION_ACCEPT, async (tx, tctx) => ({
-      ...(await markQuotationWon(tx, tctx, {
-        quotationId, acceptedOn, note, proof, noProofReason, projectNatureCode, projectCodeChoice, realisationKind, source: "manual",
-      })),
-      tenantId: tctx.tenantId,
-    }))
+    let result: MarkWonResult & { tenantId: string }
+    try {
+      result = await withTenant(PERMISSIONS.QUOTATION_ACCEPT, async (tx, tctx) => ({
+        ...(await markQuotationWon(tx, tctx, {
+          quotationId, acceptedOn, note, proof, noProofReason, projectNatureCode, projectCodeChoice, realisationKind, source: "manual",
+        })),
+        tenantId: tctx.tenantId,
+      }))
+    } catch (error) {
+      if (proof?.storageKey) await storage.delete(proof.storageKey).catch(() => {})
+      throw error
+    }
     scheduleOutboxDrain(result.tenantId, result.outboxIds)
     revalidateQuotation(quotationId, result.funnelId)
     revalidatePath("/approvals")
-    return { outcome: result.outcome, funnelId: result.funnelId, quoteNumber: result.quoteNumber, approverName: result.approverName ?? null }
+    return { outcome: result.outcome, funnelId: result.funnelId, quoteNumber: result.quoteNumber, approverName: result.approverName ?? null, needsReplan: !!result.needsReplan }
+  })
+}
+
+export async function getUndoWonPreflightAction(quotationId: string): Promise<ActionResult<UndoWonPreflight>> {
+  return runAction(() => {
+    const id = text(quotationId, 100)
+    if (!id) throw new Error("Quotation not found")
+    return withTenant(PERMISSIONS.QUOTATION_ACCEPTANCE_UNDO, (tx, ctx) => getUndoWonPreflight(tx, ctx, id))
   })
 }
 
@@ -117,6 +141,29 @@ export async function undoQuotationWonAction(quotationId: string, reason: string
     scheduleOutboxDrain(result.tenantId, result.outboxIds)
     revalidateQuotation(quotationId, result.funnelId)
     return { status: result.status, funnelReopened: result.funnelReopened }
+  })
+}
+
+/** Atomically swap one Won quotation for another approved quotation on the same Funnel. */
+export async function swapWonQuotationAction(
+  oldQuotationId: string,
+  newQuotationId: string,
+  reason: string
+): Promise<ActionResult<{ oldQuoteNumber: string; newQuoteNumber: string; relinkedMilestones: number }>> {
+  return runAction(async () => {
+    const ctx = await requireContext()
+    assertCan(ctx, PERMISSIONS.QUOTATION_ACCEPTANCE_UNDO)
+    assertCan(ctx, PERMISSIONS.QUOTATION_ACCEPT)
+    const result = await withTenant(PERMISSIONS.QUOTATION_ACCEPTANCE_UNDO, (tx, tctx) =>
+      swapWonQuotation(tx, tctx, { oldQuotationId, newQuotationId, reason })
+    )
+    revalidateQuotation(oldQuotationId, result.funnelId)
+    revalidateQuotation(newQuotationId, result.funnelId)
+    return {
+      oldQuoteNumber: result.oldQuoteNumber,
+      newQuoteNumber: result.newQuoteNumber,
+      relinkedMilestones: result.relinkedMilestones,
+    }
   })
 }
 

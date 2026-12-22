@@ -5,23 +5,17 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 
 import { cn } from "@/lib/utils"
+import type { ModuleId } from "@/lib/module-registry"
 import { SETTINGS_NAV } from "./_nav"
 
-/**
- * Settings sub-nav. Filters items by the viewer's permissions the same way
- * `components/app-sidebar.tsx` does — build a `Set` from the passed permission
- * keys and keep an item when it has no `permission` or the set holds it. This is
- * visibility only; each section page keeps its own server-side gate.
- *
- * Styling mirrors the sidebar primitives (sidebar-accent tokens) so it reads as
- * native chrome; `usePathname` drives the active-item highlight.
- */
 export function SettingsNav({
   permissions,
   isSuperadmin,
+  modules = {},
 }: {
   permissions: string[]
   isSuperadmin: boolean
+  modules?: Partial<Record<ModuleId, boolean>>
 }) {
   const pathname = usePathname()
   const perms = React.useMemo(() => new Set(permissions), [permissions])
@@ -29,7 +23,10 @@ export function SettingsNav({
   const groups = SETTINGS_NAV.map((group) => ({
     ...group,
     items: group.items.filter(
-      (i) => !i.permission || isSuperadmin || perms.has(i.permission)
+      (i) =>
+        (!i.hideForSuperadmin || !isSuperadmin) &&
+        (!i.module || modules[i.module]) &&
+        (!i.permission || isSuperadmin || perms.has(i.permission))
     ),
   })).filter((group) => group.items.length > 0)
 

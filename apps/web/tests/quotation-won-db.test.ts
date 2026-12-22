@@ -509,7 +509,7 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
 
   it("a quotation with a pending Won request can't be edited", async () => {
     const { quote, requestId } = await wonRequest()
-    expect(await pendingWonRequestForRun(quote)).toEqual({ id: requestId })
+    expect(await pendingWonRequestForRun(quote)).toEqual({ id: requestId, requesterMemberId: "won-rep" })
     runtime.ctx = saCtx
     const edited = await updateQuotation(quote, {} as Parameters<typeof updateQuotation>[1])
     expect(edited.ok).toBe(false)
@@ -544,18 +544,27 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
     expect(await quoteRow(quote)).toMatchObject({ status: "approved", accepted_at: null })
     expect(await funnelRow(funnel)).toMatchObject({ status: "open", current_stage_id: s4a })
     const history = await pg`select reason, source::text from funnel_stage_history where funnel_id=${funnel} order by changed_at desc`
-    expect(history.some((h) => h.reason === "Customer withdrew" && h.source === "manual")).toBe(true)
+    expect(history.some((h) => h.reason === "Customer withdrew" && h.source === "reopen")).toBe(true)
     const [audit] = await pg`select metadata from audit_log where entity_id=${quote} and action='quotation.won_undone'`
     expect(audit.metadata).toMatchObject({ reason: "Customer withdrew", funnelReopened: true })
   })
 
-  it("leaves a legacy Closed Won funnel closed", async () => {
+  it("reopens a legacy Closed Won funnel at 4a when undoing its last Won quotation, and keeps Closed Won while another Won quotation remains", async () => {
     const { funnel, quote } = await makeFunnel({ stage: sWon, funnelStatus: "won", code: `ACME-${randomUUID().slice(0, 6)}` })
     await mark(repCtx, input(quote))
     expect((await wonAudits(quote))[0].metadata).toMatchObject({ stageOutcome: "already_won" })
     const result = await undo(saCtx, quote)
-    expect(result).toMatchObject({ status: "approved", funnelReopened: false })
-    expect(await funnelRow(funnel)).toMatchObject({ status: "won", current_stage_id: sWon })
+    expect(result).toMatchObject({ status: "approved", funnelReopened: true })
+    expect(await funnelRow(funnel)).toMatchObject({ status: "open", current_stage_id: s4a })
+
+    const multi = await makeFunnel({ stage: sWon, funnelStatus: "won", code: `ACME-${randomUUID().slice(0, 6)}` })
+    const second = randomUUID()
+    await addQuote(multi.funnel, second, `QM-${++seq}`, "approved")
+    await mark(repCtx, input(multi.quote))
+    await mark(repCtx, input(second, { realisationKind: "partial" }))
+    const kept = await undo(saCtx, second)
+    expect(kept).toMatchObject({ status: "approved", funnelReopened: false })
+    expect(await funnelRow(multi.funnel)).toMatchObject({ status: "won", current_stage_id: sWon })
   })
 
   it("restores Draft or Expired when undoing Won", async () => {
@@ -564,7 +573,7 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
       await mark(saCtx, input(quote, { noProofReason: "Verbal", proof: null }))
       expect((await undo(saCtx, quote)).status).toBe(status)
       expect(await quoteRow(quote)).toMatchObject({ status })
-      expect((await funnelRow(funnel)).status).toBe("won")
+      expect(await funnelRow(funnel)).toMatchObject({ status: "open", current_stage_id: s4a })
     }
   })
 
@@ -583,10 +592,10 @@ describe.skipIf(!url)("Mark as Won service (JIE-113)", () => {
     await mark(repCtx, input(quote))
     const project = randomUUID()
     await pg`insert into projects(id,tenant_id,project_code,name,account_id,funnel_id) values(${project},${tenant},${`P-${project.slice(0, 8)}`},'Proj',${account},${funnel})`
-    await expect(undo(saCtx, quote)).rejects.toThrow("Request Void on that Project first")
+    await expect(undo(saCtx, quote)).rejects.toThrow("Void that Project first")
     await pg`update projects set deleted_at=now() where id=${project}`
     await pg`insert into projects(id,tenant_id,project_code,name,account_id,quotation_id) values(${randomUUID()},${tenant},${`P-${randomUUID().slice(0, 8)}`},'Proj2',${account},${quote})`
-    await expect(undo(saCtx, quote)).rejects.toThrow("Request Void on that Project first")
+    await expect(undo(saCtx, quote)).rejects.toThrow("Void that Project first")
     expect((await quoteRow(quote)).status).toBe("won")
   })
 

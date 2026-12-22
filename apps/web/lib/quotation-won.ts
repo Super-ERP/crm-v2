@@ -1,4 +1,5 @@
 import { isQuotationLapsed, lapsedQuotationBlocker } from "@/lib/quotation-role-rules"
+import type { ProjectCodeChoice } from "@/lib/commit-stage"
 import type { QuotationStatus } from "@/lib/quotation-transitions"
 
 /**
@@ -17,14 +18,21 @@ export type RealisationKind = "full" | "partial" | "addendum"
 export function realisationKindLabel(kind: string | null | undefined): string {
   switch (kind) {
     case "partial":
-      return "Realised · Subsidiary"
+      return "Realised · Partial"
     case "addendum":
-      return "Realised · Addendum"
+      return "Realised · Additional"
     case "full":
       return "Realised · Full"
     default:
       return "Realised"
   }
+}
+
+export type PendingWonProof = {
+  fileName: string
+  contentType: string
+  byteSize: number
+  storageKey: string
 }
 
 export type WonRequestPayload = {
@@ -36,6 +44,9 @@ export type WonRequestPayload = {
   validUntil: string | null
   previousStatus: QuotationStatus
   realisationKind?: RealisationKind
+  projectNatureCode?: string | null
+  projectCodeChoice?: ProjectCodeChoice | null
+  pendingProof?: PendingWonProof | null
 }
 
 /** Shown when a quotation with a pending Won request is edited or changes status. */
@@ -210,14 +221,22 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
       add(
         "blocker",
         "existing_realised",
-        `${names} is already Realised on this Funnel. Choose “Subsidiary / partial realisation” or “Additional scope (Addendum)”, or Undo Won on ${existingRealised[0].quoteNumber} first.`
+        `${names} is already Realised on this Funnel. Choose “Subsidiary / partial realisation”, or Undo Won / replace ${existingRealised[0].quoteNumber} first.`
       )
     } else if (realisationKind === "partial" && hasFull) {
-      add(
-        "warning",
-        "existing_realised",
-        `${hasFull.quoteNumber} is already marked Full Realised on this Funnel. Confirm this quotation is part of that BOM (or Undo Won on ${hasFull.quoteNumber} if it was only an estimation).`
-      )
+      if (i.funnelStatus === "won") {
+        add(
+          "info",
+          "existing_realised",
+          `Adds to existing Won quotation ${hasFull.quoteNumber}. Existing Won quotes and invoiced milestones stay untouched.`
+        )
+      } else {
+        add(
+          "warning",
+          "existing_realised",
+          `${hasFull.quoteNumber} is already marked Won on this Funnel. Proceed if this quotation covers additional or split BOM items.`
+        )
+      }
     } else {
       add(
         "info",
@@ -226,7 +245,7 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
       )
     }
   } else if (realisationKind === "addendum" && !funnelOnly) {
-    add("info", "existing_realised", "Adds this quotation’s line items to BOM and grows the Funnel value.")
+    add("info", "existing_realised", "Realised against the current BOM without altering BOM items.")
   }
 
   // Only an open Funnel moves; an already Closed Won one needs neither the stage nor the right.
@@ -269,7 +288,7 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
   if (i.zeroValue && i.milestones.count === 0) {
     add("info", "zero_value", "No payment milestones required for a zero-value quotation.")
   } else if (realisationKind === "addendum" && !i.zeroValue && !funnelOnly) {
-    add("info", "seed_milestone", "Appends this quotation’s scope and a matching payment milestone to the Funnel.")
+    add("info", "seed_milestone", "Seeds a payment milestone only for any unallocated BOM balance.")
   } else if (i.milestones.count === 0 && i.funnelStatus !== "won") {
     // Ruling R17: a Funnel that is already Closed Won gets no default milestone for full/partial.
     add("info", "seed_milestone", "A single 100% milestone will be created. You can adjust it in Payment milestones.")

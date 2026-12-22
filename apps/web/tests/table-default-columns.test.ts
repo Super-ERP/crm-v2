@@ -56,4 +56,15 @@ describe("default hidden table columns", () => {
     expect(getTableFields("settings-funnel-stages", ["order"]).map((f) => f.defaultWidth)).toEqual([104])
     expect(getTableFields("funnel-contract", ["year", "amount"]).map((f) => f.defaultWidth)).toEqual([104, 176])
   })
+
+  it("hides secondary project-codes columns by default while keeping them toggleable", () => {
+    const fields = getTableFields("project-codes")
+    const layout = normalizeTableLayout({}, fields)
+    for (const col of ["relationship", "funnelCount", "expectedCloseDate"]) {
+      expect(fields.find((f) => f.id === col)?.defaultVisible).toBe(false)
+      expect(layout.visibility[col]).toBe(false)
+      expect(normalizeTableLayout({ visibility: { [col]: true } }, fields).visibility[col]).toBe(true)
+    }
+    expect(fields.find((f) => f.id === "code")?.defaultVisible).toBe(true)
+  })
 })

@@ -34,10 +34,14 @@ describe("reviewed finance void dependencies", () => {
     }))
   })
   it.each(["draft", "issued", "settled"])("blocks a live %s child before reversing its parent", async status => {
-    const tx = transaction([[{ id: "doc", number: "INV-1", status: "issued", kind: "invoice" }], [{ number: "CN-1", status }]])
+    const tx = transaction([[{ id: "doc", number: "INV-1", status: "issued", kind: "invoice" }], [{ id: "cn-1", number: "CN-1", status }]])
     const impact = await getFinanceVoidImpact(tx, ctx, target)
-    expect(impact.blockers).toContainEqual({ code: "live_finance_child", message: `Resolve a linked finance document (${status}) first` })
-    await expect(executeFinanceVoid(transaction([[{ id: "doc", number: "INV-1", status: "issued", kind: "invoice" }], [{ number: "CN-1", status }]]), ctx, target, "Duplicate")).rejects.toThrow("Resolve a linked finance document")
+    expect(impact.blockers).toContainEqual({
+      code: "live_finance_child",
+      message: `Resolve linked finance document CN-1 (${status}) first`,
+      records: [{ id: "cn-1", type: "finance_doc", label: "CN-1", href: "/billing/cn-1" }],
+    })
+    await expect(executeFinanceVoid(transaction([[{ id: "doc", number: "INV-1", status: "issued", kind: "invoice" }], [{ id: "cn-1", number: "CN-1", status }]]), ctx, target, "Duplicate")).rejects.toThrow("Resolve linked finance document CN-1")
   })
   it("requires finance reversal permission for a settled leaf", async () => {
     const tx = transaction([[{ number: "INV-1", status: "settled", kind: "invoice" }], []])

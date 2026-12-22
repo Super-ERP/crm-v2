@@ -160,4 +160,138 @@ describe("FunnelProductsPanel direct UX", () => {
     expect(html).not.toContain("<table")
     expect(html).not.toContain("<select")
   })
+
+  it("locks UOM read-only on catalog rows, keeps UOM editable on custom rows, omits per-row Nature, and resolves Subaccount labels", () => {
+    const rawProductId = "1542ebbf-f306-5713-96de-b037d978cc67"
+    const rawAccountId = "aa00bb11-cc22-dd33-ee44-ff5566778899"
+    const html = renderPanel(
+      [
+        makeRow({
+          id: "row-1",
+          productId: rawProductId,
+          productName: "Coaching - Business Intelligence",
+          productCode: "COACHING",
+          projectNatureCode: "H",
+          accountId: null,
+          description: "Coaching - Business Intelligence",
+          uom: "Unit",
+          quantity: "1.000",
+          unitPrice: "15000.00",
+          discount: "0.00",
+          totalPrice: "15000.00",
+        }),
+        makeRow({
+          id: "row-2",
+          productId: null,
+          productName: null,
+          productCode: null,
+          projectNatureCode: null,
+          accountId: rawAccountId,
+          description: "Custom onboarding workshop",
+          uom: "Session",
+          quantity: "1.000",
+          unitPrice: "5000.00",
+          discount: "0.00",
+          totalPrice: "5000.00",
+        }),
+      ],
+      {
+        initialEditing: true,
+        currency: "USD",
+        catalogProducts: [
+          {
+            id: rawProductId,
+            name: "Coaching - Business Intelligence",
+            description: "BI coaching",
+            standardPrice: "15000.00",
+            currency: "USD",
+            uom: "Day",
+            productCode: "COACHING",
+            subcategory: "DATA_ANALYTICS",
+          },
+        ],
+        productCategories: [
+          {
+            code: "COACHING",
+            name: "Coaching",
+            subcategories: [{ code: "DATA_ANALYTICS", name: "Data Analytics" }],
+          },
+        ],
+        projectNatures: [
+          { code: "H", name: "Hardware" },
+          { code: "L", name: "License" },
+        ],
+        accountFamily: [
+          { id: rawAccountId, name: "Acme HQ", label: "Acme HQ (HQ)" },
+          { id: "sub-2", name: "Acme APAC", label: "Acme APAC (APAC)" },
+        ],
+      }
+    )
+
+    // Resolved product name & category badge
+    expect(html).toContain("Coaching - Business Intelligence")
+    expect(html).toContain(">Coaching<")
+    // Catalog row hides UOM field box and shows unit in Qty label
+    expect(html).toContain("Qty (Day)")
+    expect(html).not.toContain('data-bom-uom-readonly="true"')
+    expect(html).not.toContain('id="bom-uom-row-1"')
+    // Custom row keeps editable UOM input
+    expect(html).toContain('id="bom-uom-row-2"')
+    // Per-row Nature editor & labels removed
+    expect(html).not.toContain("Project nature")
+    expect(html).not.toContain(">Nature<")
+    expect(html).not.toContain(">Inherit<")
+    expect(html).not.toContain("Hardware")
+    // Subaccount labels & toolbar CTAs
+    expect(html).toContain("Default")
+    expect(html).toContain("Acme HQ (HQ)")
+    expect(html).toContain("Add from catalog")
+    expect(html).toContain("Custom item")
+
+    // Strip Base UI's aria-hidden form submission inputs before checking visible text/labels.
+    const visibleHtml = html.replace(/<input[^>]*aria-hidden="true"[^>]*\/>/g, "")
+    expect(visibleHtml).not.toContain(rawProductId)
+    expect(visibleHtml).not.toContain(rawAccountId)
+    expect(visibleHtml).not.toContain("__none__")
+
+    // Read mode also omits per-row Nature badges
+    const readHtml = renderPanel(
+      [
+        makeRow({
+          id: "row-1",
+          productId: rawProductId,
+          productName: "Coaching - Business Intelligence",
+          productCode: "COACHING",
+          projectNatureCode: "H",
+          description: "Coaching - Business Intelligence",
+          uom: "Day",
+        }),
+      ],
+      {
+        initialEditing: false,
+        productCategories: [
+          { code: "COACHING", name: "Coaching", subcategories: [] },
+        ],
+        projectNatures: [{ code: "H", name: "Hardware" }],
+      }
+    )
+    expect(readHtml).toContain(">Coaching<")
+    expect(readHtml).not.toContain("Hardware")
+  })
+
+  it("shows supersede warning badge in edit mode only when approvedQuoteNumbers is non-empty", () => {
+    const withApproved = renderPanel([makeRow()], {
+      initialEditing: true,
+      approvedQuoteNumbers: ["Q-0011"],
+    })
+    expect(withApproved).toContain("data-bom-supersede-badge")
+    expect(withApproved).toContain("Supersedes Q-0011 → new Draft")
+
+    const withoutApproved = renderPanel([makeRow()], {
+      initialEditing: true,
+      approvedQuoteNumbers: [],
+    })
+    expect(withoutApproved).not.toContain("data-bom-supersede-badge")
+    expect(withoutApproved).not.toContain("Supersedes ")
+  })
 })

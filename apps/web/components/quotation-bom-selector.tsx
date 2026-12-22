@@ -3,6 +3,7 @@
 import Link from "next/link"
 import { ArrowUpRight } from "lucide-react"
 import { Checkbox } from "@/components/ui/checkbox"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { formatMoney } from "@/lib/format"
@@ -56,6 +57,9 @@ export function QuotationBomSelector({
     : bomItems.filter((item) => selectedSet.has(item.id))
 
   const useFallback = !editable && (fallbackLines?.length ?? 0) > 0
+  const hasAnyDiscount = (useFallback ? fallbackLines! : (editable ? bomItems : visibleBomItems)).some(
+    (item) => Number(item.discountAmount || 0) > 0
+  )
 
   return (
     <Card>
@@ -84,13 +88,8 @@ export function QuotationBomSelector({
             Select a Funnel to load its BOM items.
           </p>
         ) : editable && bomItems.length === 0 ? (
-          <div className="flex flex-col items-start gap-3 rounded-lg border border-dashed p-5 text-sm">
-            <div className="grid gap-1">
-              <p className="font-medium text-foreground">No items in this Funnel&apos;s BOM yet</p>
-              <p className="text-muted-foreground">
-                Add line items in the Funnel&apos;s BOM first. Quotations always pull their pricing and quantities from the BOM.
-              </p>
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed p-4 text-sm">
+            <p className="font-medium text-foreground">No BOM items on this Funnel yet.</p>
             <Button
               type="button"
               variant="outline"
@@ -115,7 +114,9 @@ export function QuotationBomSelector({
                   <th className="w-28 py-2 pr-2 text-right font-medium">
                     Unit price{taxInclusive ? " (incl. tax)" : ""}
                   </th>
-                  <th className="w-28 py-2 pr-2 text-right font-medium">Discount</th>
+                  {hasAnyDiscount ? (
+                    <th className="w-28 py-2 pr-2 text-right font-medium">Discount</th>
+                  ) : null}
                   <th className="w-28 py-2 pr-3 text-right font-medium">Amount (excl. tax)</th>
                 </tr>
               </thead>
@@ -130,7 +131,9 @@ export function QuotationBomSelector({
                     <td className="py-2.5 pr-2 text-muted-foreground">{line.uom || "—"}</td>
                     <td className="py-2.5 pr-2 text-right tabular-nums">{formatQuantity(line.quantity)}</td>
                     <td className="py-2.5 pr-2 text-right tabular-nums">{formatMoney(line.unitPrice, currency)}</td>
-                    <td className="py-2.5 pr-2 text-right tabular-nums">{formatMoney(line.discountAmount, currency)}</td>
+                    {hasAnyDiscount ? (
+                      <td className="py-2.5 pr-2 text-right tabular-nums">{formatMoney(line.discountAmount, currency)}</td>
+                    ) : null}
                     <td className="py-2.5 pr-3 text-right font-medium tabular-nums">
                       {formatMoney(line.lineSubtotal, currency)}
                     </td>
@@ -162,7 +165,9 @@ export function QuotationBomSelector({
                   <th className="w-28 py-2 pr-2 text-right font-medium">
                     Unit price{taxInclusive ? " (incl. tax)" : ""}
                   </th>
-                  <th className="w-28 py-2 pr-2 text-right font-medium">Discount</th>
+                  {hasAnyDiscount ? (
+                    <th className="w-28 py-2 pr-2 text-right font-medium">Discount</th>
+                  ) : null}
                   <th className="w-28 py-2 pr-3 text-right font-medium">Amount (excl. tax)</th>
                 </tr>
               </thead>
@@ -188,9 +193,16 @@ export function QuotationBomSelector({
                       <td className="py-2.5 pr-2 pl-2 text-muted-foreground tabular-nums">{i + 1}</td>
                       <td className="py-2.5 pr-2">
                         <div className="font-medium text-foreground whitespace-pre-wrap">{item.description}</div>
-                        {item.productName && item.productName !== item.description ? (
-                          <div className="text-xs text-muted-foreground">{item.productName}</div>
-                        ) : null}
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                          {item.productName && item.productName !== item.description ? (
+                            <span className="text-xs text-muted-foreground">{item.productName}</span>
+                          ) : null}
+                          {editable && item.wonQuoteNumber ? (
+                            <Badge variant="secondary" className="text-[10px]">
+                              Won · {item.wonQuoteNumber}
+                            </Badge>
+                          ) : null}
+                        </div>
                       </td>
                       {hasSubaccounts ? (
                         <td className="py-2.5 pr-2 text-muted-foreground">{item.accountName || "—"}</td>
@@ -200,11 +212,13 @@ export function QuotationBomSelector({
                       <td className="py-2.5 pr-2 text-right tabular-nums">
                         {formatMoney(item.unitPrice, currency)}
                       </td>
-                      <td className="py-2.5 pr-2 text-right tabular-nums">
-                        {Number(item.discountAmount || 0) > 0
-                          ? formatMoney(item.discountAmount, currency)
-                          : "—"}
-                      </td>
+                      {hasAnyDiscount ? (
+                        <td className="py-2.5 pr-2 text-right tabular-nums">
+                          {Number(item.discountAmount || 0) > 0
+                            ? formatMoney(item.discountAmount, currency)
+                            : "—"}
+                        </td>
+                      ) : null}
                       <td className="py-2.5 pr-3 text-right font-medium tabular-nums">
                         {formatMoney(item.totalPrice || net.toFixed(2), currency)}
                       </td>

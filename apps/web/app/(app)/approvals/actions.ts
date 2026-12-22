@@ -176,7 +176,7 @@ async function stageQueuePage(tx: Parameters<Parameters<typeof runInTenant>[1]>[
    ${stageApprovalRequests.requestedAt} AS "requestedAt", ${stageApprovalRequests.decidedAt} AS "decidedAt",
    ${stageApprovalRequests.wonQuotationId} AS "wonQuotationId", ${wonQuote.quoteNumber} AS "wonQuoteNumber", ${stageApprovalRequests.wonPayload} AS "wonPayload",
    floor(extract(epoch from ${stageApprovalRequests.requestedAt})*1000000)::bigint::text AS "queueSortKey",
-   concat_ws(' ',${funnels.name},${stageApprovalRequests.reason},(SELECT u.name FROM member m JOIN "user" u ON u.id=m.user_id WHERE m.id=${stageApprovalRequests.requesterMemberId} AND m.organization_id=current_setting('app.current_tenant',true))) AS "queueSearch"
+   concat_ws(' ',${funnels.name},${stageApprovalRequests.reason},${wonQuote.quoteNumber},(SELECT u.name FROM member m JOIN "user" u ON u.id=m.user_id WHERE m.id=${stageApprovalRequests.requesterMemberId} AND m.organization_id=current_setting('app.current_tenant',true))) AS "queueSearch"
  FROM ${stageApprovalRequests} JOIN ${funnels} ON ${funnels.id}=${stageApprovalRequests.funnelId}
  LEFT JOIN ${pipelineStages} AS from_stage ON ${fromStage.id}=${stageApprovalRequests.fromStageId}
  JOIN ${pipelineStages} AS target_stage ON ${targetStage.id}=${stageApprovalRequests.targetStageId}

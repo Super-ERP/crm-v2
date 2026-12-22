@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation"
-import { SiteHeader } from "@/components/site-header"
 import { PageBody } from "@/components/page-header"
+import { RecordPageHeader } from "@/components/record-page-header"
 import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
 import { listAccountOptions, listCountries, listProjectNatures } from "@/lib/lookups"
@@ -27,23 +27,21 @@ export default async function ConvertLeadPage({
   if (data.lead.status === "converted") redirect(`/leads/${id}`)
 
   return (
-    <>
-      <SiteHeader
-        title="Convert lead"
+    <PageBody>
+      <RecordPageHeader
         breadcrumbs={[
           { label: "Leads", href: "/leads" },
           { label: data.lead.name, href: `/leads/${id}` },
           { label: "Convert" },
         ]}
+        title={`Convert ${data.lead.name}`}
       />
-      <PageBody>
-        <ConvertForm
-          lead={data.lead}
-          accountOptions={accountOptions}
-          countries={countries}
-          projectNatures={projectNatures}
-        />
-      </PageBody>
-    </>
+      <ConvertForm
+        lead={data.lead}
+        accountOptions={accountOptions}
+        countries={countries}
+        projectNatures={projectNatures}
+      />
+    </PageBody>
   )
 }

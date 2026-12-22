@@ -285,7 +285,7 @@ export function RolesManager({
             </p>
           ) : null}
           <Tabs value={area} onValueChange={setArea}>
-            <TabsList>
+            <TabsList variant="line">
               {visibleAreas.map((a) => (
                 <TabsTrigger key={a.id} value={a.id}>
                   {a.label}

@@ -7,8 +7,7 @@ import { contactRecordTabs } from "@/lib/crm-record-tabs"
 import { useRecordTab } from "@/hooks/use-record-tab"
 import { useRecordEditor } from "@/hooks/use-record-editor"
 import { RecordHeaderActions } from "@/components/record-header-actions"
-import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
+import { DraftCombobox, DraftField } from "@/components/draft-fields"
 import { RecordPhoneField } from "@/components/record-phone-field"
 import Link from "next/link"
 import type { ColumnDef } from "@tanstack/react-table"
@@ -35,8 +34,6 @@ import {
   RelatedCard,
 } from "@/components/detail-page"
 import { PhoneNumberDisplay } from "@/components/phone-input"
-import type { InlineValue } from "@/components/inline-value"
-import { InlineCombobox } from "@/components/inline-combobox"
 import { DealValue } from "@/components/deal-value"
 import { dealValue } from "@/lib/deal-value"
 import { StageBadge } from "@/app/(app)/funnel/stage-badge"
@@ -203,17 +200,13 @@ export function PersonDetailBody({
                           aria-label="Primary contact"
                         />
                       ) : key === "accountId" ? (
-                        <InlineCombobox
+                        <DraftCombobox
                           value={record.accountId}
-                          display={
-                            accountOptions.find((o) => o.value === record.accountId)
-                              ?.label ?? "—"
-                          }
+                          label="account"
                           options={accountOptions}
-                          onSave={(next) => saveField({ accountId: next })}
+                          onChange={(next) => saveField({ accountId: next })}
                           searchPlaceholder="Search accounts…"
                           emptyMessage="No accounts found."
-                          title="Click to change account"
                         />
                       ) : key === "phone" ? (
                         <RecordPhoneField
@@ -221,16 +214,16 @@ export function PersonDetailBody({
                           onChange={(next) => saveField({ phone: next || null })}
                         />
                       ) : (
-                        <DraftValue
+                        <DraftField
                           value={record[key] ?? ""}
-                          display={record[key] || "—"}
-                          title={`Click to edit ${d.label.toLowerCase()}`}
-                          onSave={(next) => {
+                          label={d.label.toLowerCase()}
+                          onChange={(next) => {
                             // Keep invalid drafts so Save can surface server validation.
                             if (key === "firstName") {
-                              return saveField({ firstName: next })
+                              saveField({ firstName: next })
+                              return
                             }
-                            return saveField({ [key]: next || null })
+                            saveField({ [key]: next || null })
                           }}
                         />
                       )}
@@ -271,6 +264,7 @@ export function PersonDetailBody({
         </TabsList>
 
         <TabsContent value="pipelines" className="mt-4">
+          <div>
           <p className="mb-3 text-xs text-muted-foreground">Funnels where this person is the primary contact. Account membership, owner-contact and sponsor roles do not add rows here.</p>
           <DataTable
             columns={funnelColumns}
@@ -283,9 +277,11 @@ export function PersonDetailBody({
             emptyAction={accountLink}
             pageSize={5}
           />
+          </div>
         </TabsContent>
 
         {availableTabs.includes("projects") ? <TabsContent value="projects" className="mt-4">
+          <div>
           <p className="mb-3 text-xs text-muted-foreground">Projects from Funnels where this person is the primary contact.</p>
           <DataTable
             columns={projectColumns}
@@ -298,6 +294,7 @@ export function PersonDetailBody({
             emptyAction={accountLink}
             pageSize={5}
           />
+          </div>
         </TabsContent> : null}
 
         {availableTabs.includes("project-codes") ? <TabsContent value="project-codes" className="mt-4">{projectCodes}</TabsContent> : null}
@@ -322,10 +319,4 @@ export function PersonDetailBody({
       </DetailTabs>
     </fieldset>
   )
-}
-
-/** Controlled scalar input: all edits belong to the record's Save/Cancel draft. */
-function DraftValue({ value, type = "text", multiline, title, onSave }: React.ComponentProps<typeof InlineValue>) {
-  const props = { value, "aria-label": title?.replace(/^Click to (edit|change) /, ""), onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { void onSave(event.target.value) } }
-  return multiline ? <Textarea {...props} rows={3} /> : <Input {...props} type={type} step={type === "number" ? "0.01" : undefined} />
 }

@@ -8,6 +8,7 @@ import { notFound } from "next/navigation"
 import { Plus } from "lucide-react"
 
 import { PageBody } from "@/components/page-header"
+import { RecordPageHeader } from "@/components/record-page-header"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 
@@ -108,6 +109,7 @@ export default async function AccountDetailPage({
     ]
     newFunnelButton = (
       <OpportunityForm
+        key="new-funnel"
         presetAccountId={account.id}
         accounts={accountOptions}
         persons={persons}
@@ -135,12 +137,12 @@ export default async function AccountDetailPage({
       label: "Type",
       editKey: "accountType",
       value: (
-        <Badge variant="outline">
+        <Badge key="account-type" variant="outline">
           {accountKindLabel(account)}
         </Badge>
       ),
     },
-    { label: "Default end user", editKey: "endUserAccountId", value: endUserAccount ? <Link href={`/accounts/${endUserAccount.id}`} className="link">{endUserAccount.name}</Link> : "—" },
+    { label: "Default end user", editKey: "endUserAccountId", value: endUserAccount ? <Link key="default-end-user" href={`/accounts/${endUserAccount.id}`} className="link">{endUserAccount.name}</Link> : "—" },
     { label: "Industry", value: account.industry ?? "—", editKey: "industry" },
     { label: "Phone", value: account.phone ?? "—", editKey: "phone" },
     { label: "Account owner", value: ownerName ?? "—", editKey: "owner" },
@@ -154,6 +156,7 @@ export default async function AccountDetailPage({
       editKey: "website",
       value: account.website ? (
         <a
+          key="website"
           href={account.website}
           target="_blank"
           rel="noreferrer"
@@ -169,6 +172,7 @@ export default async function AccountDetailPage({
       label: "Parent account",
       value: parent ? (
         <Link
+          key="parent-account"
           href={`/accounts/${parent.id}`}
           className="link"
         >
@@ -220,9 +224,25 @@ export default async function AccountDetailPage({
   return (
     <>
       <PageBody>
-        <h1 className="text-xl font-semibold tracking-tight break-words">{account.name}</h1>
+        <RecordPageHeader
+          breadcrumbs={[
+            { label: "Accounts", href: "/accounts" },
+            ...(parent ? [{ label: parent.name, href: `/accounts/${parent.id}` }] : []),
+            { label: account.name },
+          ]}
+          title={account.name}
+          badges={<Badge variant="outline">{accountKindLabel(account)}</Badge>}
+          meta={
+            <>
+              {account.code ? <span className="font-mono">{account.code}</span> : null}
+              {account.industry ? <span>{account.industry}</span> : null}
+              {ownerName ? <span>Owner: {ownerName}</span> : null}
+              <span>{account.currency}</span>
+            </>
+          }
+        />
         <AccountDetailBody
-          projectCodes={projectCodes ? <ProjectCodePanel kind="account" recordId={id} initialPage={projectCodes} /> : null}
+          projectCodes={projectCodes ? <ProjectCodePanel key="project-codes" kind="account" recordId={id} initialPage={projectCodes} /> : null}
           projectCodeCount={projectCodes?.total}
           accountId={account.id}
           editAccount={account}

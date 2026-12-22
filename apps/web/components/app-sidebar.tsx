@@ -4,29 +4,10 @@ import * as React from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import {
-  LayoutDashboardIcon,
-  TargetIcon,
-  Building2Icon,
-  UsersIcon,
-  HashIcon,
-  FilterIcon,
-  BriefcaseIcon,
-  StampIcon,
-  FileTextIcon,
-  FolderKanbanIcon,
-  PackageIcon,
-  ReceiptIcon,
-  CreditCardIcon,
-  TrendingUpIcon,
-  ShoppingCartIcon,
-  ScrollTextIcon,
-  ShieldCheckIcon,
-  Settings2Icon,
   ChevronsUpDownIcon,
   LogOutIcon,
   CheckIcon,
   BuildingIcon,
-  BookOpenIcon,
   SlidersHorizontalIcon,
 } from "lucide-react"
 
@@ -55,85 +36,9 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { authClient } from "@/lib/auth-client"
-import { PERMISSIONS } from "@/lib/permissions"
-import { APPROVALS_NAV_PERMISSIONS } from "@/lib/approvals-nav"
 import type { ModuleId } from "@/lib/module-registry"
+import { getVisibleNavSections } from "@/lib/nav-registry"
 import { cn } from "@/lib/utils"
-import { OBJECT_TILES } from "@/components/object-tile"
-
-type NavItem = {
-  title: string
-  url: string
-  icon: React.ComponentType<{ className?: string }>
-  /** Salesforce-style object tile colour (Tailwind bg-* class). */
-  tile: string
-  permission?: string
-  anyPermission?: string[]
-  superadminOnly?: boolean
-  /** Optional runtime module gate, on top of permission. */
-  module?: ModuleId
-  external?: boolean
-}
-
-type NavSection = { label: string | null; items: NavItem[] }
-
-const NAV_SECTIONS: NavSection[] = [
-  {
-    label: null,
-    items: [{ title: "Dashboard", url: "/dashboard", icon: LayoutDashboardIcon, tile: "bg-blue-500" }],
-  },
-  {
-    label: "CRM",
-    items: [
-      { title: "Leads", url: "/leads", icon: TargetIcon, tile: OBJECT_TILES.lead.color, permission: PERMISSIONS.LEAD_VIEW },
-      { title: "Accounts", url: "/accounts", icon: Building2Icon, tile: OBJECT_TILES.account.color, permission: PERMISSIONS.ACCOUNT_VIEW },
-      { title: "Contacts", url: "/persons", icon: UsersIcon, tile: OBJECT_TILES.contact.color, permission: PERMISSIONS.PERSON_VIEW },
-    ],
-  },
-  {
-    label: "Sales",
-    items: [
-      { title: "Opportunities", url: "/opportunities", icon: BriefcaseIcon, tile: OBJECT_TILES.opportunity.color, permission: PERMISSIONS.OPPORTUNITY_VIEW },
-      { title: "Funnel", url: "/funnel", icon: FilterIcon, tile: OBJECT_TILES.funnel.color, permission: PERMISSIONS.OPPORTUNITY_VIEW },
-      { title: "Quotations", url: "/quotations", icon: FileTextIcon, tile: OBJECT_TILES.quotation.color, permission: PERMISSIONS.QUOTATION_VIEW },
-      { title: "Products", url: "/products", icon: PackageIcon, tile: OBJECT_TILES.product.color, permission: PERMISSIONS.PRODUCT_VIEW },
-      { title: "Payment Milestones", url: "/payment-milestones", icon: CreditCardIcon, tile: OBJECT_TILES.milestone.color, permission: PERMISSIONS.PAYMENT_MILESTONE_VIEW },
-      { title: "Project Codes", url: "/project-codes", icon: HashIcon, tile: OBJECT_TILES.projectCode.color, permission: PERMISSIONS.OPPORTUNITY_VIEW },
-      { title: "Projects", url: "/projects", icon: FolderKanbanIcon, tile: OBJECT_TILES.project.color, permission: PERMISSIONS.PROJECT_VIEW, module: "projects" },
-      { title: "Sales Orders", url: "/sales-orders", icon: ReceiptIcon, tile: OBJECT_TILES.salesOrder.color, permission: PERMISSIONS.SALES_ORDER_VIEW, module: "salesOrders" },
-      { title: "Approvals", url: "/approvals", icon: StampIcon, tile: "bg-rose-500", anyPermission: APPROVALS_NAV_PERMISSIONS },
-    ],
-  },
-  {
-    // O2C + P2P document chains — an add-on, shown only when the tenant's
-    // finance_module backend flag is on.
-    label: "Finance",
-    items: [
-      { title: "Purchasing", url: "/purchasing", icon: ShoppingCartIcon, tile: "bg-yellow-600", permission: PERMISSIONS.FINANCE_VIEW, module: "finance" },
-    ],
-  },
-  {
-    label: "Insights",
-    items: [
-      { title: "Forecast", url: "/forecast", icon: TrendingUpIcon, tile: "bg-emerald-500", permission: PERMISSIONS.FORECAST_VIEW, module: "forecast" },
-      { title: "Audit", url: "/audit", icon: ScrollTextIcon, tile: "bg-slate-500", permission: PERMISSIONS.AUDIT_VIEW, module: "audit" },
-    ],
-  },
-  {
-    label: "Admin",
-    items: [
-      { title: "Team & roles", url: "/team", icon: ShieldCheckIcon, tile: "bg-cyan-600", permission: PERMISSIONS.TENANT_MANAGE_USERS },
-      { title: "Settings", url: "/settings/general", icon: Settings2Icon, tile: "bg-gray-500", permission: PERMISSIONS.TENANT_SETTINGS },
-      { title: "Platform Admin", url: "/admin", icon: SlidersHorizontalIcon, tile: "bg-indigo-600", superadminOnly: true },
-    ],
-  },
-  {
-    label: "Resources",
-    items: [
-      { title: "Documentation", url: "https://q-app-docs.vercel.app", icon: BookOpenIcon, tile: "bg-blue-600", module: "documentation", external: true },
-    ],
-  },
-]
 
 export type SidebarUser = { name: string; email: string }
 export type SidebarTenant = { id: string; name: string }
@@ -159,16 +64,7 @@ export function AppSidebar({
   const router = useRouter()
   const perms = React.useMemo(() => new Set(permissions), [permissions])
 
-  const sections = NAV_SECTIONS.map((s) => ({
-    ...s,
-    items: s.items.filter(
-      (i) =>
-        (!i.superadminOnly || isSuperadmin) &&
-        (!i.permission || isSuperadmin || perms.has(i.permission)) &&
-        (!i.anyPermission || isSuperadmin || i.anyPermission.some(p => perms.has(p))) &&
-        (!i.module || modules[i.module])
-    ),
-  })).filter((s) => s.items.length > 0)
+  const sections = getVisibleNavSections(perms, isSuperadmin, modules)
 
   async function switchTenant(id: string) {
     if (id === activeTenant?.id) return

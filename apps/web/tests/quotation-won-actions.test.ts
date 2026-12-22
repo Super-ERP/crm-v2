@@ -91,7 +91,7 @@ describe("Mark as Won actions", () => {
       quotationId: "quote-1", acceptedOn: "2026-12-03", note: " PO 123 ", file,
       projectNatureCode: "L", projectCodeMode: "existing", projectCode: "ACME-1",
     }))
-    expect(result).toEqual({ ok: true, data: { outcome: "moved", funnelId: "funnel-1", quoteNumber: "QM-1", approverName: null } })
+    expect(result).toEqual({ ok: true, data: { outcome: "moved", funnelId: "funnel-1", quoteNumber: "QM-1", approverName: null, needsReplan: false } })
     expect(mocks.withTenant).toHaveBeenCalledWith("quotation.accept", expect.any(Function))
     expect(mocks.put).toHaveBeenCalledWith("tenant-1", "po.pdf", expect.any(Buffer))
     expect(mocks.markQuotationWon).toHaveBeenCalledWith(tx, ctx, {

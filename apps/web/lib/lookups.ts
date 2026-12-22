@@ -337,6 +337,68 @@ export type ProductOption = {
   standardPrice: string
   currency: string
   uom: string | null
+  productCode?: string | null
+  subcategory?: string | null
+}
+
+export type SearchCatalogProductsFilter = {
+  search?: string
+  productCode?: string | null
+  subcategory?: string | null
+  limit?: number
+}
+
+/** Bounded, searchable, category-filterable active product options with total count. */
+export async function searchCatalogProducts(
+  filter: SearchCatalogProductsFilter = {}
+): Promise<{ items: ProductOption[]; total: number }> {
+  const ctx = await requireContext()
+  const pattern = escapeLookupPattern(filter.search)
+  const boundedLimit = clampLookupLimit(filter.limit, 50, 200)
+  const rawCategory = filter.productCode?.trim() ?? ""
+  const rawSubcategory = filter.subcategory?.trim() ?? ""
+  const whereClause = and(
+    eq(products.tenantId, ctx.tenantId),
+    eq(products.isActive, true),
+    isNull(products.deletedAt),
+    rawCategory === "__uncategorized__"
+      ? isNull(products.productCode)
+      : rawCategory
+        ? eq(products.productCode, rawCategory)
+        : undefined,
+    rawSubcategory ? eq(products.subcategory, rawSubcategory) : undefined,
+    pattern
+      ? or(
+          ilike(products.name, pattern),
+          ilike(products.description, pattern),
+          ilike(products.productCode, pattern),
+          ilike(products.subcategory, pattern),
+          ilike(products.uom, pattern)
+        )
+      : undefined
+  )
+  return runInTenant(ctx.tenantId, async (tx) => {
+    const [countRow] = await tx
+      .select({ total: sql<number>`count(*)::int` })
+      .from(products)
+      .where(whereClause)
+    const items = await tx
+      .select({
+        id: products.id,
+        name: products.name,
+        description: products.description,
+        standardPrice: products.standardPrice,
+        currency: products.currency,
+        uom: products.uom,
+        productCode: products.productCode,
+        subcategory: products.subcategory,
+      })
+      .from(products)
+      .where(whereClause)
+      .orderBy(asc(products.productCode), asc(products.name))
+      .limit(boundedLimit)
+    return { items, total: countRow?.total ?? items.length }
+  })
 }
 
 /** Bounded, searchable active product options scoped by tenant RLS. */
@@ -356,6 +418,8 @@ export async function searchProductOptions(
         standardPrice: products.standardPrice,
         currency: products.currency,
         uom: products.uom,
+        productCode: products.productCode,
+        subcategory: products.subcategory,
       })
       .from(products)
       .where(
@@ -391,6 +455,8 @@ export async function listProductOptions(): Promise<ProductOption[]> {
         standardPrice: products.standardPrice,
         currency: products.currency,
         uom: products.uom,
+        productCode: products.productCode,
+        subcategory: products.subcategory,
       })
       .from(products)
       .where(

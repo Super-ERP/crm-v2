@@ -32,6 +32,7 @@ import {
   quotationLineItems,
   funnels,
   projects,
+  paymentMilestones,
   taxSettings,
   tenantSettings,
   products,
@@ -133,6 +134,7 @@ export type QuotationBomItemOption = {
   discountAmount: string
   totalPrice: string
   sortOrder: number
+  wonQuoteNumber?: string | null
 }
 
 export type QuotationHeaderInput = {
@@ -703,6 +705,37 @@ export async function getQuotationFormMeta(funnelId?: string | null, billToAccou
         .leftJoin(accounts, eq(opportunityProducts.accountId, accounts.id))
         .where(and(eq(opportunityProducts.tenantId, ctx.tenantId), eq(opportunityProducts.funnelId, funnelId)))
         .orderBy(asc(opportunityProducts.sortOrder), asc(opportunityProducts.createdAt))
+      const wonByBomId = new Map<string, string>()
+      if (rawBom.length > 0) {
+        const wonLines = await tx
+          .select({
+            opportunityProductId: quotationLineItems.opportunityProductId,
+            quoteNumber: quotations.quoteNumber,
+          })
+          .from(quotationLineItems)
+          .innerJoin(
+            quotations,
+            and(
+              eq(quotationLineItems.quotationId, quotations.id),
+              eq(quotationLineItems.tenantId, quotations.tenantId)
+            )
+          )
+          .where(
+            and(
+              eq(quotations.tenantId, ctx.tenantId),
+              eq(quotations.funnelId, funnelId),
+              eq(quotations.status, "won"),
+              isNull(quotations.deletedAt),
+              sql`${quotationLineItems.opportunityProductId} is not null`
+            )
+          )
+          .orderBy(asc(quotations.createdAt))
+        for (const wl of wonLines) {
+          if (wl.opportunityProductId && !wonByBomId.has(wl.opportunityProductId)) {
+            wonByBomId.set(wl.opportunityProductId, wl.quoteNumber)
+          }
+        }
+      }
       bomItems = rawBom.map((r) => {
         const net = Math.max(0, Math.round((Number(r.quantity) * Number(r.unitPrice) - Number(r.discount ?? 0)) * 100))
         return {
@@ -719,6 +752,7 @@ export async function getQuotationFormMeta(funnelId?: string | null, billToAccou
           discountAmount: r.discount ?? "0",
           totalPrice: r.totalPrice ?? (net / 100).toFixed(2),
           sortOrder: r.sortOrder,
+          wonQuoteNumber: wonByBomId.get(r.id) ?? null,
         }
       })
       let existingBillToAccountId: string | null = null
@@ -1294,6 +1328,7 @@ async function isQuotationApprover(tx: Tx, ctx: Parameters<typeof visibleMemberI
   if ((ctx.memberId && requesterId === ctx.memberId) || submission?.userId === ctx.userId) return false
   if (ctx.isSuperadmin) return true
   if (!requesterId || !ctx.memberId || !ctx.can(PERMISSIONS.QUOTATION_APPROVE)) return false
+  if (canManageAllRecords(ctx)) return true
   return await findManagerApprover(tx, requesterId, PERMISSIONS.QUOTATION_APPROVE) === ctx.memberId
 }
 
@@ -1316,6 +1351,7 @@ export async function canApproveQuotation(id: string): Promise<boolean> {
 export async function canDirectlyApproveQuotation(): Promise<boolean> {
   return withTenant(PERMISSIONS.QUOTATION_VIEW, async (tx, ctx) => {
     if (!ctx.can(PERMISSIONS.QUOTATION_UPDATE)) return false
+    if (ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY)) return true
     try { return (await resolveApprovalRoute(tx, ctx, PERMISSIONS.QUOTATION_APPROVE)).direct }
     catch { return false }
   })
@@ -1990,10 +2026,57 @@ export async function rejectCustomerQuotation(id: string): Promise<ActionResult<
 
 export async function deleteQuotation(id: string): Promise<ActionResult<void>> {
   return runAction(async () => {
-    void id
-    await withTenant(PERMISSIONS.QUOTATION_DELETE, async () => {
-      throw new Error("Use Void to request reviewed cancellation")
+    await withTenant(PERMISSIONS.QUOTATION_UPDATE, async (tx, ctx) => {
+      const [q] = await tx
+        .select({
+          id: quotations.id,
+          funnelId: quotations.funnelId,
+          status: quotations.status,
+          quoteNumber: quotations.quoteNumber,
+          oppOwner: funnels.ownerMemberId,
+        })
+        .from(quotations)
+        .innerJoin(funnels, eq(quotations.funnelId, funnels.id))
+        .where(and(eq(quotations.id, id), eq(quotations.tenantId, ctx.tenantId), isNull(quotations.deletedAt)))
+        .limit(1)
+        .for("update", { of: quotations })
+      if (!q) throw new Error("Quotation not found")
+      const manageable = await manageableMemberIds(tx, ctx)
+      if (!canManageAllRecords(ctx) && !ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY) && !ownsOrManages(manageable, q.oppOwner ?? null)) {
+        throw new Error("FORBIDDEN: not permitted on this quotation")
+      }
+      if (q.status !== "draft") {
+        throw new Error("Use Void to request reviewed cancellation for non-draft quotations.")
+      }
+      const [linkedProject] = await tx
+        .select({ id: projects.id })
+        .from(projects)
+        .where(and(eq(projects.tenantId, ctx.tenantId), eq(projects.quotationId, id), isNull(projects.deletedAt)))
+        .limit(1)
+      if (linkedProject) throw new Error("Resolve linked projects before deleting this draft quotation.")
+      await assertNoPendingWonRequest(tx, ctx.tenantId, id)
+      const [lockedMs] = await tx.execute<{ id: string }>(
+        sql`select m.id from payment_milestones m where m.tenant_id = ${ctx.tenantId} and m.quotation_id = ${id} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.tenant_id = m.tenant_id and d.milestone_id = m.id and d.status <> 'cancelled')) limit 1`
+      )
+      if (lockedMs) throw new Error("This draft quotation has invoiced or finance-linked payment milestones.")
+      await tx
+        .update(paymentMilestones)
+        .set({ quotationId: null, quotationLineItemId: null, updatedAt: new Date() })
+        .where(and(eq(paymentMilestones.tenantId, ctx.tenantId), eq(paymentMilestones.quotationId, id), isNull(paymentMilestones.deletedAt)))
+      await tx
+        .update(quotations)
+        .set({ status: "void", deletedAt: new Date(), updatedAt: new Date() })
+        .where(and(eq(quotations.id, id), eq(quotations.tenantId, ctx.tenantId)))
+      await writeAudit(tx, ctx, {
+        action: "quotation.draft_deleted",
+        entityType: "quotation",
+        entityId: id,
+        before: { status: q.status, quoteNumber: q.quoteNumber },
+        after: { status: "void" },
+      })
     })
+    revalidatePath("/quotations")
+    revalidatePath(`/quotations/${id}`)
   })
 }
 

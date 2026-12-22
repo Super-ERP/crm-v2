@@ -3,7 +3,7 @@
 import { MilestoneRowEditor } from "./milestone-row-editor"
 import { BillingScheduleEditor } from "@/components/billing-schedule-editor"
 import { type BillingScheduleInput } from "@/lib/billing-schedule"
-import { RecordVoidButton } from "@/components/record-void-button"
+import { RowActionMenu } from "@/components/row-action-menu"
 
 import * as React from "react"
 import Link from "next/link"
@@ -212,13 +212,13 @@ export function MilestonesPanel({
       ) : null}
       {milestones.length > 0 ? <PaymentMilestoneTable toolbar={planHref && (canEditPlan ?? canManage) ? <Button variant="outline" nativeButton={false} render={<Link href={planHref}/>} className="justify-self-end">Edit payment plan</Button> : null} rows={sortedMilestones} currency={currency} linkRecords={linkRecords} expandedId={editingRow} rowDetails={canManage && !planHref ? (_row,index)=>editingRow===sortedMilestones[index].id ? <MilestoneRowEditor key={editingRow} row={sortedMilestones[index]} currency={currency} onSave={patch=>onUpdate(sortedMilestones[index].id,patch)} onCancel={()=>{setEditingRow(null);router.refresh()}}/> : <Button variant="outline" size="sm" onClick={()=>setEditingRow(sortedMilestones[index].id)}>Edit milestone</Button> : undefined} actions={showActions ? (_row,index)=>{
         const m=sortedMilestones[index]
-        return <RecordVoidButton target={{type:'payment_milestone',id:m.id}} allowVoid={false} allowRelated={false} actionLabel={`More actions for ${m.title}`} menuItems={canManage ? <>
+        return <RowActionMenu actionLabel={`More actions for ${m.title}`}>
           {!planHref ? <DropdownMenuItem disabled={pending} onClick={()=>setEditingRow(m.id)}>Edit milestone</DropdownMenuItem> : null}
           <DropdownMenuItem disabled={pending || index===0} onClick={()=>move(index,-1)}><ChevronUp/>Move up</DropdownMenuItem>
           <DropdownMenuItem disabled={pending || index===sortedMilestones.length-1} onClick={()=>move(index,1)}><ChevronDown/>Move down</DropdownMenuItem>
           {m.status==='pending_invoicing' ? <DropdownMenuItem disabled={pending} onClick={()=>setConfirmInvoiceMilestone(m)}>Mark invoiced</DropdownMenuItem> : null}
           {onSplit && m.status!=='invoiced' && Number(m.amount)>0 ? <DropdownMenuItem disabled={pending} onClick={()=>setSplitRow(m)}>Split milestone</DropdownMenuItem> : null}
-        </> : undefined}/>
+        </RowActionMenu>
 
       } : undefined}/> : <EmptyState title="Payment schedule not configured" className="px-2 py-5"/>}
 

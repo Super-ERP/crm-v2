@@ -1,8 +1,8 @@
 import "server-only"
 import { requiresCommitSetup, type ProjectCodeChoice } from "@/lib/commit-stage"
-import { assertFunnelCodeAccess, assignFunnelProjectCode, assertCommitNature } from "./project-code-assignment"
+import { assignFunnelProjectCode, assertCommitNature, assertFunnelCodeAccess } from "./project-code-assignment"
 import { assertBillingScheduleForFunnel, saveBillingSchedule, type BillingScheduleInput } from "./billing-schedule"
-import { findManagerApprover, resolveApprovalRoute } from "./approval-routing"
+import { findActiveApproverMember, findManagerApprover, resolveApprover, resolveApprovalRoute } from "./approval-routing"
 import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm"
 import { runInTenant, type Tx } from "@/db"
 import {
@@ -107,7 +107,7 @@ async function createApprovalRequest(
   approverMemberId: string,
   reason?: string,
   won?: { quotationId?: string; payload?: WonRequestPayload; seededMilestone?: boolean }
-): Promise<{ approvalRequestId: string; created: boolean }> {
+): Promise<{ approvalRequestId: string; created: boolean; wonReplaced: boolean }> {
   if (!ctx.memberId) throw new Error("No member context")
 
   const [existing] = await tx
@@ -130,8 +130,7 @@ async function createApprovalRequest(
     : undefined
   if (existing) {
     // A Mark as Won repeat refreshes the Won data on the pending request. The
-    // requester and approver stay; the change is audited because it may come
-    // from someone other than the requester or name another quotation.
+    // requester and approver stay; the change is audited and notifies the approver.
     if (Object.keys(wonSet).length > 0) {
       await tx
         .update(stageApprovalRequests)
@@ -145,8 +144,9 @@ async function createApprovalRequest(
         after: { wonQuotationId: won?.quotationId ?? existing.wonQuotationId },
         metadata: { ...wonMetadata, requesterMemberId: existing.requesterMemberId },
       })
+      return { approvalRequestId: existing.id, created: false, wonReplaced: true }
     }
-    return { approvalRequestId: existing.id, created: false }
+    return { approvalRequestId: existing.id, created: false, wonReplaced: false }
   }
 
   const [req] = await tx
@@ -172,7 +172,7 @@ async function createApprovalRequest(
     after: { funnelId: opp.id, targetStage: target.code },
     ...(wonMetadata ? { metadata: wonMetadata } : {}),
   })
-  return { approvalRequestId: req.id, created: true }
+  return { approvalRequestId: req.id, created: true, wonReplaced: false }
 }
 
 async function cancelPendingApprovalRequests(
@@ -299,7 +299,7 @@ async function applyStageMove(
   ctx: ServerContext,
   opp: OppRow,
   toStage: StageRow,
-  source: "manual" | "approval" | "quote_won",
+  source: "manual" | "approval" | "quote_won" | "reopen",
   approvalRequestId?: string | null,
   reason?: string | null,
   /** Judge the billing schedule against this quotation (Mark as Won). */
@@ -349,8 +349,19 @@ async function applyStageMove(
     const wonSet: Partial<typeof funnels.$inferInsert> = {}
     // Award Date → Estimated Funnel Close Date.
     if (opp.awardDate) wonSet.expectedCloseDate = opp.awardDate
-    // Quoted Amount → Estimated Funnel Amount (the won deal's value is the quote).
-    if (opp.amount != null && Number(opp.amount) >= 0) wonSet.estimatedAmount = opp.amount
+    // Quoted Amount → Estimated Funnel Amount (only on Full realisation, never overwriting BOM on partial).
+    let isPartialWon = false
+    if (wonQuotationId) {
+      const [wq] = await tx
+        .select({ realisationKind: quotations.realisationKind })
+        .from(quotations)
+        .where(eq(quotations.id, wonQuotationId))
+        .limit(1)
+      isPartialWon = wq?.realisationKind === "partial"
+    }
+    if (!isPartialWon && opp.amount != null && Number(opp.amount) >= 0) {
+      wonSet.estimatedAmount = opp.amount
+    }
     if (Object.keys(wonSet).length > 0) {
       await tx.update(funnels).set(wonSet).where(eq(funnels.id, opp.id))
     }
@@ -402,10 +413,11 @@ async function applyStageMove(
           )
         )
       )
-    // Estimated amount may have changed → refresh the container rollup.
-    await recomputeOpportunityTotal(tx, ctx.tenantId, opp.opportunityId)
-
+    // Account type Prospect → Customer...
   }
+  // Always refresh parent Opportunity container rollup on every status change
+  // (including Closed Lost and Reopen from Lost), not only on Closed Won.
+  await recomputeOpportunityTotal(tx, ctx.tenantId, opp.opportunityId)
 
   const ownerOrActorId = opp.ownerMemberId ?? ctx.memberId
   const candidateManager =
@@ -486,7 +498,7 @@ export type AdvanceInput = {
   projectCodeChoice?: ProjectCodeChoice
   billingSchedule?: BillingScheduleInput[]
   /** Stage-history source of a direct move. */
-  source?: "manual" | "quote_won"
+  source?: "manual" | "quote_won" | "reopen"
   /** Judge the billing schedule against this quotation as if it were Won (Mark as Won below 4a). */
   wonQuotationId?: string
   /** Stored on the approval request; applied by decideApproval. */
@@ -499,27 +511,6 @@ export type AdvanceInput = {
 
 /** The public stage-move input: never carries the Mark as Won fields. */
 export type StageAdvanceRequest = Omit<AdvanceInput, "source" | "wonQuotationId" | "wonRequest" | "wonSeededMilestone" | "allowWonReopen">
-
-/** Approvers with no superior act directly; everyone else routes to their reporting manager (with Sales Admin fallback to Funnel owner's line). */
-async function findActiveApproverMember(tx: Tx, memberId: string, permission: string): Promise<string | null> {
-  const rows = await tx.execute<{ memberId: string }>(sql`
-    SELECT profile.member_id AS "memberId"
-    FROM membership_profiles profile
-    WHERE profile.member_id = ${memberId} AND profile.status = 'active' AND EXISTS (
-      SELECT 1 FROM role_permissions rp
-      JOIN permissions perm ON perm.id = rp.permission_id
-      WHERE perm.key = ${permission} AND rp.role_id IN (
-        SELECT mr.role_id FROM member_roles mr WHERE mr.member_id = profile.member_id
-        UNION ALL
-        SELECT profile.role_id WHERE NOT EXISTS (
-          SELECT 1 FROM member_roles mr WHERE mr.member_id = profile.member_id
-        )
-      )
-    )
-    LIMIT 1
-  `)
-  return rows[0]?.memberId ?? null
-}
 
 async function stageApprovalRoute(
   tx: Tx,
@@ -535,25 +526,12 @@ async function stageApprovalRoute(
   try {
     return await resolveApprovalRoute(tx, ctx, PERMISSIONS.STAGE_ADVANCE_APPROVE)
   } catch (error) {
-    if (
-      ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY) &&
-      funnelOwnerMemberId &&
-      funnelOwnerMemberId !== ctx.memberId
-    ) {
-      const ownerManager = await findManagerApprover(
-        tx,
+    if (ctx.memberId && ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY)) {
+      const fallback = await resolveApprover(tx, ctx.memberId, PERMISSIONS.STAGE_ADVANCE_APPROVE, {
         funnelOwnerMemberId,
-        PERMISSIONS.STAGE_ADVANCE_APPROVE
-      )
-      if (ownerManager && ownerManager !== ctx.memberId) {
-        return { direct: false, approverMemberId: ownerManager }
-      }
-      const ownerSelf = await findActiveApproverMember(
-        tx,
-        funnelOwnerMemberId,
-        PERMISSIONS.STAGE_ADVANCE_APPROVE
-      )
-      if (ownerSelf) return { direct: false, approverMemberId: ownerSelf }
+        allowOwnerFallback: true,
+      })
+      if (fallback) return { direct: false, approverMemberId: fallback }
     }
     throw error
   }
@@ -801,6 +779,21 @@ export async function advanceStageInTx(
     ...(stageCustomFields ?? {}),
   }
 
+  if (target.kind === "LOST") {
+    const [activeProject] = await tx.execute<{ id: string; project_code: string }>(
+      sql`select id, project_code from projects where tenant_id = ${ctx.tenantId} and funnel_id = ${opp.id} and deleted_at is null limit 1`
+    )
+    if (activeProject) {
+      throw new Error(`Cannot mark Closed Lost while Delivery Project ${activeProject.project_code} is active. Void the Project first.`)
+    }
+    const [lockedMs] = await tx.execute<{ id: string }>(
+      sql`select m.id from payment_milestones m where m.tenant_id = ${ctx.tenantId} and m.funnel_id = ${opp.id} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.tenant_id = m.tenant_id and d.milestone_id = m.id and d.status <> 'cancelled')) limit 1`
+    )
+    if (lockedMs) {
+      throw new Error("Cannot mark Closed Lost while payment milestones are invoiced or linked to finance documents.")
+    }
+  }
+
   // Entry requirements: the information that must be on the funnel before it
   // may enter this stage (mirrors Salesforce's "fill the info to mark this
   // stage" gate). Authoritative — the dialog pre-checks the same rules.
@@ -897,7 +890,7 @@ export async function advanceStageInTx(
   }
 
   if (!route.approverMemberId) throw new Error("No eligible reporting manager")
-  const { approvalRequestId, created } = await createApprovalRequest(
+  const { approvalRequestId, created, wonReplaced } = await createApprovalRequest(
     tx,
     ctx,
     opp,
@@ -906,15 +899,19 @@ export async function advanceStageInTx(
     input.reason,
     { quotationId: input.wonQuotationId, payload: input.wonRequest, seededMilestone: input.wonSeededMilestone }
   )
-  if (created) {
+  if (created || wonReplaced) {
     const requesterName = await lookupMemberName(tx, ctx.tenantId, ctx.memberId)
     const { outboxId } = await enqueueNotification(tx, {
       tenantId: ctx.tenantId,
       recipientMemberId: route.approverMemberId,
       actorMemberId: ctx.memberId,
       kind: "approval.requested",
-      title: `Stage approval requested: ${opp.name}`,
-      body: `${requesterName} requested moving funnel "${opp.name}" from ${from.name} to ${target.name}.`,
+      title: wonReplaced
+        ? `Won request updated: ${opp.name}`
+        : `Stage approval requested: ${opp.name}`,
+      body: wonReplaced
+        ? `${requesterName} updated the pending Won request on "${opp.name}".`
+        : `${requesterName} requested moving funnel "${opp.name}" from ${from.name} to ${target.name}.`,
       href: `/approvals?tab=incoming&kind=stage&id=${approvalRequestId}`,
       entityType: "stage_approval_request",
       entityId: approvalRequestId,
@@ -1409,23 +1406,82 @@ export async function decideApproval(
 
     let moving = opp
     if (won) {
+      // Apply deferred nature, project code, and proof file atomically on approval.
+      if (won.payload.projectNatureCode && !moving.projectNatureCode?.trim()) {
+        const [natureSettings] = await tx
+          .select({ natures: tenantSettings.projectNatures })
+          .from(tenantSettings)
+          .where(eq(tenantSettings.organizationId, ctx.tenantId))
+          .limit(1)
+        const isConfigured = (code: string | null) =>
+          !!code && !!natureSettings?.natures?.some((t) => t.code === code)
+        if (isConfigured(won.payload.projectNatureCode)) {
+          const kept = (moving.projectNatures ?? []).filter(isConfigured)
+          const natures = kept.includes(won.payload.projectNatureCode)
+            ? kept
+            : [won.payload.projectNatureCode, ...kept]
+          await tx
+            .update(funnels)
+            .set({ projectNatureCode: won.payload.projectNatureCode, projectNatures: natures, updatedAt: new Date() })
+            .where(eq(funnels.id, moving.id))
+          moving = { ...moving, projectNatureCode: won.payload.projectNatureCode, projectNatures: natures }
+        }
+      }
+      if (won.payload.projectCodeChoice && !moving.projectCode?.trim()) {
+        try {
+          const assignedCode = await assignFunnelProjectCode(tx, ctx, moving.id, won.payload.projectCodeChoice)
+          moving = { ...moving, projectCode: assignedCode }
+        } catch (err) {
+          const closeNote = `Project Code assignment failed: ${err instanceof Error ? err.message : "check code"}. Request closed.`
+          return resolveApprovalAsObsolete(tx, ctx, req.id, input.note?.trim() ? `${input.note.trim()} — ${closeNote}` : closeNote)
+        }
+      }
+      let resolvedPayload = won.payload
+      if (won.payload.pendingProof && !won.payload.attachmentId) {
+        const { attachments } = await import("@/db/schema")
+        const [att] = await tx
+          .insert(attachments)
+          .values({
+            tenantId: ctx.tenantId,
+            attachableType: "quotation",
+            attachableId: won.quotationId,
+            fileName: won.payload.pendingProof.fileName,
+            contentType: won.payload.pendingProof.contentType,
+            byteSize: won.payload.pendingProof.byteSize,
+            storageKey: won.payload.pendingProof.storageKey,
+            uploadedByMemberId: req.requesterMemberId,
+          })
+          .returning({ id: attachments.id })
+        resolvedPayload = { ...won.payload, attachmentId: att.id, pendingProof: null }
+      }
       // Loaded lazily: quotation-won imports this module.
       const { applyQuotationWon } = await import("./quotation-won")
-      await applyQuotationWon(tx, ctx, won.quotationId, won.payload, { source: "approval", stageOutcome: "moved" })
+      await applyQuotationWon(tx, ctx, won.quotationId, resolvedPayload, { source: "approval", stageOutcome: "moved" })
       // Primary, amount and products changed with the Won; move the fresh row.
       const [fresh] = await tx.select().from(funnels).where(eq(funnels.id, opp.id)).limit(1)
-      moving = fresh ?? opp
+      moving = fresh ?? moving
     }
-    await applyStageMove(
-      tx,
-      ctx,
-      moving,
-      target,
-      won ? "quote_won" : "approval",
-      req.id,
-      req.reason,
-      won?.quotationId
-    )
+    try {
+      await applyStageMove(
+        tx,
+        ctx,
+        moving,
+        target,
+        won ? "quote_won" : "approval",
+        req.id,
+        req.reason,
+        won?.quotationId
+      )
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Stage requirements changed"
+      if (
+        /project code|project nature|billing schedule|payment milestone|bom|stage|closed/i.test(msg)
+      ) {
+        const closeNote = `${msg} Request closed.`
+        return resolveApprovalAsObsolete(tx, ctx, req.id, input.note?.trim() ? `${input.note.trim()} — ${closeNote}` : closeNote)
+      }
+      throw err
+    }
     await writeAudit(tx, ctx, {
       action: "approval.approved",
       entityType: "stage_approval_request",

@@ -284,6 +284,7 @@ export type OpportunityListRow = {
   value: string | null
   control: string | null
   customFields: Record<string, string> | null
+  hasPendingStageApproval?: boolean
   createdAt?: Date | string
   updatedAt?: Date | string
 }
@@ -461,9 +462,9 @@ async function processFunnelCreation(tx:Tx,ctx:ServerContext,input:OpportunityIn
       const projectYear = normalizeYearInput(input.projectYear, "Project / license year")
       assertRecognizedPercent(input.recognizedPercent)
       const dealBasis = Number(estimatedAmount ?? 0)
-      // Intercompany billing is part of the finance plugin — force it off when
-      // that plugin is disabled so no partner rows or mirror are written.
-      const wantsInterco = false
+      // Intercompany billing belongs to the finance plugin — gate properly on it
+      // instead of hardcoding false.
+      const wantsInterco = (await getEntitledModuleMap()).finance && input.isIntercompany === true
       const parties = await resolvePartyList(
         tx,
         ctx,
@@ -999,7 +1000,10 @@ export async function decideFunnelCreation(id:string,decision:"approved"|"reject
         if (!finalNote && request.requester !== ctx.memberId) {
           finalNote = "Cancelled by administrator"
         }
-      } else if (!ctx.memberId || request.requester===ctx.memberId || ctx.memberId!==await requireManagerApprover(tx,request.route_member??request.requester,PERMISSIONS.STAGE_ADVANCE_APPROVE)) throw new Error("Only the assigned reporting manager can review this request")
+      } else if (
+        !ctx.isSuperadmin &&
+        (!ctx.memberId || request.requester===ctx.memberId || ctx.memberId!==await requireManagerApprover(tx,request.route_member??request.requester,PERMISSIONS.STAGE_ADVANCE_APPROVE))
+      ) throw new Error("Only the assigned reporting manager can review this request")
       let funnelId:string|null=null
       if(decision==="approved"){
         const roles=await tx.execute<{key:string;user_id:string}>(sql`select distinct perm.key,m.user_id from membership_profiles p join member m on m.id=p.member_id and m.organization_id=p.tenant_id
@@ -1011,16 +1015,16 @@ export async function decideFunnelCreation(id:string,decision:"approved"|"reject
         const requester={...ctx,memberId:request.requester,userId:roles[0].user_id,isSuperadmin:false,permissions,can:(key:string)=>permissions.has(key)}
         funnelId=(await processFunnelCreation(tx,requester,request.input,true)).id
       }
-      await tx.execute(sql`update funnel_creation_requests set status=${decision},decided_at=now(),decided_by=${ctx.memberId},decision_note=${finalNote},funnel_id=${funnelId} where id=${id} and tenant_id=${ctx.tenantId}`)
+      await tx.execute(sql`update funnel_creation_requests set status=${decision},decided_at=now(),decided_by=${ctx.memberId ?? null},decision_note=${finalNote},funnel_id=${funnelId} where id=${id} and tenant_id=${ctx.tenantId}`)
       await writeAudit(tx,ctx,{action:`funnel.creation_${decision}`,entityType:'opportunity',entityId:funnelId??id,after:{requestId:id,note:finalNote}})
       if (decision==="approved" || decision==="rejected") {
-        const deciderName=await lookupMemberName(tx,ctx.tenantId,ctx.memberId)
+        const deciderName=ctx.memberId ? await lookupMemberName(tx,ctx.tenantId,ctx.memberId) : "Platform Admin"
         const approved=decision==="approved"
         const funnelName=request.input.name
         const {outboxId}=await enqueueNotification(tx,{
           tenantId:ctx.tenantId,
           recipientMemberId:request.requester,
-          actorMemberId:ctx.memberId,
+          actorMemberId:ctx.memberId ?? null,
           kind:"approval.decided",
           title:`New funnel ${decision}: ${funnelName}`,
           body:`${deciderName} ${decision} your new funnel request "${funnelName}".`,
@@ -1060,6 +1064,12 @@ export async function updateOpportunity(
       .limit(1)
       .for("update")
     if (!existing) throw new Error("Funnel not found")
+    if (existing.status === "lost") {
+      throw new Error("Closed Lost funnels are read-only. Reopen the Funnel first to edit it.")
+    }
+    if (existing.status === "won" && input.estimatedAmount !== undefined && input.estimatedAmount !== existing.estimatedAmount) {
+      throw new Error("Estimated amount cannot be edited on a Closed Won funnel.")
+    }
     if (!canManageAllRecords(ctx) && !ownsOrManages(manageable, existing.ownerMemberId))
       throw new Error("FORBIDDEN: not permitted on this Funnel")
     // The container cascades its compatibility snapshots first; the explicit
@@ -1096,9 +1106,10 @@ export async function updateOpportunity(
     // non-intercompany deal clears it; an explicit `parties` array replaces it;
     // otherwise the existing parties are kept (but re-validated against the
     // possibly-changed basis/allow-list).
-    // Intercompany billing belongs to the finance plugin — force it off (and
-    // clear any parties) when that plugin is disabled.
-    const effectiveInterco = false
+    // Intercompany billing belongs to the finance plugin — gate properly on it.
+    const effectiveInterco = (await getEntitledModuleMap()).finance
+      ? (input.isIntercompany ?? existing.isIntercompany)
+      : false
     const nextEstimated =
       input.estimatedAmount === undefined
         ? existing.estimatedAmount

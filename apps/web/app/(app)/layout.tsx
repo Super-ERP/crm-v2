@@ -1,4 +1,4 @@
-import { SidebarTrigger } from "@/components/ui/sidebar"
+import { AppTopBar } from "@/components/app-top-bar"
 import { BusinessTimezoneProvider } from "@/components/table-controls/business-timezone"
 import type { CSSProperties } from "react"
 import { headers } from "next/headers"
@@ -144,8 +144,9 @@ export default async function AppLayout({
             ) : null}
           </StatusCallout>
         ) : null}
-        <HeaderActionsProvider permissions={[...ctx.permissions]} modules={modules}>
-          <div className="min-w-0 [&:has([data-site-header])>.mobile-record-navigation]:hidden"><div className="mobile-record-navigation flex items-center gap-2 border-b px-4 py-2 md:hidden"><SidebarTrigger /><span className="text-sm font-medium">Workspace navigation</span></div><BusinessTimezoneProvider identity={`${ctx.tenantId}:${ctx.memberId}`} timezone={process.env.TZ || "UTC"}>{children}</BusinessTimezoneProvider></div>
+        <HeaderActionsProvider permissions={[...ctx.permissions]} modules={modules} isSuperadmin={ctx.isSuperadmin}>
+          <AppTopBar />
+          <BusinessTimezoneProvider identity={`${ctx.tenantId}:${ctx.memberId}`} timezone={process.env.TZ || "UTC"}>{children}</BusinessTimezoneProvider>
         </HeaderActionsProvider>
       </SidebarInset>
     </SidebarProvider>

@@ -4,9 +4,6 @@ import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
-  BriefcaseIcon,
-  CreditCardIcon,
-  StampIcon,
   HashIcon,
   SearchIcon,
   PlusIcon,
@@ -16,12 +13,7 @@ import {
   FilterIcon,
   FileTextIcon,
   FolderKanbanIcon,
-  LayoutDashboardIcon,
   PackageIcon,
-  ReceiptIcon,
-  TrendingUpIcon,
-  ShieldCheckIcon,
-  Settings2Icon,
   LoaderIcon,
 } from "lucide-react"
 
@@ -42,7 +34,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { PERMISSIONS } from "@/lib/permissions"
-import { APPROVALS_NAV_PERMISSIONS } from "@/lib/approvals-nav"
+import { getVisibleNavSections } from "@/lib/nav-registry"
 import {
   createDisabledModuleMap,
   type ModuleId,
@@ -57,6 +49,7 @@ import { globalSearch, type SearchHit } from "@/app/(app)/_shared/search-actions
  */
 const PermissionsContext = React.createContext<Set<string>>(new Set())
 const ModulesContext = React.createContext<ModuleMap>(createDisabledModuleMap())
+const SuperadminContext = React.createContext<boolean>(false)
 
 /**
  * Client-side permission set provided by {@link HeaderActionsProvider}. Reuse
@@ -71,16 +64,20 @@ export function usePermissions() {
 export function HeaderActionsProvider({
   permissions,
   modules,
+  isSuperadmin = false,
   children,
 }: {
   permissions: string[]
   modules: ModuleMap
+  isSuperadmin?: boolean
   children: React.ReactNode
 }) {
   const perms = React.useMemo(() => new Set(permissions), [permissions])
   return (
     <PermissionsContext.Provider value={perms}>
-      <ModulesContext.Provider value={modules}>{children}</ModulesContext.Provider>
+      <ModulesContext.Provider value={modules}>
+        <SuperadminContext.Provider value={isSuperadmin}>{children}</SuperadminContext.Provider>
+      </ModulesContext.Provider>
     </PermissionsContext.Provider>
   )
 }
@@ -117,36 +114,10 @@ const QUICK_CREATE: {
  * the same view permissions used by the sidebar; entries without a permission
  * (Dashboard) are always shown.
  */
-const NAV_ITEMS: {
-  label: string
-  href: string
-  permission?: string
-  anyPermission?: string[]
-  module?: ModuleId
-  icon: React.ComponentType<{ className?: string }>
-}[] = [
-  { label: "Dashboard", href: "/dashboard", icon: LayoutDashboardIcon },
-  { label: "Leads", href: "/leads", permission: PERMISSIONS.LEAD_VIEW, icon: TargetIcon },
-  { label: "Accounts", href: "/accounts", permission: PERMISSIONS.ACCOUNT_VIEW, icon: Building2Icon },
-  { label: "Contacts", href: "/persons", permission: PERMISSIONS.PERSON_VIEW, icon: UsersIcon },
-  { label: "Opportunities", href: "/opportunities", permission: PERMISSIONS.OPPORTUNITY_VIEW, icon: BriefcaseIcon },
-  { label: "Funnel", href: "/funnel", permission: PERMISSIONS.OPPORTUNITY_VIEW, icon: FilterIcon },
-  { label: "Quotations", href: "/quotations", permission: PERMISSIONS.QUOTATION_VIEW, icon: FileTextIcon },
-  { label: "Products", href: "/products", permission: PERMISSIONS.PRODUCT_VIEW, icon: PackageIcon },
-  { label: "Payment Milestones", href: "/payment-milestones", permission: PERMISSIONS.PAYMENT_MILESTONE_VIEW, icon: CreditCardIcon },
-  { label: "Project Codes", href: "/project-codes", permission: PERMISSIONS.OPPORTUNITY_VIEW, icon: HashIcon },
-  { label: "Approvals", href: "/approvals", anyPermission: APPROVALS_NAV_PERMISSIONS, icon: StampIcon },
-  { label: "Sales orders", href: "/sales-orders", permission: PERMISSIONS.SALES_ORDER_VIEW, module: "salesOrders", icon: ReceiptIcon },
-  { label: "Projects", href: "/projects", permission: PERMISSIONS.PROJECT_VIEW, module: "projects", icon: FolderKanbanIcon },
-  { label: "Forecast", href: "/forecast", permission: PERMISSIONS.FORECAST_VIEW, module: "forecast", icon: TrendingUpIcon },
-  { label: "Team", href: "/team", permission: PERMISSIONS.TENANT_MANAGE_USERS, icon: ShieldCheckIcon },
-  { label: "Settings", href: "/settings/general", permission: PERMISSIONS.TENANT_SETTINGS, icon: Settings2Icon },
-]
-
-/** Search button + ⌘K palette + "+ New" quick-create menu for the site header. */
 export function HeaderActions() {
   const perms = React.useContext(PermissionsContext)
   const modules = React.useContext(ModulesContext)
+  const isSuperadmin = React.useContext(SuperadminContext)
   const router = useRouter()
   const [open, setOpen] = React.useState(false)
   const [query, setQuery] = React.useState("")
@@ -155,17 +126,19 @@ export function HeaderActions() {
   const reqId = React.useRef(0)
 
   const createItems = QUICK_CREATE.filter(
-    (i) => perms.has(i.permission) && (!i.module || modules[i.module])
+    (i) => (isSuperadmin || perms.has(i.permission)) && (!i.module || modules[i.module])
   )
   const navItems = React.useMemo(
     () =>
-      NAV_ITEMS.filter(
-        (i) =>
-          (!i.permission || perms.has(i.permission)) &&
-          (!i.anyPermission || i.anyPermission.some((permission) => perms.has(permission))) &&
-          (!i.module || modules[i.module])
-      ),
-    [modules, perms]
+      getVisibleNavSections(perms, isSuperadmin, modules)
+        .flatMap((section) => section.items)
+        .filter((item) => !item.external)
+        .map((item) => ({
+          label: item.title,
+          href: item.resolvedUrl,
+          icon: item.icon,
+        })),
+    [isSuperadmin, modules, perms]
   )
 
   // Resets the query on close so the next open starts clean.

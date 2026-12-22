@@ -83,6 +83,18 @@ describe("evaluateWonChecks", () => {
     )
     expect(partialInfo?.level).toBe("warning")
     expect(partialInfo?.message).toContain("QM-12")
+
+    const postWonInfo = find(
+      {
+        funnelStatus: "won",
+        otherRealisedQuotes: [{ id: "q12", quoteNumber: "QM-12", realisationKind: "full" }],
+        realisationKind: "partial",
+      },
+      "existing_realised"
+    )
+    expect(postWonInfo?.level).toBe("info")
+    expect(postWonInfo?.message).toContain("QM-12")
+    expect(postWonInfo?.message).toContain("stay untouched")
   })
   it("blocks Lost and On Hold funnels", () => {
     for (const funnelStatus of ["lost", "on_hold"] as const) {

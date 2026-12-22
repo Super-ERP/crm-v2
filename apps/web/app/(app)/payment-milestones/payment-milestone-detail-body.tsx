@@ -7,7 +7,7 @@ import { showActionError } from "@/lib/show-action-error"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Input } from "@/components/ui/input"
-import { Select,SelectContent,SelectItem,SelectTrigger,SelectValue } from "@/components/ui/select"
+import { DraftField, DraftSelect } from "@/components/draft-fields"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -39,7 +39,6 @@ import {
 } from "@/components/detail-page"
 import { RecordReference } from "@/components/record-reference"
 import { canOpenRecord, type LinkAccess } from "@/lib/record-link-access"
-import { InlineValue } from "@/components/inline-value"
 import { StagePathView, type PathStep } from "@/components/stage-path-view"
 import { formatDate, formatMoney } from "@/lib/format"
 import {
@@ -47,6 +46,7 @@ import {
   updateFunnelMilestone,
   type PaymentMilestoneDetail,
 } from "./actions"
+import { requestReversalAction } from "@/app/(app)/approvals/reversal-actions"
 
 /** Planning-only milestone detail. Finance documents are intentionally absent. */
 export function PaymentMilestoneDetailBody({
@@ -102,6 +102,8 @@ export function PaymentMilestoneDetailBody({
   const [markInvoicedOpen, setMarkInvoicedOpen] = React.useState(false)
   const [revertOpen, setRevertOpen] = React.useState(false)
   const [revertReason, setRevertReason] = React.useState("")
+  const [requestRevertOpen, setRequestRevertOpen] = React.useState(false)
+  const [requestRevertReason, setRequestRevertReason] = React.useState("")
   const canRevert =
     canManage &&
     canRevertInvoicedMilestone({
@@ -109,6 +111,11 @@ export function PaymentMilestoneDetailBody({
       hasActiveFinanceDocs: !!milestone.hasFinanceHistory,
       canReverse: resolvedCanReverse,
     })
+  const canRequestRevert =
+    canManage &&
+    !canRevert &&
+    milestone.status === "invoiced" &&
+    !milestone.hasFinanceHistory
   const historyLocked = milestone.status === "invoiced" || !!milestone.hasFinanceHistory
   const editable = canManage && !historyLocked
   const canEditPeriod = canManage && editor.editing
@@ -135,27 +142,17 @@ export function PaymentMilestoneDetailBody({
           <DetailCardHeader
             kind="milestone"
             eyebrow="Payment milestone"
-            title={milestone.title}
+            title="Summary"
             actions={<RecordHeaderActions canEdit={canManage} editing={editor.editing} saving={editor.saving} onEdit={editor.start} onSave={editor.save} onCancel={editor.cancel} />}
           />
           <CardContent key={editor.session} onChangeCapture={editor.markDirty} className="grid gap-3">
             <p className="text-sm text-muted-foreground">Planned amount (excl. tax)</p>
             {canEditAmount ? (
-              <InlineValue
+              <DraftField
                 value={milestone.amount}
-                display={
-                  <span className="text-2xl font-semibold tabular-nums">
-                    {plannedMoney(milestone.amount)}
-                  </span>
-                }
-                formatDraft={(value) => (
-                  <span className="text-2xl font-semibold tabular-nums">
-                    {plannedMoney(value || "0")}
-                  </span>
-                )}
                 type="number"
-                title="Click to edit amount"
-                onSave={(next) => saveField({ amount: next })}
+                label="amount"
+                onChange={(next) => saveField({ amount: next })}
               />
             ) : (
               <div
@@ -293,6 +290,70 @@ export function PaymentMilestoneDetailBody({
                 </AlertDialogContent>
               </AlertDialog>
             ) : null}
+            {canRequestRevert ? (
+              <AlertDialog open={requestRevertOpen} onOpenChange={setRequestRevertOpen}>
+                <AlertDialogTrigger
+                  render={
+                    <Button variant="outline" className="mt-4" disabled={pending || editor.editing}>
+                      Request undo invoiced
+                    </Button>
+                  }
+                />
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Request undo invoiced?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      Sends a reversal request to an authorised financial reviewer in Approvals. Nothing changes until approved.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <div className="grid gap-2">
+                    <Label htmlFor={`request-revert-reason-${milestone.id}`} required>
+                      Reason for reversal
+                    </Label>
+                    <Textarea
+                      id={`request-revert-reason-${milestone.id}`}
+                      value={requestRevertReason}
+                      onChange={(e) => setRequestRevertReason(e.target.value)}
+                      placeholder="Why should this invoiced milestone be reverted?"
+                      maxLength={2000}
+                      rows={3}
+                      disabled={pending}
+                    />
+                  </div>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel disabled={pending}>Back</AlertDialogCancel>
+                    <AlertDialogAction
+                      variant="destructive"
+                      disabled={pending || requestRevertReason.trim().length < 3}
+                      onClick={(e) => {
+                        e.preventDefault()
+                        startTransition(async () => {
+                          const res = await requestReversalAction({
+                            kind: "revert_invoiced",
+                            entityId: milestone.id,
+                            reason: requestRevertReason.trim(),
+                          })
+                          if (!res.ok) {
+                            showActionError(res)
+                            return
+                          }
+                          toast.success(
+                            res.data.completedDirectly
+                              ? "Milestone is no longer marked invoiced"
+                              : "Reversal request sent for approval"
+                          )
+                          setRequestRevertOpen(false)
+                          setRequestRevertReason("")
+                          router.refresh()
+                        })
+                      }}
+                    >
+                      {pending ? "Submitting…" : "Submit request"}
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            ) : null}
           </CardContent>
         </Card>
 
@@ -306,14 +367,10 @@ export function PaymentMilestoneDetailBody({
                 <div className="grid gap-x-8 gap-y-4 sm:grid-cols-2">
                   {editor.editing ? <>{/* Name is already the record heading in read mode. */}                  <FieldRow label="Name">
                     {editable && editor.editing ? (
-                      <InlineValue
+                      <DraftField
                         value={milestone.title}
-                        display={milestone.title}
-                        title="Click to edit name"
-                        onSave={(next) => {
-                          if (!next.trim()) return
-                          return saveField({ title: next })
-                        }}
+                        label="name"
+                        onChange={(next) => saveField({ title: next })}
                       />
                     ) : (
                       milestone.title
@@ -321,31 +378,39 @@ export function PaymentMilestoneDetailBody({
                   </FieldRow>
 </> : null}
                   <FieldRow label="Expected invoice month">
-                    {canEditPeriod ? <Select value={milestone.expectedInvoiceMonth || null} onValueChange={month=>saveField({expectedInvoiceMonth:month || ""})} items={BILLING_MONTHS.map(month=>({value:month,label:month}))}><SelectTrigger width="full" aria-label="Expected invoice month"><SelectValue placeholder="Select month"/></SelectTrigger><SelectContent alignItemWithTrigger={false}>{BILLING_MONTHS.map(month=><SelectItem key={month} value={month}>{month}</SelectItem>)}</SelectContent></Select> : milestone.expectedInvoiceMonth || "Not set"}
+                    {canEditPeriod ? (
+                      <DraftSelect
+                        value={milestone.expectedInvoiceMonth || ""}
+                        label="Expected invoice month"
+                        placeholder="Select month"
+                        options={BILLING_MONTHS.map(month => ({ value: month, label: month }))}
+                        onChange={month => saveField({ expectedInvoiceMonth: month })}
+                      />
+                    ) : milestone.expectedInvoiceMonth || "Not set"}
                   </FieldRow>
                   <FieldRow label="Expected invoice year">
-                    {canEditPeriod ? <InlineValue type="number" value={String(milestone.expectedInvoiceYear ?? "")} display={milestone.expectedInvoiceYear ?? "Not set"} onSave={year => saveField({ expectedInvoiceYear: Number(year) })} /> : milestone.expectedInvoiceYear || "Not set"}
+                    {canEditPeriod ? (
+                      <DraftField
+                        type="number"
+                        step="1"
+                        label="Expected invoice year"
+                        value={String(milestone.expectedInvoiceYear ?? "")}
+                        onChange={year => saveField({ expectedInvoiceYear: year ? Number(year) : null })}
+                      />
+                    ) : milestone.expectedInvoiceYear || "Not set"}
                   </FieldRow>
                   <FieldRow label="BOM item">
                     {canManage && editor.editing && productOptions.length > 0 ? (
-                      <Select
+                      <DraftSelect
                         value={milestone.opportunityProductId || "__none__"}
-                        onValueChange={(value) => saveField({ opportunityProductId: value === "__none__" ? null : value })}
-                        items={[
+                        label="BOM item"
+                        placeholder="Whole deal (flexible)"
+                        options={[
                           { value: "__none__", label: "Whole deal (flexible)" },
                           ...productOptions.map((prod) => ({ value: prod.id, label: prod.description })),
                         ]}
-                      >
-                        <SelectTrigger width="full" aria-label="BOM item">
-                          <SelectValue placeholder="Whole deal (flexible)" />
-                        </SelectTrigger>
-                        <SelectContent alignItemWithTrigger={false}>
-                          <SelectItem value="__none__">Whole deal (flexible)</SelectItem>
-                          {productOptions.map((prod) => (
-                            <SelectItem key={prod.id} value={prod.id}>{prod.description}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                        onChange={(value) => saveField({ opportunityProductId: value === "__none__" ? null : value })}
+                      />
                     ) : (
                       canOpenRecord(links, "product", catalogProductId)
                         ? <RecordReference href={`/products/${catalogProductId}`} label={resolvedProductDescription || "View product"} />
@@ -355,24 +420,16 @@ export function PaymentMilestoneDetailBody({
                   {familyOptions.length > 1 || resolvedAccountName ? (
                     <FieldRow label="Subaccount">
                       {editable && editor.editing && familyOptions.length > 1 ? (
-                        <Select
+                        <DraftSelect
                           value={milestone.accountId || "__none__"}
-                          onValueChange={(value) => saveField({ accountId: value === "__none__" ? null : value })}
-                          items={[
+                          label="Subaccount"
+                          placeholder="Default customer"
+                          options={[
                             { value: "__none__", label: "Default customer" },
                             ...familyOptions.map((acc) => ({ value: acc.id, label: acc.label ?? acc.name })),
                           ]}
-                        >
-                          <SelectTrigger width="full" aria-label="Subaccount">
-                            <SelectValue placeholder="Default customer" />
-                          </SelectTrigger>
-                          <SelectContent alignItemWithTrigger={false}>
-                            <SelectItem value="__none__">Default customer</SelectItem>
-                            {familyOptions.map((acc) => (
-                              <SelectItem key={acc.id} value={acc.id}>{acc.label ?? acc.name}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                          onChange={(value) => saveField({ accountId: value === "__none__" ? null : value })}
+                        />
                       ) : (
                         resolvedAccountName && milestone.accountId
                           ? <RecordReference href={`/accounts/${milestone.accountId}`} label={resolvedAccountName} available={canOpenRecord(links, "account", milestone.accountId)} />

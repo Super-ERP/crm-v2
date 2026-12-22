@@ -45,34 +45,50 @@ import {
 } from "@/components/ui/select"
 import { ActivityTimeline } from "@/components/activity/activity-timeline"
 import { DocumentsSection } from "@/components/documents-section"
-import { InlineValue } from "@/components/inline-value"
-import { InlineCombobox } from "@/components/inline-combobox"
+import { DraftCombobox, DraftField } from "@/components/draft-fields"
 import { formatDate, formatMoney } from "@/lib/format"
 import { partyShare, deriveOriginRecognizedAmount } from "@/lib/interco-share"
 import type { Option, ProductOption } from "@/lib/lookups"
 import {
   formatCustomFieldValue,
   groupCustomFields,
+  OPPORTUNITY_STAGE_FIELD_KEYS,
+  requiredKeysForStages,
   requirementsFromKeys,
+  stagesRequiredBefore,
   type StageGate,
   type CustomFunnelField,
 } from "@/lib/stage-gate"
+
+const PROCUREMENT_FIELD_KEYS = new Set([
+  "procurementStage",
+  "negotiationDone",
+  "negotiationDate",
+  "expectedInvoice",
+])
+
+const AWARD_FIELD_KEYS = new Set([
+  "awardDate",
+  "purchaseOrderNumber",
+  "contract",
+  "projectYear",
+])
 import { StagePath } from "../stage-path"
 import { CostsPanel } from "./costs-panel"
 import { ContractPanel } from "./contract-panel"
 import { IntercompanyDialog } from "../intercompany-dialog"
-import {
-  MilestonesPanel,
-  type MilestoneItemBase,
-} from "@/components/milestones-panel"
+import { EmptyState } from "@/components/empty-state"
 import { RecordReference } from "@/components/record-reference"
 import { canOpenRecord, type LinkAccess } from "@/lib/record-link-access"
+import { OpportunityAnalysis } from "@/components/opportunity-analysis"
 import { FunnelProductsPanel } from "@/components/funnel-products-panel"
 import { realisationKindLabel } from "@/lib/quotation-won"
 import { updateOpportunity, saveFunnelProductsAction } from "../actions"
 import {
   type OpportunityContainerUpdateInput,
 } from "@/app/(app)/opportunities/actions"
+import { searchCatalogProductsAction } from "@/app/(app)/_shared/lookup-actions"
+import type { ProductCategory } from "@/app/(app)/settings/constants"
 import { createQuotationRevision } from "@/app/(app)/quotations/actions"
 import { showActionError } from "@/lib/show-action-error"
 import type {
@@ -83,13 +99,7 @@ import type {
 } from "../actions"
 import type { DealCostRow } from "../cost-actions"
 import type { ContractYearRow } from "../contract-actions"
-import {
-  createFunnelMilestone,
-  updateFunnelMilestone,
-  reorderFunnelMilestones,
-  splitFunnelMilestones,
-  type PaymentMilestoneRow,
-} from "@/app/(app)/payment-milestones/actions"
+import type { PaymentMilestoneRow } from "@/app/(app)/payment-milestones/actions"
 
 /**
  * The Cost & margin tracker (external supplier / partner PO lines) is part of
@@ -140,7 +150,6 @@ type StageLite = OpportunityDetail["funnelStagesList"][number]
 
 export type FunnelDetailData = {
   links?: LinkAccess
-  workflowActions?: React.ReactNode
   projectCode?: string | null
   crmProjectCode?: string | null
   crossDealProjectCode?: string | null
@@ -209,6 +218,8 @@ export type FunnelDetailData = {
   projects: OpportunityProjectRow[]
   products: OpportunityProductRow[]
   catalogProducts?: ProductOption[]
+  catalogTotal?: number
+  productCategories?: ProductCategory[]
   productAccountFamily?: { id: string; name: string; label?: string }[]
   costs: DealCostRow[]
   /** Quoted revenue (base currency) margin is computed against. */
@@ -240,11 +251,7 @@ export type FunnelDetailData = {
   /** Payment milestones attached to this funnel (core, funnel-scoped). */
   milestones: PaymentMilestoneRow[]
   billingSchedule?: React.ReactNode
-  /** Gates the milestones panel's add/edit/reorder affordances. */
-  milestoneValueCeiling: string | null
-  milestoneEligible: boolean
   canViewMilestones?: boolean
-  canManageMilestones: boolean
 }
 
 /** Two-column detail: a rich details panel on the left, the clickable stage path
@@ -319,9 +326,10 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     activity,
     documents,
     milestones,
-    canManageMilestones,
   } = editor.record.funnel
   const canEdit = props.canEdit && editor.editing && !editor.saving
+  const [quickSaving, setQuickSaving] = React.useState(false)
+  const canDirectEdit = props.canEdit && !editor.saving && !quickSaving
 
   function saveField(patch: Partial<OpportunityInput>) {
     const aliases: Record<string, string> = { primaryPersonId: "personId", projectNatures: "projectNatureCodes", customFields: "customValues" }
@@ -343,6 +351,36 @@ export function FunnelDetailBody(props: FunnelDetailData) {
       funnel: { ...editor.record.funnel, container: container ? { ...container, ...patch } : null },
       containerPatch: { ...editor.record.containerPatch, ...patch },
     })
+  }
+  async function saveFieldDirect(patch: Partial<OpportunityInput>) {
+    if (editor.editing) {
+      saveField(patch)
+      return
+    }
+    setQuickSaving(true)
+    const res = await updateOpportunity(funnelId, patch)
+    setQuickSaving(false)
+    if (!res.ok) {
+      showActionError(res)
+      return
+    }
+    toast.success("Saved")
+    router.refresh()
+  }
+  async function saveContainerFieldDirect(patch: Partial<OpportunityContainerUpdateInput>) {
+    if (editor.editing) {
+      saveContainerField(patch)
+      return
+    }
+    setQuickSaving(true)
+    const res = await updateOpportunity(funnelId, { opportunityFields: patch })
+    setQuickSaving(false)
+    if (!res.ok) {
+      showActionError(res)
+      return
+    }
+    toast.success("Saved")
+    router.refresh()
   }
 
   const contactOptions = React.useMemo(() => {
@@ -370,7 +408,13 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     saveField({ projectNatures: projectNatureCodes.includes(code) ? [] : [code] })
   }
 
-  const availableTabs = funnelRecordTabs({ milestoneVisible: props.canViewMilestones ?? true, projectsEnabled, financeEnabled, contractEnabled: SHOW_CONTRACT })
+  const availableTabs = funnelRecordTabs({
+    milestoneVisible: props.canViewMilestones ?? true,
+    projectsEnabled,
+    financeEnabled,
+    contractEnabled: SHOW_CONTRACT,
+    qualificationEnabled: Boolean(container),
+  })
   const [tab, setTab] = useRecordTab<string>("products", availableTabs)
   const procurementFilledCount = [
     Boolean(procurementStage),
@@ -382,6 +426,16 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     () => stageKind === "WON" || Number(stageProbability) >= 75
   )
   const showProcurement = procurementOpen || editor.editing
+  const awardFilledCount = [
+    Boolean(awardDate),
+    Boolean(purchaseOrderNumber),
+    Boolean(contract),
+    projectYear != null,
+  ].filter(Boolean).length
+  const [awardOpen, setAwardOpen] = React.useState(
+    () => stageKind === "WON" || Number(stageProbability) >= 75 || awardFilledCount > 0
+  )
+  const showAward = awardOpen || editor.editing
   const revalidate = `/funnel/${funnelId}`
 
   // Recognized Amount = deal value × Recognized % (the tenant's cut). BOM
@@ -533,8 +587,6 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     []
   )
 
-  const milestoneValueCeiling = props.milestoneValueCeiling
-
   const [inspectedStage, setInspectedStage] = React.useState<{
     sourceStageId: string
     stageId: string | null
@@ -564,13 +616,55 @@ export function FunnelDetailBody(props: FunnelDetailData) {
   const activeReadinessStage = isInspectingOther
     ? stages.find((s) => s.id === inspectedStageId) ?? null
     : nextStage
-  const stageRequirements = requirementsFromKeys(
-    activeReadinessStage?.requiredFields,
-    gate
+  const isInspectingPassed = Boolean(
+    isInspectingOther &&
+      currentStageObj &&
+      activeReadinessStage &&
+      activeReadinessStage.sortOrder < currentStageObj.sortOrder
   )
+  const combinedRequiredKeys = activeReadinessStage
+    ? isInspectingOther
+      ? [...new Set(activeReadinessStage.requiredFields ?? [])]
+      : requiredKeysForStages(
+          stagesRequiredBefore(stages, currentStageId, activeReadinessStage.id),
+          { skipPpvvcForWonTransition: activeReadinessStage.kind === "WON" }
+        )
+    : []
+  const stageRequirements = requirementsFromKeys(combinedRequiredKeys, gate)
+  const hasAnyQuotation = quotations.some((q) => !q.deletedAt)
+  const hasWonQuotation = quotations.some((q) => !q.deletedAt && q.status === "won")
+  const approvedQuoteNumbers = quotations
+    .filter((q) => !q.deletedAt && q.status === "approved" && q.bomSupersededAt === null)
+    .map((q) => q.quoteNumber)
+  const actionableQuote =
+    quotations.find((q) => !q.deletedAt && (q.status === "pending_approval" || q.status === "draft")) ??
+    null
+  const quoteChipLabel =
+    actionableQuote?.status === "pending_approval"
+      ? `Approve ${actionableQuote.quoteNumber}`
+      : actionableQuote?.status === "draft"
+        ? `Submit ${actionableQuote.quoteNumber}`
+        : products.length === 0
+          ? "Add BOM first"
+          : "Create quotation"
+  const quoteChipTitle = actionableQuote
+    ? `Open ${actionableQuote.quoteNumber}`
+    : products.length > 0 && canCreateQuote
+      ? "Create a quotation from this Funnel's BOM"
+      : "Jump to BOM tab"
+
   const missingRequirements = stageRequirements.filter((req) => !req.ok)
   const missingFieldRequirements = missingRequirements.filter(
     (req) => req.key !== "quote"
+  )
+  const hasMissingProcurement = missingFieldRequirements.some((req) =>
+    PROCUREMENT_FIELD_KEYS.has(req.key)
+  )
+  const hasMissingAward = missingFieldRequirements.some((req) =>
+    AWARD_FIELD_KEYS.has(req.key)
+  )
+  const hasMissingQualification = missingFieldRequirements.some((req) =>
+    OPPORTUNITY_STAGE_FIELD_KEYS.has(req.key)
   )
   const metCount = stageRequirements.length - missingRequirements.length
   const customFieldByKey = new Map(customFieldDefs.map((field) => [field.key, field]))
@@ -581,7 +675,50 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     (person) => person.id === container?.ownerContactId
   )
 
-  function stageField(key: string, label: string): React.ReactNode {
+  function jumpToRequirement(key: string) {
+    if (key === "quote") {
+      if (actionableQuote) {
+        router.push(`/quotations/${actionableQuote.id}`)
+      } else if (products.length > 0 && canCreateQuote) {
+        router.push(`/quotations/new?funnelId=${funnelId}`)
+      } else {
+        setTab("products")
+        tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+      }
+      return
+    }
+    if (key === "expectedInvoice" && milestones.length > 0) {
+      setTab("milestones")
+      tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+      return
+    }
+    if (OPPORTUNITY_STAGE_FIELD_KEYS.has(key)) {
+      setTab("qualification")
+      tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+      return
+    }
+    if (PROCUREMENT_FIELD_KEYS.has(key)) {
+      setProcurementOpen(true)
+      requestAnimationFrame(() =>
+        document.getElementById("procurement")?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+      )
+      return
+    }
+    if (AWARD_FIELD_KEYS.has(key)) {
+      setAwardOpen(true)
+      requestAnimationFrame(() =>
+        document.getElementById("award-closing")?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+      )
+      return
+    }
+    setQuickFillOpen(true)
+  }
+
+  function stageField(key: string, label: string, direct = false): React.ReactNode {
+    const fieldCanEdit = direct ? canDirectEdit : canEdit
+    const fieldSave = direct ? saveFieldDirect : saveField
+    const fieldContainerSave = direct ? saveContainerFieldDirect : saveContainerField
+    const fieldCommitMode = direct && !editor.editing ? "blur" : "change"
     const displayLabel =
       key === "estimate"
         ? "Estimated Funnel Amount"
@@ -599,14 +736,13 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     switch (key) {
       case "estimate":
         return value(
-          canEdit ? (
-            <InlineValue
+          fieldCanEdit ? (
+            <DraftField
               value={estimatedAmount ?? ""}
-              display={estimatedAmount ? formatMoney(estimatedAmount, currency) : "—"}
-              formatDraft={(next) => formatMoney(next || "0", currency)}
               type="number"
-              title="Click to edit estimated funnel amount"
-              onSave={(next) => saveField({ estimatedAmount: next || null })}
+              label="estimated funnel amount"
+              commitMode={fieldCommitMode}
+              onChange={(next) => { void fieldSave({ estimatedAmount: next || null }) }}
             />
           ) : estimatedAmount ? (
             formatMoney(estimatedAmount, currency)
@@ -616,14 +752,13 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         )
       case "closeDate":
         return value(
-          canEdit ? (
-            <InlineValue
+          fieldCanEdit ? (
+            <DraftField
               value={expectedCloseDate ?? ""}
-              display={formatDate(expectedCloseDate)}
-              formatDraft={(next) => (next ? formatDate(next) : "—")}
               type="date"
-              title="Click to edit expected close date"
-              onSave={(next) => saveField({ expectedCloseDate: next || null })}
+              label="expected close date"
+              commitMode={fieldCommitMode}
+              onChange={(next) => { void fieldSave({ expectedCloseDate: next || null }) }}
             />
           ) : (
             formatDate(expectedCloseDate)
@@ -631,16 +766,15 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         )
       case "contact":
         return value(
-          canEdit ? (
-            <InlineCombobox
+          fieldCanEdit ? (
+            <DraftCombobox
               value={personId ?? ""}
-              display={personName ?? "—"}
+              label="primary contact"
               options={contactOptions}
-              onSave={(next) => saveField({ primaryPersonId: next || null })}
+              onChange={(next) => { void fieldSave({ primaryPersonId: next || null }) }}
               placeholder="Optional"
               searchPlaceholder="Search contacts…"
               emptyMessage="No contacts for this account."
-              title="Click to change primary contact"
             />
           ) : (
             personName ?? "—"
@@ -652,12 +786,12 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         return value(quoteNumber ?? "—")
       case "vision":
         return value(
-          canEdit ? (
-            <InlineValue
+          fieldCanEdit ? (
+            <DraftField
               value={container?.vision ?? ""}
-              display={container?.vision || "—"}
-              title="Click to edit vision"
-              onSave={(next) => saveField({ vision: next || null })}
+              label="vision"
+              commitMode={fieldCommitMode}
+              onChange={(next) => { void fieldSave({ vision: next || null }) }}
             />
           ) : (
             container?.vision || "—"
@@ -665,12 +799,12 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         )
       case "objective":
         return value(
-          canEdit ? (
-            <InlineValue
+          fieldCanEdit ? (
+            <DraftField
               value={container?.pain ?? ""}
-              display={container?.pain || "—"}
-              title="Click to edit objective"
-              onSave={(next) => saveField({ pain: next || null })}
+              label="objective"
+              commitMode={fieldCommitMode}
+              onChange={(next) => { void fieldSave({ pain: next || null }) }}
             />
           ) : (
             container?.pain || "—"
@@ -678,12 +812,12 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         )
       case "value":
         return value(
-          canEdit ? (
-            <InlineValue
+          fieldCanEdit ? (
+            <DraftField
               value={container?.value ?? ""}
-              display={container?.value || "—"}
-              title="Click to edit value"
-              onSave={(next) => saveField({ value: next || null })}
+              label="value"
+              commitMode={fieldCommitMode}
+              onChange={(next) => { void fieldSave({ value: next || null }) }}
             />
           ) : (
             container?.value || "—"
@@ -691,12 +825,12 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         )
       case "control":
         return value(
-          canEdit ? (
-            <InlineValue
+          fieldCanEdit ? (
+            <DraftField
               value={container?.control ?? ""}
-              display={container?.control || "—"}
-              title="Click to edit control"
-              onSave={(next) => saveField({ control: next || null })}
+              label="control"
+              commitMode={fieldCommitMode}
+              onChange={(next) => { void fieldSave({ control: next || null }) }}
             />
           ) : (
             container?.control || "—"
@@ -704,18 +838,17 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         )
       case "powerSponsorContact":
         return value(
-          canEdit ? (
-            <InlineCombobox
+          fieldCanEdit ? (
+            <DraftCombobox
               value={container?.powerSponsorContactId ?? ""}
-              display={powerSponsor?.name ?? "—"}
+              label="power sponsor contact"
               options={contactOptions}
-              onSave={(next) =>
-                saveContainerField({ powerSponsorContactId: next || null })
-              }
+              onChange={(next) => {
+                void fieldContainerSave({ powerSponsorContactId: next || null })
+              }}
               placeholder="Optional"
               searchPlaceholder="Search contacts…"
               emptyMessage="No contacts for this account."
-              title="Click to change power sponsor contact"
             />
           ) : (
             powerSponsor
@@ -725,16 +858,15 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         )
       case "powerSponsorBudgetLimit":
         return value(
-          canEdit ? (
-            <InlineValue
+          fieldCanEdit ? (
+            <DraftField
               value={container?.powerSponsorBudgetLimit ?? ""}
-              display={(container?.powerSponsorBudgetLimit == null ? "Not set" : formatMoney(container.powerSponsorBudgetLimit, currency))}
-              formatDraft={(next) => formatMoney(next || "0", currency)}
               type="number"
-              title="Click to edit power sponsor budget limit"
-              onSave={(next) =>
-                saveContainerField({ powerSponsorBudgetLimit: next || null })
-              }
+              label="power sponsor budget limit"
+              commitMode={fieldCommitMode}
+              onChange={(next) => {
+                void fieldContainerSave({ powerSponsorBudgetLimit: next || null })
+              }}
             />
           ) : (
             (container?.powerSponsorBudgetLimit == null ? "Not set" : formatMoney(container.powerSponsorBudgetLimit, currency))
@@ -742,18 +874,17 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         )
       case "ownerContact":
         return value(
-          canEdit ? (
-            <InlineCombobox
+          fieldCanEdit ? (
+            <DraftCombobox
               value={container?.ownerContactId ?? ""}
-              display={ownerContact?.name ?? "—"}
+              label="opportunity owner contact"
               options={contactOptions}
-              onSave={(next) =>
-                saveContainerField({ ownerContactId: next || null })
-              }
+              onChange={(next) => {
+                void fieldContainerSave({ ownerContactId: next || null })
+              }}
               placeholder="Optional"
               searchPlaceholder="Search contacts…"
               emptyMessage="No contacts for this account."
-              title="Click to change opportunity owner contact"
             />
           ) : (
             ownerContact?.name ?? "—"
@@ -761,14 +892,13 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         )
       case "ownerBudgetLimit":
         return value(
-          canEdit ? (
-            <InlineValue
+          fieldCanEdit ? (
+            <DraftField
               value={container?.ownerBudgetLimit ?? ""}
-              display={(container?.ownerBudgetLimit == null ? "Not set" : formatMoney(container.ownerBudgetLimit, currency))}
-              formatDraft={(next) => formatMoney(next || "0", currency)}
               type="number"
-              title="Click to edit opportunity owner budget limit"
-              onSave={(next) => saveContainerField({ ownerBudgetLimit: next || null })}
+              label="opportunity owner budget limit"
+              commitMode={fieldCommitMode}
+              onChange={(next) => { void fieldContainerSave({ ownerBudgetLimit: next || null }) }}
             />
           ) : (
             (container?.ownerBudgetLimit == null ? "Not set" : formatMoney(container.ownerBudgetLimit, currency))
@@ -776,14 +906,13 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         )
       case "oppEstimatedBudget":
         return value(
-          canEdit ? (
-            <InlineValue
+          fieldCanEdit ? (
+            <DraftField
               value={container?.estimatedBudget ?? ""}
-              display={(container?.estimatedBudget == null ? "Not set" : formatMoney(container.estimatedBudget, currency))}
-              formatDraft={(next) => formatMoney(next || "0", currency)}
               type="number"
-              title="Click to edit project budget"
-              onSave={(next) => saveContainerField({ estimatedBudget: next || null })}
+              label="project budget"
+              commitMode={fieldCommitMode}
+              onChange={(next) => { void fieldContainerSave({ estimatedBudget: next || null }) }}
             />
           ) : (
             (container?.estimatedBudget == null ? "Not set" : formatMoney(container.estimatedBudget, currency))
@@ -791,16 +920,15 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         )
       case "oppEstimatedCloseDate":
         return value(
-          canEdit ? (
-            <InlineValue
+          fieldCanEdit ? (
+            <DraftField
               value={container?.estimatedCloseDate ?? ""}
-              display={formatDate(container?.estimatedCloseDate)}
-              formatDraft={(next) => (next ? formatDate(next) : "—")}
               type="date"
-              title="Click to edit estimated funnel close date"
-              onSave={(next) =>
-                saveContainerField({ estimatedCloseDate: next || null })
-              }
+              label="estimated funnel close date"
+              commitMode={fieldCommitMode}
+              onChange={(next) => {
+                void fieldContainerSave({ estimatedCloseDate: next || null })
+              }}
             />
           ) : (
             formatDate(container?.estimatedCloseDate)
@@ -808,22 +936,26 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         )
       case "procurementStage": {
         const procOptions = procurementStageOptions(procurementStage)
+        const procItems = [
+          { value: "__none__", label: "—" },
+          ...procOptions.map((opt) => ({ value: opt, label: opt })),
+        ]
         return value(
-          canEdit ? (
+          fieldCanEdit ? (
             <Select
               value={procurementStage ?? "__none__"}
+              items={procItems}
               onValueChange={(next) =>
-                saveField({ procurementStage: !next || next === "__none__" ? null : next })
+                fieldSave({ procurementStage: !next || next === "__none__" ? null : next })
               }
             >
               <SelectTrigger aria-label="Procurement Process Stage" className="h-8 w-full max-w-[14rem]">
-                <SelectValue placeholder="Select stage" />
+                <SelectValue>{procurementStage || "Select stage"}</SelectValue>
               </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__none__">—</SelectItem>
-                {procOptions.map((opt) => (
-                  <SelectItem key={opt} value={opt}>
-                    {opt}
+              <SelectContent alignItemWithTrigger={false}>
+                {procItems.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value}>
+                    {opt.label}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -835,10 +967,10 @@ export function FunnelDetailBody(props: FunnelDetailData) {
       }
       case "negotiationDone":
         return value(
-          canEdit ? (
+          fieldCanEdit ? (
             <Switch
               checked={negotiationDone}
-              onCheckedChange={(next) => saveField({ negotiationDone: next })}
+              onCheckedChange={(next) => fieldSave({ negotiationDone: next })}
             />
           ) : negotiationDone ? (
             "Yes"
@@ -848,35 +980,40 @@ export function FunnelDetailBody(props: FunnelDetailData) {
         )
       case "negotiationDate":
         return value(
-          canEdit ? (
-            <InlineValue
+          fieldCanEdit ? (
+            <DraftField
               value={negotiationDate ?? ""}
-              display={formatDate(negotiationDate)}
               type="date"
-              title="Click to edit negotiation date"
-              onSave={(next) => saveField({ negotiationDate: next || null })}
+              label="negotiation date"
+              commitMode={fieldCommitMode}
+              onChange={(next) => { void fieldSave({ negotiationDate: next || null }) }}
             />
           ) : formatDate(negotiationDate)
         )
       case "expectedInvoice": {
         if (milestones.length) return <FieldRow label="Invoice plan" inline><button type="button" className="link text-left" onClick={()=>setTab("milestones")}>{milestones.length} payment milestones — view invoice periods</button></FieldRow>
         const yearOpts = invoiceYearOptions(expectedInvoiceYear)
+        const monthItems = [{ value: "__none__", label: "Month" }, ...INVOICE_MONTHS]
+        const yearItems = [
+          { value: "__none__", label: "Year" },
+          ...yearOpts.map((y) => ({ value: y, label: y })),
+        ]
         return (
           <FieldRow label="Expected Invoice" inline>
-            {canEdit ? (
+            {fieldCanEdit ? (
               <div className="flex flex-wrap items-center gap-2">
                 <Select
                   value={expectedInvoiceMonth ?? "__none__"}
+                  items={monthItems}
                   onValueChange={(next) =>
-                    saveField({ expectedInvoiceMonth: !next || next === "__none__" ? null : next })
+                    fieldSave({ expectedInvoiceMonth: !next || next === "__none__" ? null : next })
                   }
                 >
                   <SelectTrigger aria-label="Expected invoice month" className="h-8 w-[9.5rem]">
-                    <SelectValue placeholder="Month" />
+                    <SelectValue>{expectedInvoiceMonth || "Month"}</SelectValue>
                   </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">Month</SelectItem>
-                    {INVOICE_MONTHS.map((m) => (
+                  <SelectContent alignItemWithTrigger={false}>
+                    {monthItems.map((m) => (
                       <SelectItem key={m.value} value={m.value}>
                         {m.label}
                       </SelectItem>
@@ -885,20 +1022,22 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                 </Select>
                 <Select
                   value={expectedInvoiceYear != null ? String(expectedInvoiceYear) : "__none__"}
+                  items={yearItems}
                   onValueChange={(next) =>
-                    saveField({
+                    fieldSave({
                       expectedInvoiceYear: !next || next === "__none__" ? null : Number(next),
                     })
                   }
                 >
                   <SelectTrigger aria-label="Expected invoice year" className="h-8 w-[6.5rem]">
-                    <SelectValue placeholder="Year" />
+                    <SelectValue>
+                      {expectedInvoiceYear != null ? String(expectedInvoiceYear) : "Year"}
+                    </SelectValue>
                   </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">Year</SelectItem>
-                    {yearOpts.map((y) => (
-                      <SelectItem key={y} value={y}>
-                        {y}
+                  <SelectContent alignItemWithTrigger={false}>
+                    {yearItems.map((y) => (
+                      <SelectItem key={y.value} value={y.value}>
+                        {y.label}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -916,47 +1055,48 @@ export function FunnelDetailBody(props: FunnelDetailData) {
       }
       case "projectYear":
         return value(
-          canEdit ? (
-            <InlineValue
+          fieldCanEdit ? (
+            <DraftField
               value={projectYear == null ? "" : String(projectYear)}
-              display={projectYear ?? "—"}
               type="number"
-              title="Click to edit project / license year"
-              onSave={(next) => saveField({ projectYear: next ? Number(next) : null })}
+              step="1"
+              label="project / license year"
+              commitMode={fieldCommitMode}
+              onChange={(next) => { void fieldSave({ projectYear: next ? Number(next) : null }) }}
             />
           ) : projectYear ?? "—"
         )
       case "awardDate":
         return value(
-          canEdit ? (
-            <InlineValue
+          fieldCanEdit ? (
+            <DraftField
               value={awardDate ?? ""}
-              display={formatDate(awardDate)}
               type="date"
-              title="Click to edit award date"
-              onSave={(next) => saveField({ awardDate: next || null })}
+              label="award date"
+              commitMode={fieldCommitMode}
+              onChange={(next) => { void fieldSave({ awardDate: next || null }) }}
             />
           ) : formatDate(awardDate)
         )
       case "purchaseOrderNumber":
         return value(
-          canEdit ? (
-            <InlineValue
+          fieldCanEdit ? (
+            <DraftField
               value={purchaseOrderNumber ?? ""}
-              display={purchaseOrderNumber || "—"}
-              title="Click to edit purchase order number"
-              onSave={(next) => saveField({ purchaseOrderNumber: next || null })}
+              label="purchase order number"
+              commitMode={fieldCommitMode}
+              onChange={(next) => { void fieldSave({ purchaseOrderNumber: next || null }) }}
             />
           ) : purchaseOrderNumber || "—"
         )
       case "contract":
         return value(
-          canEdit ? (
-            <InlineValue
+          fieldCanEdit ? (
+            <DraftField
               value={contract ?? ""}
-              display={contract || "—"}
-              title="Click to edit contract"
-              onSave={(next) => saveField({ contract: next || null })}
+              label="contract"
+              commitMode={fieldCommitMode}
+              onChange={(next) => { void fieldSave({ contract: next || null }) }}
             />
           ) : contract || "—"
         )
@@ -967,9 +1107,10 @@ export function FunnelDetailBody(props: FunnelDetailData) {
           <CustomFieldValue
             def={custom}
             value={customValues[key] ?? ""}
-            canEdit={canEdit}
+            canEdit={fieldCanEdit}
+            commitMode={fieldCommitMode}
             onSave={(next) =>
-              saveField({ customFields: { ...customValues, [key]: next } })
+              fieldSave({ customFields: { ...customValues, [key]: next } })
             }
           />
         )
@@ -977,11 +1118,6 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     }
   }
 
-  const bomTotalValue = (
-    (products.length > 0
-      ? products.reduce((sum, p) => sum + Math.round(Number(p.totalPrice || 0) * 100), 0)
-      : Math.round(Number(quotedAmount ?? 0) * 100)) / 100
-  ).toFixed(2)
   const realisedTotalValue = (
     quotations
       .filter((q) => !q.deletedAt && q.status === "won")
@@ -1003,34 +1139,6 @@ export function FunnelDetailBody(props: FunnelDetailData) {
   return (
     <>
     <fieldset disabled={editor.saving} className="grid min-w-0 gap-4 border-0 p-0 lg:grid-cols-3 lg:items-start">
-      {/* Promoted 4-KPI financial summary strip (all amounts excl. tax) */}
-      <div className="grid grid-cols-2 gap-3 rounded-lg border bg-card px-4 py-3 text-xs sm:grid-cols-4 lg:col-span-3">
-        <div>
-          <span className="block text-muted-foreground">BOM (excl. tax)</span>
-          <strong className="mt-0.5 block text-base font-semibold text-foreground tabular-nums">
-            {formatMoney(bomTotalValue, currency)}
-          </strong>
-        </div>
-        <div>
-          <span className="block text-muted-foreground">Realised (excl. tax)</span>
-          <strong className="mt-0.5 block text-base font-semibold text-foreground tabular-nums">
-            {formatMoney(realisedTotalValue, currency)}
-          </strong>
-        </div>
-        <div>
-          <span className="block text-muted-foreground">Not yet invoiced</span>
-          <strong className="mt-0.5 block text-base font-semibold text-foreground tabular-nums">
-            {formatMoney(uninvoicedTotalValue, currency)}
-          </strong>
-        </div>
-        <div>
-          <span className="block text-muted-foreground">Invoiced</span>
-          <strong className="mt-0.5 block text-base font-semibold text-foreground tabular-nums">
-            {formatMoney(invoicedTotalValue, currency)}
-          </strong>
-        </div>
-      </div>
-
       {/* Left column — decluttered deal overview */}
       <DetailAside>
         <Card>
@@ -1038,14 +1146,10 @@ export function FunnelDetailBody(props: FunnelDetailData) {
           <CardContent key={editor.session} onChangeCapture={editor.markDirty} className="grid gap-3 text-sm">
             {canEdit ? (
               <FieldRow label="Deal name">
-                <InlineValue
+                <DraftField
                   value={name}
-                  display={name}
-                  title="Click to edit name"
-                  onSave={(next) => {
-                    if (!next.trim()) return
-                    return saveField({ name: next })
-                  }}
+                  label="name"
+                  onChange={(next) => { void saveField({ name: next }) }}
                   className="font-medium"
                 />
               </FieldRow>
@@ -1081,15 +1185,14 @@ export function FunnelDetailBody(props: FunnelDetailData) {
             </FieldRow>
             <FieldRow label="Contact">
               {canEdit ? (
-                <InlineCombobox
+                <DraftCombobox
                   value={personId ?? ""}
-                  display={personName ?? "—"}
+                  label="contact"
                   options={contactOptions}
-                  onSave={(next) => saveField({ primaryPersonId: next || null })}
+                  onChange={(next) => { void saveField({ primaryPersonId: next || null }) }}
                   placeholder="Optional"
                   searchPlaceholder="Search contacts…"
                   emptyMessage="No contacts for this account."
-                  title="Click to change contact"
                 />
               ) : personId && personName ? (
                 <RecordReference href={`/persons/${personId}`} label={personName} available={canOpenRecord(props.links, "person", personId)} />
@@ -1139,13 +1242,12 @@ export function FunnelDetailBody(props: FunnelDetailData) {
             {canEdit ? (
               <FieldRow label="Currency">
                 {!currencyLocked ? (
-                  <InlineCombobox
+                  <DraftCombobox
                     value={currency}
-                    display={currency}
+                    label="currency"
                     options={currencyOptions}
-                    onSave={(next) => saveField({ currency: next })}
+                    onChange={(next) => { void saveField({ currency: next }) }}
                     searchPlaceholder="Search currencies…"
-                    title="Click to change currency"
                   />
                 ) : (
                   <span title="Locked while an approved or won quotation exists.">{currency}</span>
@@ -1156,13 +1258,11 @@ export function FunnelDetailBody(props: FunnelDetailData) {
             {/* Forecast estimate (BOM total is shown in the top KPI strip). */}
             <FieldRow label="Estimated value (excl. tax)">
               {canEdit ? (
-                <InlineValue
+                <DraftField
                   value={estimatedAmount ?? ""}
-                  display={estimatedAmount ? formatMoney(estimatedAmount, currency) : "—"}
-                  formatDraft={(v) => formatMoney(v || "0", currency)}
                   type="number"
-                  title="Click to edit estimated amount"
-                  onSave={(next) => saveField({ estimatedAmount: next || null })}
+                  label="estimated amount"
+                  onChange={(next) => { void saveField({ estimatedAmount: next || null }) }}
                   className="font-semibold tabular-nums"
                 />
               ) : (
@@ -1176,24 +1276,12 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                 {canEdit && parties.length === 0 ? (
                   // Manual % override — recomputed from party shares (and thus
                   // locked here) once handling partners exist.
-                  <InlineValue
+                  <DraftField
                     value={recognizedPercent ?? ""}
-                    display={
-                      recognizedPercent ? (
-                        <span className="tabular-nums">
-                          {formatMoney(recognizedAmount, currency)}
-                          <span className="ml-1 text-xs text-muted-foreground">
-                            ({Number(recognizedPercent)}% of {recognizedBasisLabel})
-                          </span>
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground">Set allocation %</span>
-                      )
-                    }
-                    formatDraft={(v) => (v ? `${Number(v)}%` : "—")}
                     type="number"
-                    title="Click to edit allocation %"
-                    onSave={(next) => saveField({ recognizedPercent: next || null })}
+                    label="allocation %"
+                    placeholder="Allocation %"
+                    onChange={(next) => { void saveField({ recognizedPercent: next || null }) }}
                   />
                 ) : recognizedPercent ? (
                   <span className="tabular-nums">
@@ -1280,13 +1368,11 @@ export function FunnelDetailBody(props: FunnelDetailData) {
 
             <FieldRow label="Expected close">
               {canEdit ? (
-                <InlineValue
+                <DraftField
                   value={expectedCloseDate ?? ""}
-                  display={formatDate(expectedCloseDate)}
-                  formatDraft={(v) => (v ? formatDate(v) : "—")}
                   type="date"
-                  title="Click to edit close date"
-                  onSave={(next) => saveField({ expectedCloseDate: next || null })}
+                  label="close date"
+                  onChange={(next) => { void saveField({ expectedCloseDate: next || null }) }}
                 />
               ) : (
                 formatDate(expectedCloseDate)
@@ -1294,11 +1380,12 @@ export function FunnelDetailBody(props: FunnelDetailData) {
             </FieldRow>
             <FieldRow label="Description">
               {canEdit ? (
-                <InlineValue
+                <DraftField
                   value={description ?? ""}
-                  display={description || "Add description"}
-                  title="Click to edit description"
-                  onSave={(next) => saveField({ description: next || null })}
+                  multiline
+                  label="description"
+                  placeholder="Add description"
+                  onChange={(next) => { void saveField({ description: next || null }) }}
                 />
               ) : (
                 description || "—"
@@ -1327,7 +1414,12 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   Procurement &amp; Commit
                 </span>
                 {!showProcurement ? (
-                  <span className="text-xs font-normal text-muted-foreground">
+                  <span className="flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
+                    {hasMissingProcurement ? (
+                      <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning">
+                        Needed next
+                      </span>
+                    ) : null}
                     {procurementFilledCount}/4 filled
                   </span>
                 ) : null}
@@ -1335,17 +1427,21 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               {showProcurement ? (
                 <>
             <FieldRow label="Procurement Process Stage">
-              {canEdit ? (
+              {canDirectEdit ? (
                 <Select
                   value={procurementStage ?? "__none__"}
+                  items={[
+                    { value: "__none__", label: "—" },
+                    ...procOptions.map((opt) => ({ value: opt, label: opt })),
+                  ]}
                   onValueChange={(next) =>
-                    saveField({ procurementStage: !next || next === "__none__" ? null : next })
+                    saveFieldDirect({ procurementStage: !next || next === "__none__" ? null : next })
                   }
                 >
                   <SelectTrigger aria-label="Procurement Process Stage" className="h-8 w-full">
-                    <SelectValue placeholder="Select stage" />
+                    <SelectValue>{procurementStage || "Select stage"}</SelectValue>
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent alignItemWithTrigger={false}>
                     <SelectItem value="__none__">—</SelectItem>
                     {procOptions.map((opt) => (
                       <SelectItem key={opt} value={opt}>
@@ -1359,10 +1455,10 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               )}
             </FieldRow>
             <FieldRow label="Negotiation Done?">
-              {canEdit ? (
+              {canDirectEdit ? (
                 <Switch
                   checked={negotiationDone}
-                  onCheckedChange={(v) => saveField({ negotiationDone: v })}
+                  onCheckedChange={(v) => saveFieldDirect({ negotiationDone: v })}
                 />
               ) : negotiationDone ? (
                 "Yes"
@@ -1371,14 +1467,13 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               )}
             </FieldRow>
             <FieldRow label="Negotiation Date">
-              {canEdit ? (
-                <InlineValue
+              {canDirectEdit ? (
+                <DraftField
                   value={negotiationDate ?? ""}
-                  display={formatDate(negotiationDate)}
-                  formatDraft={(v) => (v ? formatDate(v) : "—")}
                   type="date"
-                  title="Click to edit negotiation date"
-                  onSave={(next) => saveField({ negotiationDate: next || null })}
+                  label="negotiation date"
+                  commitMode={editor.editing ? "change" : "blur"}
+                  onChange={(next) => { void saveFieldDirect({ negotiationDate: next || null }) }}
                 />
               ) : (
                 formatDate(negotiationDate)
@@ -1386,18 +1481,19 @@ export function FunnelDetailBody(props: FunnelDetailData) {
             </FieldRow>
             <FieldRow label={milestones.length ? "Invoice plan" : "Expected Invoice"}>
               {milestones.length ? <button type="button" className="link text-left" onClick={()=>setTab("milestones")}>{milestones.length} payment milestones — view periods</button> : (
-                canEdit ? (
+                canDirectEdit ? (
                   <div className="flex flex-wrap items-center gap-2">
                     <Select
                       value={expectedInvoiceMonth ?? "__none__"}
+                      items={[{ value: "__none__", label: "Month" }, ...INVOICE_MONTHS]}
                       onValueChange={(next) =>
-                        saveField({ expectedInvoiceMonth: !next || next === "__none__" ? null : next })
+                        saveFieldDirect({ expectedInvoiceMonth: !next || next === "__none__" ? null : next })
                       }
                     >
                       <SelectTrigger aria-label="Expected invoice month" className="h-8 w-[8.5rem]">
-                        <SelectValue placeholder="Month" />
+                        <SelectValue>{expectedInvoiceMonth || "Month"}</SelectValue>
                       </SelectTrigger>
-                      <SelectContent>
+                      <SelectContent alignItemWithTrigger={false}>
                         <SelectItem value="__none__">Month</SelectItem>
                         {INVOICE_MONTHS.map((m) => (
                           <SelectItem key={m.value} value={m.value}>
@@ -1408,16 +1504,22 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                     </Select>
                     <Select
                       value={expectedInvoiceYear != null ? String(expectedInvoiceYear) : "__none__"}
+                      items={[
+                        { value: "__none__", label: "Year" },
+                        ...yearOpts.map((y) => ({ value: y, label: y })),
+                      ]}
                       onValueChange={(next) =>
-                        saveField({
+                        saveFieldDirect({
                           expectedInvoiceYear: !next || next === "__none__" ? null : Number(next),
                         })
                       }
                     >
                       <SelectTrigger aria-label="Expected invoice year" className="h-8 w-[6rem]">
-                        <SelectValue placeholder="Year" />
+                        <SelectValue>
+                          {expectedInvoiceYear != null ? String(expectedInvoiceYear) : "Year"}
+                        </SelectValue>
                       </SelectTrigger>
-                      <SelectContent>
+                      <SelectContent alignItemWithTrigger={false}>
                         <SelectItem value="__none__">Year</SelectItem>
                         {yearOpts.map((y) => (
                           <SelectItem key={y} value={y}>
@@ -1436,6 +1538,94 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                 )
               )}
             </FieldRow>
+                </>
+              ) : null}
+            </div>
+
+            <Separator />
+
+            <div className="grid gap-3">
+              <button
+                type="button"
+                id="award-closing"
+                aria-expanded={showAward}
+                onClick={() => setAwardOpen((open) => !open)}
+                className="flex w-full items-center justify-between gap-2 text-left text-sm font-semibold hover:text-foreground/80"
+              >
+                <span className="flex items-center gap-1.5">
+                  <ChevronDown
+                    className={cn(
+                      "size-4 shrink-0 text-muted-foreground transition-transform",
+                      !showAward && "-rotate-90"
+                    )}
+                    aria-hidden
+                  />
+                  Award &amp; Closing
+                </span>
+                {!showAward ? (
+                  <span className="flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
+                    {hasMissingAward ? (
+                      <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning">
+                        Needed next
+                      </span>
+                    ) : null}
+                    {awardFilledCount}/4 filled
+                  </span>
+                ) : null}
+              </button>
+              {showAward ? (
+                <>
+                  <FieldRow label="Award Date">
+                    {canDirectEdit ? (
+                      <DraftField
+                        value={awardDate ?? ""}
+                        type="date"
+                        label="award date"
+                        commitMode={editor.editing ? "change" : "blur"}
+                        onChange={(next) => { void saveFieldDirect({ awardDate: next || null }) }}
+                      />
+                    ) : (
+                      formatDate(awardDate)
+                    )}
+                  </FieldRow>
+                  <FieldRow label="Purchase Order Number">
+                    {canDirectEdit ? (
+                      <DraftField
+                        value={purchaseOrderNumber ?? ""}
+                        label="purchase order number"
+                        commitMode={editor.editing ? "change" : "blur"}
+                        onChange={(next) => { void saveFieldDirect({ purchaseOrderNumber: next || null }) }}
+                      />
+                    ) : (
+                      purchaseOrderNumber || "—"
+                    )}
+                  </FieldRow>
+                  <FieldRow label="Contract">
+                    {canDirectEdit ? (
+                      <DraftField
+                        value={contract ?? ""}
+                        label="contract"
+                        commitMode={editor.editing ? "change" : "blur"}
+                        onChange={(next) => { void saveFieldDirect({ contract: next || null }) }}
+                      />
+                    ) : (
+                      contract || "—"
+                    )}
+                  </FieldRow>
+                  <FieldRow label="Project / License Year">
+                    {canDirectEdit ? (
+                      <DraftField
+                        value={projectYear == null ? "" : String(projectYear)}
+                        type="number"
+                        step="1"
+                        label="project / license year"
+                        commitMode={editor.editing ? "change" : "blur"}
+                        onChange={(next) => { void saveFieldDirect({ projectYear: next ? Number(next) : null }) }}
+                      />
+                    ) : (
+                      projectYear ?? "—"
+                    )}
+                  </FieldRow>
                 </>
               ) : null}
             </div>
@@ -1482,6 +1672,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
             <StagePath
               currentStageId={currentStageId}
               stages={stages}
+              selectedId={isInspectingOther ? inspectedStageId : null}
               onStageSelect={(stageId) => {
                 setInspectedStage({
                   sourceStageId: currentStageId,
@@ -1496,9 +1687,16 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span className="font-medium text-foreground">
                       {isInspectingOther
-                        ? `Stage criteria · ${activeReadinessStage.name}`
-                        : `Next: ${activeReadinessStage.name}`}
+                        ? activeReadinessStage.kind === "WON"
+                          ? `${activeReadinessStage.name} closing criteria`
+                          : `To exit ${activeReadinessStage.name}`
+                        : `To reach ${activeReadinessStage.name}`}
                     </span>
+                    {isInspectingPassed ? (
+                      <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                        Passed
+                      </span>
+                    ) : null}
                     {stageRequirements.length > 0 ? (
                       missingRequirements.length === 0 ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success">
@@ -1516,7 +1714,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   </div>
 
                   <div className="flex items-center gap-2">
-                    {missingFieldRequirements.length > 0 && canEdit ? (
+                    {missingFieldRequirements.length > 0 && canDirectEdit ? (
                       <Button
                         type="button"
                         size="sm"
@@ -1546,52 +1744,61 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   </div>
                 </div>
 
-                {stageRequirements.length > 0 ? (
+                {stageRequirements.length > 0 && (isInspectingOther || missingRequirements.length > 0) ? (
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {stageRequirements.map((req) =>
+                    {(isInspectingOther ? stageRequirements : missingRequirements).map((req) =>
                       req.ok ? (
-                        <span
+                        <button
                           key={req.key}
-                          className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-2 py-1 text-xs text-muted-foreground"
+                          type="button"
+                          onClick={() => jumpToRequirement(req.key)}
+                          title="Open field section"
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                         >
                           <CheckCircle2 className="size-3.5 shrink-0 text-success" />
                           {req.label}
-                        </span>
+                        </button>
                       ) : (
                         <button
                           key={req.key}
                           type="button"
                           onClick={() => {
-                            if (req.key === "quote") {
-                              setTab("quotations")
-                              tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
-                            } else if (req.key === "expectedInvoice" && milestones.length > 0) {
-                              setTab("milestones")
-                              tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+                            if (
+                              req.key === "quote" ||
+                              (req.key === "expectedInvoice" && milestones.length > 0)
+                            ) {
+                              jumpToRequirement(req.key)
                             } else {
+                              if (PROCUREMENT_FIELD_KEYS.has(req.key)) setProcurementOpen(true)
+                              if (AWARD_FIELD_KEYS.has(req.key)) setAwardOpen(true)
                               setQuickFillOpen(true)
                             }
                           }}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-warning/40 bg-warning/10 px-2 py-1 text-xs font-medium text-warning transition-colors hover:bg-warning/20"
+                          className={cn(
+                            "inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors",
+                            isInspectingPassed
+                              ? "border-border bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground"
+                              : "border-warning/40 bg-warning/10 text-warning hover:bg-warning/20"
+                          )}
                           title={
                             req.key === "quote"
-                              ? "Jump to Quotations tab"
+                              ? quoteChipTitle
                               : "Click to complete this field"
                           }
                         >
                           <CircleAlert className="size-3.5 shrink-0" />
-                          {req.label}
+                          {req.key === "quote" ? quoteChipLabel : req.label}
                         </button>
                       )
                     )}
                   </div>
                 ) : null}
 
-                {(quickFillOpen || editor.editing) && stageRequirements.length > 0 ? (
+                {(quickFillOpen || editor.editing) && (isInspectingOther ? stageRequirements : missingFieldRequirements).length > 0 ? (
                   <div className="grid gap-3 rounded-lg border bg-muted/20 p-3">
-                    {(editor.editing ? stageRequirements : missingFieldRequirements).map((requirement) => (
+                    {(isInspectingOther && editor.editing ? stageRequirements : missingFieldRequirements).map((requirement) => (
                       <React.Fragment key={requirement.key}>
-                        {stageField(requirement.key, requirement.label)}
+                        {stageField(requirement.key, requirement.label, true)}
                       </React.Fragment>
                     ))}
                   </div>
@@ -1612,6 +1819,18 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                 </CountTab>
                 {availableTabs.includes("milestones") ? (
                   <CountTab value="milestones" count={milestones.length}>Payment Milestones</CountTab>
+                ) : null}
+                {availableTabs.includes("qualification") ? (
+                  <CountTab value="qualification">
+                    Qualification
+                    {hasMissingQualification ? (
+                      <span
+                        className="ml-1.5 inline-block size-1.5 rounded-full bg-warning"
+                        title="Missing fields for next stage"
+                        aria-label="Missing fields for next stage"
+                      />
+                    ) : null}
+                  </CountTab>
                 ) : null}
                 {availableTabs.includes("projects") ? (
                   <CountTab value="projects" count={projects.length}>
@@ -1654,16 +1873,23 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   pageSize={5}
                   toolbar={
                     canCreateQuote ? (
-                      <Button
-                        size="sm"
-                        nativeButton={false}
-                        render={
-                          <Link href={`/quotations/new?funnelId=${funnelId}`} />
-                        }
-                      >
-                        <Plus className="size-4" />
-                        Add quotation
-                      </Button>
+                      products.length === 0 ? (
+                        <Button size="sm" disabled title="Add BOM items first">
+                          <Plus className="size-4" />
+                          Add quotation
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          nativeButton={false}
+                          render={
+                            <Link href={`/quotations/new?funnelId=${funnelId}`} />
+                          }
+                        >
+                          <Plus className="size-4" />
+                          Add quotation
+                        </Button>
+                      )
                     ) : undefined
                   }
                 />
@@ -1677,9 +1903,16 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   links={props.links}
                   currency={currency}
                   canEdit={(props.canManageDealScope ?? props.canEdit) && status !== "lost"}
+                  hasAnyQuotation={hasAnyQuotation}
+                  hasWonQuotation={hasWonQuotation}
+                  canCreateQuote={canCreateQuote}
+                  approvedQuoteNumbers={approvedQuoteNumbers}
                   catalogProducts={props.catalogProducts ?? []}
+                  catalogTotal={props.catalogTotal}
+                  productCategories={props.productCategories}
                   projectNatures={props.projectNatureCatalog}
                   accountFamily={props.productAccountFamily ?? []}
+                  onSearchCatalog={searchCatalogProductsAction}
                   onSave={async (id, rows) => {
                     const res = await saveFunnelProductsAction(id, rows)
                     if (res.ok) router.refresh()
@@ -1688,35 +1921,118 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                 />
               </TabsContent>
 
-              {availableTabs.includes("milestones") ? <TabsContent value="milestones" className="mt-4 grid gap-4">
+              {availableTabs.includes("milestones") ? <TabsContent value="milestones" className="mt-4">
+                <div className="grid gap-4">
+                <div className="grid grid-cols-1 gap-3 rounded-lg border bg-muted/20 px-4 py-3 text-xs sm:grid-cols-3">
+                  <div>
+                    <span className="block text-muted-foreground">Realised (excl. tax)</span>
+                    <strong className="mt-0.5 block text-sm font-semibold text-foreground tabular-nums">
+                      {formatMoney(realisedTotalValue, currency)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="block text-muted-foreground">Invoiced</span>
+                    <strong className="mt-0.5 block text-sm font-semibold text-foreground tabular-nums">
+                      {formatMoney(invoicedTotalValue, currency)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="block text-muted-foreground">Not yet invoiced</span>
+                    <strong className="mt-0.5 block text-sm font-semibold text-foreground tabular-nums">
+                      {formatMoney(uninvoicedTotalValue, currency)}
+                    </strong>
+                  </div>
+                </div>
                 {props.billingSchedule ? (
                   props.billingSchedule
                 ) : (
-                  <>
-                    <p className="text-sm text-muted-foreground">
-                      Add BOM items and approve a quotation in{" "}
-                      <button type="button" className="link" onClick={() => setTab("quotations")}>
-                        Quotations
-                      </button>{" "}
-                      to prepare the payment schedule.
-                    </p>
-                    <MilestonesPanel
-                      milestones={milestones as MilestoneItemBase[]}
-                      valueCeiling={milestoneValueCeiling}
-                      valueCeilingLabel={products.length > 0 ? "BOM total" : "Funnel estimate"}
-                      currency={currency}
-                      canEditPlan={false}
-                      canManage={canManageMilestones && props.milestoneEligible}
-                      onCreate={(values) =>
-                        createFunnelMilestone({ funnelId, ...values })
-                      }
-                      onUpdate={(id, values) => updateFunnelMilestone(id, values)}
-                      onReorder={(order) => reorderFunnelMilestones(funnelId, order)}
-                      onSplit={(parts) => splitFunnelMilestones(funnelId, parts)}
-                    />
-                  </>
+                  <EmptyState
+                    title="Payment schedule not ready yet"
+                    description="Add BOM items and approve a quotation to prepare the payment schedule."
+                    action={
+                      <div className="flex flex-wrap justify-center gap-2">
+                        <Button type="button" variant="outline" size="sm" onClick={() => setTab("products")}>
+                          Open BOM
+                        </Button>
+                        <Button type="button" variant="outline" size="sm" onClick={() => setTab("quotations")}>
+                          Open Quotations
+                        </Button>
+                      </div>
+                    }
+                    className="py-8"
+                  />
                 )}
+                </div>
               </TabsContent> : null}
+
+              {availableTabs.includes("qualification") && container ? (
+                <TabsContent value="qualification" className="mt-4">
+                  <OpportunityAnalysis
+                    opportunity={container}
+                    contact={
+                      powerSponsor
+                        ? {
+                            id: powerSponsor.id,
+                            name: powerSponsor.name,
+                            designation: powerSponsor.designation,
+                          }
+                        : null
+                    }
+                    contactCanView={canOpenRecord(props.links, "person", container.powerSponsorContactId)}
+                    ownerContact={
+                      ownerContact
+                        ? {
+                            id: ownerContact.id,
+                            name: ownerContact.name,
+                            designation: ownerContact.designation,
+                          }
+                        : null
+                    }
+                    ownerContactCanView={canOpenRecord(props.links, "person", container.ownerContactId)}
+                    showOpportunityOwner
+                    headerNotice="Shared with parent Opportunity"
+                    headerActions={
+                      props.canEdit ? (
+                        editor.editing ? (
+                          <>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={editor.cancel}
+                              disabled={editor.saving}
+                            >
+                              Cancel
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={editor.save}
+                              disabled={editor.saving}
+                            >
+                              {editor.saving ? "Saving…" : "Save changes"}
+                            </Button>
+                          </>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={editor.start}
+                          >
+                            Edit
+                          </Button>
+                        )
+                      ) : undefined
+                    }
+                    contactOptions={contactOptions}
+                    canEdit={canEdit}
+                    onSave={async (patch) => {
+                      saveContainerField(patch)
+                    }}
+                  />
+                </TabsContent>
+              ) : null}
 
               {availableTabs.includes("projects") ? (
                 <TabsContent value="projects" className="mt-4">
@@ -1794,11 +2110,13 @@ function CustomFieldValue({
   def,
   value,
   canEdit,
+  commitMode = "change",
   onSave,
 }: {
   def: CustomFunnelField
   value: string
   canEdit: boolean
+  commitMode?: "change" | "blur"
   onSave: (next: string) => Promise<void> | void
 }) {
   if (!canEdit) return formatCustomFieldValue(def, value)
@@ -1813,23 +2131,22 @@ function CustomFieldValue({
   }
   if (def.type === "select") {
     return (
-      <InlineCombobox
+      <DraftCombobox
         value={value}
-        display={value || "—"}
+        label={def.label}
         options={(def.options ?? []).map((o) => ({ value: o, label: o }))}
-        onSave={onSave}
+        onChange={onSave}
         placeholder="Select…"
-        title={`Click to edit ${def.label}`}
       />
     )
   }
   return (
-    <InlineValue
+    <DraftField
       value={value}
-      display={formatCustomFieldValue(def, value)}
       type={def.type === "number" ? "number" : def.type === "date" ? "date" : "text"}
-      title={`Click to edit ${def.label}`}
-      onSave={onSave}
+      label={def.label}
+      commitMode={commitMode}
+      onChange={onSave}
     />
   )
 }
