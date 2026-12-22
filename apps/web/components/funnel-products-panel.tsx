@@ -740,137 +740,111 @@ export function FunnelProductsPanel({
                 return (
                   <div
                     key={row.localKey}
-                    className="grid gap-2.5 px-3.5 py-3 transition-colors hover:bg-muted/15"
+                    className="grid gap-2 px-3.5 py-3 transition-colors hover:bg-muted/15"
                   >
-                    {/* Top row: line index + catalog source / description + live Net + Delete */}
-                    <div className="flex items-start gap-2.5">
-                      <span
-                        aria-hidden
-                        className="hidden h-6 w-5 shrink-0 items-center justify-center rounded bg-muted/60 text-[11px] font-medium text-muted-foreground tabular-nums sm:flex"
-                      >
-                        {idx + 1}
-                      </span>
-
-                      <div className="min-w-0 flex-1 grid gap-1.5">
-                        {/* Catalog source bar */}
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {row.productId ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setPickerState({
-                                    open: true,
-                                    mode: "single",
-                                    rowIndex: idx,
-                                  })
-                                }
-                                aria-label={`Change catalog product for row ${idx + 1}`}
-                                className="inline-flex max-w-full items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
-                              >
-                                <Package className="size-3 shrink-0 text-muted-foreground" />
-                                <span className="truncate">
-                                  {linkedProductLabel ?? "Catalog product"}
-                                </span>
-                                <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
-                              </button>
-                              {rowCategoryLabel ? (
-                                <Badge
-                                  variant="secondary"
-                                  className="h-5 px-1.5 text-[10px] font-medium"
-                                >
-                                  {rowCategoryLabel}
-                                </Badge>
-                              ) : null}
-                              <button
-                                type="button"
-                                aria-label="Unlink catalog product"
-                                title="Unlink catalog product"
-                                onClick={() => selectProduct(idx, null)}
-                                className="inline-flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                              >
-                                <X className="size-3" />
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <Badge
-                                variant="outline"
-                                className="h-5 px-1.5 text-[10px] font-normal text-muted-foreground"
-                              >
-                                Custom item
-                              </Badge>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setPickerState({
-                                    open: true,
-                                    mode: "single",
-                                    rowIndex: idx,
-                                  })
-                                }
-                                className="text-[11px] font-medium text-primary hover:underline"
-                              >
-                                Link catalog product
-                              </button>
-                            </>
-                          )}
-                        </div>
-
-                        {/* Line description */}
-                        <Input
-                          id={`bom-desc-${row.localKey}`}
-                          aria-label={`Description for item ${idx + 1}`}
-                          className="h-8 text-xs font-medium"
-                          value={row.description}
-                          onChange={(e) =>
-                            updateRow(idx, { description: e.target.value })
-                          }
-                          placeholder="Item description…"
-                        />
-                      </div>
-
-                      <div className="flex shrink-0 items-start gap-1.5">
-                        <div className="grid gap-0.5 text-right">
-                          <span className="text-[10px] font-medium text-muted-foreground">
-                            Net ({currency})
-                          </span>
-                          <span
-                            className="flex h-8 items-center justify-end text-sm font-semibold tabular-nums"
-                            data-bom-row-net={idx}
-                          >
-                            {formatAccounting(liveNetCents)}
-                          </span>
-                        </div>
-                        <Button
-                          type="button"
-                          size="icon-sm"
-                          variant="ghost"
-                          className="mt-4 h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive"
-                          aria-label={`Remove product ${idx + 1}`}
-                          onClick={() =>
-                            setDraft((prev) => prev.filter((_, i) => i !== idx))
-                          }
+                    {/* Row 1: Line index + catalog source / category + unlink on left, Delete on right */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <span
+                          aria-hidden
+                          className="hidden h-5 w-5 shrink-0 items-center justify-center rounded bg-muted/60 text-[11px] font-medium text-muted-foreground tabular-nums sm:flex"
                         >
-                          <Trash2 className="size-3.5" />
-                        </Button>
+                          {idx + 1}
+                        </span>
+                        {row.productId ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPickerState({
+                                  open: true,
+                                  mode: "single",
+                                  rowIndex: idx,
+                                })
+                              }
+                              aria-label={`Change catalog product for row ${idx + 1}`}
+                              className="inline-flex max-w-full items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
+                            >
+                              <Package className="size-3 shrink-0 text-muted-foreground" />
+                              <span className="truncate">
+                                {linkedProductLabel ?? "Catalog product"}
+                              </span>
+                              <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
+                            </button>
+                            {rowCategoryLabel ? (
+                              <Badge
+                                variant="secondary"
+                                className="h-5 px-1.5 text-[10px] font-medium"
+                              >
+                                {rowCategoryLabel}
+                              </Badge>
+                            ) : null}
+                            <button
+                              type="button"
+                              aria-label="Unlink catalog product"
+                              title="Unlink catalog product"
+                              onClick={() => selectProduct(idx, null)}
+                              className="inline-flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                            >
+                              <X className="size-3" />
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <Badge
+                              variant="outline"
+                              className="h-5 px-1.5 text-[10px] font-normal text-muted-foreground"
+                            >
+                              Custom item
+                            </Badge>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPickerState({
+                                  open: true,
+                                  mode: "single",
+                                  rowIndex: idx,
+                                })
+                              }
+                              className="text-[11px] font-medium text-primary hover:underline"
+                            >
+                              Link catalog product
+                            </button>
+                          </>
+                        )}
                       </div>
+
+                      <Button
+                        type="button"
+                        size="icon-sm"
+                        variant="ghost"
+                        className="h-7 w-7 shrink-0 text-muted-foreground hover:text-destructive"
+                        aria-label={`Remove product ${idx + 1}`}
+                        onClick={() =>
+                          setDraft((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
                     </div>
 
-                    {/* Row 2: Pricing & classification strip */}
-                    <div
-                      className={cn(
-                        "grid grid-cols-2 gap-2 sm:pl-7.5",
-                        row.productId
-                          ? hasSubaccounts
-                            ? "sm:grid-cols-4"
-                            : "sm:grid-cols-3"
-                          : hasSubaccounts
-                            ? "sm:grid-cols-5"
-                            : "sm:grid-cols-4"
-                      )}
-                    >
-                      <div className="grid gap-1">
+                    {/* Row 2: Full-width line description */}
+                    <div className="sm:pl-6.5">
+                      <Input
+                        id={`bom-desc-${row.localKey}`}
+                        aria-label={`Description for item ${idx + 1}`}
+                        className="h-8 w-full text-xs font-medium"
+                        value={row.description}
+                        onChange={(e) =>
+                          updateRow(idx, { description: e.target.value })
+                        }
+                        placeholder="Item description…"
+                      />
+                    </div>
+
+                    {/* Row 3: Compact pricing equation strip + right-aligned Net */}
+                    <div className="flex flex-wrap items-end gap-x-2 gap-y-2 sm:pl-6.5">
+                      <div className="grid w-28 shrink-0 gap-1">
                         <label
                           htmlFor={`bom-qty-${row.localKey}`}
                           className="text-[11px] text-muted-foreground"
@@ -890,7 +864,14 @@ export function FunnelProductsPanel({
                         />
                       </div>
 
-                      <div className="grid gap-1">
+                      <span
+                        aria-hidden
+                        className="hidden h-8 items-center text-xs text-muted-foreground/60 select-none sm:flex"
+                      >
+                        ×
+                      </span>
+
+                      <div className="grid w-32 shrink-0 gap-1 sm:w-36">
                         <label
                           htmlFor={`bom-price-${row.localKey}`}
                           className="text-[11px] text-muted-foreground"
@@ -910,7 +891,14 @@ export function FunnelProductsPanel({
                         />
                       </div>
 
-                      <div className="grid gap-1">
+                      <span
+                        aria-hidden
+                        className="hidden h-8 items-center text-xs text-muted-foreground/60 select-none sm:flex"
+                      >
+                        −
+                      </span>
+
+                      <div className="grid w-28 shrink-0 gap-1 sm:w-32">
                         <label
                           htmlFor={`bom-disc-${row.localKey}`}
                           className="text-[11px] text-muted-foreground"
@@ -931,7 +919,7 @@ export function FunnelProductsPanel({
                       </div>
 
                       {!row.productId ? (
-                        <div className="grid gap-1">
+                        <div className="grid w-24 shrink-0 gap-1">
                           <label
                             htmlFor={`bom-uom-${row.localKey}`}
                             className="text-[11px] text-muted-foreground"
@@ -951,7 +939,7 @@ export function FunnelProductsPanel({
                       ) : null}
 
                       {hasSubaccounts ? (
-                        <div className="grid gap-1">
+                        <div className="grid min-w-[10rem] max-w-[13rem] flex-1 gap-1">
                           <label
                             htmlFor={`bom-sub-${row.localKey}`}
                             className="text-[11px] text-muted-foreground"
@@ -984,6 +972,18 @@ export function FunnelProductsPanel({
                           </Select>
                         </div>
                       ) : null}
+
+                      <div className="ml-auto grid min-w-[7rem] shrink-0 gap-1 text-right">
+                        <span className="text-[11px] text-muted-foreground">
+                          Net ({currency})
+                        </span>
+                        <span
+                          className="flex h-8 items-center justify-end text-sm font-semibold tabular-nums"
+                          data-bom-row-net={idx}
+                        >
+                          {formatAccounting(liveNetCents)}
+                        </span>
+                      </div>
                     </div>
                   </div>
                 )
