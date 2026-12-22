@@ -654,7 +654,7 @@ export async function markQuotationWon(tx: Tx, ctx: ServerContext, input: MarkWo
   }
 
   let attachmentId: string | null = null
-  if (proof && !deferCommit) {
+  if (proof) {
     const [row] = await tx.insert(attachments).values({
       tenantId: ctx.tenantId,
       attachableType: "quotation",
@@ -679,7 +679,6 @@ export async function markQuotationWon(tx: Tx, ctx: ServerContext, input: MarkWo
     realisationKind: won.realisationKind,
     ...(deferCommit && deferredNatureCode ? { projectNatureCode: deferredNatureCode } : {}),
     ...(deferCommit && deferredProjectCodeChoice ? { projectCodeChoice: deferredProjectCodeChoice } : {}),
-    ...(deferCommit && proof ? { pendingProof: proof } : {}),
   }
   const base = { funnelId: funnel.id, quoteNumber: quote.quoteNumber }
 
