@@ -1,8 +1,9 @@
-import Link from "next/link"
 import { notFound } from "next/navigation"
 
 import { PageBody } from "@/components/page-header"
-import { Button } from "@/components/ui/button"
+import { RecordPageHeader } from "@/components/record-page-header"
+import { formatMoney } from "@/lib/format"
+import { SalesOrderStatusBadge } from "../status-badge"
 import { requireContext } from "@/lib/server-context"
 import { requireEntitledRoute } from "@/lib/module-guard"
 import { getEntitledModuleMap } from "@/lib/modules.server"
@@ -35,19 +36,35 @@ export default async function SalesOrderDetailPage({
 
   const canApprove = ctx.can(PERMISSIONS.SALES_ORDER_APPROVE)
   const canSubmit = ctx.can(PERMISSIONS.SALES_ORDER_SUBMIT)
+  const title = order.soNumber ?? order.projectCode
   return (
     <>
       <PageBody>
-        <h1 className="text-xl font-semibold tracking-tight break-words">{order.soNumber}</h1>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <Button
-            variant="outline"
-            nativeButton={false}
-            render={<Link href="/sales-orders" />}
-          >
-            Back to sales orders
-          </Button>
-        </div>
+        <RecordPageHeader
+          breadcrumbs={[
+            { label: "Sales Orders", href: "/sales-orders" },
+            ...(order.projectName
+              ? [
+                  {
+                    label: order.projectName,
+                    href: order.projectAvailable === true ? `/projects/${order.projectId}` : undefined,
+                  },
+                ]
+              : []),
+            { label: title },
+          ]}
+          title={title}
+          badges={<SalesOrderStatusBadge status={order.status} />}
+          meta={
+            <>
+              {order.projectCode ? <span className="font-mono">{order.projectCode}</span> : null}
+              {order.amount != null ? (
+                <span className="tabular-nums">{formatMoney(order.amount, order.currency)}</span>
+              ) : null}
+              {order.quoteNumber ? <span className="font-mono">{order.quoteNumber}</span> : null}
+            </>
+          }
+        />
 
         <SalesOrderDetailBody
           order={order}

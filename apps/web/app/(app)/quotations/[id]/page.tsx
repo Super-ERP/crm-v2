@@ -216,6 +216,7 @@ export default async function QuotationDetailPage({
           billingSchedule={
             schedule ? (
               <QuotationBillingSchedule
+                key="billing-schedule"
                 funnelId={detail.quotation.funnelId}
                 quotationId={id}
                 currency={detail.quotation.currency}

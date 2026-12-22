@@ -5,6 +5,8 @@ import Link from "next/link"
 import { notFound } from "next/navigation"
 
 import { PageBody } from "@/components/page-header"
+import { RecordPageHeader } from "@/components/record-page-header"
+import { StatusBadge } from "@/components/status-badge"
 import { Badge } from "@/components/ui/badge"
 import { buildFunnelSteps, buildLeadSteps } from "@/components/stage-progress"
 import { listActivities } from "@/app/(app)/_shared/activity-actions"
@@ -63,6 +65,7 @@ export default async function LeadDetailPage({
       editKey: "email",
       value: lead.email ? (
         <a
+          key="email"
           href={`mailto:${lead.email}`}
           className="link"
         >
@@ -75,7 +78,7 @@ export default async function LeadDetailPage({
     { label: "Source", value: lead.source ?? "—", editKey: "source" },
     { label: "Pipeline", value: funnelName ?? "—" },
     ...(lead.convertedOpportunityId ? [{label: "Converted Opportunity", value: convertedOpportunityLabel ?
-      <Link href={`/opportunities/${lead.convertedOpportunityId}`} className="link">{convertedOpportunityLabel}</Link> : "Unavailable"}] : []),
+      <Link key="converted-opportunity" href={`/opportunities/${lead.convertedOpportunityId}`} className="link">{convertedOpportunityLabel}</Link> : "Unavailable"}] : []),
     { label: "Created", value: formatDate(lead.createdAt) },
   ]
 
@@ -135,26 +138,61 @@ export default async function LeadDetailPage({
     person: [lead.convertedPersonId],
   })
 
+  const hasLeadWorkflowActions =
+    (!isConverted && conversion?.status !== "pending") || !!stageName || !!conversion
+
   return (
     <>
       <PageBody>
-        <h1 className="text-xl font-semibold tracking-tight break-words">{lead.name}</h1>
+        <RecordPageHeader
+          breadcrumbs={[
+            { label: "Leads", href: "/leads" },
+            { label: lead.name },
+          ]}
+          title={lead.name}
+          badges={
+            <>
+              <StatusBadge
+                status={lead.status}
+                label={STATUS_LABEL[lead.status] ?? lead.status}
+              />
+              {stageName ? (
+                <Badge variant="outline" className="font-normal">
+                  {stageName}
+                </Badge>
+              ) : null}
+            </>
+          }
+          meta={
+            <>
+              {lead.companyName ? (
+                <span className="font-medium text-foreground/80">{lead.companyName}</span>
+              ) : null}
+              {lead.email ? <span>{lead.email}</span> : null}
+              {lead.source ? <span>Source: {lead.source}</span> : null}
+            </>
+          }
+        />
         <LeadDetailBody
           leadId={id}
-          workflowActions={<>
-            {!isConverted && conversion?.status !== "pending" ? <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-sm text-muted-foreground">{conversion?.status === "rejected"
-                ? "The last conversion request was rejected. Update the Lead if needed, then convert again."
-                : "Convert sends this Lead to Sales Admin for account review, then to your Sales Manager."}</p>
-              <div className="flex flex-wrap items-center gap-2">
-                {stageName ? <Badge variant="outline" className="font-normal">{stageName}</Badge> : null}
-                <LeadDetailActions lead={lead} />
+          workflowActions={
+            hasLeadWorkflowActions ? (
+              <div key="lead-workflow-actions" className="grid min-w-0 gap-3">
+                {!isConverted && conversion?.status !== "pending" ? <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-sm text-muted-foreground">{conversion?.status === "rejected"
+                    ? "The last conversion request was rejected. Update the Lead if needed, then convert again."
+                    : "Convert sends this Lead to Sales Admin for account review, then to your Sales Manager."}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {stageName ? <Badge variant="outline" className="font-normal">{stageName}</Badge> : null}
+                    <LeadDetailActions lead={lead} />
+                  </div>
+                </div> : stageName ? <Badge variant="outline" className="justify-self-start font-normal">{stageName}</Badge> : null}
+                {conversion ? <div className={!isConverted && conversion.status !== "pending" ? "border-t pt-4" : undefined}>
+                  <LeadConversionStatus row={conversion} links={links} incoming={incomingConversions.rows.length > 0} />
+                </div> : null}
               </div>
-            </div> : stageName ? <Badge variant="outline" className="justify-self-start font-normal">{stageName}</Badge> : null}
-            {conversion ? <div className={!isConverted && conversion.status !== "pending" ? "border-t pt-4" : undefined}>
-              <LeadConversionStatus row={conversion} links={links} incoming={incomingConversions.rows.length > 0} />
-            </div> : null}
-          </>}
+            ) : undefined
+          }
           canVoid={ctx.can(PERMISSIONS.LEAD_UPDATE)}
           status={lead.status}
           sections={sections}

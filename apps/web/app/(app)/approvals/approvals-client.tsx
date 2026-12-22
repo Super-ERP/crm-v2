@@ -5,6 +5,7 @@ import {useRouter} from 'next/navigation'
 import {ArrowLeft,CheckCheck,HelpCircle,Inbox,Loader2,Search} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
+import {Select,SelectContent,SelectItem,SelectTrigger,SelectValue} from '@/components/ui/select'
 import {Tabs,TabsList,TabsTrigger} from '@/components/ui/tabs'
 import {PageHeader} from '@/components/page-header'
 import {ObjectTile} from '@/components/object-tile'
@@ -20,6 +21,21 @@ import {VoidApprovalReview} from './void-approval-review'
 import {StageApprovalReview} from './stage-approval-review'
 import {FunnelCreationReview} from './funnel-creation-review'
 import {ApprovalReviewStatus} from './approval-review-parts'
+
+const APPROVAL_TYPE_OPTIONS = [
+  { value: 'all', label: 'All types' },
+  { value: 'quotation', label: 'Quotations' },
+  { value: 'funnel_create', label: 'New Funnels' },
+  { value: 'stage', label: 'Funnel stages' },
+  { value: 'void', label: 'Earlier funnel voids' },
+  { value: 'record_void', label: 'Record voids' },
+  { value: 'lead', label: 'Lead conversions' },
+] as const
+
+const APPROVAL_ORDER_OPTIONS = [
+  { value: 'newest', label: 'Newest first' },
+  { value: 'oldest', label: 'Oldest first' },
+] as const
 
 function RoutingHelp(){
  return <details className="relative max-w-full text-sm"><summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-md px-2 text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"><HelpCircle className="size-4"/>How approvals work</summary><div className="absolute right-0 z-20 mt-2 w-80 max-w-[calc(100vw-2rem)] space-y-3 rounded-md border bg-popover p-4 text-popover-foreground shadow-md"><p>Record void requests go to the Sales Admin review pool, with financial reversal permission required for posted money; you cannot decide your own request. Lead conversions go to the Sales Admin review pool to confirm the Account, then to the requester’s reporting Sales Manager. That second step is skipped when the requester approves conversions and has no manager above them. New Funnel, quotation and stage requests follow the reporting line to an eligible manager. You cannot approve your own request.</p><p>Managers with no reporting manager can proceed directly where the workflow permits. Managers with a superior need approval. Missing reporting configuration does not grant a bypass.</p><p>Review the submitted details before deciding. Quotation, lead-conversion and new Funnel rejections require a reason; the funnel-stage decision note is optional.</p></div></details>
@@ -79,9 +95,25 @@ export function ApprovalsClient({
   <div className={cn(mobileReview&&'hidden lg:block')}><PageHeader title="Review requests" description="Review the context, then make your decision."><RoutingHelp/></PageHeader></div>
   <Tabs value={tab} onValueChange={value=>startNavigation(()=>router.push(`/approvals?tab=${value}`))} className={cn(mobileReview&&'hidden lg:block')}><TabsList variant="line"><TabsTrigger value="incoming" disabled={navigating}>Needs my review</TabsTrigger><TabsTrigger value="mine" disabled={navigating}>My requests</TabsTrigger></TabsList></Tabs>
   <div className={cn('flex flex-wrap items-center gap-2',mobileReview&&'hidden lg:flex')}>
-   <div className="relative w-full sm:max-w-xs"><Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" aria-hidden/><Input aria-label="Search approval requests" placeholder="Search requests, customers or requesters…" className="pl-9" value={search} maxLength={200} onChange={event=>{setSearch(event.target.value);resetPage()}}/></div>
-   <label className="sr-only" htmlFor="approval-type">Request type</label><select id="approval-type" value={type} onChange={event=>{setType(event.target.value as typeof type);resetPage()}} className="h-9 max-w-full rounded-md border bg-background px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring"><option value="all">All types</option><option value="quotation">Quotations</option><option value="funnel_create">New Funnels</option><option value="stage">Funnel stages</option><option value="void">Earlier funnel voids</option><option value="record_void">Record voids</option><option value="lead">Lead conversions</option></select>
-   <label className="sr-only" htmlFor="approval-order">Request order</label><select id="approval-order" value={order} onChange={event=>{setOrder(event.target.value as ApprovalOrder);resetPage()}} className="ml-auto h-9 max-w-full rounded-md border bg-background px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select>
+   <div className="relative w-full sm:max-w-xs"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden/><Input aria-label="Search approval requests" placeholder="Search requests, customers or requesters…" className="pl-9" value={search} maxLength={200} onChange={event=>{setSearch(event.target.value);resetPage()}}/></div>
+   <label className="sr-only" htmlFor="approval-type">Request type</label>
+   <Select value={type} onValueChange={next=>{if(next){setType(next as typeof type);resetPage()}}} items={APPROVAL_TYPE_OPTIONS}>
+    <SelectTrigger id="approval-type" aria-label="Request type" className="min-w-[10.5rem]">
+     <SelectValue>{APPROVAL_TYPE_OPTIONS.find(option=>option.value===type)?.label??'All types'}</SelectValue>
+    </SelectTrigger>
+    <SelectContent alignItemWithTrigger={false}>
+     {APPROVAL_TYPE_OPTIONS.map(option=><SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+    </SelectContent>
+   </Select>
+   <label className="sr-only" htmlFor="approval-order">Request order</label>
+   <Select value={order} onValueChange={next=>{if(next){setOrder(next as ApprovalOrder);resetPage()}}} items={APPROVAL_ORDER_OPTIONS}>
+    <SelectTrigger id="approval-order" aria-label="Request order" className="min-w-[9rem] sm:ml-auto">
+     <SelectValue>{APPROVAL_ORDER_OPTIONS.find(option=>option.value===order)?.label??'Newest first'}</SelectValue>
+    </SelectTrigger>
+    <SelectContent alignItemWithTrigger={false} align="end">
+     {APPROVAL_ORDER_OPTIONS.map(option=><SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+    </SelectContent>
+   </Select>
   </div>
   {mobileReview?<Button ref={reviewBackRef} variant="ghost" className="min-h-11 self-start lg:hidden" onClick={backToQueue}><ArrowLeft/>Back to requests</Button>:null}
   {error?<div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-destructive/40 p-3 text-sm"><p>Could not load the current requests. Retry before making a decision.</p><Button variant="outline" onClick={()=>setRetry(value=>value+1)}>Retry</Button></div>:null}

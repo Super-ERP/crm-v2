@@ -271,6 +271,7 @@ export function PersonDetailBody({
         </TabsList>
 
         <TabsContent value="pipelines" className="mt-4">
+          <div>
           <p className="mb-3 text-xs text-muted-foreground">Funnels where this person is the primary contact. Account membership, owner-contact and sponsor roles do not add rows here.</p>
           <DataTable
             columns={funnelColumns}
@@ -283,9 +284,11 @@ export function PersonDetailBody({
             emptyAction={accountLink}
             pageSize={5}
           />
+          </div>
         </TabsContent>
 
         {availableTabs.includes("projects") ? <TabsContent value="projects" className="mt-4">
+          <div>
           <p className="mb-3 text-xs text-muted-foreground">Projects from Funnels where this person is the primary contact.</p>
           <DataTable
             columns={projectColumns}
@@ -298,6 +301,7 @@ export function PersonDetailBody({
             emptyAction={accountLink}
             pageSize={5}
           />
+          </div>
         </TabsContent> : null}
 
         {availableTabs.includes("project-codes") ? <TabsContent value="project-codes" className="mt-4">{projectCodes}</TabsContent> : null}

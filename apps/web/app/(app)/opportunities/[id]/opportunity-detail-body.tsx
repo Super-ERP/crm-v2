@@ -308,7 +308,7 @@ export function OpportunityDetailBody({
                 <span className="font-medium">
                   <RecordReference href={`/accounts/${detail.accountId}`} label={detail.accountName} available={canOpenRecord(links, "account", detail.accountId)} />
                 </span>
-                {reassignAccountButton}
+                {reassignAccountButton ? <span className="contents">{reassignAccountButton}</span> : null}
               </div>
             </FieldRow>
             <FieldRow inline label="Project Codes"><ProjectCodeLinks codes={[...new Set(detail.funnels.flatMap(funnel=>funnel.projectCode?[funnel.projectCode]:[]))]} /></FieldRow>

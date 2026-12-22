@@ -282,8 +282,8 @@ export function StoragePanel({
         }}
         className="gap-4"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <TabsList>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border">
+          <TabsList variant="line" className="w-auto border-b-0">
             <TabsTrigger value="orgs">
               By Organization ({snapshot?.byOrganization.length ?? 0})
             </TabsTrigger>

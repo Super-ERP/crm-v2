@@ -774,7 +774,7 @@ export function DataTable<TData, TValue>({
       <div className="flex flex-wrap items-center gap-2">
         {leading ? (
           <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {leading}
+            <span className="contents">{leading}</span>
           </div>
         ) : null}
         {showSearch ? (
@@ -877,7 +877,7 @@ export function DataTable<TData, TValue>({
             <ColumnControls table={table} onReset={resetColumnLayout} labels={Object.fromEntries(fieldDefinitions.map(field=>[field.id,field.label]))} />
           ) : null}
           <Button variant="outline" onClick={()=>void exportMatchingRows()} disabled={exporting || !!filterError || !!effectiveFilters.error} title="Export all matching rows with the current filters and visible columns"><Download className="size-4" />{exporting ? (exportProgress ? `Exporting ${exportProgress.loaded.toLocaleString()} / ${exportProgress.total.toLocaleString()}…` : "Exporting…") : "Export"}</Button>
-          {toolbar ? <React.Fragment>{toolbar}</React.Fragment> : null}
+          {toolbar ? <span className="contents">{toolbar}</span> : null}
         </div>
       </div>
 

@@ -63,7 +63,7 @@ export function DetailCardHeader({
         <CardTitle className="text-base">{title}</CardTitle>
       </div>
       </div>
-      {actions}
+      {actions ? <span className="contents">{actions}</span> : null}
     </CardHeader>
   )
 }

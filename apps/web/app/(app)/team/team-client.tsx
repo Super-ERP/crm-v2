@@ -851,14 +851,16 @@ export function TeamClient({
 }) {
   return (
     <Tabs defaultValue="members" className="w-full">
-      <TabsList>
+      <TabsList variant="line">
         <TabsTrigger value="members">Members</TabsTrigger>
         <TabsTrigger value="roles">Roles</TabsTrigger>
       </TabsList>
 
-      <TabsContent value="members" className="mt-4 grid gap-4">
-        <PendingInvitesCard invites={invites} />
-        <MembersTab members={members} roles={roles} canManageUsers={canManageUsers} />
+      <TabsContent value="members" className="mt-4">
+        <div className="grid gap-4">
+          <PendingInvitesCard invites={invites} />
+          <MembersTab members={members} roles={roles} canManageUsers={canManageUsers} />
+        </div>
       </TabsContent>
 
       <TabsContent value="roles" className="mt-4">

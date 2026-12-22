@@ -1,5 +1,10 @@
 import { notFound, redirect } from "next/navigation"
 import { PageBody } from "@/components/page-header"
+import { RecordPageHeader } from "@/components/record-page-header"
+import { StatusBadge } from "@/components/status-badge"
+import { Badge } from "@/components/ui/badge"
+import { FINANCE_KINDS, type FinanceDocKind } from "@/lib/finance-kinds"
+import { formatDate, formatMoney } from "@/lib/format"
 import { requireContext } from "@/lib/server-context"
 import { requireEntitledRoute } from "@/lib/module-guard"
 import { PERMISSIONS } from "@/lib/permissions"
@@ -26,10 +31,41 @@ export default async function FinanceDocPage({
     listEntityDocuments("finance_doc", id),
   ])
 
+  const kindMeta = FINANCE_KINDS[detail.doc.kind as FinanceDocKind]
+
   return (
     <>
       <PageBody>
-        <h1 className="text-xl font-semibold tracking-tight break-words">{detail.doc.number}</h1>
+        <RecordPageHeader
+          breadcrumbs={[
+            { label: "Billing", href: "/billing" },
+            ...(detail.doc.projectId && (detail.projectName || detail.doc.projectCode)
+              ? [
+                  {
+                    label: detail.projectName ?? detail.doc.projectCode!,
+                    href: detail.references?.project === true ? `/projects/${detail.doc.projectId}` : undefined,
+                  },
+                ]
+              : []),
+            { label: detail.doc.number },
+          ]}
+          title={detail.doc.number}
+          badges={
+            <>
+              <Badge variant="outline">{kindMeta.label}</Badge>
+              <StatusBadge status={detail.doc.status} />
+            </>
+          }
+          meta={
+            <>
+              {detail.doc.partyName ? (
+                <span className="font-medium text-foreground/80">{detail.doc.partyName}</span>
+              ) : null}
+              <span className="tabular-nums">{formatMoney(detail.doc.amount, detail.doc.currency)}</span>
+              {detail.doc.docDate ? <span>{formatDate(detail.doc.docDate)}</span> : null}
+            </>
+          }
+        />
         <DocDetailBody
           detail={detail}
           activity={activity}

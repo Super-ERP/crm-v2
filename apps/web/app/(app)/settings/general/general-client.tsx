@@ -22,6 +22,13 @@ import {
 import { Button } from "@/components/ui/button"
 import { FileDropzone } from "@/components/file-dropzone"
 import { Input } from "@/components/ui/input"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { Separator } from "@/components/ui/separator"
 import {
@@ -374,6 +381,14 @@ function GeneralForm({
 
 // ─── Company profile ────────────────────────────────────────────────────────
 
+const QUOTATION_TEMPLATE_OPTIONS = [
+  { value: "default", label: "Default" },
+  { value: "qar", label: "QAR" },
+  { value: "cc", label: "Citrus Cloud" },
+  { value: "qm", label: "Quandatics Malaysia" },
+  { value: "qa", label: "Quandatics Academy" },
+] as const
+
 function CompanyProfileCard({
   profile,
   hasLogo,
@@ -500,18 +515,26 @@ function CompanyProfileCard({
           </div>
           <div className="grid gap-1.5 sm:col-span-2">
             <label htmlFor="profile-quotation-template" className="text-xs text-muted-foreground">Quotation template</label>
-            <select
-              id="profile-quotation-template"
-              className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+            <Select
               value={values.quotationTemplateCode}
-              onChange={(event) => setValues((current) => ({ ...current, quotationTemplateCode: event.target.value }))}
+              onValueChange={(next) => {
+                if (next) setValues((current) => ({ ...current, quotationTemplateCode: next }))
+              }}
+              items={QUOTATION_TEMPLATE_OPTIONS}
             >
-              <option value="default">Default</option>
-              <option value="qar">QAR</option>
-              <option value="cc">Citrus Cloud</option>
-              <option value="qm">Quandatics Malaysia</option>
-              <option value="qa">Quandatics Academy</option>
-            </select>
+              <SelectTrigger id="profile-quotation-template" width="full">
+                <SelectValue>
+                  {QUOTATION_TEMPLATE_OPTIONS.find((option) => option.value === values.quotationTemplateCode)?.label ?? values.quotationTemplateCode}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                {QUOTATION_TEMPLATE_OPTIONS.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <p className="text-xs text-muted-foreground">Used for new quotations unless the account has its own template.</p>
           </div>
           <div className="grid gap-1.5 sm:col-span-2">

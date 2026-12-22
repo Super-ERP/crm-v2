@@ -6,7 +6,8 @@ import { useRouter } from "next/navigation"
 import { useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
-import { ArrowRight, CheckIcon, ChevronRightIcon, HelpCircleIcon, XIcon } from "lucide-react"
+import { ArrowRight, CheckIcon, HelpCircleIcon, XIcon } from "lucide-react"
+import { RecordPageHeader } from "@/components/record-page-header"
 import { toast } from "sonner"
 
 import { StatusCallout } from "@/components/status-callout"
@@ -605,217 +606,200 @@ export function QuotationForm({
 
   return (
     <div className="grid gap-4">
-      <div className="flex flex-col gap-3 border-b pb-4">
-        <nav
-          aria-label="Breadcrumb"
-          className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground"
-        >
-          <Link href="/quotations" className="hover:text-foreground hover:underline">
-            Quotations
-          </Link>
-          {canOpenRecord(links, "funnel", quotation.funnelId) ? (
+      <RecordPageHeader
+        breadcrumbs={[
+          { label: "Quotations", href: "/quotations" },
+          ...(canOpenRecord(links, "funnel", quotation.funnelId)
+            ? [{ label: opportunityName ?? "Funnel", href: `/funnel/${quotation.funnelId}` }]
+            : []),
+          { label: quotation.quoteNumber },
+        ]}
+        title={quotation.quoteNumber}
+        badges={
+          <>
+            <StatusBadge status={quotation.status} className="capitalize" />
+            {pendingWonRequest ? (
+              <StatusBadge
+                status="pending"
+                tone="warning"
+                label="Won — waiting for approval"
+              />
+            ) : null}
+            {bomOutdated ? (
+              <Badge variant="outline" className="w-fit font-normal text-muted-foreground">
+                Superseded
+              </Badge>
+            ) : null}
+            {quotation.status === "won" ? (
+              <Badge variant="outline" className="w-fit">
+                {realisationKindLabel(quotation.realisationKind)}
+              </Badge>
+            ) : null}
+          </>
+        }
+        meta={
+          <>
+            {detail.accountName ? (
+              detail.accountId && canOpenRecord(links, "account", detail.accountId) ? (
+                <Link
+                  href={`/accounts/${detail.accountId}`}
+                  className="font-medium text-foreground/80 hover:underline"
+                >
+                  {detail.accountName}
+                </Link>
+              ) : (
+                <span className="font-medium text-foreground/80">{detail.accountName}</span>
+              )
+            ) : null}
+            {detail.projectCode ? <ProjectCodeLink code={detail.projectCode} /> : null}
+            {quotation.validUntil ? (
+              <span className="inline-flex items-center gap-1.5">
+                <span>Valid until {formatDate(quotation.validUntil)}</span>
+                {showLapsedNotice ? (
+                  <StatusBadge
+                    status="expired"
+                    tone={perms.canManageAny ? "warning" : "danger"}
+                    label="Expired"
+                  />
+                ) : null}
+              </span>
+            ) : null}
+          </>
+        }
+        actionsAriaLabel="Quotation actions"
+        actions={
+          editing ? (
             <>
-              <ChevronRightIcon className="size-3.5 shrink-0" aria-hidden />
-              <Link
-                href={`/funnel/${quotation.funnelId}`}
-                className="truncate hover:text-foreground hover:underline"
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy || billingLoading}
+                onClick={cancelEditing}
               >
-                {opportunityName ?? "Funnel"}
-              </Link>
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                disabled={busy || billingLoading}
+                onClick={form.handleSubmit(onSave)}
+              >
+                {busy ? "Saving…" : "Save changes"}
+              </Button>
             </>
-          ) : null}
-          <ChevronRightIcon className="size-3.5 shrink-0" aria-hidden />
-          <span className="truncate text-foreground">{quotation.quoteNumber}</span>
-        </nav>
-
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-xl font-semibold tracking-tight break-words">
-                {quotation.quoteNumber}
-              </h1>
-              <StatusBadge status={quotation.status} className="capitalize" />
-              {pendingWonRequest ? (
-                <StatusBadge
-                  status="pending"
-                  tone="warning"
-                  label="Won — waiting for approval"
+          ) : (
+            <>
+              {showSubmit ? (
+                <Button
+                  variant="default"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => setConfirmAction("submit")}
+                >
+                  {perms.canDirectApprove ? "Approve quotation" : "Submit for approval"}
+                </Button>
+              ) : showMarkWon ? (
+                <MarkWonDialog
+                  quotationId={quotation.id}
+                  quoteNumber={quotation.quoteNumber}
+                  manageAny={!!perms.canManageAny}
+                  canCreateRevision={
+                    perms.canCreateRevision &&
+                    canCreateQuotationRevision(quoteStatus, quotation.deletedAt)
+                  }
+                  canCreateProject={perms.canCreateProject}
+                  projectNatures={projectNatures}
                 />
+              ) : showCreateProject ? (
+                <Button
+                  variant="default"
+                  size="sm"
+                  disabled={busy}
+                  nativeButton={false}
+                  render={<Link href={createProjectHref} />}
+                >
+                  Create project
+                </Button>
               ) : null}
-              {bomOutdated ? (
-                <Badge variant="outline" className="w-fit font-normal text-muted-foreground">
-                  Superseded
-                </Badge>
-              ) : null}
-              {quotation.status === "won" ? (
-                <Badge variant="outline" className="w-fit">
-                  {realisationKindLabel(quotation.realisationKind)}
-                </Badge>
-              ) : null}
-            </div>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              {detail.accountName ? (
-                detail.accountId && canOpenRecord(links, "account", detail.accountId) ? (
-                  <Link
-                    href={`/accounts/${detail.accountId}`}
-                    className="font-medium text-foreground/80 hover:underline"
-                  >
-                    {detail.accountName}
-                  </Link>
-                ) : (
-                  <span className="font-medium text-foreground/80">{detail.accountName}</span>
-                )
-              ) : null}
-              {detail.projectCode ? <ProjectCodeLink code={detail.projectCode} /> : null}
-              {quotation.validUntil ? (
-                <span className="inline-flex items-center gap-1.5">
-                  <span>Valid until {formatDate(quotation.validUntil)}</span>
-                  {showLapsedNotice ? (
-                    <StatusBadge
-                      status="expired"
-                      tone={perms.canManageAny ? "warning" : "danger"}
-                      label="Expired"
-                    />
-                  ) : null}
-                </span>
-              ) : null}
-            </div>
-          </div>
-
-          <div className="flex shrink-0 flex-wrap items-center gap-2" aria-label="Quotation actions">
-            {editing ? (
-              <>
+              <PrintButton quotationId={quotation.id} quoteNumber={quotation.quoteNumber} />
+              {showHeaderEdit ? (
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={busy || billingLoading}
-                  onClick={cancelEditing}
+                  disabled={busy}
+                  onClick={() => setEditing(true)}
                 >
-                  Cancel
+                  Edit
                 </Button>
-                <Button
-                  size="sm"
-                  disabled={busy || billingLoading}
-                  onClick={form.handleSubmit(onSave)}
-                >
-                  {busy ? "Saving…" : "Save changes"}
-                </Button>
-              </>
-            ) : (
-              <>
-                {showSubmit ? (
-                  <Button
-                    variant="default"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => setConfirmAction("submit")}
-                  >
-                    {perms.canDirectApprove ? "Approve quotation" : "Submit for approval"}
-                  </Button>
-                ) : showMarkWon ? (
-                  <MarkWonDialog
-                    quotationId={quotation.id}
-                    quoteNumber={quotation.quoteNumber}
-                    manageAny={!!perms.canManageAny}
-                    canCreateRevision={
-                      perms.canCreateRevision &&
-                      canCreateQuotationRevision(quoteStatus, quotation.deletedAt)
-                    }
-                    canCreateProject={perms.canCreateProject}
-                    projectNatures={projectNatures}
-                  />
-                ) : showCreateProject ? (
-                  <Button
-                    variant="default"
-                    size="sm"
-                    disabled={busy}
-                    nativeButton={false}
-                    render={<Link href={createProjectHref} />}
-                  >
-                    Create project
-                  </Button>
-                ) : null}
-                <PrintButton quotationId={quotation.id} quoteNumber={quotation.quoteNumber} />
-                {showHeaderEdit ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() => setEditing(true)}
-                  >
-                    Edit
-                  </Button>
-                ) : null}
-                {hasMoreMenu ? (
-                  <RecordVoidButton
-                    target={{ type: "quotation", id: quotation.id }}
-                    allowVoid={showVoid}
-                    allowRelated={false}
-                    actionLabel="More actions"
-                    menuItems={
-                      hasCopyGroup || hasReversalGroup ? (
-                        <>
-                          {showDuplicate ? (
-                            <DropdownMenuItem
-                              disabled={busy}
-                              onClick={() => setDuplicateOpen(true)}
-                            >
-                              Duplicate
-                            </DropdownMenuItem>
-                          ) : null}
-                          {showRevision ? (
-                            <DropdownMenuItem
-                              disabled={busy}
-                              onClick={() => setConfirmAction("revision")}
-                            >
-                              Create revision
-                            </DropdownMenuItem>
-                          ) : null}
-                          {hasCopyGroup && hasReversalGroup ? <DropdownMenuSeparator /> : null}
-                          {showRecall ? (
-                            <DropdownMenuItem
-                              disabled={busy}
-                              onClick={() => setConfirmAction("reset_or_recall")}
-                            >
-                              Recall to Draft
-                            </DropdownMenuItem>
-                          ) : null}
-                          {showReset ? (
-                            <DropdownMenuItem
-                              disabled={busy}
-                              onClick={() => setConfirmAction("reset_or_recall")}
-                            >
-                              Return to Draft
-                            </DropdownMenuItem>
-                          ) : null}
-                          {showCustomerReject ? (
-                            <DropdownMenuItem
-                              variant="destructive"
-                              disabled={busy}
-                              onClick={() => setConfirmAction("customer_reject")}
-                            >
-                              Customer declined
-                            </DropdownMenuItem>
-                          ) : null}
-                          {showUndoWon ? (
-                            <DropdownMenuItem
-                              variant="destructive"
-                              disabled={busy}
-                              onClick={() => setUndoWonOpen(true)}
-                            >
-                              Undo Won
-                            </DropdownMenuItem>
-                          ) : null}
-                        </>
-                      ) : undefined
-                    }
-                  />
-                ) : null}
-              </>
-            )}
-          </div>
-        </div>
-      </div>
+              ) : null}
+              {hasMoreMenu ? (
+                <RecordVoidButton
+                  target={{ type: "quotation", id: quotation.id }}
+                  allowVoid={showVoid}
+                  allowRelated={false}
+                  actionLabel="More actions"
+                  menuItems={
+                    hasCopyGroup || hasReversalGroup ? (
+                      <>
+                        {showDuplicate ? (
+                          <DropdownMenuItem
+                            disabled={busy}
+                            onClick={() => setDuplicateOpen(true)}
+                          >
+                            Duplicate
+                          </DropdownMenuItem>
+                        ) : null}
+                        {showRevision ? (
+                          <DropdownMenuItem
+                            disabled={busy}
+                            onClick={() => setConfirmAction("revision")}
+                          >
+                            Create revision
+                          </DropdownMenuItem>
+                        ) : null}
+                        {hasCopyGroup && hasReversalGroup ? <DropdownMenuSeparator /> : null}
+                        {showRecall ? (
+                          <DropdownMenuItem
+                            disabled={busy}
+                            onClick={() => setConfirmAction("reset_or_recall")}
+                          >
+                            Recall to Draft
+                          </DropdownMenuItem>
+                        ) : null}
+                        {showReset ? (
+                          <DropdownMenuItem
+                            disabled={busy}
+                            onClick={() => setConfirmAction("reset_or_recall")}
+                          >
+                            Return to Draft
+                          </DropdownMenuItem>
+                        ) : null}
+                        {showCustomerReject ? (
+                          <DropdownMenuItem
+                            variant="destructive"
+                            disabled={busy}
+                            onClick={() => setConfirmAction("customer_reject")}
+                          >
+                            Customer declined
+                          </DropdownMenuItem>
+                        ) : null}
+                        {showUndoWon ? (
+                          <DropdownMenuItem
+                            variant="destructive"
+                            disabled={busy}
+                            onClick={() => setUndoWonOpen(true)}
+                          >
+                            Undo Won
+                          </DropdownMenuItem>
+                        ) : null}
+                      </>
+                    ) : undefined
+                  }
+                />
+              ) : null}
+            </>
+          )
+        }
+      />
 
       <QuotationStepper steps={steps} />
 

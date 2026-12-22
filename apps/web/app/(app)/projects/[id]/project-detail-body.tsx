@@ -6,6 +6,13 @@ import { useRecordEditor } from "@/hooks/use-record-editor"
 import { RecordHeaderActions } from "@/components/record-header-actions"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { TabsContent, TabsList } from "@/components/ui/tabs"
@@ -84,6 +91,24 @@ export function ProjectDetailBody({
   const saveField = editor.stage
 
 
+  const statusItems = React.useMemo(
+    () => PROJECT_STATUS_OPTIONS.map((option) => ({ value: option.value, label: option.label })),
+    []
+  )
+  const quotationItems = React.useMemo(
+    () => [
+      { value: "__none__", label: "No quotation" },
+      ...(record.quotationId && !quotationOptions.some((option) => option.id === record.quotationId)
+        ? [{ value: record.quotationId, label: "Current quotation" }]
+        : []),
+      ...quotationOptions.map((option) => ({ value: option.id, label: option.quoteNumber })),
+    ],
+    [record.quotationId, quotationOptions]
+  )
+  const statusLabel = statusItems.find((option) => option.value === record.status)?.label ?? record.status
+  const quotationVal = record.quotationId ?? "__none__"
+  const quotationLabel = quotationItems.find((option) => option.value === quotationVal)?.label ?? "No quotation"
+
   return (
     <fieldset key={editor.session} disabled={editor.saving} className="grid min-w-0 gap-4 lg:grid-cols-3 lg:items-start" onInputCapture={editor.markDirty}>
       {/* Left column — project details */}
@@ -99,15 +124,43 @@ export function ProjectDetailBody({
                   {!key ? (
                     d.value
                   ) : key === "status" ? (
-                    <select aria-label="Status" className="h-9 rounded-md border bg-background px-3" value={record.status} onChange={event => saveField({ status: event.target.value })}>
-                      {PROJECT_STATUS_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                    </select>
+                    <Select
+                      value={record.status}
+                      onValueChange={(next) => {
+                        if (next) void saveField({ status: next })
+                      }}
+                      items={statusItems}
+                    >
+                      <SelectTrigger width="full" aria-label="Status">
+                        <SelectValue>{statusLabel}</SelectValue>
+                      </SelectTrigger>
+                      <SelectContent alignItemWithTrigger={false}>
+                        {statusItems.map((option) => (
+                          <SelectItem key={option.value} value={option.value}>
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   ) : key === "quotationId" ? (
-                    <select aria-label="Quotation" className="h-9 rounded-md border bg-background px-3" value={record.quotationId ?? ""} onChange={event => saveField({ quotationId: event.target.value || null })}>
-                      <option value="">No quotation</option>
-                      {record.quotationId && !quotationOptions.some(option => option.id === record.quotationId) ? <option value={record.quotationId}>Current quotation</option> : null}
-                      {quotationOptions.map(option => <option key={option.id} value={option.id}>{option.quoteNumber}</option>)}
-                    </select>
+                    <Select
+                      value={quotationVal}
+                      onValueChange={(next) => {
+                        void saveField({ quotationId: !next || next === "__none__" ? null : next })
+                      }}
+                      items={quotationItems}
+                    >
+                      <SelectTrigger width="full" aria-label="Quotation">
+                        <SelectValue>{quotationLabel}</SelectValue>
+                      </SelectTrigger>
+                      <SelectContent alignItemWithTrigger={false}>
+                        {quotationItems.map((option) => (
+                          <SelectItem key={option.value} value={option.value}>
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   ) : key === "value" ? (
                     <DraftValue value={record.value ?? ""} display={record.value ?? "—"} type="number" title="Click to edit value" onSave={next => saveField({ value: next || null })} />
                   ) : key === "startDate" ? (

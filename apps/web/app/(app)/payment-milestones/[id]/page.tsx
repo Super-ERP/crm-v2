@@ -2,6 +2,9 @@
 import { notFound } from "next/navigation"
 
 import { PageBody } from "@/components/page-header"
+import { RecordPageHeader } from "@/components/record-page-header"
+import { StatusBadge } from "@/components/status-badge"
+import { formatMoney } from "@/lib/format"
 import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
 import { getPaymentMilestone } from "../actions"
@@ -49,7 +52,30 @@ export default async function PaymentMilestoneDetailPage({
   return (
     <>
       <PageBody>
-        <h1 className="text-xl font-semibold tracking-tight break-words">{milestone.title}</h1>
+        <RecordPageHeader
+          breadcrumbs={[
+            { label: "Payment Milestones", href: "/payment-milestones" },
+            ...(milestone.funnelId && milestone.funnelName && canLoadFunnelRefs
+              ? [{ label: milestone.funnelName, href: `/funnel/${milestone.funnelId}?tab=milestones` }]
+              : []),
+            { label: milestone.title },
+          ]}
+          title={milestone.title}
+          badges={<StatusBadge status={milestone.status} />}
+          meta={
+            <>
+              <span className="font-medium text-foreground/80 tabular-nums">
+                {milestone.currency ? formatMoney(milestone.amount, milestone.currency) : milestone.amount}
+              </span>
+              {milestone.expectedInvoiceMonth || milestone.expectedInvoiceYear ? (
+                <span>
+                  Expected invoice: {[milestone.expectedInvoiceMonth, milestone.expectedInvoiceYear].filter(Boolean).join(" ")}
+                </span>
+              ) : null}
+              {milestone.quoteNumber ? <span className="font-mono">{milestone.quoteNumber}</span> : null}
+            </>
+          }
+        />
 
         <PaymentMilestoneDetailBody
           milestone={milestone}

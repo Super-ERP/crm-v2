@@ -82,6 +82,7 @@ export default async function ProjectsPage({
 
     newButton = (
       <ProjectCreateForm
+        key="new-project"
         accounts={accounts}
         funnels={funnels}
         projectNatures={meta.projectNatures}
@@ -97,7 +98,7 @@ export default async function ProjectsPage({
         defaultQuotationId={defaultQuotationId}
         prefillQuoteNumber={prefillQuoteNumber}
         defaultOpen={sp.new === "1"}
-        trigger={<Button>New project</Button>}
+        trigger={<Button key="new-project-trigger">New project</Button>}
       />
     )
   }

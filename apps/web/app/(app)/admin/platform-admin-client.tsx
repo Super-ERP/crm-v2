@@ -224,7 +224,7 @@ export function PlatformAdminClient({
         }}
         className="gap-4"
       >
-        <TabsList>
+        <TabsList variant="line">
           <TabsTrigger value="service">
             <ShieldCheckIcon className="size-4" />
             Service &amp; Ops

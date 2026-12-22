@@ -469,8 +469,8 @@ export function DatabasePanel({ active }: { active: boolean }) {
         }}
         className="gap-4"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <TabsList>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border">
+          <TabsList variant="line" className="w-auto border-b-0">
             <TabsTrigger value="overview">
               <ActivityIcon className="size-4" />
               Overview &amp; Activity

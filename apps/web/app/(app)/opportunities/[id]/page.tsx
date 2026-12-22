@@ -1,6 +1,10 @@
 
+import Link from "next/link"
 import { notFound } from "next/navigation"
 import { PageBody } from "@/components/page-header"
+import { RecordPageHeader } from "@/components/record-page-header"
+import { Badge } from "@/components/ui/badge"
+import { canOpenRecord } from "@/lib/record-link-access"
 import { requireContext } from "@/lib/server-context"
 import { withTenant } from "@/lib/actions"
 import { canManageAllRecords, ownsOrManages } from "@/lib/access-scope"
@@ -84,6 +88,7 @@ export default async function OpportunityDetailPage({
   const accountOptions = canReassignAccount ? await listAccountOptions() : []
   const reassignAccountButton = canReassignAccount ? (
     <ReassignOpportunityAccountDialog
+      key="reassign-account"
       opportunityId={o.id}
       currentAccountId={detail.accountId}
       accounts={accountOptions}
@@ -91,6 +96,7 @@ export default async function OpportunityDetailPage({
   ) : undefined
   const newFunnelButton = canCreateFunnel ? (
     <OpportunityForm
+      key="new-funnel"
       opportunityId={o.id}
       accounts={[{ id: detail.accountId, name: detail.accountName, currency: detail.accountCurrency, ownerMemberId: o.ownerMemberId }]}
       persons={persons}
@@ -111,7 +117,44 @@ export default async function OpportunityDetailPage({
   return (
     <>
       <PageBody>
-        <h1 className="text-xl font-semibold tracking-tight break-words">{detail.opportunity.name}</h1>
+        <RecordPageHeader
+          breadcrumbs={[
+            { label: "Opportunities", href: "/opportunities" },
+            {
+              label: detail.accountName,
+              href: canOpenRecord(links, "account", detail.accountId)
+                ? `/accounts/${detail.accountId}`
+                : undefined,
+            },
+            { label: o.name },
+          ]}
+          title={o.name}
+          badges={
+            o.code && o.code !== o.name ? (
+              <Badge variant="outline" className="font-mono text-xs font-normal">
+                {o.code}
+              </Badge>
+            ) : null
+          }
+          meta={
+            <>
+              {canOpenRecord(links, "account", detail.accountId) ? (
+                <Link
+                  href={`/accounts/${detail.accountId}`}
+                  className="font-medium text-foreground/80 hover:underline"
+                >
+                  {detail.accountName}
+                </Link>
+              ) : (
+                <span className="font-medium text-foreground/80">{detail.accountName}</span>
+              )}
+              {detail.ownerName ? <span>Owner: {detail.ownerName}</span> : null}
+              <span>
+                {detail.funnels.length} {detail.funnels.length === 1 ? "funnel" : "funnels"}
+              </span>
+            </>
+          }
+        />
         <OpportunityDetailBody
           detail={detail}
           sourceLeads={sourceLeads}
