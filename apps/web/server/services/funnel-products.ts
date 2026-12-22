@@ -224,10 +224,10 @@ export async function listFunnelProducts(
     quoteNumber: r.quoteNumber ?? null,
     productId: r.productId ?? null,
     productName: r.productName ?? null,
-    productCode: r.productCode ?? r.productCategory ?? null,
+    productCode: r.productCategory ?? r.productCode ?? null,
     projectNatureCode: r.projectNatureCode ?? null,
     description: r.description?.trim() || r.productName || "Untitled item",
-    uom: r.productId ? (r.catalogUom ?? r.uom ?? null) : (r.uom ?? null),
+    uom: r.uom ?? r.catalogUom ?? null,
     quantity: r.quantity,
     unitPrice: r.unitPrice,
     discount: r.discount,
@@ -360,9 +360,13 @@ export async function saveFunnelProducts(
 
   for (const r of normalized) {
     if (!r.productId) continue
-    const catalog = catalogById.get(r.productId)
-    if (catalog?.uom?.trim()) {
-      r.uom = catalog.uom.trim()
+    // Snapshot catalog UOM at add-time only; never overwrite an already-snapshotted
+    // BOM row UOM when saving unrelated edits (avoids silent bomVersion bumps).
+    if (!r.uom?.trim()) {
+      const catalog = catalogById.get(r.productId)
+      if (catalog?.uom?.trim()) {
+        r.uom = catalog.uom.trim()
+      }
     }
   }
 
@@ -473,6 +477,29 @@ export async function saveFunnelProducts(
   }
 
   if (removedIds.length > 0) {
+    const [wonLineRef] = await tx.execute<{ id: string }>(sql`
+      select l.id from quotation_line_items l
+      join quotations q on q.id = l.quotation_id and q.tenant_id = l.tenant_id
+      where l.tenant_id = ${ctx.tenantId}
+        and l.opportunity_product_id in (${sql.join(removedIds.map((id) => sql`${id}`), sql`, `)})
+        and q.deleted_at is null
+        and q.status = 'won'
+      limit 1
+    `)
+    if (wonLineRef) {
+      throw new Error("A BOM item being removed is referenced by a Won quotation. Undo Won before removing it.")
+    }
+    const [lockedMsRef] = await tx.execute<{ id: string }>(sql`
+      select m.id from payment_milestones m
+      where m.tenant_id = ${ctx.tenantId}
+        and m.opportunity_product_id in (${sql.join(removedIds.map((id) => sql`${id}`), sql`, `)})
+        and m.deleted_at is null
+        and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.tenant_id = m.tenant_id and d.milestone_id = m.id and d.status <> 'cancelled'))
+      limit 1
+    `)
+    if (lockedMsRef) {
+      throw new Error("A BOM item being removed is linked to an invoiced or finance-documented payment milestone.")
+    }
     await tx
       .delete(opportunityProducts)
       .where(
@@ -918,6 +945,27 @@ export async function saveFunnelProducts(
       triggeredQuotations: triggeredQuotations.map((q) => q.quoteNumber),
     },
   })
+
+  // Cancel any pending Won requests on this Funnel whose quotes are no longer valid after BOM changed.
+  const cancelledWonReqs = await tx.execute<{ id: string }>(sql`
+    update stage_approval_requests
+    set status = 'cancelled',
+        decided_at = now(),
+        decision_note = 'Cancelled automatically because the Funnel BOM was updated. Review and re-submit Mark as Won.'
+    where tenant_id = ${ctx.tenantId}
+      and funnel_id = ${funnel.id}
+      and status = 'pending'
+      and won_quotation_id is not null
+    returning id
+  `)
+  if (cancelledWonReqs.length > 0) {
+    await logActivity(tx, ctx, {
+      entityType: "opportunity",
+      entityId: funnel.id,
+      type: "system",
+      subject: "Pending Won request cancelled after BOM update",
+    })
+  }
 
   return {
     rows: await listFunnelProducts(tx, ctx, funnel.id),

@@ -64,7 +64,14 @@ export default async function OpportunityDetailPage({
     listOpportunityAccountFamily(id),
     listPersonsWithAccount(detail.accountId),
   ])
-  const canUpdate = ctx.can(PERMISSIONS.OPPORTUNITY_UPDATE)
+  const canUpdate =
+    ctx.can(PERMISSIONS.OPPORTUNITY_UPDATE) &&
+    (canManageAllRecords(ctx) ||
+      o.ownerMemberId === ctx.memberId ||
+      ownsOrManages(
+        await withTenant(PERMISSIONS.OPPORTUNITY_UPDATE, (tx, tctx) => manageableMemberIds(tx, tctx)),
+        o.ownerMemberId ?? null
+      ))
   const canCreateFunnel = ctx.can(PERMISSIONS.OPPORTUNITY_CREATE)
   const canCloneAnyOrForOwner =
     canManageAllRecords(ctx) || ctx.can(PERMISSIONS.FUNNEL_CREATE_FOR_OWNER)

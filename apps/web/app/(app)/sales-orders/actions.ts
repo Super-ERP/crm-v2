@@ -27,6 +27,7 @@ import {
   funnels,
   quotations,
   tenantSettings,
+  financeDocs,
 } from "@/db/schema"
 import {
   DEFAULT_PAYMENT_TERMS,
@@ -450,6 +451,72 @@ export async function resubmitSalesOrder(
   })
 }
 
+export async function withdrawSalesOrder(id: string, reason = "Withdrawn by submitter"): Promise<ActionResult<void>> {
+  return runAction(async () => {
+    const projectId = await withModule(
+      "salesOrders",
+      PERMISSIONS.SALES_ORDER_SUBMIT,
+      async (tx, ctx) => {
+        await lockRecordVoidGraph(tx, ctx.tenantId)
+        const [so] = await tx
+          .select({
+            id: salesOrders.id,
+            status: salesOrders.status,
+            projectId: salesOrders.projectId,
+            submittedByMemberId: salesOrders.submittedByMemberId,
+            ownerMemberId: projects.ownerMemberId,
+          })
+          .from(salesOrders)
+          .innerJoin(projects, eq(salesOrders.projectId, projects.id))
+          .where(and(eq(salesOrders.id, id), isNull(projects.deletedAt)))
+          .limit(1)
+          .for("update", { of: salesOrders })
+        if (!so) throw new Error("Sales order not found")
+        if (so.status !== "submitted") {
+          throw new Error("Only submitted sales orders can be withdrawn before approval.")
+        }
+        const visible = await visibleMemberIds(tx, ctx)
+        const canWithdraw =
+          canManageAllRecords(ctx) ||
+          so.submittedByMemberId === ctx.memberId ||
+          ownsOrManages(visible, so.ownerMemberId)
+        if (!canWithdraw) throw new Error("FORBIDDEN: not permitted to withdraw this sales order")
+        const [doc] = await tx
+          .select({ id: financeDocs.id, number: financeDocs.number })
+          .from(financeDocs)
+          .where(and(eq(financeDocs.salesOrderId, id), ne(financeDocs.status, "cancelled")))
+          .limit(1)
+        if (doc) throw new Error(`Cancel linked finance document ${doc.number} first.`)
+        await tx
+          .update(salesOrders)
+          .set({
+            status: "rejected",
+            rejectReason: reason.trim().slice(0, 500) || "Withdrawn by submitter",
+            reviewedAt: new Date(),
+          })
+          .where(and(eq(salesOrders.id, id), eq(salesOrders.status, "submitted")))
+        await logActivity(tx, ctx, {
+          entityType: "project",
+          entityId: so.projectId,
+          type: "system",
+          subject: "Sales order withdrawn for revision",
+        })
+        await writeAudit(tx, ctx, {
+          action: "sales_order.withdrawn",
+          entityType: "sales_order",
+          entityId: id,
+          after: { projectId: so.projectId, reason: reason.trim().slice(0, 500) },
+        })
+        return so.projectId
+      }
+    )
+    revalidatePath("/sales-orders")
+    revalidatePath(`/sales-orders/${id}`)
+    revalidatePath(`/projects/${projectId}`)
+    revalidatePath("/approvals")
+  })
+}
+
 export async function approveSalesOrder(
   id: string
 ): Promise<ActionResult<{ soNumber: string; milestonesGenerated: number }>> {
@@ -463,7 +530,12 @@ export async function approveSalesOrder(
       // status must be atomic so a concurrent approve can't burn a second
       // number or double the activity/audit trail.
       const [so] = await tx
-        .select({ status: salesOrders.status, projectId: salesOrders.projectId, ownerMemberId: projects.ownerMemberId })
+        .select({
+          status: salesOrders.status,
+          projectId: salesOrders.projectId,
+          submittedByMemberId: salesOrders.submittedByMemberId,
+          ownerMemberId: projects.ownerMemberId,
+        })
         .from(salesOrders)
         .innerJoin(projects, eq(salesOrders.projectId, projects.id))
         .where(and(eq(salesOrders.id, id), isNull(projects.deletedAt), ne(projects.status, "cancelled")))
@@ -476,6 +548,9 @@ export async function approveSalesOrder(
       }
       if (so.status !== "submitted")
         throw new Error("Only submitted sales orders can be approved")
+      if (ctx.memberId && so.submittedByMemberId === ctx.memberId && !ctx.isSuperadmin && !canManageAllRecords(ctx)) {
+        throw new Error("Another authorised approver must approve a sales order you submitted.")
+      }
 
       // Never mint an official SO number for a submission with no proof.
       const [doc] = await tx

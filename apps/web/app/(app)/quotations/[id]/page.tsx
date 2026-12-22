@@ -120,6 +120,7 @@ export default async function QuotationDetailPage({
           quoteNumber: quotations.quoteNumber,
           status: quotations.status,
           realisationKind: quotations.realisationKind,
+          bomSupersededAt: quotations.bomSupersededAt,
         })
         .from(quotations)
         .where(
@@ -133,6 +134,10 @@ export default async function QuotationDetailPage({
       const newerQuote = detail.quotation.bomSupersededById
         ? funnelQuotes.find((q) => q.id === detail.quotation.bomSupersededById) ?? null
         : null
+      const swapCandidates = funnelQuotes
+        .filter((q) => q.id !== id && q.status === "approved" && q.bomSupersededAt === null)
+        .map((q) => ({ id: q.id, quoteNumber: q.quoteNumber }))
+      const pendingWon = await pendingWonRequestFor(tx, tctx.tenantId, id)
       return {
         funnelCurrency: funnel?.currency ?? null,
         funnelStatus: funnel?.status ?? null,
@@ -140,8 +145,9 @@ export default async function QuotationDetailPage({
         stageKind: funnel?.stageKind ?? null,
         funnelAccountId: funnel?.accountId ?? null,
         funnelQuotes,
+        swapCandidates,
         newerQuote: newerQuote ? { id: newerQuote.id, quoteNumber: newerQuote.quoteNumber } : null,
-        pendingWonRequest: !!(await pendingWonRequestFor(tx, tctx.tenantId, id)),
+        pendingWonRequest: !!pendingWon,
       }
     }),
     ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW)
@@ -271,6 +277,7 @@ export default async function QuotationDetailPage({
           }
           perms={perms}
           links={links}
+          swapCandidates={funnelMeta.swapCandidates}
         />
 
       </PageBody>

@@ -28,4 +28,5 @@ export * from "./table-preferences"
 export * from "./funnel-void-approvals"
 
 export * from "./record-void-requests"
+export * from "./reversal-requests"
 export * from "./notifications"

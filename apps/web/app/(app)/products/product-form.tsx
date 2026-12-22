@@ -28,6 +28,7 @@ import {
   FormMessage,
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import {
@@ -202,6 +203,19 @@ export function ProductForm({
                     <FormLabel required>Product name</FormLabel>
                     <FormControl>
                       <Input placeholder="Coaching – Business Intelligence" {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="description"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Description</FormLabel>
+                    <FormControl>
+                      <Textarea rows={3} placeholder="Scope, deliverables, or notes for sales reps…" {...field} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>

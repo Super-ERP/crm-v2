@@ -51,6 +51,7 @@ import {
   ownsOrManages,
   canManageAllRecords,
 } from "@/lib/access-scope"
+import { manageableMemberIds } from "@/lib/write-scope"
 
 export type ProjectRow = typeof projects.$inferSelect
 export type ProjectStatus = (typeof projectStatus.enumValues)[number]
@@ -281,8 +282,8 @@ export async function createProject(
       if (source?.projectCode) {
         await resolveDeliveryCode(source.projectCode, input.codeNature === "manual" ? input.projectCode : undefined, async () => "")
         const existingProjects = await tx.select().from(projects)
-          .where(and(eq(projects.tenantId, ctx.tenantId),
-            or(eq(projects.projectCode, source.projectCode), and(eq(projects.funnelId, source.id), isNull(projects.deletedAt))))).limit(2)
+          .where(and(eq(projects.tenantId, ctx.tenantId), isNull(projects.deletedAt),
+            or(eq(projects.projectCode, source.projectCode), eq(projects.funnelId, source.id)))).limit(2)
         if (existingProjects.some((project) => project.projectCode !== source.projectCode)) throw new Error("Project code conflict: the source funnel already has a delivery project with a different code")
         const existing = existingProjects[0]
         if (existing) {
@@ -462,7 +463,7 @@ export async function updateProject(
       .for("update")
     if (!before) throw new Error("Project not found")
 
-    const visible = await visibleMemberIds(tx, ctx)
+    const visible = await manageableMemberIds(tx, ctx)
     if (!canManageAllRecords(ctx) && !ownsOrManages(visible, before.ownerMemberId)) {
       throw new Error("FORBIDDEN: not permitted on this project")
     }
@@ -510,6 +511,10 @@ export async function updateProject(
           "Project value cannot be lower than the total already allocated to milestones."
         )
       }
+    }
+
+    if (input.status === "cancelled" && before.status !== "cancelled") {
+      throw new Error("Use Void to cancel a project so linked Sales Orders, milestones, and finance docs are checked safely.")
     }
 
     const updated = {
@@ -901,7 +906,7 @@ export async function createMilestone(
         .for("update")
       if (!project) throw new Error("Project not found")
 
-      const visible = await visibleMemberIds(tx, ctx)
+      const visible = await manageableMemberIds(tx, ctx)
       if (!canManageAllRecords(ctx) && !ownsOrManages(visible, project.ownerMemberId)) {
         throw new Error("FORBIDDEN: not permitted on this project")
       }
@@ -1004,7 +1009,7 @@ export async function updateMilestone(
         .limit(1)
         .for("update")
 
-      const visible = await visibleMemberIds(tx, ctx)
+      const visible = await manageableMemberIds(tx, ctx)
       if (
         !canManageAllRecords(ctx) &&
         !ownsOrManages(visible, project?.ownerMemberId ?? null)
@@ -1024,9 +1029,15 @@ export async function updateMilestone(
             : "0"
 
       if(input.expectedInvoiceMonth!==undefined || input.expectedInvoiceYear!==undefined) validateBillingSchedule([{title:input.title??existing.title,amount:nextAmount,expectedInvoiceMonth:input.expectedInvoiceMonth??existing.expectedInvoiceMonth??'',expectedInvoiceYear:input.expectedInvoiceYear??existing.expectedInvoiceYear??0}])
-      if(input.amount!==undefined && cents(Number(nextAmount))!==cents(Number(existing.amount))) {
-        const linked=await tx.execute(sql`select 1 from finance_docs where milestone_id=${id} and tenant_id=${ctx.tenantId} and status<>'cancelled' limit 1`)
-        if(existing.status==='invoiced' || linked.length) throw new Error('Amounts with invoice history cannot be changed.')
+      const linked=await tx.execute(sql`select 1 from finance_docs where milestone_id=${id} and tenant_id=${ctx.tenantId} and status<>'cancelled' limit 1`)
+      const rowLocked = existing.status === 'invoiced' || linked.length > 0
+      const rewritingDetails =
+        (input.amount !== undefined && cents(Number(nextAmount)) !== cents(Number(existing.amount))) ||
+        (input.title !== undefined && input.title.trim() !== existing.title) ||
+        (input.description !== undefined && (input.description || null) !== (existing.description || null)) ||
+        (input.dueDate !== undefined && (input.dueDate || null) !== (existing.dueDate || null))
+      if (rowLocked && rewritingDetails) {
+        throw new Error('Milestones with invoice or finance history only allow expected invoice month/year updates.')
       }
       // Reconciliation: block edits that push the milestone total over the
       // project value. Edits that don't raise the total (title/date/status, or
@@ -1110,7 +1121,7 @@ export async function deleteMilestone(id: string): Promise<ActionResult<void>> {
   return runAction(async () => {
     await withModule("projects", PERMISSIONS.PROJECT_UPDATE, async () => {
       void id
-      throw new Error("Use Void to request reviewed cancellation")
+      throw new Error("Edit the payment plan to remove pending milestones.")
     })
   })
 }
@@ -1129,7 +1140,7 @@ export async function reorderMilestones(
       .limit(1)
     if (!project) throw new Error("Project not found")
 
-    const visible = await visibleMemberIds(tx, ctx)
+    const visible = await manageableMemberIds(tx, ctx)
     if (!canManageAllRecords(ctx) && !ownsOrManages(visible, project.ownerMemberId)) {
       throw new Error("FORBIDDEN: not permitted on this project")
     }

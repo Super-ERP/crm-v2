@@ -328,7 +328,7 @@ export async function reassignOpportunityAccount(
     if (quoteIdsPointingOldAccount.length > 0) {
       await tx
         .update(quotations)
-        .set({ billToAccountId: null, updatedAt: now })
+        .set({ billToAccountId: null, billingSnapshot: null, attentionContactId: null, updatedAt: now })
         .where(
           and(
             eq(quotations.tenantId, ctx.tenantId),
@@ -392,21 +392,21 @@ export async function reassignOpportunityAccount(
         .where(and(eq(funnels.id, f.id), eq(funnels.tenantId, ctx.tenantId)))
     }
 
-    if (newOwnerMemberId !== opp.ownerMemberId) {
-      await tx
-        .update(stageApprovalRequests)
-        .set({
-          status: "cancelled",
-          decidedAt: now,
-          decisionNote: "Opportunity account reassigned. The new owner must resubmit this stage request.",
-        })
-        .where(
-          and(
-            eq(stageApprovalRequests.tenantId, ctx.tenantId),
-            eq(stageApprovalRequests.status, "pending"),
-            inArray(stageApprovalRequests.funnelId, funnelIds)
-          )
+    await tx
+      .update(stageApprovalRequests)
+      .set({
+        status: "cancelled",
+        decidedAt: now,
+        decisionNote: "Opportunity account reassigned. Resubmit this stage request if still needed.",
+      })
+      .where(
+        and(
+          eq(stageApprovalRequests.tenantId, ctx.tenantId),
+          eq(stageApprovalRequests.status, "pending"),
+          inArray(stageApprovalRequests.funnelId, funnelIds)
         )
+      )
+    if (newOwnerMemberId !== opp.ownerMemberId) {
       await tx
         .update(quotations)
         .set({

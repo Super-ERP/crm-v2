@@ -6,6 +6,14 @@ import { useRecordEditor } from "@/hooks/use-record-editor"
 import { RecordHeaderActions } from "@/components/record-header-actions"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { DEFAULT_CURRENCIES } from "@/lib/tenant-defaults"
 import Link from "next/link"
 import type { ColumnDef } from "@tanstack/react-table"
 
@@ -54,6 +62,7 @@ export function ProductDetailBody({
   usage,
   deals,
   productCodes,
+  currencies = DEFAULT_CURRENCIES,
   canEdit,
 }: {
   product: ProductRow
@@ -62,11 +71,17 @@ export function ProductDetailBody({
   deals: ProductDealRow[]
   /** Product-line picker options for the inline category combobox. */
   productCodes: ProductCategory[]
+  /** Tenant currency picklist for inline currency editing. */
+  currencies?: string[]
   /** Gates every inline editor (PRODUCT_UPDATE, resolved server-side). */
   canEdit: boolean
 }) {
   const editor = useRecordEditor<ProductRow>({ initial: initialProduct, onSave: draft => updateProduct(initialProduct.id, draft) })
   const product = editor.record
+  const currencyItems = React.useMemo(
+    () => (currencies.includes(product.currency) ? currencies : [...currencies, product.currency]).map((c) => ({ value: c, label: c })),
+    [currencies, product.currency]
+  )
   const codeName = productCodes.find(category => category.code === product.productCode)?.name ?? initialCodeName
   const saveField = editor.stage
   const loadUsage = React.useCallback((query:import("@/lib/table-pagination").ServerTableQuery)=>listProductUsagePage(initialProduct.id,query),[initialProduct.id])
@@ -197,7 +212,12 @@ export function ProductDetailBody({
       {/* Left column — the price + key facts, in plain language */}
       <DetailAside>
         <Card>
-          <DetailCardHeader kind="product" eyebrow="Product" title="Details" actions={<RecordHeaderActions canEdit={canEdit} editing={editor.editing} saving={editor.saving} onEdit={editor.start} onSave={editor.save} onCancel={editor.cancel} voidTarget={canEdit ? { type: "product", id: initialProduct.id } : undefined} />} />
+          <DetailCardHeader kind="product" eyebrow="Product" title="Details" actions={<RecordHeaderActions canEdit={canEdit} editing={editor.editing} saving={editor.saving} onEdit={editor.start} onSave={editor.save} onCancel={editor.cancel} voidTarget={canEdit && usage.length === 0 && deals.length === 0 ? { type: "product", id: initialProduct.id } : undefined} />} />
+          {canEdit && (usage.length > 0 || deals.length > 0) ? (
+            <p className="px-6 text-xs text-muted-foreground">
+              Used in existing deals/quotations — toggle Active off in Edit mode to retire it from new quotations.
+            </p>
+          ) : null}
           {editor.error ? <p role="alert" className="px-6 text-sm text-destructive">{editor.error}</p> : null}
           <CardContent className="grid gap-3">
             <div>
@@ -253,7 +273,28 @@ export function ProductDetailBody({
             <FieldRow label="Product name">
               {canEdit && editor.editing ? <DraftValue value={product.name} display={product.name} title="Click to edit name" onSave={next => saveField({ name: next })} /> : product.name}
             </FieldRow>
-            <FieldRow label="Currency">{product.currency}</FieldRow>
+            <FieldRow label="Currency">
+              {canEdit && editor.editing ? (
+                <Select
+                  value={product.currency}
+                  onValueChange={(next) => { if (next) void saveField({ currency: next }) }}
+                  items={currencyItems}
+                >
+                  <SelectTrigger width="full" aria-label="Currency">
+                    <SelectValue>{product.currency}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent alignItemWithTrigger={false}>
+                    {currencyItems.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                product.currency
+              )}
+            </FieldRow>
             <FieldRow label="Description">
               {canEdit && editor.editing ? <DraftValue value={product.description ?? ""} display={product.description || "—"} multiline title="Click to edit description" onSave={next => saveField({ description: next || null })} /> : <span className="whitespace-pre-wrap text-muted-foreground">{product.description || "No description added."}</span>}
             </FieldRow>

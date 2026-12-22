@@ -1,6 +1,6 @@
 import "server-only"
 import { assertProjectNatures } from "@/lib/project-nature"
-import { and, eq, isNull } from "drizzle-orm"
+import { and, eq, isNull, sql } from "drizzle-orm"
 import type { Tx } from "@/db"
 import type { ServerContext } from "@/lib/server-context"
 import { opportunities, funnels, tenantSettings } from "@/db/schema"
@@ -129,8 +129,7 @@ if (syncedPpvvc) await recordPpvvcSyncChanges(tx, ctx, syncedPpvvc)
 
 await tx.update(opportunities).set(updated).where(eq(opportunities.id, id))
 
-// Project nature remains a compatibility snapshot on live child Funnels;
-// PPVVC snapshots are maintained only by updateOpportunityPpvvc above.
+// Preserve projectNatureCode on child Funnels that already have a Project Code or are Closed Won.
 await tx
   .update(funnels)
   .set({
@@ -138,7 +137,14 @@ await tx
     projectNatures: cascade.projectNatures,
     updatedAt: new Date(),
   })
-  .where(and(eq(funnels.opportunityId, id), isNull(funnels.deletedAt)))
+  .where(
+    and(
+      eq(funnels.opportunityId, id),
+      isNull(funnels.deletedAt),
+      sql`${funnels.projectCode} is null`,
+      sql`${funnels.status} <> 'won'`
+    )
+  )
 
 await recordChanges(tx, ctx, {
   entityType: "opportunity",

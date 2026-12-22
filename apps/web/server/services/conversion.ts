@@ -595,6 +595,10 @@ async function executeConversion(tx: Tx, ctx: ServerContext, input: LeadConversi
     const parts = (lead.name || "").trim().split(/\s+/)
     const firstName = parts[0] || lead.name || "Contact"
     const lastName = parts.slice(1).join(" ") || null
+    await tx
+      .update(persons)
+      .set({ isPrimary: false, updatedAt: new Date() })
+      .where(and(eq(persons.tenantId, ctx.tenantId), eq(persons.accountId, accountId), eq(persons.isPrimary, true), isNull(persons.deletedAt)))
     const [person] = await tx
       .insert(persons)
       .values({

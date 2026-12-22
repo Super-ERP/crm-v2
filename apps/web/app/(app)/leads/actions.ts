@@ -11,6 +11,7 @@ import { normalizeRecordListQuery } from "@/lib/record-list-query"
 import type { ServerTableQuery } from "@/lib/table-pagination"
 import {
   leads,
+  leadConversionApprovalRequests,
   opportunities,
   pipelineStages,
   tenantSettings,
@@ -219,10 +220,44 @@ export async function updateLead(
         throw new Error("FORBIDDEN: not permitted on this lead")
 
       if (before.status === "converted") throw new Error("Converted leads cannot be edited")
+      const [pendingConversion] = await tx
+        .select({ id: leadConversionApprovalRequests.id })
+        .from(leadConversionApprovalRequests)
+        .where(
+          and(
+            eq(leadConversionApprovalRequests.tenantId, ctx.tenantId),
+            eq(leadConversionApprovalRequests.leadId, id),
+            eq(leadConversionApprovalRequests.status, "pending")
+          )
+        )
+        .limit(1)
+      if (pendingConversion) {
+        throw new Error("This lead has a pending conversion approval request. Cancel or decide it before editing.")
+      }
       const normalized = normalizeLeadInput(input)
       if (normalized.status === "converted") throw new Error("Use the conversion approval workflow to convert a lead")
       if (!normalized.name) throw new Error("Name is required")
       const email = requireEmail(normalized.email)
+      if (email.toLowerCase() !== (before.email ?? "").trim().toLowerCase()) {
+        const [dup] = await tx
+          .select({ name: leads.name })
+          .from(leads)
+          .where(
+            and(
+              sql`lower(${leads.email}) = lower(${email})`,
+              ne(leads.id, id),
+              isNull(leads.deletedAt),
+              ne(leads.status, "converted"),
+              ne(leads.status, "disqualified")
+            )
+          )
+          .limit(1)
+        if (dup) {
+          throw new Error(
+            `A lead with this email already exists ("${dup.name}") — work that lead instead of duplicating it.`
+          )
+        }
+      }
 
       const updated = {
         name: normalized.name,
@@ -274,6 +309,9 @@ export async function setLeadStage(
         .where(and(eq(leads.id, id), isNull(leads.deletedAt)))
         .limit(1)
       if (!before) throw new Error("Lead not found")
+      if (before.status === "converted" || before.status === "disqualified") {
+        throw new Error(`A ${before.status} lead cannot change stage.`)
+      }
 
       const manageable = await manageableMemberIds(tx, ctx)
       if (!canManageAllRecords(ctx) && !ownsOrManages(manageable, before.ownerMemberId))

@@ -45,11 +45,13 @@ describe("assertTransitionAllowed — stage state machine", () => {
     expect(() => assertTransitionAllowed(open1, open1)).toThrow(/already in this stage/)
   })
 
-  it("allows reversible KIV moves but rejects immutable Won and Lost moves", () => {
+  it("allows reversible KIV and Closed Lost reopens to OPEN while rejecting other terminal moves", () => {
     expect(() => assertTransitionAllowed(won, open2)).not.toThrow()
     expect(() => assertTransitionAllowed(won, parked)).toThrow(/reopened to an open stage/)
     expect(() => assertTransitionAllowed(won, lost)).toThrow(/reopened to an open stage/)
-    expect(() => assertTransitionAllowed(lost, open1)).toThrow(/closed/)
+    expect(() => assertTransitionAllowed(lost, open1)).not.toThrow()
+    expect(() => assertTransitionAllowed(lost, won)).toThrow(/reopened to an open stage/)
+    expect(() => assertTransitionAllowed(lost, parked)).toThrow(/reopened to an open stage/)
     expect(() => assertTransitionAllowed(parked, open2)).not.toThrow()
     expect(() => assertTransitionAllowed(open2, parked)).not.toThrow()
   })
@@ -59,11 +61,15 @@ describe("assertTransitionAllowed — stage state machine", () => {
     expect(canTransition(parked, open1)).toBe(true)
     expect(canTransition(open1, parked)).toBe(true)
     expect(canTransition(won, open1)).toBe(true)
-    expect(canTransition(lost, open1)).toBe(false)
+    expect(canTransition(lost, open1)).toBe(true)
+    expect(canTransition(lost, won)).toBe(false)
+    expect(canTransition(lost, parked)).toBe(false)
     expect(canTransition(open1, open1)).toBe(false)
   })
 
-  it("classifies ordinary rollback by order but PARKED transitions by status", () => {
+  it("classifies ordinary rollback by order but PARKED/WON/LOST transitions by status", () => {
+    expect(transitionDirection(open2, open1)).toBe("rollback")
+    expect(transitionDirection(lost, open1)).toBe("rollback")
     expect(isRollbackTransition(open2, open1)).toBe(true)
     expect(isRollbackTransition(parked, open1)).toBe(true)
     expect(isRollbackTransition(open2, parked)).toBe(false)
@@ -71,6 +77,7 @@ describe("assertTransitionAllowed — stage state machine", () => {
     expect(isRollbackTransition(parked, won)).toBe(false)
     expect(isRollbackTransition(open2, lost)).toBe(false)
     expect(isRollbackTransition(won, open1)).toBe(true)
+    expect(isRollbackTransition(lost, open1)).toBe(true)
 
     const parkedBeforeLadder = stage("parked-before", "PARKED", -100)
     const openAfterParked = stage("open-after", "OPEN", 100)
@@ -81,7 +88,7 @@ describe("assertTransitionAllowed — stage state machine", () => {
     expect(transitionDirection(parkedBeforeLadder, won)).toBe("forward")
   })
 
-  it("requires approval for forward moves and KIV reopens", () => {
+  it("requires approval for forward moves, 4a to Lost, and KIV/Closed Lost reopens", () => {
     const open1WithApproval = { ...open1, requiresApprovalToEnter: true }
     const open2WithApproval = { ...open2, requiresApprovalToEnter: true }
     expect(requiresApprovalForTransition(open1WithApproval, open2WithApproval)).toBe(false)
@@ -89,9 +96,11 @@ describe("assertTransitionAllowed — stage state machine", () => {
     expect(requiresApprovalForTransition(open1, commit, [open1, commit])).toBe(true)
     expect(requiresApprovalForTransition(commit, won, [open1, commit])).toBe(false)
     expect(requiresApprovalForTransition(commit, open1, [open1, commit])).toBe(true)
+    expect(requiresApprovalForTransition(commit, lost, [open1, commit, lost])).toBe(true)
+    expect(requiresApprovalForTransition(open1, lost, [open1, commit, lost])).toBe(false)
     expect(requiresApprovalForTransition(parked, open1WithApproval)).toBe(true)
     expect(requiresApprovalForTransition(parked, won, [open1, commit, won, parked])).toBe(true)
-    expect(requiresApprovalForTransition(lost, open1WithApproval)).toBe(false)
+    expect(requiresApprovalForTransition(lost, open1WithApproval)).toBe(true)
   })
 
   it("requires a reason when closing or reopening Closed Lost", () => {

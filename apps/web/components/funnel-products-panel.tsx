@@ -447,7 +447,7 @@ export function FunnelProductsPanel({
         id: r.id,
         accountId: r.accountId || null,
         productId: r.productId || null,
-        projectNatureCode: null,
+        projectNatureCode: r.projectNatureCode || null,
         description: r.description.trim(),
         uom: r.uom.trim() || null,
         quantity: r.quantity || "1",

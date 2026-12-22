@@ -121,6 +121,55 @@ export async function createDealCost(
   })
 }
 
+export async function updateDealCost(
+  id: string,
+  input: DealCostInput
+): Promise<ActionResult<DealCostRow>> {
+  return runAction(async () => {
+    const row = await withTenant(PERMISSIONS.OPPORTUNITY_UPDATE, async (tx, ctx) => {
+      await lockRecordVoidGraph(tx, ctx.tenantId)
+      const [before] = await tx
+        .select()
+        .from(dealCosts)
+        .where(and(isNull(dealCosts.deletedAt), eq(dealCosts.id, id)))
+        .limit(1)
+      if (!before) throw new Error("Cost not found")
+      if (before.poNumber) {
+        throw new Error("Purchase-order costs cannot be edited directly. Use Void with financial reversal approval.")
+      }
+      await assertOppAccess(tx, ctx, before.funnelId, true)
+      const amount = input.amount !== undefined ? Number(input.amount || 0).toFixed(2) : before.amount
+      const exchangeRate = input.exchangeRate !== undefined ? Number(input.exchangeRate || 1).toString() : before.exchangeRate
+      const amountBase = (Number(amount) * Number(exchangeRate)).toFixed(2)
+      const [updated] = await tx
+        .update(dealCosts)
+        .set({
+          partyKind: input.partyKind ?? before.partyKind,
+          supplierName: input.supplierName === undefined ? before.supplierName : clean(input.supplierName),
+          poNumber: input.poNumber === undefined ? before.poNumber : clean(input.poNumber),
+          currency: input.currency ? (clean(input.currency) ?? before.currency).toUpperCase().slice(0, 3) : before.currency,
+          amount,
+          exchangeRate,
+          amountBase,
+          notes: input.notes === undefined ? before.notes : clean(input.notes),
+          updatedAt: new Date(),
+        })
+        .where(and(isNull(dealCosts.deletedAt), eq(dealCosts.id, id)))
+        .returning()
+      await writeAudit(tx, ctx, {
+        action: "deal_cost.updated",
+        entityType: "opportunity",
+        entityId: before.funnelId,
+        before: { id, amount: before.amount, supplierName: before.supplierName },
+        after: { id, amount: updated.amount, amountBase: updated.amountBase },
+      })
+      return updated
+    })
+    revalidatePath(`/funnel/${row.funnelId}`)
+    return row
+  })
+}
+
 export async function deleteDealCost(id: string): Promise<ActionResult<void>> {
   return runAction(async () => {
     await withTenant(PERMISSIONS.OPPORTUNITY_UPDATE, async () => {

@@ -388,8 +388,8 @@ export type TransitionDirection = "forward" | "rollback"
 /**
  * The single stage-transition policy shared by the server and client:
  * - no-op moves are rejected;
- * - Closed Lost is immutable;
  * - Closed Won may only be reopened to an OPEN stage;
+ * - Closed Lost may be reopened to an OPEN stage (requires manager approval + reason);
  * - OPEN and PARKED stages may move to any other stage, including backward.
  */
 export function canTransition(
@@ -397,13 +397,13 @@ export function canTransition(
   to: TransitionStage
 ): boolean {
   if (from.id === to.id) return false
-  if (from.kind === "WON") return to.kind === "OPEN"
-  return from.kind !== "LOST"
+  if (from.kind === "WON" || from.kind === "LOST") return to.kind === "OPEN"
+  return true
 }
 
 /**
  * Classify a legal stage move using status semantics before ladder order:
- * entering PARKED is a forward close/KIV move, while PARKED→OPEN is a
+ * entering PARKED is a forward close/KIV move, while PARKED/WON/LOST→OPEN is a
  * reversible reopen. Terminal destinations are also forward even when their
  * tenant-configured sort order is unusual.
  */
@@ -412,7 +412,7 @@ export function transitionDirection(
   to: TransitionStage
 ): TransitionDirection | null {
   if (!canTransition(from, to)) return null
-  if ((from.kind === "PARKED" || from.kind === "WON") && to.kind === "OPEN") return "rollback"
+  if ((from.kind === "PARKED" || from.kind === "WON" || from.kind === "LOST") && to.kind === "OPEN") return "rollback"
   if (to.kind === "PARKED" || isTerminalKind(to.kind)) return "forward"
   return to.sortOrder < from.sortOrder ? "rollback" : "forward"
 }
@@ -438,8 +438,8 @@ export function assertTransitionAllowed(
   if (from.id === to.id) throw new Error("This funnel is already in this stage")
   if (from.kind === "WON" && to.kind !== "OPEN")
     throw new Error("A Closed Won funnel can only be reopened to an open stage.")
-  if (from.kind === "LOST")
-    throw new Error("This funnel is closed and cannot change its stage.")
+  if (from.kind === "LOST" && to.kind !== "OPEN")
+    throw new Error("A Closed Lost funnel can only be reopened to an open stage.")
 }
 
 /** Terminal stages (Lost / KIV) need a written close reason ("close remarks"). */
@@ -447,9 +447,10 @@ export function requiresCloseRemarks(kind: string): boolean {
   return kind === "LOST" || kind === "PARKED"
 }
 
-/** Manager approval: entering or passing 4a from below, and rolling back from
- * 4a or later (Closed Won included) to below 4a, and from KIV. Closed Won back
- * to 4a or later, and moves below 4a in either direction, apply directly. */
+/** Manager approval: entering or passing 4a from below, closing Lost from 4a+,
+ * rolling back from 4a or later (Closed Won included) to below 4a, and reopening
+ * KIV or Closed Lost. Closed Won back to 4a or later, and moves below 4a in either
+ * direction, apply directly. */
 export function requiresApprovalForTransition(
   from: TransitionStage & { code?: string },
   to: TransitionStage & { code?: string },
@@ -459,10 +460,13 @@ export function requiresApprovalForTransition(
   if (!direction) return false
   const commit = stages.find(stage => stage.code?.toLowerCase() === "4a")
   if (direction === "rollback") {
-    // Reopening a Closed Won Funnel back to 4a or later is direct; below 4a needs approval.
-    if (from.kind === "PARKED") return true
+    if (from.kind === "PARKED" || from.kind === "LOST") return true
     if (commit) return from.sortOrder >= commit.sortOrder && to.sortOrder < commit.sortOrder
     return from.code?.toLowerCase() === "4a" || (from.kind === "WON" && to.code?.toLowerCase() !== "4a")
+  }
+  if (to.kind === "LOST") {
+    if (commit) return from.kind === "OPEN" && from.sortOrder >= commit.sortOrder
+    return from.code?.toLowerCase() === "4a"
   }
   if (commit) return (from.kind === "PARKED" || from.sortOrder < commit.sortOrder) &&
     (to.kind === "WON" || (to.kind === "OPEN" && to.sortOrder >= commit.sortOrder))

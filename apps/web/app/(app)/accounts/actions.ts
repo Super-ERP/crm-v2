@@ -45,7 +45,6 @@ import {
   quotationLineItems,
   quotationStatus,
   tenantSettings,
-  member,
 } from "@/db/schema"
 import {
   normalizePhoneInput,
@@ -691,22 +690,31 @@ async function assertCodeUnique(
  */
 async function assertParentValid(
   tx: Tx,
+  ctx: ServerContext,
   parentId: string,
   selfId?: string
 ): Promise<void> {
   const seen = new Set<string>(selfId ? [selfId] : [])
   let cursor: string | null = parentId
+  let first = true
   while (cursor) {
     if (seen.has(cursor)) {
       throw new Error("This parent would create a circular account hierarchy.")
     }
     seen.add(cursor)
-    const [row]: { parentAccountId: string | null }[] = await tx
-      .select({ parentAccountId: accounts.parentAccountId })
+    const [row]: { parentAccountId: string | null; ownerMemberId: string | null }[] = await tx
+      .select({ parentAccountId: accounts.parentAccountId, ownerMemberId: accounts.ownerMemberId })
       .from(accounts)
       .where(and(eq(accounts.id, cursor), isNull(accounts.deletedAt)))
       .limit(1)
     if (!row) throw new Error("Parent account not found")
+    if (first) {
+      const manageable = await manageableMemberIds(tx, ctx)
+      if (!canManageAllRecords(ctx) && !ownsOrManages(manageable, row.ownerMemberId)) {
+        throw new Error("FORBIDDEN: not permitted on the chosen parent account")
+      }
+      first = false
+    }
     cursor = row.parentAccountId
   }
 }
@@ -783,7 +791,7 @@ export async function createAccount(
     const row = await withTenant(PERMISSIONS.ACCOUNT_CREATE, async (tx, ctx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${ctx.tenantId + ":account-identities"}, 0))`)
       const parentAccountId = accountInput.parentAccountId || null
-      if (parentAccountId) await assertParentValid(tx, parentAccountId)
+      if (parentAccountId) await assertParentValid(tx, ctx, parentAccountId)
       const parentFamily = parentAccountId
         ? await getAccountFamily(tx, ctx.tenantId, parentAccountId)
         : null
@@ -899,7 +907,7 @@ export async function updateAccount(
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${ctx.tenantId + ":account-identities"}, 0))`)
       const parentAccountId = input.parentAccountId || null
       // Reject multi-level cycles (A→B→A) before persisting the new parent.
-      if (parentAccountId) await assertParentValid(tx, parentAccountId, id)
+      if (parentAccountId) await assertParentValid(tx, ctx, parentAccountId, id)
       const currentFamily = await getAccountFamily(tx, ctx.tenantId, id)
       const targetParentFamily = parentAccountId
         ? await getAccountFamily(tx, ctx.tenantId, parentAccountId)
@@ -926,6 +934,17 @@ export async function updateAccount(
       authorizeAccountCode(code, before.code, ctx.can(PERMISSIONS.ACCOUNT_CODE_MANAGE))
       if (code) await assertCodeUnique(tx, ctx.tenantId, code, id)
       const { accountType, endUserAccountId, isCustomer } = resolveAccountType(input, before.isCustomer)
+      if (accountType === "reseller" && isCustomer === null && before.accountType !== "reseller") {
+        const [activeDeal] = await tx.execute<{ n: number }>(sql`
+          select (
+            (select count(*)::int from opportunities where tenant_id = ${ctx.tenantId} and account_id = ${id} and deleted_at is null) +
+            (select count(*)::int from funnels where tenant_id = ${ctx.tenantId} and account_id = ${id} and deleted_at is null)
+          )::int as n
+        `)
+        if (activeDeal?.n) {
+          throw new Error("Cannot switch this account to Pure Reseller while it has active Opportunities or Funnels.")
+        }
+      }
       if (endUserAccountId === id) {
         throw new Error("An account cannot be its own end user.")
       }
@@ -955,12 +974,15 @@ export async function updateAccount(
         throw new Error("Assign another owner instead of clearing the account owner.")
       }
       if (newOwnerMemberId && newOwnerMemberId !== before.ownerMemberId) {
-        const [targetOwner] = await tx
-          .select({ id: member.id })
-          .from(member)
-          .where(and(eq(member.id, newOwnerMemberId), eq(member.organizationId, ctx.tenantId)))
-          .limit(1)
-        if (!targetOwner) throw new Error("Owner must be a member of this organization.")
+        const [targetOwner] = await tx.execute<{ id: string }>(sql`
+          select m.id from member m
+          left join membership_profiles mp on mp.member_id = m.id and mp.tenant_id = m.organization_id
+          where m.id = ${newOwnerMemberId}
+            and m.organization_id = ${ctx.tenantId}
+            and coalesce(mp.status, 'active') = 'active'
+          limit 1
+        `)
+        if (!targetOwner) throw new Error("Owner must be an active member of this organization.")
       }
 
       await validateLocationAddress(tx, ctx.tenantId, input.billingAddress, before.billingAddress as BillingAddress | null)
@@ -994,7 +1016,8 @@ export async function updateAccount(
           tx,
           ctx.tenantId,
           id,
-          newOwnerMemberId
+          newOwnerMemberId,
+          { previousOwnerMemberId: before.ownerMemberId, accountType: before.accountType }
         )
         await writeAudit(tx, ctx, {
           action: "account.owner_cascaded",

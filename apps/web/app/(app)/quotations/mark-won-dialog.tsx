@@ -24,7 +24,8 @@ import { usePermissions } from "@/components/command-palette"
 import { PERMISSIONS } from "@/lib/permissions"
 import { CloneFunnelDialog } from "@/app/(app)/funnel/clone-funnel-dialog"
 import { createQuotationRevision } from "./actions"
-import { getWonPreflightAction, markQuotationWonAction, undoQuotationWonAction } from "./won-actions"
+import { getUndoWonPreflightAction, getWonPreflightAction, markQuotationWonAction, swapWonQuotationAction, undoQuotationWonAction } from "./won-actions"
+import type { UndoWonPreflight } from "@/server/services/quotation-won"
 
 function todayInMalaysia() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kuala_Lumpur" }).format(new Date())
@@ -44,7 +45,7 @@ export function wonEffects(pre: WonPreflight): string[] {
     ...(has("seed_milestone")
       ? [
           kind === "addendum"
-            ? "Create an additional payment milestone for this addendum."
+            ? "Seed a payment milestone for any unallocated BOM balance."
             : kind === "partial"
               ? "Link or create payment milestones preserving BOM total."
               : "Create a single 100% payment milestone.",
@@ -53,9 +54,9 @@ export function wonEffects(pre: WonPreflight): string[] {
   ]
   const wonActionLine =
     kind === "partial"
-      ? `Mark ${quote} as Realised (subsidiary / partial), keeping the existing BOM total.`
+      ? `Mark ${quote} as Realised (partial), keeping the existing BOM total.`
       : kind === "addendum"
-        ? `Mark ${quote} as Realised (Addendum) and add its scope to the Funnel total.`
+        ? `Mark ${quote} as Realised (additional) against the current BOM.`
         : `Mark ${quote} as Won.`
   if (pre.outcome === "approval") {
     return [
@@ -240,7 +241,7 @@ export function MarkWonDialog({
         setRefreshKey((key) => key + 1)
         return
       }
-      const { funnelId, outcome, approverName } = res.data
+      const { funnelId, outcome, approverName, needsReplan } = res.data
       onOpenChange(false)
       const viewFunnel = { label: "View Funnel", onClick: () => router.push(`/funnel/${funnelId}`) }
       const createProject = canCreateProject && outcome !== "approval_requested"
@@ -250,6 +251,13 @@ export function MarkWonDialog({
         duration: 10000,
         ...(createProject ? { action: createProject, cancel: viewFunnel } : { action: viewFunnel }),
       })
+      if (needsReplan) {
+        toast.warning("Payment milestones need review", {
+          description: "Existing milestones could not be auto-relinked. Open Payment milestones to align them with the BOM total.",
+          action: { label: "Open milestones", onClick: () => router.push(`/funnel/${funnelId}?tab=milestones`) },
+          duration: 12000,
+        })
+      }
       onWon?.({ funnelId, outcome })
       router.refresh()
     } catch (err) {
@@ -332,29 +340,27 @@ export function MarkWonDialog({
 
           {preflight && !funnelOnly ? (
             <>
-              {(preflight.otherRealised.length > 0 || preflight.funnel.status === "won") ? (
+              {(preflight.otherRealised.length > 0 || preflight.funnel.status === "won" || (preflight.bomTotal != null && Number(preflight.quotation.net) < Number(preflight.bomTotal))) ? (
                 <div className="grid gap-2">
                   <Label htmlFor="won-realisation-kind">Realisation type</Label>
                   <Select
-                    value={realisationKind ?? preflight.realisationKind}
+                    value={(realisationKind ?? preflight.realisationKind) === "addendum" ? "partial" : (realisationKind ?? preflight.realisationKind)}
                     onValueChange={(value) => setRealisationKind(value as RealisationKind)}
                     items={[
                       ...(preflight.otherRealised.length === 0
                         ? [{ value: "full", label: "Full deal — close full Funnel" }]
                         : []),
-                      { value: "partial", label: "Subsidiary / partial realisation — keep BOM total" },
-                      { value: "addendum", label: "Additional scope (Addendum)" },
+                      { value: "partial", label: "Partial / Additional — keep BOM total" },
                     ]}
                   >
                     <SelectTrigger id="won-realisation-kind" width="full">
                       <SelectValue />
                     </SelectTrigger>
-                    <SelectContent>
+                    <SelectContent alignItemWithTrigger={false}>
                       {preflight.otherRealised.length === 0 ? (
                         <SelectItem value="full">Full deal — close full Funnel</SelectItem>
                       ) : null}
-                      <SelectItem value="partial">Subsidiary / partial realisation — keep BOM total</SelectItem>
-                      <SelectItem value="addendum">Additional scope (Addendum)</SelectItem>
+                      <SelectItem value="partial">Partial / Additional — keep BOM total</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -455,11 +461,41 @@ export function UndoWonDialog({
   const open = isControlled ? controlledOpen : internalOpen
   const [reason, setReason] = React.useState("")
   const [busy, setBusy] = React.useState(false)
+  const [preflight, setPreflight] = React.useState<UndoWonPreflight | null>(null)
+  const [preflightError, setPreflightError] = React.useState("")
+
+  React.useEffect(() => {
+    if (!open) return
+    let active = true
+    void getUndoWonPreflightAction(quotationId)
+      .then((res) => {
+        if (!active) return
+        if (res.ok) {
+          setPreflightError("")
+          setPreflight(res.data)
+        } else {
+          setPreflight(null)
+          setPreflightError(res.error)
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setPreflight(null)
+          setPreflightError(err instanceof Error ? err.message : "Could not check Undo Won eligibility.")
+        }
+      })
+    return () => { active = false }
+  }, [open, quotationId])
 
   function handleOpenChange(next: boolean) {
     if (busy) return
     if (!isControlled) setInternalOpen(next)
     onOpenChangeProp?.(next)
+    if (!next) {
+      setReason("")
+      setPreflight(null)
+      setPreflightError("")
+    }
   }
 
   async function submit() {
@@ -480,6 +516,9 @@ export function UndoWonDialog({
     }
   }
 
+  const loading = open && !preflight && !preflightError
+  const blocked = !!preflight && !preflight.canUndo
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       {!hideTrigger ? <DialogTrigger render={<Button variant="outline">Undo Won</Button>} /> : null}
@@ -487,16 +526,127 @@ export function UndoWonDialog({
         <DialogHeader>
           <DialogTitle>Undo Won on {quoteNumber}?</DialogTitle>
           <DialogDescription>
-            The quotation goes back to the status it had before it was Won. If marking it Won closed the Funnel, the Funnel reopens at 4a. This isn’t possible once a payment milestone on it has been invoiced or a Project is linked.
+            The quotation returns to its previous status and uninvoiced milestones are unlinked (never deleted). If this is the last Won quotation, the Funnel reopens at 4a.
           </DialogDescription>
         </DialogHeader>
+        {loading ? <p role="status" className="text-sm text-muted-foreground">Checking blockers…</p> : null}
+        {preflightError ? <StatusCallout tone="danger">{preflightError}</StatusCallout> : null}
+        {blocked && preflight ? (
+          <div className="grid gap-2">
+            {preflight.blockers.map((blocker, idx) => (
+              <StatusCallout key={`${blocker.code}-${idx}`} tone="danger" className="grid gap-2">
+                <p>{blocker.message}</p>
+                {blocker.records?.length ? (
+                  <div className="flex flex-wrap gap-2">
+                    {blocker.records.map((rec) =>
+                      rec.href ? (
+                        <Link key={rec.id} href={rec.href} className="rounded border bg-background px-2 py-0.5 text-xs font-medium hover:underline">
+                          {rec.label} ↗
+                        </Link>
+                      ) : (
+                        <span key={rec.id} className="rounded border bg-background px-2 py-0.5 text-xs">{rec.label}</span>
+                      )
+                    )}
+                    {blocker.moreCount ? <span className="text-xs text-muted-foreground">+{blocker.moreCount} more</span> : null}
+                  </div>
+                ) : null}
+              </StatusCallout>
+            ))}
+          </div>
+        ) : null}
         <div className="grid gap-2">
           <Label htmlFor="undo-won-reason" required>Reason</Label>
-          <Textarea id="undo-won-reason" value={reason} maxLength={2000} onChange={(event) => setReason(event.target.value)} />
+          <Textarea id="undo-won-reason" value={reason} maxLength={2000} disabled={blocked} onChange={(event) => setReason(event.target.value)} />
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={busy}>Cancel</Button>
-          <Button variant="destructive" onClick={submit} disabled={busy || !reason.trim()}>{busy ? "Undoing…" : "Undo Won"}</Button>
+          <Button variant="destructive" onClick={submit} disabled={busy || loading || !!preflightError || blocked || !reason.trim()}>
+            {busy ? "Undoing…" : "Undo Won"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export function SwapWonDialog({
+  oldQuotationId,
+  oldQuoteNumber,
+  candidates,
+  open,
+  onOpenChange,
+}: {
+  oldQuotationId: string
+  oldQuoteNumber: string
+  candidates: { id: string; quoteNumber: string }[]
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  const router = useRouter()
+  const [targetId, setTargetId] = React.useState(candidates[0]?.id ?? "")
+  const [reason, setReason] = React.useState("")
+  const [busy, setBusy] = React.useState(false)
+  const effectiveTargetId = candidates.some((c) => c.id === targetId) ? targetId : (candidates[0]?.id ?? "")
+
+  async function submit() {
+    if (!effectiveTargetId || !reason.trim()) return
+    setBusy(true)
+    try {
+      const res = await swapWonQuotationAction(oldQuotationId, effectiveTargetId, reason)
+      if (!res.ok) return showActionError(res)
+      onOpenChange(false)
+      setReason("")
+      toast.success(`Replaced ${res.data.oldQuoteNumber} with ${res.data.newQuoteNumber}`, {
+        description: `Closed Won status, close date, invoiced milestones, and linked Projects were preserved.${res.data.relinkedMilestones ? ` ${res.data.relinkedMilestones} pending milestone(s) re-linked.` : ""}`,
+      })
+      router.push(`/quotations/${effectiveTargetId}`)
+      router.refresh()
+    } catch (err) {
+      toast.error(formatUploadError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next) }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Replace Won quotation {oldQuoteNumber}</DialogTitle>
+          <DialogDescription>
+            Atomically switch to another approved quotation on this Funnel while keeping Closed Won, close date, existing invoiced milestones, and Delivery Projects intact.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-3">
+          <div className="grid gap-2">
+            <Label htmlFor="swap-target-quote" required>Replacement quotation</Label>
+            <Select
+              value={effectiveTargetId}
+              onValueChange={(value) => setTargetId((value as string) ?? "")}
+              items={candidates.map((c) => ({ value: c.id, label: c.quoteNumber }))}
+            >
+              <SelectTrigger id="swap-target-quote" width="full">
+                <SelectValue placeholder="Choose approved quotation…">
+                  {candidates.find((c) => c.id === effectiveTargetId)?.quoteNumber ?? "Choose approved quotation…"}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                {candidates.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>{c.quoteNumber}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="swap-won-reason" required>Reason</Label>
+            <Textarea id="swap-won-reason" value={reason} maxLength={2000} onChange={(event) => setReason(event.target.value)} />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>Cancel</Button>
+          <Button onClick={submit} disabled={busy || !effectiveTargetId || !reason.trim()}>
+            {busy ? "Replacing…" : "Replace quotation"}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

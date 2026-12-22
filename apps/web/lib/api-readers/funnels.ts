@@ -132,6 +132,7 @@ export type OpportunityListRow = {
   value: string | null
   control: string | null
   customFields: Record<string, string> | null
+  hasPendingStageApproval?: boolean
   createdAt?: Date
   updatedAt?: Date
 }
@@ -296,6 +297,7 @@ export async function funnelsList(
         value: opportunities.value,
         control: opportunities.control,
         customFields: funnels.customFields,
+        hasPendingStageApproval: sql<boolean>`exists(select 1 from ${stageApprovalRequests} where ${stageApprovalRequests.tenantId} = ${ctx.tenantId} and ${stageApprovalRequests.funnelId} = ${funnels.id} and ${stageApprovalRequests.status} = 'pending')`,
         createdAt: funnels.createdAt,
         updatedAt: funnels.updatedAt,
       })

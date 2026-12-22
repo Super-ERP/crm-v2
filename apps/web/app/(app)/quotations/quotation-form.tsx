@@ -33,7 +33,7 @@ import { StatusBadge } from "@/components/status-badge"
 import { RelatedQuickLinks } from "@/components/object-tile"
 import { DocumentsSection, type SectionDocument } from "@/components/documents-section"
 import { Separator } from "@/components/ui/separator"
-import { MarkWonDialog, UndoWonDialog } from "./mark-won-dialog"
+import { MarkWonDialog, SwapWonDialog, UndoWonDialog } from "./mark-won-dialog"
 import { canSeeMarkAsWon, PENDING_WON_LOCK_MESSAGE, realisationKindLabel } from "@/lib/quotation-won"
 import { showActionError } from "@/lib/show-action-error"
 import {
@@ -88,6 +88,7 @@ import {
   returnApprovedQuotationToDraft,
   recallQuotation,
   rejectCustomerQuotation,
+  deleteQuotation,
   type QuotationAccountFamilyOption,
   type QuotationBomItemOption,
   type QuotationContactOption,
@@ -160,6 +161,7 @@ export function QuotationForm({
   billingScheduleCount = 0,
   funnelStatus,
   pendingWonRequest = false,
+  swapCandidates = [],
   perms = ALL_QUOTATION_PERMS,
   links,
 }: {
@@ -180,6 +182,7 @@ export function QuotationForm({
   funnelCurrency?: string | null
   funnelStatus?: string | null
   pendingWonRequest?: boolean
+  swapCandidates?: { id: string; quoteNumber: string }[]
   documents?: SectionDocument[]
   perms?: QuotationPerms
   links?: LinkAccess
@@ -202,6 +205,7 @@ export function QuotationForm({
   const [busy, setBusy] = React.useState(false)
   const [duplicateOpen, setDuplicateOpen] = React.useState(false)
   const [undoWonOpen, setUndoWonOpen] = React.useState(false)
+  const [swapWonOpen, setSwapWonOpen] = React.useState(false)
   const [confirmAction, setConfirmAction] = React.useState<
     | null
     | "submit"
@@ -210,6 +214,7 @@ export function QuotationForm({
     | "customer_reject"
     | "reset_or_recall"
     | "revision"
+    | "delete_draft"
   >(null)
   const [approvalReason, setApprovalReason] = React.useState("")
   const [view, setView] = useRecordTab<string>(
@@ -224,12 +229,13 @@ export function QuotationForm({
   })
   const hasQuotationAction = (action: (typeof quotationActions)[number]) =>
     quotationActions.includes(action)
-  const showSubmit = hasQuotationAction("submit_for_approval")
+  const showSubmit = hasQuotationAction("submit_for_approval") && !pendingWonRequest && !bomOutdated
   const showApproval = isPendingApproval && hasQuotationAction("approve")
-  const showRecall = isPendingApproval && hasQuotationAction("recall")
+  const showRecall = isPendingApproval && hasQuotationAction("recall") && !pendingWonRequest
   const showReset =
     isApproved &&
     !bomOutdated &&
+    !pendingWonRequest &&
     hasQuotationAction("return_to_draft") &&
     !returnToDraftBlocker(funnelStatus, !!perms.canManageAny)
   const showCustomerReject =
@@ -240,7 +246,8 @@ export function QuotationForm({
     perms.canCreateRevision &&
     !bomOutdated &&
     canCreateQuotationRevision(quoteStatus, quotation.deletedAt)
-  const showVoid = perms.canUpdate && !quotation.deletedAt
+  const showDeleteDraft = isDraft && perms.canUpdate && !pendingWonRequest && !quotation.deletedAt
+  const showVoid = !isDraft && perms.canUpdate && !quotation.deletedAt
   const showMarkWon =
     !bomOutdated &&
     !!perms.canMarkWon &&
@@ -255,8 +262,9 @@ export function QuotationForm({
     canSeeMarkAsWon(quoteStatus, "open", !!perms.canManageAny, lapsed, bomOutdated) &&
     quotation.status !== "won"
   const showUndoWon = !!perms.canUndoWon && isAccepted && !quotation.deletedAt
+  const showSwapWon = showUndoWon && perms.canAccept && swapCandidates.length > 0 && !pendingWonRequest
   const hasCopyGroup = showDuplicate || showRevision
-  const hasReversalGroup = showRecall || showReset || showCustomerReject || showUndoWon
+  const hasReversalGroup = showRecall || showReset || showCustomerReject || showUndoWon || showSwapWon || showDeleteDraft
   const hasMoreMenu = hasCopyGroup || hasReversalGroup || showVoid
 
   const initialSelectedBomIds = React.useMemo(() => {
@@ -782,6 +790,14 @@ export function QuotationForm({
                             Customer declined
                           </DropdownMenuItem>
                         ) : null}
+                        {showSwapWon ? (
+                          <DropdownMenuItem
+                            disabled={busy}
+                            onClick={() => setSwapWonOpen(true)}
+                          >
+                            Replace with approved quote…
+                          </DropdownMenuItem>
+                        ) : null}
                         {showUndoWon ? (
                           <DropdownMenuItem
                             variant="destructive"
@@ -789,6 +805,15 @@ export function QuotationForm({
                             onClick={() => setUndoWonOpen(true)}
                           >
                             Undo Won
+                          </DropdownMenuItem>
+                        ) : null}
+                        {showDeleteDraft ? (
+                          <DropdownMenuItem
+                            variant="destructive"
+                            disabled={busy}
+                            onClick={() => setConfirmAction("delete_draft")}
+                          >
+                            Delete draft
                           </DropdownMenuItem>
                         ) : null}
                       </>
@@ -1656,6 +1681,54 @@ export function QuotationForm({
           quotationId={quotation.id}
           quoteNumber={quotation.quoteNumber}
         />
+      ) : null}
+
+      {showSwapWon ? (
+        <SwapWonDialog
+          open={swapWonOpen}
+          onOpenChange={setSwapWonOpen}
+          oldQuotationId={quotation.id}
+          oldQuoteNumber={quotation.quoteNumber}
+          candidates={swapCandidates}
+        />
+      ) : null}
+
+      {showDeleteDraft ? (
+        <AlertDialog
+          open={confirmAction === "delete_draft"}
+          onOpenChange={(open) => { if (!open && !busy) setConfirmAction(null) }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Delete draft {quotation.quoteNumber}?</AlertDialogTitle>
+              <AlertDialogDescription>
+                This unlinked draft is removed immediately and any pending milestones linked to it are kept on the Funnel billing plan.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                disabled={busy}
+                onClick={async (event) => {
+                  event.preventDefault()
+                  setBusy(true)
+                  try {
+                    const res = await deleteQuotation(quotation.id)
+                    if (!res.ok) return showActionError(res)
+                    setConfirmAction(null)
+                    toast.success(`Draft ${quotation.quoteNumber} deleted`)
+                    router.push(`/funnel/${quotation.funnelId}?tab=quotations`)
+                    router.refresh()
+                  } finally {
+                    setBusy(false)
+                  }
+                }}
+              >
+                {busy ? "Deleting…" : "Delete draft"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       ) : null}
     </div>
   )

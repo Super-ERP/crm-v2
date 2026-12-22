@@ -62,12 +62,41 @@ export async function assignFunnelProjectCode(tx:Tx,ctx:ServerContext,funnelId:s
     if(used && code!==funnel.projectCode)throw new Error('Project code already exists. Select it using Existing project code to link this Funnel.')
   }
   await tx.update(funnels).set({projectCode:code,updatedAt:new Date()}).where(eq(funnels.id,funnel.id))
-  // Compatibility fallback is assigned only once. A later child can intentionally
-  // choose another code without rewriting its siblings or historical documents.
-  await tx.update(opportunities).set({projectCode:code,updatedAt:new Date()}).where(and(eq(opportunities.id,funnel.opportunityId),eq(opportunities.tenantId,ctx.tenantId),isNull(opportunities.projectCode)))
+  // Keep linked active Delivery Projects synchronized so renaming/changing a Funnel code
+  // never freezes Project edits. Check partial unique index collision first.
+  const [projCollision] = await tx.execute<{ id: string }>(sql`select id from projects where tenant_id=${ctx.tenantId} and upper(project_code)=${code.toUpperCase()} and deleted_at is null and funnel_id<>${funnel.id} limit 1`)
+  if (projCollision) throw new Error(`Another active Delivery Project already uses code ${code}.`)
+  await tx.execute(sql`update projects set project_code=${code},updated_at=now() where tenant_id=${ctx.tenantId} and funnel_id=${funnel.id} and deleted_at is null`)
+  // Update parent Opportunity fallback code when unset OR when no other active sibling Funnel still uses the old code.
+  if (funnel.projectCode && funnel.projectCode !== code) {
+    await tx.execute(sql`
+      update opportunities o set project_code=${code},updated_at=now()
+      where o.id=${funnel.opportunityId} and o.tenant_id=${ctx.tenantId}
+        and (o.project_code is null or (upper(o.project_code)=${funnel.projectCode.toUpperCase()} and not exists(
+          select 1 from funnels s where s.tenant_id=${ctx.tenantId} and s.opportunity_id=o.id and s.id<>${funnel.id} and s.deleted_at is null and upper(s.project_code)=${funnel.projectCode.toUpperCase()}
+        )))
+    `)
+  } else {
+    await tx.update(opportunities).set({projectCode:code,updatedAt:new Date()}).where(and(eq(opportunities.id,funnel.opportunityId),eq(opportunities.tenantId,ctx.tenantId),isNull(opportunities.projectCode)))
+  }
   // Re-confirming the code a Funnel already holds (4a → Closed Won) is not a change.
   if(code!==funnel.projectCode) await writeAudit(tx,ctx,{action:'funnel.project_code_changed',entityType:'opportunity',entityId:funnel.id,before:{projectCode:funnel.projectCode},after:{projectCode:code,mode:choice.mode}})
   return code
+}
+
+/** Clear a Funnel's Project Code before stage 4a when no active Project uses it. */
+export async function clearFunnelProjectCode(tx: Tx, ctx: ServerContext, funnelId: string) {
+  const funnel = await assertFunnelCodeAccess(tx, ctx, funnelId)
+  if (!funnel.projectCode) return
+  const [activeProj] = await tx.execute<{ id: string }>(sql`select id from projects where tenant_id=${ctx.tenantId} and funnel_id=${funnelId} and deleted_at is null limit 1`)
+  if (activeProj) throw new Error('Void or unlink the Delivery Project before clearing the Project Code.')
+  const [stageRow] = await tx.execute<{ kind: string; code: string; sort_order: number }>(sql`select kind, code, sort_order from pipeline_stages where id=${funnel.currentStageId} limit 1`)
+  const [commitRow] = await tx.execute<{ sort_order: number }>(sql`select sort_order from pipeline_stages where pipeline_id=${funnel.pipelineId} and lower(code)='4a' limit 1`)
+  if (stageRow && (stageRow.kind === 'WON' || (commitRow && stageRow.sort_order >= commitRow.sort_order))) {
+    throw new Error('Project Code cannot be cleared at 4a or Closed Won.')
+  }
+  await tx.update(funnels).set({ projectCode: null, updatedAt: new Date() }).where(eq(funnels.id, funnel.id))
+  await writeAudit(tx, ctx, { action: 'funnel.project_code_cleared', entityType: 'opportunity', entityId: funnel.id, before: { projectCode: funnel.projectCode }, after: { projectCode: null } })
 }
 export async function assertCommitNature(tx:Tx,ctx:ServerContext,funnel:typeof funnels.$inferSelect) {
   if(!funnel.projectNatureCode?.trim())throw new Error('Project Nature is required before advancing to 4a.')
@@ -103,10 +132,11 @@ export async function renameSharedProjectCode(tx: Tx, ctx: ServerContext, rawCod
   await tx.execute(sql`select id from opportunities where tenant_id=${ctx.tenantId} and deleted_at is null and upper(project_code)=${code} order by id for update`)
   const impact = await sharedProjectCodeImpact(tx, ctx, code)
   if (impact.version !== expectedVersion) throw new Error('Linked records changed. Review the rename impact again.')
-  const collision = await tx.execute(sql`select 1 from funnels where tenant_id=${ctx.tenantId} and (upper(project_code)=${next} or upper(cross_deal_project_code)=${next}) union all select 1 from opportunities where tenant_id=${ctx.tenantId} and upper(project_code)=${next} limit 1`)
+  const collision = await tx.execute(sql`select 1 from funnels where tenant_id=${ctx.tenantId} and (upper(project_code)=${next} or upper(cross_deal_project_code)=${next}) union all select 1 from opportunities where tenant_id=${ctx.tenantId} and upper(project_code)=${next} union all select 1 from projects where tenant_id=${ctx.tenantId} and deleted_at is null and upper(project_code)=${next} limit 1`)
   if (collision.length) throw new Error('That project code already exists. Change an individual Funnel to link it; shared rename cannot merge codes.')
   await tx.execute(sql`update funnels set project_code=case when upper(project_code)=${code} then ${next} else project_code end, cross_deal_project_code=case when upper(cross_deal_project_code)=${code} then ${next} else cross_deal_project_code end,updated_at=now() where tenant_id=${ctx.tenantId} and deleted_at is null and (upper(project_code)=${code} or upper(cross_deal_project_code)=${code})`)
   await tx.execute(sql`update opportunities set project_code=${next},updated_at=now() where tenant_id=${ctx.tenantId} and deleted_at is null and upper(project_code)=${code}`)
+  await tx.execute(sql`update projects set project_code=${next},updated_at=now() where tenant_id=${ctx.tenantId} and deleted_at is null and upper(project_code)=${code}`)
   await writeAudit(tx,ctx,{action:'project_code.renamed',entityType:'project_code',entityId:code,before:{code},after:{code:next,funnels:impact.funnels,opportunities:impact.opportunities}})
   return { code: next, funnels: impact.funnels, opportunities: impact.opportunities }
 }

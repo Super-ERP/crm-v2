@@ -275,7 +275,7 @@ describe("direct module-owned action entrypoints", () => {
 
     expect(result).toEqual({
       ok: false,
-      error: "Use Void to request reviewed cancellation",
+      error: "Resolve linked projects before deleting this draft quotation.",
     })
     expect(mutations.updates).toHaveLength(0)
   })

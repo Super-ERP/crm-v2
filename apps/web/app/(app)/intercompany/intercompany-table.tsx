@@ -438,24 +438,23 @@ export function IntercompanyTable({
         enableHiding: false,
         cell: ({ row }) => {
           const r = row.original
-          const pending = !r.response
           return (
             <div className="flex items-center justify-end gap-2">
-              {pending ? (
-                <>
-                  <Button size="sm" onClick={() => accept(r)}>
-                    <CheckIcon className="size-4" />
-                    Accept
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    onClick={() => setDeclineTarget(r)}
-                  >
-                    <XIcon className="size-4" />
-                    Decline
-                  </Button>
-                </>
+              {r.response !== "accepted" ? (
+                <Button size="sm" onClick={() => accept(r)}>
+                  <CheckIcon className="size-4" />
+                  {r.response === "declined" ? "Accept instead" : "Accept"}
+                </Button>
+              ) : null}
+              {r.response !== "declined" ? (
+                <Button
+                  size="sm"
+                  variant={r.response === "accepted" ? "outline" : "destructive"}
+                  onClick={() => setDeclineTarget(r)}
+                >
+                  <XIcon className="size-4" />
+                  {r.response === "accepted" ? "Decline" : "Decline"}
+                </Button>
               ) : null}
               {canCreateProject && r.response === "accepted" && !r.projectId ? (
                 <Button

@@ -9,6 +9,9 @@ import { RecordPageHeader } from "@/components/record-page-header"
 import { Badge } from "@/components/ui/badge"
 import { formatDate } from "@/lib/format"
 import { requireContext } from "@/lib/server-context"
+import { canManageAllRecords, ownsOrManages } from "@/lib/access-scope"
+import { manageableMemberIds } from "@/lib/write-scope"
+import { withTenant } from "@/lib/actions"
 import { PERMISSIONS } from "@/lib/permissions"
 import { listAccountOptions } from "@/lib/lookups"
 import { getEntitledModuleMap } from "@/lib/modules.server"
@@ -138,7 +141,15 @@ export default async function PersonDetailPage({
           personId={id}
           sections={sections}
           record={record}
-          canEdit={ctx.can(PERMISSIONS.PERSON_UPDATE)}
+          canEdit={
+            ctx.can(PERMISSIONS.PERSON_UPDATE) &&
+            (canManageAllRecords(ctx) ||
+              person.ownerMemberId === ctx.memberId ||
+              ownsOrManages(
+                await withTenant(PERMISSIONS.PERSON_UPDATE, (tx, tctx) => manageableMemberIds(tx, tctx)),
+                person.ownerMemberId ?? null
+              ))
+          }
           accounts={accounts}
           funnels={funnels}
           projects={projects}

@@ -3,7 +3,7 @@ import { notFound } from "next/navigation"
 
 import { requireContext } from "@/lib/server-context"
 import { PERMISSIONS } from "@/lib/permissions"
-import { listProductCodes } from "@/lib/lookups"
+import { listProductCodes, listCurrencies } from "@/lib/lookups"
 import { PageBody } from "@/components/page-header"
 import { RecordPageHeader } from "@/components/record-page-header"
 import { Badge } from "@/components/ui/badge"
@@ -17,9 +17,10 @@ export default async function ProductDetailPage({
   params: Promise<{ id: string }>
 }) {
   const { id } = await params
-  const [product, productCodes, usage, deals, ctx] = await Promise.all([
+  const [product, productCodes, currencies, usage, deals, ctx] = await Promise.all([
     getProduct(id),
     listProductCodes(),
+    listCurrencies(),
     listProductUsage(id),
     listProductDeals(id),
     requireContext(),
@@ -65,6 +66,7 @@ export default async function ProductDetailPage({
           usage={usage}
           deals={deals}
           productCodes={productCodes}
+          currencies={currencies}
           canEdit={canUpdate}
         />
       </PageBody>

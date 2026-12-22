@@ -32,6 +32,7 @@ import {
   quotationLineItems,
   funnels,
   projects,
+  paymentMilestones,
   taxSettings,
   tenantSettings,
   products,
@@ -1990,10 +1991,57 @@ export async function rejectCustomerQuotation(id: string): Promise<ActionResult<
 
 export async function deleteQuotation(id: string): Promise<ActionResult<void>> {
   return runAction(async () => {
-    void id
-    await withTenant(PERMISSIONS.QUOTATION_DELETE, async () => {
-      throw new Error("Use Void to request reviewed cancellation")
+    await withTenant(PERMISSIONS.QUOTATION_UPDATE, async (tx, ctx) => {
+      const [q] = await tx
+        .select({
+          id: quotations.id,
+          funnelId: quotations.funnelId,
+          status: quotations.status,
+          quoteNumber: quotations.quoteNumber,
+          oppOwner: funnels.ownerMemberId,
+        })
+        .from(quotations)
+        .innerJoin(funnels, eq(quotations.funnelId, funnels.id))
+        .where(and(eq(quotations.id, id), eq(quotations.tenantId, ctx.tenantId), isNull(quotations.deletedAt)))
+        .limit(1)
+        .for("update", { of: quotations })
+      if (!q) throw new Error("Quotation not found")
+      const manageable = await manageableMemberIds(tx, ctx)
+      if (!canManageAllRecords(ctx) && !ctx.can(PERMISSIONS.QUOTATION_MANAGE_ANY) && !ownsOrManages(manageable, q.oppOwner ?? null)) {
+        throw new Error("FORBIDDEN: not permitted on this quotation")
+      }
+      if (q.status !== "draft") {
+        throw new Error("Use Void to request reviewed cancellation for non-draft quotations.")
+      }
+      const [linkedProject] = await tx
+        .select({ id: projects.id })
+        .from(projects)
+        .where(and(eq(projects.tenantId, ctx.tenantId), eq(projects.quotationId, id), isNull(projects.deletedAt)))
+        .limit(1)
+      if (linkedProject) throw new Error("Resolve linked projects before deleting this draft quotation.")
+      await assertNoPendingWonRequest(tx, ctx.tenantId, id)
+      const [lockedMs] = await tx.execute<{ id: string }>(
+        sql`select m.id from payment_milestones m where m.tenant_id = ${ctx.tenantId} and m.quotation_id = ${id} and m.deleted_at is null and (m.status = 'invoiced' or exists(select 1 from finance_docs d where d.tenant_id = m.tenant_id and d.milestone_id = m.id and d.status <> 'cancelled')) limit 1`
+      )
+      if (lockedMs) throw new Error("This draft quotation has invoiced or finance-linked payment milestones.")
+      await tx
+        .update(paymentMilestones)
+        .set({ quotationId: null, quotationLineItemId: null, updatedAt: new Date() })
+        .where(and(eq(paymentMilestones.tenantId, ctx.tenantId), eq(paymentMilestones.quotationId, id), isNull(paymentMilestones.deletedAt)))
+      await tx
+        .update(quotations)
+        .set({ status: "void", deletedAt: new Date(), updatedAt: new Date() })
+        .where(and(eq(quotations.id, id), eq(quotations.tenantId, ctx.tenantId)))
+      await writeAudit(tx, ctx, {
+        action: "quotation.draft_deleted",
+        entityType: "quotation",
+        entityId: id,
+        before: { status: q.status, quoteNumber: q.quoteNumber },
+        after: { status: "void" },
+      })
     })
+    revalidatePath("/quotations")
+    revalidatePath(`/quotations/${id}`)
   })
 }
 

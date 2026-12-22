@@ -92,8 +92,12 @@ export function ProjectDetailBody({
 
 
   const statusItems = React.useMemo(
-    () => PROJECT_STATUS_OPTIONS.map((option) => ({ value: option.value, label: option.label })),
-    []
+    () =>
+      PROJECT_STATUS_OPTIONS.filter((option) => option.value !== "cancelled" || record.status === "cancelled").map((option) => ({
+        value: option.value,
+        label: option.label,
+      })),
+    [record.status]
   )
   const quotationItems = React.useMemo(
     () => [

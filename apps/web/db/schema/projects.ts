@@ -7,10 +7,11 @@ import {
   numeric,
   char,
   date,
-  unique,
+  uniqueIndex,
   foreignKey,
   primaryKey,
 } from "drizzle-orm/pg-core"
+import { sql } from "drizzle-orm"
 import { organization, member } from "./auth"
 import { accounts } from "./crm"
 import { funnels } from "./pipeline"
@@ -80,7 +81,9 @@ export const projects = pgTable(
     ...softDelete,
   },
   (t) => [
-    unique("projects_code_uq").on(t.tenantId, t.projectCode),
+    uniqueIndex("projects_code_uq")
+      .on(t.tenantId, t.projectCode)
+      .where(sql`${t.deletedAt} is null`),
     foreignKey({
       columns: [t.tenantId, t.accountId],
       foreignColumns: [accounts.tenantId, accounts.id],

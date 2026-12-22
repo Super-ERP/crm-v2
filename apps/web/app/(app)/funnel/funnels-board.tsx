@@ -23,6 +23,7 @@ import {
 } from "@dnd-kit/core"
 
 import { Card, CardContent } from "@/components/ui/card"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { formatDate, formatMoney, formatPercent } from "@/lib/format"
 import { cn } from "@/lib/utils"
@@ -86,11 +87,16 @@ export function FunnelBoardCardBody({ c, sortId }: { c: OpportunityListRow; sort
           {c.ownerName ?? "Not set"}
         </span>
       </div>
-      <div className="mt-2 flex min-w-0 items-center border-t border-border/50 pt-1.5 text-[11px] text-muted-foreground tabular-nums" title={dateTooltip}>
+      <div className="mt-2 flex min-w-0 items-center justify-between gap-2 border-t border-border/50 pt-1.5 text-[11px] text-muted-foreground tabular-nums" title={dateTooltip}>
         <span className="flex min-w-0 items-center gap-1 truncate">
           <Calendar className="size-3 shrink-0" aria-hidden />
           {primaryDateText}
         </span>
+        {c.hasPendingStageApproval ? (
+          <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[10px] font-medium text-warning">
+            Pending approval
+          </Badge>
+        ) : null}
       </div>
     </>
   )
@@ -107,18 +113,19 @@ function DraggableCard({
   draggable: boolean
   sortId?: string
 }) {
+  const canDrag = draggable && !c.hasPendingStageApproval
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: c.id,
     data: { stageId: c.stageId },
-    disabled: !draggable,
+    disabled: !canDrag,
   })
 
-  // Read-only users keep a navigable card but no drag handles attached.
-  const dragProps = draggable ? { ...attributes, ...listeners } : {}
+  // Read-only users or deals awaiting stage approval keep a navigable card without drag handles.
+  const dragProps = canDrag ? { ...attributes, ...listeners } : {}
 
   return (
     <Card
-      ref={draggable ? setNodeRef : undefined}
+      ref={canDrag ? setNodeRef : undefined}
       className={cn(
         "gap-0 py-0 transition-colors hover:border-primary/50",
         isDragging && "opacity-40"
@@ -402,6 +409,11 @@ export function OpportunitiesBoard({
     const funnelId = String(active.id)
     const targetStageId = String(over.id)
     const fromStageId = active.data.current?.stageId as string | undefined
+    const card = loadedCards.find((o) => o.id === funnelId)
+    if (card?.hasPendingStageApproval) {
+      toast.error("This deal has a pending stage approval request. Cancel or decide it before moving stages.")
+      return
+    }
 
     // Dropped on its own column — nothing to do.
     if (targetStageId === fromStageId) return

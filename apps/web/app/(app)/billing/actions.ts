@@ -555,7 +555,7 @@ export async function setFinanceDocStatus(
               "The parent document must be issued before recording its payment."
             )
           }
-          // Sum includes this doc — it just moved to issued above.
+          // Sum includes this doc — it just moved to issued above. Net out issued/settled credit notes.
           const [agg] = await tx
             .select({ total: sql<string>`coalesce(sum(${financeDocs.amount}), 0)` })
             .from(financeDocs)
@@ -566,9 +566,18 @@ export async function setFinanceDocStatus(
                 inArray(financeDocs.status, ["issued", "settled"])
               )
             )
-          // ponytail: outstanding ignores credit notes — net them in when CNs
-          // are used for real refunds rather than corrections.
-          if (cents(agg?.total) >= cents(parent.amount)) {
+          const [cnAgg] = await tx
+            .select({ total: sql<string>`coalesce(sum(${financeDocs.amount}), 0)` })
+            .from(financeDocs)
+            .where(
+              and(
+                eq(financeDocs.parentId, doc.parentId),
+                eq(financeDocs.kind, "credit_note"),
+                inArray(financeDocs.status, ["issued", "settled"])
+              )
+            )
+          const effectiveDueCents = Math.max(0, cents(parent.amount) - cents(cnAgg?.total))
+          if (cents(agg?.total) >= effectiveDueCents) {
             await tx
               .update(financeDocs)
               .set({ status: "settled", updatedAt: new Date() })
@@ -576,7 +585,7 @@ export async function setFinanceDocStatus(
                 and(eq(financeDocs.id, parent.id), eq(financeDocs.status, "issued"))
               )
           } else {
-            const outstanding = (cents(parent.amount) - cents(agg?.total)) / 100
+            const outstanding = (effectiveDueCents - cents(agg?.total)) / 100
             await logActivity(tx, ctx, {
               entityType: "finance_doc",
               entityId: parent.id,
@@ -634,6 +643,88 @@ export async function setFinanceDocStatus(
     }
 
     revalidatePath("/billing")
+    revalidatePath(`/billing/${id}`)
+    revalidatePath("/purchasing")
+  })
+}
+
+export async function updateDraftFinanceDoc(
+  id: string,
+  input: { amount?: string; docDate?: string | null; dueDate?: string | null; notes?: string | null }
+): Promise<ActionResult<void>> {
+  return runAction(async () => {
+    await withModule("finance", PERMISSIONS.FINANCE_MANAGE, async (tx, ctx) => {
+      const [doc] = await tx
+        .select()
+        .from(financeDocs)
+        .where(and(eq(financeDocs.id, id), eq(financeDocs.tenantId, ctx.tenantId)))
+        .limit(1)
+        .for("update")
+      if (!doc) throw new Error("Document not found")
+      if (doc.status !== "draft") {
+        throw new Error("Only draft finance documents can be edited directly.")
+      }
+      const nextAmount = input.amount !== undefined ? input.amount.trim() : doc.amount
+      if (!/^\d+(\.\d{1,2})?$/.test(nextAmount) || Number(nextAmount) < 0) {
+        throw new Error("Enter a valid non-negative amount in cents.")
+      }
+      await tx
+        .update(financeDocs)
+        .set({
+          amount: nextAmount,
+          docDate: input.docDate === undefined ? doc.docDate : input.docDate || null,
+          dueDate: input.dueDate === undefined ? doc.dueDate : input.dueDate || null,
+          notes: input.notes === undefined ? doc.notes : input.notes || null,
+          updatedAt: new Date(),
+        })
+        .where(eq(financeDocs.id, id))
+      await writeAudit(tx, ctx, {
+        action: "finance.draft_updated",
+        entityType: "finance_doc",
+        entityId: id,
+        before: { amount: doc.amount, docDate: doc.docDate, dueDate: doc.dueDate },
+        after: { amount: nextAmount, docDate: input.docDate ?? doc.docDate, dueDate: input.dueDate ?? doc.dueDate },
+      })
+    })
+    revalidatePath("/billing")
+    revalidatePath(`/billing/${id}`)
+    revalidatePath("/purchasing")
+  })
+}
+
+export async function deleteDraftFinanceDoc(id: string): Promise<ActionResult<void>> {
+  return runAction(async () => {
+    await withModule("finance", PERMISSIONS.FINANCE_MANAGE, async (tx, ctx) => {
+      const [doc] = await tx
+        .select()
+        .from(financeDocs)
+        .where(and(eq(financeDocs.id, id), eq(financeDocs.tenantId, ctx.tenantId)))
+        .limit(1)
+        .for("update")
+      if (!doc) throw new Error("Document not found")
+      if (doc.status !== "draft") {
+        throw new Error("Use Void to cancel issued or settled finance documents.")
+      }
+      const [child] = await tx
+        .select({ id: financeDocs.id, number: financeDocs.number })
+        .from(financeDocs)
+        .where(and(eq(financeDocs.tenantId, ctx.tenantId), eq(financeDocs.parentId, id), ne(financeDocs.status, "cancelled")))
+        .limit(1)
+      if (child) throw new Error(`Resolve linked document ${child.number} before deleting this draft.`)
+      await tx
+        .update(financeDocs)
+        .set({ status: "cancelled", updatedAt: new Date() })
+        .where(eq(financeDocs.id, id))
+      await writeAudit(tx, ctx, {
+        action: "finance.draft_cancelled",
+        entityType: "finance_doc",
+        entityId: id,
+        before: { number: doc.number, status: doc.status },
+        after: { status: "cancelled" },
+      })
+    })
+    revalidatePath("/billing")
+    revalidatePath(`/billing/${id}`)
     revalidatePath("/purchasing")
   })
 }
@@ -966,6 +1057,7 @@ export async function logReminder(id: string): Promise<ActionResult<void>> {
       })
     })
     revalidatePath("/billing")
+    revalidatePath(`/billing/${id}`)
     revalidatePath("/purchasing")
   })
 }

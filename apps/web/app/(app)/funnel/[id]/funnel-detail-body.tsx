@@ -607,10 +607,17 @@ export function FunnelDetailBody(props: FunnelDetailData) {
   const activeReadinessStage = isInspectingOther
     ? stages.find((s) => s.id === inspectedStageId) ?? null
     : nextStage
-  const stageRequirements = requirementsFromKeys(
-    activeReadinessStage?.requiredFields,
-    gate
-  )
+  const requiredStages = activeReadinessStage
+    ? stages.filter((s) => s.kind === "OPEN" && s.sortOrder < activeReadinessStage.sortOrder)
+    : []
+  const combinedRequiredKeys = [
+    ...new Set(
+      requiredStages.length > 0
+        ? requiredStages.flatMap((s) => s.requiredFields ?? [])
+        : activeReadinessStage?.requiredFields ?? []
+    ),
+  ]
+  const stageRequirements = requirementsFromKeys(combinedRequiredKeys, gate)
   const hasAnyQuotation = quotations.some((q) => !q.deletedAt)
   const approvedQuoteNumbers = quotations
     .filter((q) => !q.deletedAt && q.status === "approved" && q.bomSupersededAt === null)

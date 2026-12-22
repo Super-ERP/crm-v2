@@ -44,10 +44,9 @@ export default async function PaymentMilestoneDetailPage({
     product: funnelProducts.map((product) => product.productId),
   })
 
-  // Inline editing goes through updateFunnelMilestone, which only handles
-  // funnel-attached milestones — project-only rows stay read-only here.
   const canManage =
-    ctx.can(PERMISSIONS.PAYMENT_MILESTONE_MANAGE) && !!milestone.funnelId
+    (ctx.can(PERMISSIONS.PAYMENT_MILESTONE_MANAGE) && !!milestone.funnelId) ||
+    (ctx.can(PERMISSIONS.PROJECT_UPDATE) && !!milestone.projectId)
 
   return (
     <>
