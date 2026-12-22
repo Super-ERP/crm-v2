@@ -10,6 +10,7 @@ vi.mock("@/app/(app)/approvals/actions", () => ({
 import { shouldShowFunnelStatusBadge } from "@/app/(app)/funnel/stage-badge"
 import { InlineApprovalBar } from "@/app/(app)/funnel/[id]/inline-approval-bar"
 import { ProjectCodeLink } from "@/components/project-code-link"
+import { QuotationBomSelector } from "@/components/quotation-bom-selector"
 import { funnelRecordTabs } from "@/lib/crm-record-tabs"
 
 describe("Funnel header status badge deduplication", () => {
@@ -97,5 +98,108 @@ describe("ProjectCodeLink and Funnel qualification tab", () => {
         contractEnabled: false,
       })
     ).not.toContain("qualification")
+  })
+})
+
+describe("QuotationBomSelector", () => {
+  const baseItem = {
+    id: "bom-1",
+    accountId: null,
+    accountName: null,
+    productId: "prod-1",
+    productName: "License",
+    projectNatureCode: null,
+    description: "Annual license",
+    uom: "Unit",
+    quantity: "2",
+    unitPrice: "500.00",
+    discountAmount: "0.00",
+    totalPrice: "1000.00",
+    sortOrder: 0,
+  }
+
+  it("hides Discount column when all discounts are 0 and shows it when discounted (bomItems and fallbackLines)", () => {
+    const plainBom = renderToStaticMarkup(
+      createElement(QuotationBomSelector, {
+        funnelId: "f-1",
+        currency: "MYR",
+        bomItems: [baseItem],
+        selectedIds: ["bom-1"],
+        editable: true,
+      })
+    )
+    expect(plainBom).not.toContain(">Discount<")
+
+    const discountedBom = renderToStaticMarkup(
+      createElement(QuotationBomSelector, {
+        funnelId: "f-1",
+        currency: "MYR",
+        bomItems: [{ ...baseItem, discountAmount: "50.00", totalPrice: "950.00" }],
+        selectedIds: ["bom-1"],
+        editable: true,
+      })
+    )
+    expect(discountedBom).toContain(">Discount<")
+    expect(discountedBom).toContain("50.00")
+
+    const plainFallback = renderToStaticMarkup(
+      createElement(QuotationBomSelector, {
+        funnelId: "f-1",
+        currency: "MYR",
+        bomItems: [],
+        selectedIds: [],
+        editable: false,
+        fallbackLines: [
+          {
+            id: "line-1",
+            description: "Annual license",
+            uom: "Unit",
+            quantity: "2",
+            unitPrice: "500.00",
+            discountAmount: "0.00",
+            lineSubtotal: "1000.00",
+          },
+        ],
+      })
+    )
+    expect(plainFallback).not.toContain(">Discount<")
+
+    const discountedFallback = renderToStaticMarkup(
+      createElement(QuotationBomSelector, {
+        funnelId: "f-1",
+        currency: "MYR",
+        bomItems: [],
+        selectedIds: [],
+        editable: false,
+        fallbackLines: [
+          {
+            id: "line-1",
+            description: "Annual license",
+            uom: "Unit",
+            quantity: "2",
+            unitPrice: "500.00",
+            discountAmount: "25.00",
+            lineSubtotal: "975.00",
+          },
+        ],
+      })
+    )
+    expect(discountedFallback).toContain(">Discount<")
+    expect(discountedFallback).toContain("25.00")
+  })
+
+  it("renders crisp 1-line empty BOM state with Open Funnel BOM button", () => {
+    const html = renderToStaticMarkup(
+      createElement(QuotationBomSelector, {
+        funnelId: "f-1",
+        currency: "MYR",
+        bomItems: [],
+        selectedIds: [],
+        editable: true,
+      })
+    )
+    expect(html).toContain("No BOM items on this Funnel yet.")
+    expect(html).toContain("Open Funnel BOM")
+    expect(html).not.toContain("Quotations always pull their pricing")
   })
 })

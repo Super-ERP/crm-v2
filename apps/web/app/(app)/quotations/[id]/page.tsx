@@ -189,7 +189,6 @@ export default async function QuotationDetailPage({
   return (
     <>
       <PageBody>
-        <h1 className="text-xl font-semibold tracking-tight break-words">{detail.quotation.quoteNumber}</h1>
         <QuotationForm
           detail={detail}
           preview={preview}

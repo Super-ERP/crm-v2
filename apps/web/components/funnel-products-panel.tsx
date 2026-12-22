@@ -132,6 +132,9 @@ export function FunnelProductsPanel({
   links,
   currency,
   canEdit,
+  hasAnyQuotation = false,
+  canCreateQuote = false,
+  approvedQuoteNumbers = [],
   unitPriceTaxInclusive = false,
   catalogProducts,
   catalogTotal,
@@ -147,6 +150,9 @@ export function FunnelProductsPanel({
   links?: LinkAccess
   currency: string
   canEdit: boolean
+  hasAnyQuotation?: boolean
+  canCreateQuote?: boolean
+  approvedQuoteNumbers?: string[]
   /** Rows synced from a tax-inclusive quotation keep its unit prices; net amounts stay excl. tax. */
   unitPriceTaxInclusive?: boolean
   catalogProducts: ProductOption[]
@@ -475,6 +481,13 @@ export function FunnelProductsPanel({
           description: triggered.map((q) => q.quoteNumber).join(", "),
         }
       )
+    } else if (!hasAnyQuotation && canCreateQuote && res.data.rows.length > 0) {
+      toast.success("BOM saved", {
+        action: {
+          label: "Create quotation",
+          onClick: () => router.push(`/quotations/new?funnelId=${funnelId}`),
+        },
+      })
     } else {
       toast.success("BOM saved")
     }
@@ -512,6 +525,15 @@ export function FunnelProductsPanel({
               <Plus className="size-4" />
               Custom item
             </Button>
+            {(approvedQuoteNumbers?.length ?? 0) > 0 ? (
+              <Badge
+                variant="outline"
+                data-bom-supersede-badge
+                className="border-warning/40 bg-warning/10 text-warning"
+              >
+                Supersedes {approvedQuoteNumbers.join(", ")} → new Draft
+              </Badge>
+            ) : null}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -667,14 +689,7 @@ export function FunnelProductsPanel({
       {/* Main BOM content */}
       {activeRows.length === 0 ? (
         <div className="grid justify-items-center gap-3 rounded-lg border border-dashed px-4 py-8 text-center">
-          <div className="grid gap-1">
-            <p className="text-sm font-medium text-foreground">
-              No products in this BOM yet.
-            </p>
-            <p className="text-xs text-muted-foreground">
-              Add products here to build quotations and calculate deal totals.
-            </p>
-          </div>
+          <p className="text-sm font-medium text-foreground">No BOM items yet</p>
           {canEdit ? (
             <div className="flex flex-wrap items-center justify-center gap-2">
               <Button

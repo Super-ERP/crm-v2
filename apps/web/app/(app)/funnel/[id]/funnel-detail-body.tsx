@@ -611,6 +611,27 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     activeReadinessStage?.requiredFields,
     gate
   )
+  const hasAnyQuotation = quotations.some((q) => !q.deletedAt)
+  const approvedQuoteNumbers = quotations
+    .filter((q) => !q.deletedAt && q.status === "approved" && q.bomSupersededAt === null)
+    .map((q) => q.quoteNumber)
+  const actionableQuote =
+    quotations.find((q) => !q.deletedAt && (q.status === "pending_approval" || q.status === "draft")) ??
+    null
+  const quoteChipLabel =
+    actionableQuote?.status === "pending_approval"
+      ? `Approve ${actionableQuote.quoteNumber}`
+      : actionableQuote?.status === "draft"
+        ? `Submit ${actionableQuote.quoteNumber}`
+        : products.length === 0
+          ? "Add BOM first"
+          : "Create quotation"
+  const quoteChipTitle = actionableQuote
+    ? `Open ${actionableQuote.quoteNumber}`
+    : products.length > 0 && canCreateQuote
+      ? "Create a quotation from this Funnel's BOM"
+      : "Jump to BOM tab"
+
   const missingRequirements = stageRequirements.filter((req) => !req.ok)
   const missingFieldRequirements = missingRequirements.filter(
     (req) => req.key !== "quote"
@@ -1598,8 +1619,14 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                           type="button"
                           onClick={() => {
                             if (req.key === "quote") {
-                              setTab("quotations")
-                              tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+                              if (actionableQuote) {
+                                router.push(`/quotations/${actionableQuote.id}`)
+                              } else if (products.length > 0 && canCreateQuote) {
+                                router.push(`/quotations/new?funnelId=${funnelId}`)
+                              } else {
+                                setTab("products")
+                                tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+                              }
                             } else if (req.key === "expectedInvoice" && milestones.length > 0) {
                               setTab("milestones")
                               tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
@@ -1610,12 +1637,12 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                           className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-warning/40 bg-warning/10 px-2 py-1 text-xs font-medium text-warning transition-colors hover:bg-warning/20"
                           title={
                             req.key === "quote"
-                              ? "Jump to Quotations tab"
+                              ? quoteChipTitle
                               : "Click to complete this field"
                           }
                         >
                           <CircleAlert className="size-3.5 shrink-0" />
-                          {req.label}
+                          {req.key === "quote" ? quoteChipLabel : req.label}
                         </button>
                       )
                     )}
@@ -1692,16 +1719,23 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   pageSize={5}
                   toolbar={
                     canCreateQuote ? (
-                      <Button
-                        size="sm"
-                        nativeButton={false}
-                        render={
-                          <Link href={`/quotations/new?funnelId=${funnelId}`} />
-                        }
-                      >
-                        <Plus className="size-4" />
-                        Add quotation
-                      </Button>
+                      products.length === 0 ? (
+                        <Button size="sm" disabled title="Add BOM items first">
+                          <Plus className="size-4" />
+                          Add quotation
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          nativeButton={false}
+                          render={
+                            <Link href={`/quotations/new?funnelId=${funnelId}`} />
+                          }
+                        >
+                          <Plus className="size-4" />
+                          Add quotation
+                        </Button>
+                      )
                     ) : undefined
                   }
                 />
@@ -1715,6 +1749,9 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   links={props.links}
                   currency={currency}
                   canEdit={(props.canManageDealScope ?? props.canEdit) && status !== "lost"}
+                  hasAnyQuotation={hasAnyQuotation}
+                  canCreateQuote={canCreateQuote}
+                  approvedQuoteNumbers={approvedQuoteNumbers}
                   catalogProducts={props.catalogProducts ?? []}
                   catalogTotal={props.catalogTotal}
                   productCategories={props.productCategories}

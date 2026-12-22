@@ -278,4 +278,20 @@ describe("FunnelProductsPanel direct UX", () => {
     expect(readHtml).toContain(">Coaching<")
     expect(readHtml).not.toContain("Hardware")
   })
+
+  it("shows supersede warning badge in edit mode only when approvedQuoteNumbers is non-empty", () => {
+    const withApproved = renderPanel([makeRow()], {
+      initialEditing: true,
+      approvedQuoteNumbers: ["Q-0011"],
+    })
+    expect(withApproved).toContain("data-bom-supersede-badge")
+    expect(withApproved).toContain("Supersedes Q-0011 → new Draft")
+
+    const withoutApproved = renderPanel([makeRow()], {
+      initialEditing: true,
+      approvedQuoteNumbers: [],
+    })
+    expect(withoutApproved).not.toContain("data-bom-supersede-badge")
+    expect(withoutApproved).not.toContain("Supersedes ")
+  })
 })

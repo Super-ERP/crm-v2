@@ -6,6 +6,7 @@ import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
 import { toast } from "sonner"
 
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { QuotationBomSelector } from "@/components/quotation-bom-selector"
 import { showActionError } from "@/lib/show-action-error"
@@ -153,7 +154,7 @@ export function QuotationCreateForm({
   const fixedOpportunity = !!funnelId
   const [busy, setBusy] = React.useState(false)
   const [draftReady, setDraftReady] = React.useState(false)
-  const [draftStatus, setDraftStatus] = React.useState("")
+  const [hasRestoredDraft, setHasRestoredDraft] = React.useState(false)
   const draftKey = `crm:quotation-create:draft:${draftNamespace}:${funnelId ?? defaultOpportunityId ?? "new"}`
 
   const defaultTaxId =
@@ -190,13 +191,13 @@ export function QuotationCreateForm({
         const parsed: unknown = JSON.parse(rawDraft)
         if (isFormDraft(parsed)) {
           form.reset(parsed)
-          setDraftStatus("Unsaved quotation progress restored from this tab.")
+          setHasRestoredDraft(true)
         } else {
           window.sessionStorage.removeItem(draftKey)
         }
       }
     } catch {
-      setDraftStatus("This tab could not restore saved quotation progress.")
+      // Session storage may be unavailable in restricted tabs.
     }
     setDraftReady(true)
   }, [draftKey, form])
@@ -206,9 +207,8 @@ export function QuotationCreateForm({
     const subscription = form.watch((values) => {
       try {
         window.sessionStorage.setItem(draftKey, JSON.stringify(values))
-        setDraftStatus("Progress is saved in this tab as you work.")
       } catch {
-        setDraftStatus("Progress could not be saved in this tab.")
+        // Ignore storage quota or privacy-mode errors while editing.
       }
     })
     return () => subscription.unsubscribe()
@@ -353,7 +353,7 @@ export function QuotationCreateForm({
     } catch {
       // A saved browser draft is optional; quote creation has already succeeded.
     }
-    setDraftStatus("")
+    setHasRestoredDraft(false)
     toast.success("Quotation created")
     onCreated?.(res.data)
   }
@@ -409,36 +409,12 @@ export function QuotationCreateForm({
             />
           ) : null}
 
-          <FormField
-            control={form.control}
-            name="currency"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel required>Currency</FormLabel>
-                <Select
-                  value={field.value}
-                  onValueChange={field.onChange}
-                  disabled
-                  items={currencies.map((value) => ({ value, label: value }))}
-                >
-                  <FormControl>
-                    <SelectTrigger width="full">
-                      <SelectValue placeholder="Pick a currency…" />
-                    </SelectTrigger>
-                  </FormControl>
-                  <SelectContent>
-                    {currencies.map((value) => (
-                      <SelectItem key={value} value={value}>
-                        {value}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-muted-foreground">Inherited from the Funnel&apos;s BOM.</p>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
+          <div className={fixedOpportunity ? "flex items-center gap-2 sm:col-span-2" : "flex items-center gap-2 sm:self-end sm:pb-1.5"}>
+            <span className="text-sm font-medium text-muted-foreground">Currency</span>
+            <Badge variant="secondary" className="h-6 px-2.5 font-mono text-xs font-medium">
+              {displayCurrency || "—"}
+            </Badge>
+          </div>
 
           {hasSubaccounts ? (
             <FormField
@@ -456,7 +432,6 @@ export function QuotationCreateForm({
                       placeholder="Select client / billing account…"
                     />
                   </FormControl>
-                  <p className="text-xs text-muted-foreground">Pick the parent or specific subaccount this quotation bills to (updates quotation code when billed to a subaccount).</p>
                   <FormMessage />
                 </FormItem>
               )}
@@ -465,10 +440,7 @@ export function QuotationCreateForm({
 
           <details className="rounded-md border px-4 py-3 sm:col-span-2">
             <summary className="cursor-pointer font-medium marker:text-muted-foreground">
-              Optional quotation settings
-              <span className="mt-1 block text-xs font-normal text-muted-foreground">
-                Defaults are applied. Open to change tax, validity, contact, or customer terms.
-              </span>
+              Optional settings
             </summary>
             <div className="grid gap-4 pt-4 sm:grid-cols-2">
           <FormField
@@ -582,7 +554,6 @@ export function QuotationCreateForm({
                           placeholder="Select billing account…"
                         />
                       </FormControl>
-                      <p className="text-xs text-muted-foreground">Select the reseller when they receive and pay this quotation. The funnel stays under the end user.</p>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -708,14 +679,18 @@ export function QuotationCreateForm({
                 label="Subtotal (excl. tax)"
                 value={formatMoney(totals.subtotal, displayCurrency)}
               />
-              <Row
-                label="Discount"
-                value={formatMoney(totals.discountTotal, displayCurrency)}
-              />
-              <Row
-                label="Net total (excl. tax)"
-                value={formatMoney(totals.subtotal - totals.discountTotal, displayCurrency)}
-              />
+              {totals.discountTotal > 0 ? (
+                <>
+                  <Row
+                    label="Discount"
+                    value={formatMoney(totals.discountTotal, displayCurrency)}
+                  />
+                  <Row
+                    label="Net total (excl. tax)"
+                    value={formatMoney(totals.subtotal - totals.discountTotal, displayCurrency)}
+                  />
+                </>
+              ) : null}
               <Row
                 label={`Tax (${Number(
                   ratePercent
@@ -729,10 +704,7 @@ export function QuotationCreateForm({
                   {formatMoney(totals.total, displayCurrency)}
                 </span>
               </div>
-              <p className="text-xs text-muted-foreground" role="status">
-                {draftStatus || "Your unfinished progress is saved in this tab."}
-              </p>
-              {draftStatus ? (
+              {hasRestoredDraft ? (
                 <Button
                   type="button"
                   variant="ghost"
@@ -745,10 +717,10 @@ export function QuotationCreateForm({
                     } catch {
                       // Resetting the form remains available when storage is blocked.
                     }
-                    setDraftStatus("Saved progress cleared.")
+                    setHasRestoredDraft(false)
                   }}
                 >
-                  Clear saved progress
+                  Reset draft
                 </Button>
               ) : null}
             </CardContent>

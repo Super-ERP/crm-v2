@@ -327,16 +327,23 @@ export default async function OpportunityDetailPage({
               <CloneFunnelDialog sourceFunnelId={opp.id} sourceFunnelName={opp.name} />
             ) : null}
             {canCreateQuote ? (
-              <Button
-                variant="outline"
-                nativeButton={false}
-                render={
-                  <Link href={`/quotations/new?funnelId=${opp.id}`} />
-                }
-              >
-                <FileTextIcon />
-                New quotation
-              </Button>
+              relatedProducts.length === 0 ? (
+                <Button variant="outline" disabled title="Add BOM items first">
+                  <FileTextIcon />
+                  New quotation
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  nativeButton={false}
+                  render={
+                    <Link href={`/quotations/new?funnelId=${opp.id}`} />
+                  }
+                >
+                  <FileTextIcon />
+                  New quotation
+                </Button>
+              )
             ) : null}
             {canCreateProject ? (
               <Button

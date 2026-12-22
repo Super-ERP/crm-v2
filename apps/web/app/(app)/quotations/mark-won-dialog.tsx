@@ -436,18 +436,39 @@ export function MarkWonDialog({
   )
 }
 
-export function UndoWonDialog({ quotationId, quoteNumber }: { quotationId: string; quoteNumber: string }) {
+export function UndoWonDialog({
+  quotationId,
+  quoteNumber,
+  open: controlledOpen,
+  onOpenChange: onOpenChangeProp,
+  hideTrigger = false,
+}: {
+  quotationId: string
+  quoteNumber: string
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  hideTrigger?: boolean
+}) {
   const router = useRouter()
-  const [open, setOpen] = React.useState(false)
+  const [internalOpen, setInternalOpen] = React.useState(false)
+  const isControlled = controlledOpen !== undefined
+  const open = isControlled ? controlledOpen : internalOpen
   const [reason, setReason] = React.useState("")
   const [busy, setBusy] = React.useState(false)
+
+  function handleOpenChange(next: boolean) {
+    if (busy) return
+    if (!isControlled) setInternalOpen(next)
+    onOpenChangeProp?.(next)
+  }
 
   async function submit() {
     setBusy(true)
     try {
       const res = await undoQuotationWonAction(quotationId, reason)
       if (!res.ok) return showActionError(res)
-      setOpen(false)
+      if (!isControlled) setInternalOpen(false)
+      onOpenChangeProp?.(false)
       toast.success(`Won undone on ${quoteNumber}`, {
         description: `Status is now ${res.data.status.replace("_", " ")}.${res.data.funnelReopened ? " The Funnel is back at 4a." : ""}`,
       })
@@ -460,8 +481,8 @@ export function UndoWonDialog({ quotationId, quoteNumber }: { quotationId: strin
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button variant="outline">Undo Won</Button>} />
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      {!hideTrigger ? <DialogTrigger render={<Button variant="outline">Undo Won</Button>} /> : null}
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Undo Won on {quoteNumber}?</DialogTitle>
@@ -474,7 +495,7 @@ export function UndoWonDialog({ quotationId, quoteNumber }: { quotationId: strin
           <Textarea id="undo-won-reason" value={reason} maxLength={2000} onChange={(event) => setReason(event.target.value)} />
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>Cancel</Button>
+          <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={busy}>Cancel</Button>
           <Button variant="destructive" onClick={submit} disabled={busy || !reason.trim()}>{busy ? "Undoing…" : "Undo Won"}</Button>
         </DialogFooter>
       </DialogContent>
