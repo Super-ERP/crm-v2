@@ -67,7 +67,7 @@ export function InlineApprovalBar({
   return (
     <RecordApprovalBanner
       tone="warning"
-      icon={<ClockIcon className="size-4 text-warning" />}
+      icon={<ClockIcon className="size-3.5 text-warning" aria-hidden />}
       title={
         <>
           <span className="font-medium">Pending approval:</span>{" "}
@@ -125,7 +125,7 @@ export function InlineApprovalBar({
       }
       footer={
         canDecide && rejecting ? (
-          <div className="flex flex-wrap items-center gap-2 border-t border-warning/20 pt-2.5">
+          <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2.5">
             <Input
               value={rejectNote}
               onChange={(e) => setRejectNote(e.target.value)}

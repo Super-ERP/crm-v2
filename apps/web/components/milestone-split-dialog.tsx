@@ -107,6 +107,10 @@ function SplitForm({
   const sum = parts.reduce((n, p) => n + (Number(p.amount) || 0), 0)
   const remaining = targetAmount - sum
   const matches = Math.round(remaining * 100) === 0
+  const targetCents = Math.round(targetAmount * 100)
+  const allocatedCents = Math.round(sum * 100)
+  const fillPct = targetCents > 0 ? Math.min(100, Math.max(0, Math.round((allocatedCents / targetCents) * 100))) : 0
+  const isOver = Math.round(remaining * 100) < 0
 
   function updatePart(i: number, patch: Partial<Part>) {
     setParts((prev) => prev.map((p, idx) => (idx === i ? { ...p, ...patch } : p)))
@@ -215,16 +219,44 @@ function SplitForm({
           <Plus className="size-4" />
           Add part
         </Button>
-        <div
-          className={cn(
-            "flex items-center justify-between rounded-md border px-3 py-2 text-sm tabular-nums",
-            matches
-              ? "border-success/30 text-success"
-              : "border-warning/30 text-warning"
-          )}
-        >
-          <span>Remaining</span>
-          <span className="font-semibold">{formatMoney(remaining, currency)}</span>
+        <div data-split-diff-meter className="grid gap-1.5 pt-1">
+          <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
+            <div className="flex items-center gap-2 text-muted-foreground">
+              <span
+                className={cn(
+                  "size-1.5 shrink-0 rounded-full",
+                  matches ? "bg-success" : isOver ? "bg-destructive" : "bg-warning"
+                )}
+                aria-hidden
+              />
+              <span>Split</span>
+              <span className="font-medium text-foreground">
+                {formatMoney(sum, currency)}
+              </span>
+              <span>/ {formatMoney(targetAmount, currency)}</span>
+            </div>
+            <span
+              className={cn(
+                "font-medium",
+                matches ? "text-success" : isOver ? "text-destructive" : "text-warning"
+              )}
+            >
+              {matches
+                ? "Matched"
+                : isOver
+                  ? `${formatMoney(Math.abs(remaining), currency)} over`
+                  : `${formatMoney(remaining, currency)} remaining`}
+            </span>
+          </div>
+          <div className="h-1 w-full overflow-hidden rounded-full bg-muted" aria-hidden>
+            <div
+              className={cn(
+                "h-full transition-[width] duration-200",
+                matches ? "bg-success" : isOver ? "bg-destructive/80" : "bg-warning/75"
+              )}
+              style={{ width: `${fillPct}%` }}
+            />
+          </div>
         </div>
       </form>
       <DialogFooter>

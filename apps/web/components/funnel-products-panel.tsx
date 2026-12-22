@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
   Select,
   SelectContent,
@@ -550,13 +551,42 @@ export function FunnelProductsPanel({
               Custom item
             </Button>
             {(approvedQuoteNumbers?.length ?? 0) > 0 ? (
-              <Badge
-                variant="outline"
-                data-bom-supersede-badge
-                className="border-warning/40 bg-warning/10 text-warning"
-              >
-                Supersedes {approvedQuoteNumbers.join(", ")} → new Draft
-              </Badge>
+              <Popover>
+                <PopoverTrigger
+                  render={
+                    <button
+                      type="button"
+                      data-bom-supersede-badge
+                      className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border bg-secondary/70 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary"
+                    >
+                      <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />
+                      Supersedes {approvedQuoteNumbers.join(", ")} → new Draft
+                    </button>
+                  }
+                />
+                <PopoverContent align="start" className="w-72 p-3 text-xs text-muted-foreground">
+                  Saving BOM changes creates a fresh Draft quotation while leaving existing approved quotations unchanged.
+                </PopoverContent>
+              </Popover>
+            ) : null}
+            {hasWonQuotation ? (
+              <Popover>
+                <PopoverTrigger
+                  render={
+                    <button
+                      type="button"
+                      data-bom-won-scope-hint
+                      className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border bg-secondary/70 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary"
+                    >
+                      <span className="size-1.5 shrink-0 rounded-full bg-info" aria-hidden />
+                      New scope → Draft
+                    </button>
+                  }
+                />
+                <PopoverContent align="start" className="w-72 p-3 text-xs text-muted-foreground">
+                  Adding a new line item automatically creates a separate Draft quotation for the new scope without changing existing Won quotes or invoiced milestones.
+                </PopoverContent>
+              </Popover>
             ) : null}
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -584,11 +614,6 @@ export function FunnelProductsPanel({
               {saving ? "Saving…" : "Save list"}
             </Button>
           </div>
-          {hasWonQuotation ? (
-            <p className="w-full text-xs text-muted-foreground">
-              Adding a new line item automatically creates a separate Draft quotation for the new scope without changing existing Won quotes or invoiced milestones.
-            </p>
-          ) : null}
         </div>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-2">

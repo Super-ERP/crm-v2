@@ -207,15 +207,19 @@ export function ReassignOpportunityAccountDialog({
                       emptyMessage="No eligible accounts found."
                     />
                     {selectedTarget?.accountType === "reseller" ? (
-                      <p className="text-xs text-amber-700 dark:text-amber-400">
-                        This account is marked Reseller + Client/Prospect. Confirm it is the true End User here.
+                      <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                        <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />
+                        <span>Marked as Reseller + Client/Prospect — confirm this is the true End User.</span>
                       </p>
                     ) : null}
                   </div>
 
                   {impact.currentAccountInactive ? (
-                    <p className="text-xs text-muted-foreground rounded-md border bg-muted/20 px-3 py-2">
-                      <strong>{impact.currentAccountName}</strong> is archived/deleted, so existing quotation Bill To links cannot reference it and will remain unchanged.
+                    <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                      <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-muted-foreground/50" aria-hidden />
+                      <span>
+                        <strong className="font-medium text-foreground">{impact.currentAccountName}</strong> is archived/deleted, so existing quotation Bill To links cannot reference it and will remain unchanged.
+                      </span>
                     </p>
                   ) : impact.quotesMissingBillToCount > 0 ? (
                     <label className="flex items-start gap-2.5 text-sm leading-snug cursor-pointer">
@@ -229,19 +233,23 @@ export function ReassignOpportunityAccountDialog({
                       </span>
                     </label>
                   ) : impact.currentAccountIsReseller && impact.quotationCount > 0 ? (
-                    <p className="text-xs text-muted-foreground rounded-md border bg-muted/20 px-3 py-2">
-                      All {impact.quotationCount} existing live quotation(s) already keep <strong>{impact.currentAccountName}</strong> (or an explicit Bill To) and retain their quotation numbers and sent PDFs unchanged.
+                    <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                      <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-muted-foreground/50" aria-hidden />
+                      <span>
+                        All {impact.quotationCount} existing live quotation(s) already keep <strong className="font-medium text-foreground">{impact.currentAccountName}</strong> (or an explicit Bill To) and retain their quotation numbers and sent PDFs unchanged.
+                      </span>
                     </p>
                   ) : null}
 
                   {impact.requiresProjectCodeAck ? (
-                    <label className="flex items-start gap-2.5 rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-900 dark:text-amber-200 leading-snug cursor-pointer">
+                    <label className="flex items-start gap-2.5 border-t pt-3 text-xs leading-snug text-foreground cursor-pointer">
                       <Checkbox
                         checked={ackProjectCode}
                         onCheckedChange={(v) => setAckProjectCode(Boolean(v))}
                         className="mt-0.5"
                       />
                       <span>
+                        <span className="mr-1.5 inline-block size-1.5 rounded-full bg-warning align-middle" aria-hidden />
                         Existing Project Code ({impact.projectCodes.join(", ")}) embeds the previous account code and will be preserved unless explicitly renamed separately.
                       </span>
                     </label>

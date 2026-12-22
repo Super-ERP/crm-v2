@@ -4,7 +4,14 @@ import { StatusCallout } from "@/components/status-callout"
 import type { StatusTone } from "@/components/status-badge"
 import { cn } from "@/lib/utils"
 
-/** Shared banner for pending approvals, reversal requests, and rejection notices. */
+const DOT_CLASSES: Record<Exclude<StatusTone, "danger">, string> = {
+  warning: "bg-warning",
+  info: "bg-info",
+  success: "bg-success",
+  neutral: "bg-muted-foreground",
+}
+
+/** Shared strip for pending approvals, reversal requests, and rejection notices. */
 export function RecordApprovalBanner({
   tone = "warning",
   icon,
@@ -28,11 +35,18 @@ export function RecordApprovalBanner({
   linkLabel?: string
   footer?: React.ReactNode
 }) {
-  return (
-    <StatusCallout tone={tone} className={cn("grid gap-2.5 p-3.5", className)} {...props}>
+  const inner = (
+    <>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-2.5">
-          {icon ? <span className="mt-0.5 shrink-0">{icon}</span> : null}
+          {icon ? (
+            <span className="mt-0.5 shrink-0">{icon}</span>
+          ) : tone !== "danger" ? (
+            <span
+              className={cn("mt-1.5 size-2 shrink-0 rounded-full", DOT_CLASSES[tone])}
+              aria-hidden
+            />
+          ) : null}
           <div className="min-w-0 space-y-1">
             <div className="text-sm leading-snug">{title}</div>
             {description ? (
@@ -58,6 +72,27 @@ export function RecordApprovalBanner({
         ) : null}
       </div>
       {footer}
-    </StatusCallout>
+    </>
+  )
+
+  if (tone === "danger") {
+    return (
+      <StatusCallout tone="danger" className={cn("grid gap-2.5 p-3.5", className)} {...props}>
+        {inner}
+      </StatusCallout>
+    )
+  }
+
+  return (
+    <div
+      role="status"
+      className={cn(
+        "grid gap-2.5 rounded-lg border border-border bg-card/80 px-3.5 py-2.5 text-sm",
+        className
+      )}
+      {...props}
+    >
+      {inner}
+    </div>
   )
 }

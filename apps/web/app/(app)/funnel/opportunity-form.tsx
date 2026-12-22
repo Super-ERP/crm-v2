@@ -303,8 +303,9 @@ export function OpportunityForm({
                       </FormDescription>
                     )}
                     {!opportunityId && selectedAccount?.accountType === "reseller" ? (
-                      <p className="text-xs text-amber-700 dark:text-amber-400">
-                        This account is marked {accountKindLabel(selectedAccount)}. Confirm they are the true End User here — for channel deals, pick the End User customer instead.
+                      <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                        <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />
+                        <span>Marked {accountKindLabel(selectedAccount)} — confirm they are the true End User (for channel deals, pick the End User customer instead).</span>
                       </p>
                     ) : null}
                     <FormMessage />

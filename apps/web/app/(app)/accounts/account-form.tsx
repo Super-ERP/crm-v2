@@ -335,22 +335,21 @@ function AccountFormInner({
                       />
                     </FormControl>
                     {similar.length > 0 ? (
-                      <p className="text-xs text-warning">
-                        Similar account{similar.length > 1 ? "s" : ""} already
-                        exist{similar.length > 1 ? "" : "s"}:{" "}
+                      <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
+                        <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />
+                        <span>Similar:</span>
                         {similar.map((s, i) => (
                           <React.Fragment key={s.id}>
-                            {i > 0 ? ", " : ""}
+                            {i > 0 ? <span>·</span> : null}
                             <Link
                               href={`/accounts/${s.id}`}
-                              className="underline underline-offset-2"
+                              className="text-foreground underline underline-offset-2 hover:text-primary"
                               target="_blank"
                             >
                               {s.name}
                             </Link>
                           </React.Fragment>
-                        ))}{" "}
-                        — double-check before creating a duplicate.
+                        ))}
                       </p>
                     ) : null}
                     <FormMessage />

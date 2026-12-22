@@ -546,7 +546,7 @@ export function AccountDetailBody(props: AccountDetailData) {
             { kind: "funnel", label: "Funnels", count: pipelines.length, onSelect: () => changeTab("pipelines") },
             { kind: "quotation", label: "Quotations", count: quotations.length, onSelect: () => changeTab("quotations") },
             { kind: "account", label: "Child accounts", count: childAccounts.length, onSelect: () => changeTab("children") },
-            ...sourceLeads.map((lead) => ({ kind: "lead" as const, label: `Lead: ${lead.name}`, href: `/leads/${lead.id}` })),
+            ...sourceLeads.map((lead) => ({ kind: "lead" as const, label: lead.name, meta: "Lead", href: `/leads/${lead.id}` })),
           ]}
         />
       </DetailAside>

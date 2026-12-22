@@ -173,10 +173,10 @@ export function PaymentMilestoneDetailBody({
         <RelatedCard
           items={[
             ...(milestone.funnelId
-              ? [{ kind: "funnel" as const, label: milestone.funnelName || "Funnel", href: `/funnel/${milestone.funnelId}?tab=milestones` }]
+              ? [{ kind: "funnel" as const, label: milestone.funnelName || "Funnel", meta: "Funnel", href: `/funnel/${milestone.funnelId}?tab=milestones` }]
               : []),
             ...(canViewQuote && milestone.quotationId
-              ? [{ kind: "quotation" as const, label: milestone.quoteNumber || "Quotation", href: `/quotations/${milestone.quotationId}?tab=milestones` }]
+              ? [{ kind: "quotation" as const, label: milestone.quoteNumber || "Quotation", meta: "Quotation", href: `/quotations/${milestone.quotationId}?tab=milestones` }]
               : []),
           ]}
         />

@@ -52,6 +52,7 @@ import { useAppQuery } from "@/hooks/use-app-query"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
   matchesGlobalSearch,
   matchesFilter,
@@ -946,10 +947,39 @@ export function DataTable<TData, TValue>({
       </div>
 
       {advancedEnabled&&effectiveFilters.tree.children.length>0?<div aria-label="Active filters" className="flex min-w-0 flex-wrap items-center gap-2 text-sm"><span className="text-muted-foreground">{effectiveFilters.tree.logic==='and'?'Match all:':'Match any:'}</span>{effectiveFilters.tree.children.map(node=><div key={node.id} className="flex max-w-full min-w-0 items-center rounded-md border bg-muted/30 pr-1"><AdvancedFilterEditor fields={filterFields} value={effectiveFilters.tree} timezone={businessTimezone} title={describeFilter(node,filterFields)} onApply={tree=>{setColumnFilters(current=>current.filter(filter=>!fieldDefinitions.some(field=>field.id===filter.id)));setFilterTree(tree);setFilterError('');setPagination(current=>({...current,pageIndex:0}))}}/><Button size="icon-sm" variant="ghost" aria-label={`Remove ${describeFilter(node,filterFields)}`} onClick={()=>{setColumnFilters(current=>current.filter(filter=>!fieldDefinitions.some(field=>field.id===filter.id)));setFilterTree(removeFilterNode(effectiveFilters.tree,node.id));setPagination(current=>({...current,pageIndex:0}))}}><X className="size-3.5"/></Button></div>)}</div>:null}
-      {JSON.stringify(filterTree).length>4000?<p role="status" className="text-xs text-muted-foreground">These filters are too large for a shareable link. Save them as a view to reuse them.</p>:null}
+      {JSON.stringify(filterTree).length>4000||initial.layoutError?(
+        <div className="flex flex-wrap items-center gap-2">
+          {initial.layoutError?(
+            <div role="alert" data-table-layout-hint className="inline-flex h-7 items-center gap-2 rounded-full border border-border bg-secondary/60 px-2.5 text-xs text-foreground">
+              <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />
+              <span>Saved layout invalid</span>
+              <button type="button" onClick={resetColumnLayout} className="font-medium text-primary hover:underline">Reset layout</button>
+            </div>
+          ):null}
+          {JSON.stringify(filterTree).length>4000?(
+            <Popover>
+              <PopoverTrigger
+                render={
+                  <button
+                    type="button"
+                    role="status"
+                    data-table-filter-url-hint
+                    className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-secondary/60 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary"
+                  >
+                    <span className="size-1.5 shrink-0 rounded-full bg-info" aria-hidden />
+                    Filters not in URL
+                  </button>
+                }
+              />
+              <PopoverContent align="start" className="w-72 p-3 text-xs text-muted-foreground">
+                These filters exceed shareable link size — save them as a view to reuse them.
+              </PopoverContent>
+            </Popover>
+          ):null}
+        </div>
+      ):null}
       {effectiveFilters.error?<StatusCallout role="alert" tone="danger">{effectiveFilters.error}</StatusCallout>:null}
       {filterError?<StatusCallout role="alert" tone="danger">{filterError}. Edit or clear the filters to continue.</StatusCallout>:null}
-      {initial.layoutError?<StatusCallout role="alert" tone="warning">The saved column layout is invalid. Reset the column layout to continue.</StatusCallout>:null}
       {!clientRelationsReady?<p role="status" className="text-sm text-muted-foreground">Loading related fields…</p>:null}
       {clientRelationError?<StatusCallout role="alert" tone="danger">{clientRelationError}</StatusCallout>:null}
       {serverError ? (

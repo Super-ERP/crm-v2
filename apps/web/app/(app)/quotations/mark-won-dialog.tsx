@@ -718,12 +718,17 @@ export function MarkWonFlow({
           </div>
 
           {nonBlockerChecks.length > 0 ? (
-            <ul className="grid gap-1.5">
+            <ul className="grid gap-1.5 border-t pt-3">
               {nonBlockerChecks.map((check, idx) => (
-                <li key={`${check.code}-${idx}`}>
-                  <StatusCallout tone={CHECK_TONE[check.level]} className="py-2 text-xs">
-                    {check.message}
-                  </StatusCallout>
+                <li key={`${check.code}-${idx}`} className="flex items-start gap-2 text-xs text-muted-foreground">
+                  <span
+                    className={cn(
+                      "mt-1.5 size-1.5 shrink-0 rounded-full",
+                      check.level === "warning" ? "bg-warning" : check.level === "info" ? "bg-info" : "bg-destructive"
+                    )}
+                    aria-hidden
+                  />
+                  <span>{check.message}</span>
                 </li>
               ))}
             </ul>
@@ -741,13 +746,17 @@ export function MarkWonFlow({
             />
           </div>
 
-          <div className="grid gap-1.5 rounded-lg border bg-muted/40 p-3">
-            <p className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-              <CheckCircle2 className="size-3.5 text-primary" aria-hidden />
-              What happens next
+          <div className="grid gap-1.5 border-t pt-3">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+              When you mark as Won
             </p>
-            <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
-              {wonEffects(preflight).map((line) => <li key={line}>{line}</li>)}
+            <ul className="grid gap-1 text-xs text-muted-foreground">
+              {wonEffects(preflight).map((line) => (
+                <li key={line} className="flex items-start gap-2">
+                  <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                  <span>{line}</span>
+                </li>
+              ))}
             </ul>
           </div>
 

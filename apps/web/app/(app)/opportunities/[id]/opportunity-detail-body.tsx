@@ -376,7 +376,7 @@ export function OpportunityDetailBody({
             { kind: "funnel", label: "Funnels", count: detail.funnels.length, onSelect: () => setTab("funnels") },
             { kind: "quotation", label: "Quotations", count: detail.quotations.length, onSelect: () => setTab("quotations") },
             { kind: "product", label: "Products", count: detail.products.length, onSelect: () => setTab("products") },
-            ...sourceLeads.map((lead) => ({ kind: "lead" as const, label: `Lead: ${lead.name}`, href: `/leads/${lead.id}` })),
+            ...sourceLeads.map((lead) => ({ kind: "lead" as const, label: lead.name, meta: "Lead", href: `/leads/${lead.id}` })),
           ]}
         />
       </DetailAside>

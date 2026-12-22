@@ -8,6 +8,7 @@ import { eq } from "drizzle-orm"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { AppSidebar } from "@/components/app-sidebar"
 import { StatusCallout } from "@/components/status-callout"
+import { DemoAmbientHint } from "@/components/demo-ambient-hint"
 import { CreateFirstEntity } from "@/components/create-entity-dialog"
 import { HeaderActionsProvider } from "@/components/command-palette"
 import Link from "next/link"
@@ -119,11 +120,7 @@ export default async function AppLayout({
         modules={modules}
       />
       <SidebarInset id="main-content">
-        {process.env.DEMO_MODE === "true" ? (
-          <StatusCallout tone="info" className="rounded-none border-x-0 border-t-0 px-4 py-2 text-center text-xs font-medium">
-            Interactive demo · All companies, people and transactions are fictional.
-          </StatusCallout>
-        ) : null}
+        {process.env.DEMO_MODE === "true" ? <DemoAmbientHint /> : null}
         {showServiceBanner ? (
           <StatusCallout
             tone={deploymentAccess.mode === "maintenance" ? "warning" : "danger"}

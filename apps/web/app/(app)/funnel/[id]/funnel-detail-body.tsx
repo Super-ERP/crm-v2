@@ -1328,13 +1328,15 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   Procurement &amp; Commit
                 </span>
                 {!showProcurement ? (
-                  <span className="flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
+                  <span className="flex items-center gap-1.5 text-xs font-normal tabular-nums text-muted-foreground">
                     {hasMissingProcurement ? (
-                      <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning">
-                        Needed next
-                      </span>
+                      <span
+                        className="size-1.5 shrink-0 rounded-full bg-warning"
+                        title="Required for next stage"
+                        aria-label="Required for next stage"
+                      />
                     ) : null}
-                    {procurementFilledCount}/4 filled
+                    {procurementFilledCount}/4
                   </span>
                 ) : null}
               </button>
@@ -1442,13 +1444,15 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   Award &amp; Closing
                 </span>
                 {!showAward ? (
-                  <span className="flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
+                  <span className="flex items-center gap-1.5 text-xs font-normal tabular-nums text-muted-foreground">
                     {hasMissingAward ? (
-                      <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning">
-                        Needed next
-                      </span>
+                      <span
+                        className="size-1.5 shrink-0 rounded-full bg-warning"
+                        title="Required for next stage"
+                        aria-label="Required for next stage"
+                      />
                     ) : null}
-                    {awardFilledCount}/4 filled
+                    {awardFilledCount}/4
                   </span>
                 ) : null}
               </button>

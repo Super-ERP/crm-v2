@@ -12,7 +12,7 @@ import { toast } from "sonner"
 
 import { StagePathView, type PathNote, type PathStep } from "@/components/stage-path-view"
 
-import { StatusCallout } from "@/components/status-callout"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RecordApprovalBanner } from "@/components/record-approval-banner"
 import { canEditQuotationAtStatus, isQuotationLapsed, returnToDraftBlocker } from "@/lib/quotation-role-rules"
 import { useRecordTab } from "@/hooks/use-record-tab"
@@ -865,27 +865,78 @@ export function QuotationForm({
         />
       ) : null}
 
-      {bomOutdated ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-4 py-2.5 text-sm">
-          <span className="font-medium text-foreground">BOM updated</span>
-          {newerQuote ? (
-            <Link
-              href={`/quotations/${newerQuote.id}`}
-              className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
-            >
-              Open {newerQuote.quoteNumber}
-              <ArrowRight className="size-3.5" aria-hidden />
-            </Link>
+      {bomOutdated || showLapsedNotice || showReopenFirst ? (
+        <div data-quotation-status-hints className="flex flex-wrap items-center gap-2">
+          {bomOutdated ? (
+            <div className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-secondary/60 px-2.5 text-xs">
+              <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />
+              <span className="font-medium text-foreground">BOM updated</span>
+              {newerQuote ? (
+                <Link
+                  href={`/quotations/${newerQuote.id}`}
+                  className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline"
+                >
+                  Open {newerQuote.quoteNumber}
+                  <ArrowRight className="size-3" aria-hidden />
+                </Link>
+              ) : null}
+            </div>
+          ) : null}
+
+          {showLapsedNotice ? (
+            <Popover>
+              <PopoverTrigger
+                render={
+                  <button
+                    type="button"
+                    data-quotation-lapsed-hint
+                    className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-secondary/60 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary"
+                  >
+                    <span
+                      className={cn(
+                        "size-1.5 shrink-0 rounded-full",
+                        perms.canManageAny ? "bg-warning" : "bg-destructive"
+                      )}
+                      aria-hidden
+                    />
+                    Expired · {formatDate(quotation.validUntil)}
+                  </button>
+                }
+              />
+              <PopoverContent align="start" className="w-72 p-3 text-xs text-muted-foreground">
+                {perms.canManageAny
+                  ? "Marking as Won is recorded in the audit log."
+                  : isDraft
+                    ? "Update Valid until before sending or winning."
+                    : showReset
+                      ? "Return to Draft to extend Valid until."
+                      : "Create a revision to extend Valid until."}
+              </PopoverContent>
+            </Popover>
+          ) : null}
+
+          {showReopenFirst ? (
+            <Popover>
+              <PopoverTrigger
+                render={
+                  <button
+                    type="button"
+                    data-quotation-reopen-hint
+                    className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-secondary/60 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary"
+                  >
+                    <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />
+                    {funnelStatus === "lost" ? "Funnel Closed Lost" : "Funnel closed"}
+                  </button>
+                }
+              />
+              <PopoverContent align="start" className="w-72 p-3 text-xs text-muted-foreground">
+                {funnelStatus === "lost"
+                  ? "Clone the Funnel and duplicate this quotation into it."
+                  : "Reopen the Funnel before marking this quotation as Won."}
+              </PopoverContent>
+            </Popover>
           ) : null}
         </div>
-      ) : null}
-
-      {showLapsedNotice ? (
-        <StatusCallout tone={perms.canManageAny ? "warning" : "danger"}>
-          {perms.canManageAny
-            ? `Expired on ${formatDate(quotation.validUntil)}. Marking as Won is recorded in the audit log.`
-            : `Expired on ${formatDate(quotation.validUntil)}. ${isDraft ? "Update Valid until." : showReset ? "Return to Draft to extend Valid until." : "Create a revision to extend Valid until."}`}
-        </StatusCallout>
       ) : null}
 
       {pendingWonRequest ? (
@@ -920,14 +971,6 @@ export function QuotationForm({
             </>
           }
         />
-      ) : null}
-
-      {showReopenFirst ? (
-        <StatusCallout tone="warning">
-          {funnelStatus === "lost"
-            ? "Funnel is Closed Lost. Clone the Funnel and duplicate this quotation into it."
-            : "Reopen the Funnel before marking this quotation as Won."}
-        </StatusCallout>
       ) : null}
 
       <Tabs
@@ -1013,10 +1056,8 @@ export function QuotationForm({
                             ? [
                                 {
                                   kind: "funnel" as const,
-                                  label:
-                                    opportunityName && detail.container?.name === opportunityName
-                                      ? `Funnel: ${opportunityName}`
-                                      : opportunityName ?? "Funnel",
+                                  label: opportunityName ?? "Funnel",
+                                  meta: "Funnel",
                                   href: `/funnel/${quotation.funnelId}`,
                                 },
                               ]
@@ -1025,10 +1066,8 @@ export function QuotationForm({
                             ? [
                                 {
                                   kind: "opportunity" as const,
-                                  label:
-                                    detail.container.name === opportunityName
-                                      ? `Opportunity: ${detail.container.name}`
-                                      : detail.container.name,
+                                  label: detail.container.name,
+                                  meta: "Opportunity",
                                   href: `/opportunities/${detail.container.id}`,
                                 },
                               ]
@@ -1038,6 +1077,7 @@ export function QuotationForm({
                                 {
                                   kind: "account" as const,
                                   label: detail.accountName ?? "Account",
+                                  meta: "Account",
                                   href: `/accounts/${detail.accountId}`,
                                 },
                               ]
@@ -1046,7 +1086,8 @@ export function QuotationForm({
                             ? [
                                 {
                                   kind: "contact" as const,
-                                  label: `Attention: ${attentionContact.name}`,
+                                  label: attentionContact.name,
+                                  meta: "Attention",
                                   href: `/persons/${attentionContact.id}`,
                                 },
                               ]

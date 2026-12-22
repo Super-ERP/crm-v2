@@ -18,6 +18,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 
 import { Combobox } from "@/components/ui/combobox"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -343,9 +344,24 @@ export function ConvertForm({
                   searchPlaceholder="Search accounts…"
                   emptyMessage="No accounts found."
                 />
-                <p className="text-xs text-muted-foreground">
-                  Contact lives on this new subaccount; Opportunity &amp; Funnel anchor on the Parent Account. Sales Admin assigns the unique subaccount code and SSM (optional — inherits from parent if left blank).
-                </p>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  <span>Links under parent account</span>
+                  <Popover>
+                    <PopoverTrigger
+                      render={
+                        <button
+                          type="button"
+                          className="underline underline-offset-2 transition-colors hover:text-foreground"
+                        >
+                          How subaccount links work
+                        </button>
+                      }
+                    />
+                    <PopoverContent align="start" className="w-72 p-3 text-xs text-muted-foreground">
+                      Contact lives on this new subaccount; Opportunity &amp; Funnel anchor on the Parent Account. Sales Admin assigns the unique subaccount code and SSM (optional — inherits from parent if left blank).
+                    </PopoverContent>
+                  </Popover>
+                </div>
               </div>
             ) : null}
 
@@ -478,7 +494,35 @@ export function ConvertForm({
           ) : null}
       </LeadConversionSection>
 
-      <div className="flex items-center justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {missing.length > 0 && !submitting ? (
+          <Popover>
+            <PopoverTrigger
+              render={
+                <button
+                  type="button"
+                  role="status"
+                  data-convert-readiness-hint
+                  className="mr-auto inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-secondary/60 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary"
+                >
+                  <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />
+                  {missing.length} required
+                </button>
+              }
+            />
+            <PopoverContent align="start" className="grid w-64 gap-1.5 p-3 text-xs">
+              <p className="font-medium text-foreground">Missing to continue</p>
+              <ul className="grid gap-1 text-muted-foreground">
+                {missing.map((item) => (
+                  <li key={item} className="flex items-start gap-2">
+                    <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            </PopoverContent>
+          </Popover>
+        ) : null}
         <Button
           variant="outline"
           nativeButton={false}
@@ -490,11 +534,6 @@ export function ConvertForm({
           Review conversion
         </Button>
       </div>
-      {missing.length > 0 && !submitting ? (
-        <p className="text-right text-xs text-muted-foreground" role="status">
-          Required fields: {missing.join(" · ")}
-        </p>
-      ) : null}
 
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent>

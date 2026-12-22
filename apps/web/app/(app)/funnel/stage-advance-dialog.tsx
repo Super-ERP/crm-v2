@@ -669,12 +669,15 @@ export function StageAdvanceDialog({
 
         {approvalRequestId ? (
           <div className="grid gap-4">
-            <div className="rounded-md border bg-muted/40 p-3 text-sm">
-              Your request is pending approval. You can attach supporting documents below, or manage it from{" "}
-              <Link href={`/approvals?tab=mine&kind=stage&id=${approvalRequestId}`} className="font-medium underline">
-                Approvals
-              </Link>
-              .
+            <div className="flex items-start gap-2.5 text-sm text-muted-foreground" role="status">
+              <span className="mt-1.5 size-2 shrink-0 rounded-full bg-warning" aria-hidden />
+              <p>
+                <span className="font-medium text-foreground">Pending approval</span> — attach supporting documents below or track it in{" "}
+                <Link href={`/approvals?tab=mine&kind=stage&id=${approvalRequestId}`} className="font-medium text-foreground underline underline-offset-4">
+                  Approvals
+                </Link>
+                .
+              </p>
             </div>
             <div className="grid gap-2">
               <Label>Attachments</Label>
