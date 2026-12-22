@@ -151,7 +151,11 @@ describe("Detail page breadcrumb coverage", () => {
     expect(detailPages.length).toBeGreaterThanOrEqual(10)
 
     const missing: string[] = []
-    for (const file of detailPages) {
+    for (const file of [
+      ...detailPages,
+      path.resolve(process.cwd(), "app/(app)/project-codes/view/page.tsx"),
+      path.resolve(process.cwd(), "app/(app)/leads/[id]/convert/page.tsx"),
+    ]) {
       const source = fs.readFileSync(file, "utf8")
       const usesHeader = source.includes("RecordPageHeader")
       const delegatesToQuotationForm = source.includes("<QuotationForm")

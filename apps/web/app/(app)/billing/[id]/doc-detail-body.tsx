@@ -109,8 +109,8 @@ export function DocDetailBody({
       {/* Left: facts + actions */}
       <DetailAside>
         <Card>
-          <DetailCardHeader kind="document" eyebrow={meta.label} title={doc.number}
-            actions={<div className="flex min-w-0 flex-wrap items-center gap-2"><StatusBadge status={doc.status} /><RecordHeaderActions canEdit={false} voidTarget={canManage && doc.status !== "cancelled" ? { type: "finance_doc", id: doc.id } : undefined} /></div>} />
+          <DetailCardHeader kind="document" eyebrow={meta.label} title="Details"
+            actions={<RecordHeaderActions canEdit={false} voidTarget={canManage && doc.status !== "cancelled" ? { type: "finance_doc", id: doc.id } : undefined} />} />
           <CardContent className="grid gap-2.5">
             <FieldRow inline label="Type">
               <Badge variant="outline">{meta.label}</Badge>

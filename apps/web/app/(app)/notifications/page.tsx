@@ -1,5 +1,4 @@
 import { redirect } from "next/navigation"
-import { SiteHeader } from "@/components/site-header"
 import { PageBody } from "@/components/page-header"
 import { getServerContext } from "@/lib/server-context"
 import { listNotificationsPage } from "./actions"
@@ -16,11 +15,8 @@ export default async function NotificationsPage({
   const filter = params.filter === "unread" ? "unread" : "all"
   const initialFeed = await listNotificationsPage(filter, 50)
   return (
-    <>
-      <SiteHeader title="Notifications" />
-      <PageBody>
-        <NotificationsClient initialFilter={filter} initialFeed={initialFeed} />
-      </PageBody>
-    </>
+    <PageBody>
+      <NotificationsClient initialFilter={filter} initialFeed={initialFeed} />
+    </PageBody>
   )
 }

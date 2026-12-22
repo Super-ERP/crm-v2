@@ -1,15 +1,13 @@
 import { CRM_TERMS } from "@/lib/crm-terminology"
+import type { ModuleId } from "@/lib/module-registry"
 import { PERMISSIONS } from "@/lib/permissions"
 
-/**
- * A single settings sub-nav destination. `permission` (when set) gates whether
- * the item is *shown* — every section page keeps its own server-side gate, so
- * this only controls visibility, never access.
- */
 export type SettingsNavItem = {
   label: string
   href: string
   permission?: string
+  module?: ModuleId
+  hideForSuperadmin?: boolean
 }
 
 /** A labelled group of {@link SettingsNavItem}s, rendered as a header + items. */
@@ -51,11 +49,22 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
         href: "/settings/access",
         permission: PERMISSIONS.TENANT_SETTINGS,
       },
+      {
+        label: "Workspace Access",
+        href: "/settings/subscription",
+        hideForSuperadmin: true,
+      },
     ],
   },
   {
     label: "Billing & Tax",
     items: [
+      {
+        label: "Invoicing",
+        href: "/settings/billing/invoicing",
+        permission: PERMISSIONS.FINANCE_MANAGE,
+        module: "finance",
+      },
       {
         label: "Numbering",
         href: "/settings/billing/numbering",

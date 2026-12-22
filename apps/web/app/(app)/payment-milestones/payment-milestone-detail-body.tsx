@@ -143,7 +143,7 @@ export function PaymentMilestoneDetailBody({
           <DetailCardHeader
             kind="milestone"
             eyebrow="Payment milestone"
-            title={milestone.title}
+            title="Summary"
             actions={<RecordHeaderActions canEdit={canManage} editing={editor.editing} saving={editor.saving} onEdit={editor.start} onSave={editor.save} onCancel={editor.cancel} />}
           />
           <CardContent key={editor.session} onChangeCapture={editor.markDirty} className="grid gap-3">

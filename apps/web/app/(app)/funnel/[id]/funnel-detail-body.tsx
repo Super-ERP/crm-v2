@@ -143,7 +143,6 @@ type StageLite = OpportunityDetail["funnelStagesList"][number]
 
 export type FunnelDetailData = {
   links?: LinkAccess
-  workflowActions?: React.ReactNode
   projectCode?: string | null
   crmProjectCode?: string | null
   crossDealProjectCode?: string | null

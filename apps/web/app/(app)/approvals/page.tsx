@@ -78,18 +78,15 @@ export default async function ApprovalsPage({
   }
 
   return (
-    <>
-      <SiteHeader title="Approvals" />
-      <PageBody>
-        <ApprovalsClient
-          key={`${tab}:${initialType}:${initialSelectedKey ?? ""}`}
-          tab={tab}
-          initialPage={queue}
-          initialType={initialType}
-          linked={linked}
-        />
-        <StageChangeNotices rows={notices} />
-      </PageBody>
-    </>
+    <PageBody>
+      <ApprovalsClient
+        key={`${tab}:${initialType}:${initialSelectedKey ?? ""}`}
+        tab={tab}
+        initialPage={queue}
+        initialType={initialType}
+        linked={linked}
+      />
+      <StageChangeNotices rows={notices} />
+    </PageBody>
   )
 }

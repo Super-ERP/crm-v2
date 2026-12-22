@@ -479,7 +479,6 @@ export default async function OpportunityDetailPage({
         ) : null}
 
         <FunnelDetailBody
-          workflowActions={workflowActions}
           links={links}
           crmProjectCode={detail.container?.projectCode}
           projectCode={opp.projectCode}

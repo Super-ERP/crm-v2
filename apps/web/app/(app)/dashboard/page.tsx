@@ -12,6 +12,7 @@ import {
 } from "lucide-react"
 
 import { getServerContext } from "@/lib/server-context"
+import { PERMISSIONS } from "@/lib/permissions"
 import { SiteHeader } from "@/components/site-header"
 import { PageBody } from "@/components/page-header"
 import { EmptyState } from "@/components/empty-state"
@@ -116,6 +117,9 @@ export default async function DashboardPage() {
     ? "Pending approvals"
     : "Approvals assigned to me"
 
+  const canManageSettings = ctx.isSuperadmin || ctx.can(PERMISSIONS.TENANT_SETTINGS)
+  const canManageUsers = ctx.isSuperadmin || ctx.can(PERMISSIONS.TENANT_MANAGE_USERS)
+
   const checklist: ChecklistItem[] = [
     {
       key: "lead",
@@ -131,27 +135,35 @@ export default async function DashboardPage() {
       href: "/accounts?new=1",
       done: data.gettingStarted.hasAccountOrContact,
     },
-    {
-      key: "stages",
-      label: "Review your funnel stages",
-      description: "Default stages are ready — tune them in Settings.",
-      href: "/settings",
-      done: data.gettingStarted.hasStages,
-    },
-    {
-      key: "tax",
-      label: "Set your currency & SST tax",
-      description: "MYR and SST 6% are pre-configured.",
-      href: "/settings",
-      done: data.gettingStarted.hasCurrencyTax,
-    },
-    {
-      key: "team",
-      label: "Invite a teammate",
-      description: "Bring your team into the workspace.",
-      href: "/team",
-      done: data.gettingStarted.hasTeammate,
-    },
+    ...(canManageSettings
+      ? [
+          {
+            key: "stages",
+            label: "Review your funnel stages",
+            description: "Default stages are ready — tune them in Settings.",
+            href: "/settings/taxonomy/funnel-stages",
+            done: data.gettingStarted.hasStages,
+          },
+          {
+            key: "tax",
+            label: "Set your currency & SST tax",
+            description: "MYR and SST 6% are pre-configured.",
+            href: "/settings/billing/tax",
+            done: data.gettingStarted.hasCurrencyTax,
+          },
+        ]
+      : []),
+    ...(canManageUsers
+      ? [
+          {
+            key: "team",
+            label: "Invite a teammate",
+            description: "Bring your team into the workspace.",
+            href: "/team",
+            done: data.gettingStarted.hasTeammate,
+          },
+        ]
+      : []),
   ]
 
   // Follow-ups Due card — the "Salesperson's Activity / Today's Tasks" analogue.

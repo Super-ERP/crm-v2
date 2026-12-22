@@ -118,7 +118,7 @@ export function ProjectDetailBody({
       {/* Left column — project details */}
       <DetailAside>
         <Card>
-          <DetailCardHeader kind="project" eyebrow="Project" title={record.name} actions={<RecordHeaderActions canEdit={canManage} editing={editor.editing} saving={editor.saving} onEdit={editor.start} onSave={editor.save} onCancel={editor.cancel} voidTarget={canManage ? { type: "project", id: projectId } : undefined} />} />
+          <DetailCardHeader kind="project" eyebrow="Project" title="Details" actions={<RecordHeaderActions canEdit={canManage} editing={editor.editing} saving={editor.saving} onEdit={editor.start} onSave={editor.save} onCancel={editor.cancel} voidTarget={canManage ? { type: "project", id: projectId } : undefined} />} />
           {editor.error ? <p role="alert" className="px-6 text-sm text-destructive">{editor.error}</p> : null}
           <CardContent className="grid gap-3 text-sm">
             {fields.map((d) => {

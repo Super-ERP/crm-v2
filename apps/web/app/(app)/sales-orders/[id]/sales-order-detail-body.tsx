@@ -194,7 +194,7 @@ export function SalesOrderDetailBody({
       {/* Left — sales-order details + related quick links */}
       <DetailAside>
         <Card>
-          <DetailCardHeader kind="salesOrder" eyebrow="Sales order" title={order.soNumber ?? order.projectCode} actions={<RecordHeaderActions canEdit={false} voidTarget={(canSubmit || canApprove) && order.status !== "void" ? { type: "sales_order", id: order.id } : undefined} />} />
+          <DetailCardHeader kind="salesOrder" eyebrow="Sales order" title="Details" actions={<RecordHeaderActions canEdit={false} voidTarget={(canSubmit || canApprove) && order.status !== "void" ? { type: "sales_order", id: order.id } : undefined} />} />
           <CardContent className="grid gap-3 text-sm">
             {fields.map((d) => (
               <FieldRow key={d.label} label={d.label}>
