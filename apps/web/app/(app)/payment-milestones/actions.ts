@@ -51,7 +51,7 @@ import {
   type PaymentMilestoneStatus,
 } from "@/lib/payment-milestone-lifecycle"
 
-export type PaymentMilestoneRow = typeof paymentMilestones.$inferSelect & {quoteNumber?:string|null;quotationItemDescription?:string|null}
+export type PaymentMilestoneRow = typeof paymentMilestones.$inferSelect & {quoteNumber?:string|null;quotationItemDescription?:string|null;hasFinanceHistory?:boolean}
 
 /** A milestone row for the list, joined to its funnel + quotation for display. */
 export type PaymentMilestoneListItem = PaymentMilestoneRow & {
@@ -184,7 +184,12 @@ export async function listFunnelMilestones(
     const visible = await visibleMemberIds(tx, ctx)
     if (!funnel || (!canManageAllRecords(ctx) && !ownsOrManages(visible, funnel.ownerMemberId))) return []
     return tx
-      .select({...getTableColumns(paymentMilestones),quoteNumber:ctx.can(PERMISSIONS.QUOTATION_VIEW)?quotations.quoteNumber:sql<string|null>`null`,quotationItemDescription:ctx.can(PERMISSIONS.QUOTATION_VIEW)?quotationLineItems.description:sql<string|null>`null`})
+      .select({
+        ...getTableColumns(paymentMilestones),
+        quoteNumber: ctx.can(PERMISSIONS.QUOTATION_VIEW) ? quotations.quoteNumber : sql<string|null>`null`,
+        quotationItemDescription: ctx.can(PERMISSIONS.QUOTATION_VIEW) ? quotationLineItems.description : sql<string|null>`null`,
+        hasFinanceHistory: sql<boolean>`exists(select 1 from finance_docs d where d.milestone_id=${paymentMilestones.id} and d.tenant_id=${ctx.tenantId} and d.status<>'cancelled')`,
+      })
       .from(paymentMilestones)
       .leftJoin(quotations,and(eq(quotations.id,paymentMilestones.quotationId),eq(quotations.funnelId,funnelId),eq(quotations.tenantId,ctx.tenantId),isNull(quotations.deletedAt)))
       .leftJoin(quotationLineItems,and(eq(quotationLineItems.id,paymentMilestones.quotationLineItemId),eq(quotationLineItems.quotationId,quotations.id),eq(quotationLineItems.tenantId,ctx.tenantId)))

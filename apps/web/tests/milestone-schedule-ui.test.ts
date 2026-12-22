@@ -5,7 +5,7 @@ import { MilestonesPanel, type MilestoneItemBase } from "@/components/milestones
 
 const access = vi.hoisted(() => ({ permissions: new Set<string>() }))
 vi.mock("@/components/command-palette", () => ({ usePermissions: () => access.permissions }))
-vi.mock("@/components/record-void-button", () => ({ RecordVoidButton: ({ target, allowVoid, menuItems, actionLabel }: { target: { type: string; id: string }; allowVoid: boolean; menuItems?: ReactNode; actionLabel?: string }) => createElement("div", {}, createElement("button", { "aria-label": actionLabel }, "More"), menuItems, allowVoid ? createElement("button", { "data-void-type": target.type, "data-void-id": target.id }, "Void") : null) }))
+vi.mock("@/components/row-action-menu", () => ({ RowActionMenu: ({ actionLabel, children }: { actionLabel: string; children?: ReactNode }) => createElement("div", {}, createElement("button", { "aria-label": actionLabel }, "More"), children) }))
 vi.mock("@/components/ui/dropdown-menu", () => ({ DropdownMenuItem: ({ children, disabled }: { children: ReactNode; disabled?: boolean }) => createElement("button", { role: "menuitem", disabled }, children) }))
 beforeEach(() => { access.permissions = new Set(["payment_milestone.manage", "payment_milestone.view"]) })
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), replace:vi.fn() }), useSearchParams:()=>new URLSearchParams(), usePathname:()=>"/funnel/demo" }))

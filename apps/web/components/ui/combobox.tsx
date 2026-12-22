@@ -46,6 +46,7 @@ export function Combobox({
   className,
   onCreate,
   createLabel = (query) => `Create "${query}"`,
+  "aria-label": ariaLabel,
   "aria-invalid": ariaInvalid,
   "aria-required": ariaRequired,
   "aria-describedby": ariaDescribedBy,
@@ -70,6 +71,7 @@ export function Combobox({
   statusMessage?: string
   filterLocally?: boolean
   onSearchChange?: (query: string) => void
+  "aria-label"?: string
   "aria-describedby"?: string
   "aria-required"?: React.AriaAttributes["aria-required"]
   "aria-invalid"?: boolean
@@ -101,6 +103,7 @@ export function Combobox({
             variant="outline"
             role="combobox"
             aria-expanded={open}
+            aria-label={ariaLabel}
             aria-invalid={ariaInvalid}
             aria-required={ariaRequired}
             aria-describedby={ariaDescribedBy}

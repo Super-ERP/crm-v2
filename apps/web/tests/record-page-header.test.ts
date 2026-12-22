@@ -29,7 +29,7 @@ vi.mock("@/app/(app)/opportunities/actions", () => ({
 vi.mock("@/components/activity/activity-timeline", () => ({ ActivityTimeline: () => null }))
 vi.mock("@/components/documents-section", () => ({ DocumentsSection: () => null }))
 vi.mock("@/components/opportunity-analysis", () => ({ OpportunityAnalysis: () => null }))
-vi.mock("@/components/inline-combobox", () => ({ InlineCombobox: () => null }))
+vi.mock("@/components/draft-fields", () => ({ DraftField: () => null, DraftSelect: () => null, DraftCombobox: () => null }))
 vi.mock("@/app/(app)/funnel/clone-funnel-dialog", () => ({ CloneFunnelDialog: () => null }))
 vi.mock("@/components/data-table", () => ({
   DataTable: ({ toolbar, leading }: { toolbar?: ReactNode; leading?: ReactNode }) =>

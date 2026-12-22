@@ -30,6 +30,7 @@ import { MilestoneRowActions } from "./milestone-row-actions"
 type ScheduleRow = BillingScheduleInput & {
   id?: string
   status?: string
+  hasFinanceHistory?: boolean
   phase?: MilestonePhase
   description?: string | null
   dueDate?: string | null

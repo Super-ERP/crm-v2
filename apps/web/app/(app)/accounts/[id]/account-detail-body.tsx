@@ -46,8 +46,7 @@ import {
   RelatedCard,
 } from "@/components/detail-page"
 import { PhoneNumberDisplay } from "@/components/phone-input"
-import { InlineValue } from "@/components/inline-value"
-import { InlineCombobox } from "@/components/inline-combobox"
+import { DraftCombobox, DraftField } from "@/components/draft-fields"
 import type { MemberOption, Option, CountryOption } from "@/lib/lookups"
 import { StageBadge } from "@/app/(app)/funnel/stage-badge"
 import { AccountContacts } from "./account-contacts"
@@ -187,7 +186,7 @@ export function AccountDetailBody(props: AccountDetailData) {
   const typeEditor = () => (
     <AccountKindToggle
       value={accountKindOf(record)}
-      title="Click to change account type"
+      title="Account type"
       onChange={(next) => {
         const fields = accountKindFields(next)
         void saveField({
@@ -210,10 +209,6 @@ export function AccountDetailBody(props: AccountDetailData) {
     () => members.map((m) => ({ value: m.memberId, label: m.name })),
     [members]
   )
-  const ownerName =
-    memberOptions.find((o) => o.value === record.ownerMemberId)?.label ?? "—"
-  const parentName =
-    parentOptions.find((o) => o.id === record.parentAccountId)?.name ?? "—"
 
   /** Merge one edited billing-address subfield into the structured jsonb. */
   const saveAddress = (sub: AccountAddressKey, next: string) =>
@@ -394,69 +389,68 @@ export function AccountDetailBody(props: AccountDetailData) {
         {!key ? (
           d.label === "Phone" ? <PhoneNumberDisplay value={savedRecord.phone} /> : d.value
         ) : key === "accountType" ? typeEditor() : key === "endUserAccountId" ? (
-          <InlineCombobox value={record.endUserAccountId ?? ""}
-            display={parentOptions.find(option => option.id === record.endUserAccountId)?.name ?? "—"}
+          <DraftCombobox
+            value={record.endUserAccountId ?? ""}
+            label="default end user"
             options={[{ value: "", label: "No default end user" }, ...parentOptions.map(option => ({ value: option.id, label: option.name }))]}
-            onSave={next => saveField({ endUserAccountId: next || null })}
-            title="Click to change default end user" />
+            onChange={next => { void saveField({ endUserAccountId: next || null }) }}
+            placeholder="No default end user"
+            searchPlaceholder="Search accounts…"
+            emptyMessage="No accounts found."
+          />
         ) : addressSub ? (
           ["country","state","city"].includes(addressSub) ? (
             <LocationField required={addressSub === "country"} kind={addressSub as "country"|"state"|"city"} value={record.billingAddress ?? {}} onChange={next=>saveField({billingAddress:{...record.billingAddress,...next}})} />
           ) : (
-            <InlineValue
+            <DraftField
               value={record.billingAddress?.[addressSub] ?? ""}
-              display={record.billingAddress?.[addressSub] || "—"}
-              title={`Click to edit ${d.label.toLowerCase()}`}
-              onSave={(next) => saveAddress(addressSub, next)}
+              label={d.label.toLowerCase()}
+              onChange={(next) => { void saveAddress(addressSub, next) }}
             />
           )
         ) : key === "industry" ? (
-          <InlineCombobox
+          <DraftCombobox
             value={record.industry ?? ""}
-            display={record.industry || "—"}
+            label="industry"
             options={industryOptions}
-            onSave={(next) => saveField({ industry: next || null })}
+            onChange={(next) => { void saveField({ industry: next || null }) }}
             searchPlaceholder="Search industries…"
             emptyMessage="No industries configured."
-            title="Click to change industry"
           />
         ) : key === "owner" ? (
-          <InlineCombobox
+          <DraftCombobox
             value={record.ownerMemberId ?? ""}
-            display={ownerName}
+            label="owner"
             options={memberOptions}
-            onSave={(next) =>
-              next ? saveField({ ownerMemberId: next }) : undefined
-            }
+            onChange={(next) => {
+              if (next) void saveField({ ownerMemberId: next })
+            }}
             searchPlaceholder="Search members…"
             emptyMessage="No members found."
-            title="Click to change owner"
           />
         ) : key === "parent" ? (
-          <InlineCombobox
+          <DraftCombobox
             value={record.parentAccountId ?? ""}
-            display={parentName}
+            label="parent account"
             options={[{ value: "", label: "No parent account" }, ...parentOptions.map((option) => ({
               value: option.id,
               label: option.name,
             }))]}
-            onSave={(next) =>
-              saveField({ parentAccountId: next || null })
-            }
+            onChange={(next) => {
+              void saveField({ parentAccountId: next || null })
+            }}
             placeholder="No parent account"
             searchPlaceholder="Search parent accounts…"
             emptyMessage="No parent accounts found."
-            title="Click to change parent account"
           />
         ) : key === "currency" ? (
-          <InlineCombobox
+          <DraftCombobox
             value={record.currency}
-            display={record.currency}
+            label="currency"
             options={currencyOptions}
-            onSave={(next) => saveField({ currency: next })}
+            onChange={(next) => { void saveField({ currency: next }) }}
             searchPlaceholder="Search currencies…"
             emptyMessage="No currencies configured."
-            title="Click to change currency"
           />
         ) : scalarKey === "phone" ? (
           <AccountDraftPhone
@@ -465,16 +459,16 @@ export function AccountDetailBody(props: AccountDetailData) {
             onChange={(next) => { void saveField({ phone: next || null }) }}
           />
         ) : scalarKey ? (
-          <InlineValue
+          <DraftField
             value={record[scalarKey] ?? ""}
-            display={record[scalarKey] || "—"}
-            title={`Click to edit ${d.label.toLowerCase()}`}
-            onSave={(next) => {
+            label={d.label.toLowerCase()}
+            onChange={(next) => {
               // Keep required-field validation at the final server save.
               if (scalarKey === "name") {
-                return saveField({ name: next })
+                void saveField({ name: next })
+                return
               }
-              return saveField({ [scalarKey]: next || null })
+              void saveField({ [scalarKey]: next || null })
             }}
           />
         ) : (
@@ -512,7 +506,7 @@ export function AccountDetailBody(props: AccountDetailData) {
             relatedTarget={canVoidRelated ? { type: "account", id: accountId } : undefined} />} />
           <CardContent className="grid gap-5 text-sm">
             {editor.error ? <p role="alert" className="text-sm text-destructive">{editor.error}</p> : null}
-            {editingDetails ? <p className="text-sm text-muted-foreground">Click a field to edit. Changing the owner also transfers related contacts and sales records.</p> : null}
+            {editingDetails ? <p className="text-sm text-muted-foreground">Edit fields below, then save. Changing the owner also transfers related contacts and sales records.</p> : null}
             {sections.map((section) => (
               <FieldSection key={section.title} title={section.title}>
                 {section.fields.map(renderField)}

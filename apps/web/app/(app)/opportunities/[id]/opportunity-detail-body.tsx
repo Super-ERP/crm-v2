@@ -9,8 +9,7 @@ import { OPPORTUNITY_RECORD_TABS } from "@/lib/crm-record-tabs"
 import { useRecordTab } from "@/hooks/use-record-tab"
 import { useRecordEditor } from "@/hooks/use-record-editor"
 import { RecordHeaderActions } from "@/components/record-header-actions"
-import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
+import { DraftCombobox, DraftField } from "@/components/draft-fields"
 import Link from "next/link"
 import type { ColumnDef } from "@tanstack/react-table"
 
@@ -36,8 +35,6 @@ import {
   FieldRow,
 } from "@/components/detail-page"
 import { DocumentsSection } from "@/components/documents-section"
-import type { InlineValue } from "@/components/inline-value"
-import { InlineCombobox } from "@/components/inline-combobox"
 import { OpportunityAnalysis } from "@/components/opportunity-analysis"
 import { ActivityTimeline } from "@/components/activity/activity-timeline"
 import { CloneFunnelDialog } from "@/app/(app)/funnel/clone-funnel-dialog"
@@ -350,15 +347,14 @@ export function OpportunityDetailBody({
             </FieldRow>
             <FieldRow inline label="Opportunity Owner Contact">
               {canEdit && editor.editing ? (
-                <InlineCombobox
+                <DraftCombobox
                   value={o.ownerContactId ?? ""}
-                  display={contactOptions.find(option => option.value === o.ownerContactId)?.label ?? "—"}
+                  label="owner contact"
                   options={contactOptions}
-                  onSave={(next) => saveField({ ownerContactId: next || null })}
+                  onChange={(next) => { void saveField({ ownerContactId: next || null }) }}
                   placeholder="Optional"
                   searchPlaceholder="Search contacts…"
                   emptyMessage="No contacts for this account."
-                  title="Click to change owner contact"
                 />
               ) : (
                 detail.ownerContact ? <RecordReference href={`/persons/${detail.ownerContact.id}`} label={detail.ownerContact.name} available={canOpenRecord(links, "person", detail.ownerContact.id)} /> : "—"
@@ -369,13 +365,11 @@ export function OpportunityDetailBody({
             </FieldRow>
             <FieldRow inline label="Opportunity Owner Budget Limit">
               {canEdit && editor.editing ? (
-                <DraftValue
+                <DraftField
                   value={o.ownerBudgetLimit ?? ""}
-                  display={o.ownerBudgetLimit === null ? "Not set" : formatMoney(o.ownerBudgetLimit, o.currency)}
-                  formatDraft={(v) => formatMoney(v || "0", o.currency)}
                   type="number"
-                  title="Click to edit budget limit"
-                  onSave={(next) => saveField({ ownerBudgetLimit: next || null })}
+                  label="budget limit"
+                  onChange={(next) => { void saveField({ ownerBudgetLimit: next || null }) }}
                 />
               ) : (
                 o.ownerBudgetLimit === null ? "Not set" : formatMoney(o.ownerBudgetLimit, o.currency)
@@ -532,11 +526,10 @@ export function OpportunityDetailBody({
                       </div>
                       <div className="text-sm">
                         {canEdit && editor.editing ? (
-                          <DraftValue
+                          <DraftField
                             value={o.assignedPresales ?? ""}
-                            display={o.assignedPresales || "—"}
-                            title="Click to edit assigned presales"
-                            onSave={(next) => saveField({ assignedPresales: next || null })}
+                            label="assigned presales"
+                            onChange={(next) => { void saveField({ assignedPresales: next || null }) }}
                           />
                         ) : (
                           o.assignedPresales || "—"
@@ -547,11 +540,10 @@ export function OpportunityDetailBody({
                       <div className="text-xs font-medium text-muted-foreground">Competitor</div>
                       <div className="text-sm">
                         {canEdit && editor.editing ? (
-                          <DraftValue
+                          <DraftField
                             value={o.competitor ?? ""}
-                            display={o.competitor || "—"}
-                            title="Click to edit competitor"
-                            onSave={(next) => saveField({ competitor: next || null })}
+                            label="competitor"
+                            onChange={(next) => { void saveField({ competitor: next || null }) }}
                           />
                         ) : (
                           o.competitor || "—"
@@ -573,10 +565,4 @@ export function OpportunityDetailBody({
       </DetailTabs>
     </fieldset>
   )
-}
-
-/** Controlled scalar input: all edits belong to the record's Save/Cancel draft. */
-function DraftValue({ value, type = "text", multiline, title, onSave }: React.ComponentProps<typeof InlineValue>) {
-  const props = { value, "aria-label": title?.replace(/^Click to (edit|change) /, ""), onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { void onSave(event.target.value) } }
-  return multiline ? <Textarea {...props} rows={3} /> : <Input {...props} type={type} step={type === "number" ? "0.01" : undefined} />
 }

@@ -289,6 +289,7 @@ export default async function OpportunityDetailPage({
           invoiceNumber: row.invoiceNumber,
           invoiceDate: row.invoiceDate,
           status: row.status,
+          hasFinanceHistory: row.hasFinanceHistory,
           phase: milestonePhase({
             status: row.status,
             stageCode: stage.code,
@@ -557,9 +558,6 @@ export default async function OpportunityDetailPage({
           documents={documents}
           milestones={milestones}
           billingSchedule={inlineBillingSchedule}
-          canManageMilestones={canManageMilestones}
-          milestoneValueCeiling={dealScopeTotal ?? opp.estimatedAmount ?? null}
-          milestoneEligible={milestoneEligible}
           canViewMilestones={ctx.can(PERMISSIONS.PAYMENT_MILESTONE_VIEW)}
         />
       </PageBody>

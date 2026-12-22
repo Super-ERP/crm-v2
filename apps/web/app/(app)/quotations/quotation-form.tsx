@@ -11,6 +11,7 @@ import { RecordPageHeader } from "@/components/record-page-header"
 import { toast } from "sonner"
 
 import { StatusCallout } from "@/components/status-callout"
+import { RecordApprovalBanner } from "@/components/record-approval-banner"
 import { canEditQuotationAtStatus, isQuotationLapsed, returnToDraftBlocker } from "@/lib/quotation-role-rules"
 import { useRecordTab } from "@/hooks/use-record-tab"
 import { QuotationBomSelector } from "@/components/quotation-bom-selector"
@@ -846,49 +847,52 @@ export function QuotationForm({
       <QuotationStepper steps={steps} />
 
       {isPendingApproval ? (
-        <div
+        <RecordApprovalBanner
+          tone="warning"
           data-quotation-approval-bar
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/40 bg-warning/10 px-4 py-3"
-        >
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-            <span className="font-medium text-foreground">Pending approval</span>
-            <span className="tabular-nums text-muted-foreground">
-              {formatMoney(display.total, quotation.currency)}
-            </span>
-          </div>
-          {(showApproval || showRecall) && !editing ? (
-            <div className="flex flex-wrap items-center gap-2">
-              {showApproval ? (
-                <>
+          title={
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="font-medium text-foreground">Pending approval</span>
+              <span className="tabular-nums text-muted-foreground">
+                {formatMoney(display.total, quotation.currency)}
+              </span>
+            </div>
+          }
+          actions={
+            (showApproval || showRecall) && !editing ? (
+              <>
+                {showApproval ? (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => setConfirmAction("reject_approval")}
+                    >
+                      Return to Draft
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => setConfirmAction("approve")}
+                    >
+                      Approve
+                    </Button>
+                  </>
+                ) : showRecall ? (
                   <Button
                     size="sm"
                     variant="outline"
                     disabled={busy}
-                    onClick={() => setConfirmAction("reject_approval")}
+                    onClick={() => setConfirmAction("reset_or_recall")}
                   >
-                    Return to Draft
+                    Recall to Draft
                   </Button>
-                  <Button
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => setConfirmAction("approve")}
-                  >
-                    Approve
-                  </Button>
-                </>
-              ) : showRecall ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => setConfirmAction("reset_or_recall")}
-                >
-                  Recall to Draft
-                </Button>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
+                ) : null}
+              </>
+            ) : undefined
+          }
+        />
       ) : null}
 
       {bomOutdated ? (
@@ -915,33 +919,37 @@ export function QuotationForm({
       ) : null}
 
       {pendingWonRequest ? (
-        <StatusCallout tone="warning" className="flex flex-wrap items-center justify-between gap-2">
-          <span>{PENDING_WON_LOCK_MESSAGE}</span>
-          {pendingWonRequestInfo ? (
-            <Link
-              href={`/approvals?tab=${pendingWonRequestInfo.canApprove ? "incoming" : "mine"}&kind=stage&id=${pendingWonRequestInfo.id}`}
-              className="shrink-0 font-medium underline underline-offset-4"
-            >
-              {pendingWonRequestInfo.canApprove ? "Review Won request" : "View request"}
-            </Link>
-          ) : null}
-        </StatusCallout>
+        <RecordApprovalBanner
+          tone="warning"
+          title={PENDING_WON_LOCK_MESSAGE}
+          href={
+            pendingWonRequestInfo
+              ? `/approvals?tab=${pendingWonRequestInfo.canApprove ? "incoming" : "mine"}&kind=stage&id=${pendingWonRequestInfo.id}`
+              : undefined
+          }
+          linkLabel={pendingWonRequestInfo?.canApprove ? "Review Won request" : "View request"}
+        />
       ) : null}
 
       {pendingUndoWonRequest ? (
-        <StatusCallout tone="warning" className="flex flex-wrap items-center justify-between gap-2">
-          <span>An Undo Won reversal request is awaiting review.</span>
-          <Link href={`/approvals?tab=mine&kind=reversal&id=${pendingUndoWonRequest.id}`} className="shrink-0 font-medium underline underline-offset-4">
-            View request
-          </Link>
-        </StatusCallout>
+        <RecordApprovalBanner
+          tone="warning"
+          title="An Undo Won reversal request is awaiting review."
+          href={`/approvals?tab=mine&kind=reversal&id=${pendingUndoWonRequest.id}`}
+          linkLabel="View request"
+        />
       ) : null}
 
       {quotation.rejectionReason && (isDraft || quoteStatus === "rejected") ? (
-        <StatusCallout tone="danger">
-          <span className="font-medium">{quoteStatus === "rejected" ? "Rejected:" : "Previous rejection reason:"}</span>{" "}
-          {quotation.rejectionReason}
-        </StatusCallout>
+        <RecordApprovalBanner
+          tone="danger"
+          title={
+            <>
+              <span className="font-medium">{quoteStatus === "rejected" ? "Rejected:" : "Previous rejection reason:"}</span>{" "}
+              {quotation.rejectionReason}
+            </>
+          }
+        />
       ) : null}
 
       {showReopenFirst ? (
