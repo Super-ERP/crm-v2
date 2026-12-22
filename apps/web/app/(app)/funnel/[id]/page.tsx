@@ -18,7 +18,6 @@ import { PERMISSIONS } from "@/lib/permissions"
 import { canManageAllRecords, ownsOrManages } from "@/lib/access-scope"
 import { manageableMemberIds } from "@/lib/write-scope"
 import {
-  listAccountOptions,
   listFunnelsWithStages,
   searchCatalogProducts,
   listProductCodes,
@@ -59,7 +58,6 @@ export default async function OpportunityDetailPage({
 
   const [
     ctx,
-    accounts,
     persons,
     pipelines,
     projectNatures,
@@ -76,7 +74,6 @@ export default async function OpportunityDetailPage({
     approvalHistory,
   ] = await Promise.all([
     requireContext(),
-    listAccountOptions(),
     listPersonsWithAccount(opp.accountId),
     listFunnelsWithStages(),
     listProjectNatures(),
@@ -468,7 +465,6 @@ export default async function OpportunityDetailPage({
           name={opp.name}
           accountId={opp.accountId}
           accountName={accountName}
-          accountOptions={accounts}
           container={container}
           ownerName={ownerName}
           personId={opp.primaryPersonId}

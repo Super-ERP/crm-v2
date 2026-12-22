@@ -13,7 +13,6 @@ import {
 import { sql } from "drizzle-orm"
 import { organization } from "./auth"
 import { accounts } from "./crm"
-import { projects } from "./projects"
 import { funnels } from "./pipeline"
 import { quotations, quotationLineItems } from "./quotations"
 import { opportunityProducts } from "./deferred-objects"
@@ -43,11 +42,10 @@ export const paymentMilestones = pgTable(
   tenantId: text("tenant_id")
     .notNull()
     .references(() => organization.id, { onDelete: "cascade" }),
-  // Nullable: imported Salesforce milestones attach to a FUNNEL, not always a
-  // crm-v2 delivery project.
-  projectId: uuid("project_id").references(() => projects.id, {
-    onDelete: "cascade",
-  }),
+  // Nullable: legacy column retained for lossless migration compatibility (0000–0134).
+  // The retired `projects` Drizzle schema module is intentionally omitted in clean CRM;
+  // the underlying FK constraint remains enforced in PostgreSQL.
+  projectId: uuid("project_id"),
   /** Funnel this milestone belongs to (Salesforce Payment_Milestone.Funnels__c). */
   funnelId: uuid("funnel_id").references(() => funnels.id, { onDelete: "cascade" }),
   /** Client account / subaccount this milestone bills against. */

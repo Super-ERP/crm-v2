@@ -931,28 +931,33 @@ export async function updateOpportunity(
       if (!existing.opportunityId) throw new Error("Funnel has no linked Opportunity")
       await updateOpportunityContainerInTransaction(tx, ctx, existing.opportunityId, input.opportunityFields)
     }
-    const resolvedCurrency = await tenantCurrencyForRecord(
-      tx,
-      ctx.tenantId,
-      input.currency,
-      existing.currency
-    )
+    const resolvedCurrency =
+      input.currency === undefined
+        ? existing.currency
+        : await tenantCurrencyForRecord(
+            tx,
+            ctx.tenantId,
+            input.currency,
+            existing.currency
+          )
 
     // Approved and won quotations freeze their currency at creation, so reject
     // a Funnel currency change while a live approved or won quotation exists.
-    const [lockedQuote] = await tx
-      .select({ currency: quotations.currency })
-      .from(quotations)
-      .where(
-        and(
-          eq(quotations.funnelId, id),
-          inArray(quotations.status, ["approved", "won"]),
-          isNull(quotations.deletedAt)
+    if (resolvedCurrency !== existing.currency) {
+      const [lockedQuote] = await tx
+        .select({ currency: quotations.currency })
+        .from(quotations)
+        .where(
+          and(
+            eq(quotations.funnelId, id),
+            inArray(quotations.status, ["approved", "won"]),
+            isNull(quotations.deletedAt)
+          )
         )
-      )
-      .limit(1)
-    if (lockedQuote) {
-      assertCurrencyLock(resolvedCurrency, existing.currency, lockedQuote.currency)
+        .limit(1)
+      if (lockedQuote) {
+        assertCurrencyLock(resolvedCurrency, existing.currency, lockedQuote.currency)
+      }
     }
 
     const nextEstimated =
@@ -968,11 +973,13 @@ export async function updateOpportunity(
       input.projectYear === undefined
         ? undefined
         : normalizeYearInput(input.projectYear, "Project / license year")
-    const customFieldDefs = await loadCustomFunnelFieldDefs(tx, ctx.tenantId)
     const customFields =
       input.customFields === undefined
         ? existing.customFields
-        : normalizeOpportunityCustomFields(input.customFields, customFieldDefs)
+        : normalizeOpportunityCustomFields(
+            input.customFields,
+            await loadCustomFunnelFieldDefs(tx, ctx.tenantId)
+          )
 
     const ppvvcInput = normalizePpvvcPatch({
       pain: input.pain,
@@ -1095,8 +1102,10 @@ export async function updateOpportunity(
 
     await tx.update(funnels).set(updated).where(eq(funnels.id, id))
 
-    // estimatedAmount may have changed → refresh the parent container's rollup.
-    await recomputeOpportunityTotal(tx, ctx.tenantId, existing.opportunityId)
+    // estimatedAmount or currency may have changed → refresh the parent container's rollup.
+    if (input.estimatedAmount !== undefined || input.currency !== undefined) {
+      await recomputeOpportunityTotal(tx, ctx.tenantId, existing.opportunityId)
+    }
 
     await recordChanges(tx, ctx, {
       entityType: "opportunity",

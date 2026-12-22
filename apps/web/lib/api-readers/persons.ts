@@ -72,18 +72,10 @@ export type PersonOpportunity = {
   stageProbability: string | null
 }
 
-export type PersonProject = {
-  id: string
-  name: string
-  projectCode: string | null
-  status: string
-}
-
 export type PersonDetail = {
   person: PersonRow
   accountName: string | null
   funnels: PersonOpportunity[]
-  projects: PersonProject[]
 }
 
 export async function personsGet(
@@ -129,6 +121,5 @@ export async function personsGet(
     person: row.person,
     accountName: row.accountName,
     funnels: opps,
-    projects: [],
   }
 }

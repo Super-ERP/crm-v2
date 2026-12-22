@@ -29,20 +29,16 @@ export default function AppError({
   // platform administrators can investigate before users report them.
   // Fire-and-forget so the alert never blocks or alters the render.
   useEffect(() => {
-    if (!isForbidden) {
-      reportIncident({
-        severity: "error",
-        summary: `App error: ${error.message}`,
-        detail: error.stack ?? error.message,
-        source: "app_error_boundary",
-        errorMessage: error.message,
-        errorDigest: error.digest,
-      }).catch(() => {})
-    }
-  }, [error, isForbidden])
-
-  useEffect(() => {
-    if (!isForbidden) console.error(error)
+    if (isForbidden) return
+    console.error(error)
+    reportIncident({
+      severity: "error",
+      summary: `App error: ${error.message}`,
+      detail: error.stack ?? error.message,
+      source: "app_error_boundary",
+      errorMessage: error.message,
+      errorDigest: error.digest,
+    }).catch(() => {})
   }, [error, isForbidden])
 
   if (isForbidden) {

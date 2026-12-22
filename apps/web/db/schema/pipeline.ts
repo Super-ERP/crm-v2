@@ -14,6 +14,7 @@ import {
   uniqueIndex,
   index,
   foreignKey,
+  primaryKey,
 } from "drizzle-orm/pg-core"
 import { sql } from "drizzle-orm"
 import { organization, member } from "./auth"
@@ -294,15 +295,8 @@ export const funnels = pgTable(
     awardDate: date("award_date"),
     purchaseOrderNumber: text("purchase_order_number"),
     contract: text("contract"),
-    /** Renewal funnel flag (renewal automation is deferred to the projects module). */
+    /** Renewal funnel flag (optional renewal tracking metadata). */
     isRenewal: boolean("is_renewal").notNull().default(false),
-    /**
-     * Intercompany deal: one or more partner entities handle delivery and the
-     * tenant is the contracting/billing middle-man (so it recognizes only
-     * recognizedPercent). Party assignments live in intercompany_deal_parties
-     * (db/schema/intercompany.ts) — never an external customer account.
-     */
-    isIntercompany: boolean("is_intercompany").notNull().default(false),
     currency: char("currency", { length: 3 }).notNull().default("MYR"),
     /**
      * Default project nature for this funnel (code from
@@ -384,4 +378,21 @@ export const funnelStageHistory = pgTable(
     changedAt: timestamp("changed_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("funnel_stage_history_idx").on(t.funnelId)]
+)
+
+/**
+ * Per-year, per-tenant running counter for project codes. `next_number` is the
+ * value to assign next; it is bumped atomically (INSERT … ON CONFLICT DO UPDATE)
+ * when a project code is minted, so the NNN segment resets to 1 each new year.
+ */
+export const projectCounters = pgTable(
+  "project_counters",
+  {
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    year: integer("year").notNull(),
+    nextNumber: integer("next_number").notNull().default(1),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.year] })]
 )

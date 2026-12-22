@@ -84,9 +84,45 @@ function TaxDialog({
   initial?: TaxSettingRow
   trigger?: React.ReactNode
 }) {
+  const [saving, setSaving] = React.useState(false)
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
+      {trigger}
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{initial ? "Edit tax setting" : "New tax setting"}</DialogTitle>
+          <DialogDescription>
+            Configure a tax rate applied to quotations.
+          </DialogDescription>
+        </DialogHeader>
+        {open ? (
+          <TaxDialogForm
+            key={initial?.id ?? "new"}
+            initial={initial}
+            saving={saving}
+            setSaving={setSaving}
+            onClose={() => onOpenChange(false)}
+          />
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function TaxDialogForm({
+  initial,
+  saving,
+  setSaving,
+  onClose,
+}: {
+  initial?: TaxSettingRow
+  saving: boolean
+  setSaving: (saving: boolean) => void
+  onClose: () => void
+}) {
   const router = useRouter()
   const formId = React.useId()
-  const [saving, setSaving] = React.useState(false)
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: {
@@ -96,18 +132,6 @@ function TaxDialog({
       isActive: initial?.isActive ?? true,
     },
   })
-
-  React.useEffect(() => {
-    if (open) {
-      form.reset({
-        name: initial?.name ?? "",
-        ratePercent: initial?.ratePercent ?? "0",
-        isDefault: initial?.isDefault ?? false,
-        isActive: initial?.isActive ?? true,
-      })
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open])
 
   async function onSubmit(values: FormValues) {
     setSaving(true)
@@ -126,20 +150,12 @@ function TaxDialog({
       return
     }
     toast.success(initial ? "Tax setting updated" : "Tax setting created")
-    onOpenChange(false)
+    onClose()
     router.refresh()
   }
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
-      {trigger}
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{initial ? "Edit tax setting" : "New tax setting"}</DialogTitle>
-          <DialogDescription>
-            Configure a tax rate applied to quotations.
-          </DialogDescription>
-        </DialogHeader>
+    <>
         <Form {...form}>
           <form id={formId} onSubmit={form.handleSubmit(onSubmit)} className="grid gap-4">
             <FormField
@@ -210,15 +226,14 @@ function TaxDialog({
           </form>
         </Form>
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
+          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
           <Button type="submit" form={formId} disabled={saving}>
             {saving ? "Saving…" : initial ? "Save changes" : "Create"}
           </Button>
         </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    </>
   )
 }
 

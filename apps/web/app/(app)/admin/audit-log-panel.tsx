@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { EyeIcon, HistoryIcon, RefreshCwIcon, SearchIcon } from "lucide-react"
+import { useAppQuery } from "@/hooks/use-app-query"
 
 import { EmptyState } from "@/components/empty-state"
 import { StatusBadge } from "@/components/status-badge"
@@ -60,10 +61,6 @@ export function AuditLogPanel({
   active: boolean
   organizations: OrgRow[]
 }) {
-  const [rows, setRows] = React.useState<PlatformAuditLogRow[]>([])
-  const [totalCount, setTotalCount] = React.useState(0)
-  const [loading, setLoading] = React.useState(false)
-  const [loadedKey, setLoadedKey] = React.useState("")
   const [scopeSelect, setScopeSelect] = React.useState<string>("all")
   const [outcome, setOutcome] = React.useState<"all" | "success" | "denied" | "error">("all")
   const [search, setSearch] = React.useState("")
@@ -99,39 +96,29 @@ export function AuditLogPanel({
 
   const queryKey = JSON.stringify(queryParams)
 
-  const reloadNow = React.useCallback(async () => {
-    setLoading(true)
-    const res = await listPlatformAuditLogAction(queryParams)
-    setLoading(false)
-    setLoadedKey(queryKey)
-    if (!res.ok) {
-      showActionError(res)
-      return
-    }
-    setRows(res.data.rows)
-    setTotalCount(res.data.totalCount)
-  }, [queryParams, queryKey])
-
-  React.useEffect(() => {
-    if (!active) return
-    let cancelled = false
-    void listPlatformAuditLogAction(queryParams).then((res) => {
-      if (cancelled) return
-      setLoadedKey(queryKey)
+  const auditQuery = useAppQuery({
+    queryKey: ["platform-audit-log", queryKey],
+    queryFn: async () => {
+      const res = await listPlatformAuditLogAction(queryParams)
       if (!res.ok) {
         showActionError(res)
-        return
+        throw new Error(res.error)
       }
-      setRows(res.data.rows)
-      setTotalCount(res.data.totalCount)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [active, queryParams, queryKey])
+      return res.data
+    },
+    enabled: active,
+    placeholderData: (prev) => prev,
+    staleTime: 0,
+    retry: false,
+  })
+  const rows = auditQuery.data?.rows ?? []
+  const totalCount = auditQuery.data?.totalCount ?? 0
+  const reloadNow = React.useCallback(async () => {
+    await auditQuery.refetch()
+  }, [auditQuery])
 
-  const loadedOnce = loadedKey !== ""
-  const isFetching = loading || (active && loadedKey !== queryKey)
+  const loadedOnce = auditQuery.data !== undefined
+  const isFetching = active && auditQuery.isFetching
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
 
   return (

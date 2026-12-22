@@ -18,6 +18,7 @@ import { QuotationBomSelector } from "@/components/quotation-bom-selector"
 import { CountTab } from "@/components/detail-page"
 import { RecordVoidButton } from "@/components/record-void-button"
 import { useUnsavedChanges } from "@/hooks/use-unsaved-changes"
+import { useAppQuery } from "@/hooks/use-app-query"
 import { businessToday, toDateString } from "@/lib/dates"
 import { QuotationDuplicateDialog } from "@/components/quotation-duplicate-dialog"
 import { ProjectCodeLink } from "@/components/project-code-link"
@@ -309,46 +310,35 @@ export function QuotationForm({
     setEditing(false)
   }
 
-  const [bomItems, setBomItems] = React.useState<QuotationBomItemOption[]>(initialBomItems)
   const watchedBillToAccountId = useWatch({ control: form.control, name: "billToAccountId" })
-  const [billToAccounts, setBillToAccounts] = React.useState<{ id: string; name: string }[]>(initialBillToAccounts)
-  const [accountFamily, setAccountFamily] = React.useState<QuotationAccountFamilyOption[]>(initialAccountFamily)
-  const [billingContacts, setBillingContacts] = React.useState(contacts)
+  const metaQuery = useAppQuery({
+    queryKey: ["quotation-form-meta", quotation.id, quotation.funnelId, watchedBillToAccountId],
+    queryFn: async () => {
+      try {
+        return await getQuotationFormMeta(
+          quotation.funnelId,
+          watchedBillToAccountId === "__funnel__" ? null : watchedBillToAccountId,
+          quotation.id
+        )
+      } catch (err) {
+        toast.error("Could not load billing contacts")
+        throw err
+      }
+    },
+    staleTime: 15_000,
+    retry: false,
+  })
+  const bomItems = metaQuery.data?.bomItems ?? initialBomItems
+  const billToAccounts = metaQuery.data?.billToAccounts ?? initialBillToAccounts
+  const accountFamily = metaQuery.data?.accountFamily ?? initialAccountFamily
+  const billingContacts = metaQuery.data?.contacts ?? contacts
   const attentionContact =
     billingContacts.find((contact) => contact.id === quotation.attentionContactId) ??
     contacts.find((contact) => contact.id === quotation.attentionContactId)
-  const [billingAccount, setBillingAccount] = React.useState(preview?.account ?? null)
+  const billingAccount = metaQuery.data?.billingAccount ?? preview?.account ?? null
   const watchedAttentionContactId = useWatch({ control: form.control, name: "attentionContactId" })
-  const [billingLoading, setBillingLoading] = React.useState(false)
+  const billingLoading = metaQuery.isFetching
   const hasSubaccounts = accountFamily.length > 1
-
-  React.useEffect(() => {
-    let active = true
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- marks the fetch this effect starts
-    setBillingLoading(true)
-    void getQuotationFormMeta(
-      quotation.funnelId,
-      watchedBillToAccountId === "__funnel__" ? null : watchedBillToAccountId,
-      quotation.id
-    )
-      .then((meta) => {
-        if (!active) return
-        setBillingAccount(meta.billingAccount)
-        setBillToAccounts(meta.billToAccounts)
-        setAccountFamily(meta.accountFamily)
-        setBillingContacts(meta.contacts)
-        setBomItems(meta.bomItems)
-      })
-      .catch(() => {
-        if (active) toast.error("Could not load billing contacts")
-      })
-      .finally(() => {
-        if (active) setBillingLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [quotation.id, quotation.funnelId, watchedBillToAccountId])
 
   const rawSelectedBomIds = useWatch({ control: form.control, name: "selectedBomIds" })
   const watchedSelectedBomIds = React.useMemo(() => rawSelectedBomIds ?? [], [rawSelectedBomIds])

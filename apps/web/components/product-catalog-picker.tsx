@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { formatMoney } from "@/lib/format"
+import { useAppQuery, useDebouncedState } from "@/hooks/use-app-query"
 import type { ProductCategory } from "@/app/(app)/settings/constants"
 import type { ProductOption, SearchCatalogProductsFilter } from "@/lib/lookups"
 import {
@@ -69,16 +70,12 @@ export function ProductCatalogPicker({
   onAddCustomItem?: (initialDescription?: string) => void
 }) {
   const [search, setSearch] = React.useState("")
+  const { debouncedValue: debouncedSearch, setValue: setDebouncedSearch, setImmediate: setImmediateSearch } = useDebouncedState("", 200)
   const [category, setCategory] = React.useState<string>(ALL_CATEGORIES)
   const [subcategory, setSubcategory] = React.useState<string>(ALL_CATEGORIES)
   const [selected, setSelected] = React.useState<Map<string, CatalogSelection>>(
     () => new Map()
   )
-  const [serverItems, setServerItems] = React.useState<ProductOption[] | null>(null)
-  const [serverTotal, setServerTotal] = React.useState<number | null>(null)
-  const [searching, setSearching] = React.useState(false)
-  const [searchError, setSearchError] = React.useState<string | null>(null)
-  const requestIdRef = React.useRef(0)
   const searchInputRef = React.useRef<HTMLInputElement>(null)
 
   const useServerSearch = Boolean(
@@ -115,52 +112,38 @@ export function ProductCatalogPicker({
       setCategory(ALL_CATEGORIES)
       setSubcategory(ALL_CATEGORIES)
       setSelected(new Map())
-      setServerItems(null)
-      setServerTotal(null)
-      setSearchError(null)
-      setSearching(false)
     }
   }
 
-  React.useEffect(() => {
-    if (!open) {
-      requestIdRef.current += 1
-      return
-    }
-    const timer = window.setTimeout(() => {
-      searchInputRef.current?.focus()
-    }, 30)
-    return () => window.clearTimeout(timer)
-  }, [open])
-
-  React.useEffect(() => {
-    if (!open || !useServerSearch || !onSearchCatalog) return
-    const reqId = ++requestIdRef.current
-    const timer = window.setTimeout(async () => {
-      if (requestIdRef.current !== reqId) return
-      setSearching(true)
-      setSearchError(null)
-      try {
-        const res = await onSearchCatalog({
-          search: search.trim() || undefined,
-          productCode: category === ALL_CATEGORIES ? undefined : category,
-          subcategory: subcategory === ALL_CATEGORIES ? undefined : subcategory,
-          limit: 80,
-        })
-        if (requestIdRef.current !== reqId) return
-        setServerItems(res.items)
-        setServerTotal(res.total)
-        setSearching(false)
-      } catch (err) {
-        if (requestIdRef.current !== reqId) return
-        setSearchError(
-          err instanceof Error ? err.message : "Could not search products."
-        )
-        setSearching(false)
-      }
-    }, 200)
-    return () => window.clearTimeout(timer)
-  }, [open, useServerSearch, onSearchCatalog, search, category, subcategory])
+  const catalogQuery = useAppQuery({
+    queryKey: [
+      "product-catalog-search",
+      debouncedSearch.trim(),
+      category,
+      subcategory,
+    ],
+    queryFn: async () => {
+      if (!onSearchCatalog) return { items: initialProducts, total: catalogTotal ?? initialProducts.length }
+      return onSearchCatalog({
+        search: debouncedSearch.trim() || undefined,
+        productCode: category === ALL_CATEGORIES ? undefined : category,
+        subcategory: subcategory === ALL_CATEGORIES ? undefined : subcategory,
+        limit: 80,
+      })
+    },
+    enabled: open && useServerSearch && Boolean(onSearchCatalog),
+    staleTime: 15_000,
+    retry: false,
+  })
+  const serverItems = useServerSearch && catalogQuery.data ? catalogQuery.data.items : null
+  const serverTotal = useServerSearch && catalogQuery.data ? catalogQuery.data.total : null
+  const searching = open && useServerSearch && catalogQuery.isFetching
+  const searchError =
+    open && useServerSearch && catalogQuery.isError
+      ? catalogQuery.error instanceof Error
+        ? catalogQuery.error.message
+        : "Could not search products."
+      : null
 
   const localFiltered = React.useMemo(
     () =>
@@ -204,6 +187,7 @@ export function ProductCatalogPicker({
 
   function clearFilters() {
     setSearch("")
+    setImmediateSearch("")
     setCategory(ALL_CATEGORIES)
     setSubcategory(ALL_CATEGORIES)
     searchInputRef.current?.focus()
@@ -239,7 +223,13 @@ export function ProductCatalogPicker({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) setImmediateSearch("")
+        onOpenChange(next)
+      }}
+    >
       <DialogContent size="wide" className="gap-0 overflow-hidden p-0">
         {/* Sticky search & category header */}
         <div className="grid gap-3 border-b px-5 pt-5 pb-3.5">
@@ -263,8 +253,12 @@ export function ProductCatalogPicker({
             />
             <Input
               ref={searchInputRef}
+              autoFocus
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value)
+                setDebouncedSearch(e.target.value)
+              }}
               placeholder="Search by product name, category, subcategory, or UOM…"
               aria-label="Search catalog products"
               className="h-9 pr-8 pl-8 text-sm"
@@ -275,6 +269,7 @@ export function ProductCatalogPicker({
                 aria-label="Clear search"
                 onClick={() => {
                   setSearch("")
+                  setImmediateSearch("")
                   searchInputRef.current?.focus()
                 }}
                 className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"

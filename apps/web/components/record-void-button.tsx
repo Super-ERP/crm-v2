@@ -25,43 +25,63 @@ export function RecordVoidButton({target,allowVoid=true,allowRelated=target.type
  const [open,setOpen]=React.useState(false)
  const [dialogTarget,setDialogTarget]=React.useState(target)
  const [impact,setImpact]=React.useState<VoidImpact|null>(null)
+ const [loading,setLoading]=React.useState(false)
  const [reason,setReason]=React.useState(''),[error,setError]=React.useState('')
- const [busy,setBusy]=React.useState(false),[loading,setLoading]=React.useState(false)
- const [relatedOpen,setRelatedOpen]=React.useState(false),[relatedLoading,setRelatedLoading]=React.useState(false)
+ const [busy,setBusy]=React.useState(false)
+ const [relatedOpen,setRelatedOpen]=React.useState(false)
  const [related,setRelated]=React.useState<{rows:VoidRecord[];nextCursor:RelatedVoidCursor|null}>({rows:[],nextCursor:null})
- const [relatedError,setRelatedError]=React.useState(''),[retry,setRetry]=React.useState(0)
+ const [relatedLoading,setRelatedLoading]=React.useState(false)
+ const [relatedError,setRelatedError]=React.useState('')
  const [cursors,setCursors]=React.useState<Array<RelatedVoidCursor|undefined>>([undefined])
  const [page,setPage]=React.useState(0)
  const openingChild=React.useRef(false),moreButton=React.useRef<HTMLButtonElement>(null)
- const key=JSON.stringify(dialogTarget),parentKey=JSON.stringify(target),id=React.useId()
- const after=cursors[page]
+ const impactReq=React.useRef(0),relatedReq=React.useRef(0)
+ const id=React.useId()
+ async function loadImpact(next:VoidTarget) {
+  const nextTarget={type:next.type,id:next.id}
+  const req=++impactReq.current
+  setLoading(true);setImpact(null);setError('')
+  try {
+   const nextImpact=isCleanVoidEntityType(nextTarget.type)
+    ? await previewVoidImpact<VoidImpact>({type:nextTarget.type,id:nextTarget.id})
+    : await (async()=>{
+       const result=await previewRecordVoid(nextTarget)
+       if(!result.ok)throw new Error(result.error)
+       return result.data
+      })()
+   if(req===impactReq.current)setImpact(nextImpact)
+  }catch(err){
+   if(req===impactReq.current)setError(err instanceof Error&&err.message?err.message:'Unable to preview this record')
+  }finally{
+   if(req===impactReq.current)setLoading(false)
+  }
+ }
  function openVoid(next:VoidTarget) {
-  setDialogTarget({type:next.type,id:next.id});setReason('');setImpact(null);setLoading(true);setError('');setOpen(true)
+  const nextTarget={type:next.type,id:next.id}
+  setDialogTarget(nextTarget);setReason('');setError('');setOpen(true)
+  void loadImpact(nextTarget)
  }
- React.useEffect(()=>{
-  if(!open)return
-  let active=true
-  const nextTarget=JSON.parse(key) as VoidTarget
-  const load=isCleanVoidEntityType(nextTarget.type)
-   ? previewVoidImpact<VoidImpact>({type:nextTarget.type,id:nextTarget.id}).then(data=>({ok:true as const,data}))
-   : previewRecordVoid(nextTarget)
-  void load.then(value=>{if(active){if(value.ok)setImpact(value.data);else setError(value.error)}}).catch(err=>{if(active)setError(err instanceof Error?err.message:'Unable to preview this record')}).finally(()=>{if(active)setLoading(false)})
-  return()=>{active=false}
- },[open,key])
- React.useEffect(()=>{
-  if(!relatedOpen)return
-  let active=true
-  void listRelatedVoidRecords({parent:JSON.parse(parentKey),after}).then(value=>{
-   if(!active)return
-   if(value.ok)setRelated(value.data);else setRelatedError(value.error)
-  }).catch(()=>{if(active)setRelatedError('Could not load related records.')}).finally(()=>{if(active)setRelatedLoading(false)})
-  return()=>{active=false}
- },[relatedOpen,parentKey,after,retry])
+ async function loadRelated(after?:RelatedVoidCursor) {
+  const req=++relatedReq.current
+  setRelatedLoading(true);setRelatedError('')
+  try {
+   const result=await listRelatedVoidRecords({parent:target,after})
+   if(req!==relatedReq.current)return
+   if(result.ok)setRelated(result.data)
+   else setRelatedError(result.error||'Could not load related records.')
+  }catch{
+   if(req===relatedReq.current)setRelatedError('Could not load related records.')
+  }finally{
+   if(req===relatedReq.current)setRelatedLoading(false)
+  }
+ }
  function showRelated() {
-  openingChild.current=false;setCursors([undefined]);setPage(0);setRelated({rows:[],nextCursor:null});setRelatedError('');setRelatedLoading(true);setRelatedOpen(true)
+  openingChild.current=false;setCursors([undefined]);setPage(0);setRelated({rows:[],nextCursor:null});setRelatedOpen(true)
+  void loadRelated(undefined)
  }
- function changePage(next:number) {
-  setRelatedLoading(true);setRelatedError('');setPage(next)
+ function changePage(next:number,after?:RelatedVoidCursor) {
+  setPage(next)
+  void loadRelated(after)
  }
  async function submit(event:React.FormEvent) {
   event.preventDefault()
@@ -90,7 +110,7 @@ export function RecordVoidButton({target,allowVoid=true,allowRelated=target.type
     {allowRelated?<>{allowVoid?<DropdownMenuSeparator/>:null}<DropdownMenuItem onClick={showRelated}>Related records…</DropdownMenuItem></>:null}
    </DropdownMenuContent>
   </DropdownMenu>
-  <Dialog open={open} onOpenChange={next=>{if(!busy)setOpen(next)}}>
+  <Dialog open={open} onOpenChange={next=>{if(!busy){if(!next)impactReq.current++;setOpen(next)}}}>
    <DialogContent size="md" finalFocus={moreButton} className="max-h-[90dvh] overflow-y-auto">
     <DialogHeader><DialogTitle>Request to void</DialogTitle><DialogDescription>Review the impact and enter a reason. Nothing changes until an authorised reviewer approves.</DialogDescription></DialogHeader>
     <form id={id} className="grid gap-4" onSubmit={submit}>
@@ -98,16 +118,16 @@ export function RecordVoidButton({target,allowVoid=true,allowRelated=target.type
      <div className="grid gap-2"><Label htmlFor={`${id}-reason`} required>Reason</Label><Textarea id={`${id}-reason`} required value={reason} maxLength={1000} disabled={busy} onChange={event=>setReason(event.target.value)}/></div>
      {error?<p role="alert" className="text-sm text-destructive">{error}</p>:null}
     </form>
-    <DialogFooter><Button variant="outline" disabled={busy} onClick={()=>setOpen(false)}>Cancel</Button><Button type="submit" variant="destructive" form={id} disabled={busy||loading||!impact||impact.blockers.length>0||!reason.trim()}>{busy?'Submitting…':'Submit request'}</Button></DialogFooter>
+    <DialogFooter><Button variant="outline" disabled={busy} onClick={()=>{impactReq.current++;setOpen(false)}}>Cancel</Button><Button type="submit" variant="destructive" form={id} disabled={busy||loading||!impact||impact.blockers.length>0||!reason.trim()}>{busy?'Submitting…':'Submit request'}</Button></DialogFooter>
    </DialogContent>
   </Dialog>
-  <Dialog open={relatedOpen} onOpenChange={setRelatedOpen}>
+  <Dialog open={relatedOpen} onOpenChange={next=>{if(!next)relatedReq.current++;setRelatedOpen(next)}}>
    <DialogContent size="md" finalFocus={()=>openingChild.current?false:moreButton.current}>
     <DialogHeader><DialogTitle>Related records</DialogTitle><DialogDescription>Linked contracts, contract years and purchase costs. Review these here when they need correction.</DialogDescription></DialogHeader>
-    {relatedLoading?<p role="status">Loading related records…</p>:relatedError?<div role="alert" className="grid gap-2 text-sm"><p>{relatedError}</p><Button variant="outline" onClick={()=>{setRelatedLoading(true);setRelatedError('');setRetry(value=>value+1)}}>Retry</Button></div>:<>
-     {related.rows.length?<ul className="grid gap-3">{related.rows.map(row=><li key={`${row.type}:${row.id}`} className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b pb-3"><div className="min-w-0 text-sm [overflow-wrap:anywhere]"><p>{row.label}</p><p className="text-xs text-muted-foreground">{VOID_ENTITY_LABELS[row.type]}{row.status?` · ${row.status}`:''}</p></div><Button size="sm" variant="outline" onClick={()=>{openingChild.current=true;setRelatedOpen(false);openVoid(row)}}>Review void…</Button></li>)}</ul>:<p className="text-sm text-muted-foreground">No related records available to you.</p>}
+    {relatedLoading?<p role="status">Loading related records…</p>:relatedError?<div role="alert" className="grid gap-2 text-sm"><p>{relatedError}</p><Button variant="outline" onClick={()=>void loadRelated(cursors[page])}>Retry</Button></div>:<>
+     {related.rows.length?<ul className="grid gap-3">{related.rows.map(row=><li key={`${row.type}:${row.id}`} className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b pb-3"><div className="min-w-0 text-sm [overflow-wrap:anywhere]"><p>{row.label}</p><p className="text-xs text-muted-foreground">{VOID_ENTITY_LABELS[row.type]}{row.status?` · ${row.status}`:''}</p></div><Button size="sm" variant="outline" onClick={()=>{openingChild.current=true;relatedReq.current++;setRelatedOpen(false);openVoid(row)}}>Review void…</Button></li>)}</ul>:<p className="text-sm text-muted-foreground">No related records available to you.</p>}
     </>}
-    <DialogFooter><Button variant="outline" onClick={()=>setRelatedOpen(false)}>Close</Button><div className="flex gap-2"><Button size="sm" variant="outline" disabled={relatedLoading||page===0} onClick={()=>changePage(page-1)}>Previous</Button><Button size="sm" variant="outline" disabled={relatedLoading||!!relatedError||!related.nextCursor} onClick={()=>{if(related.nextCursor){setCursors(current=>[...current.slice(0,page+1),related.nextCursor!]);changePage(page+1)}}}>Next</Button></div></DialogFooter>
+    <DialogFooter><Button variant="outline" onClick={()=>{relatedReq.current++;setRelatedOpen(false)}}>Close</Button><div className="flex gap-2"><Button size="sm" variant="outline" disabled={relatedLoading||page===0} onClick={()=>changePage(page-1,cursors[page-1])}>Previous</Button><Button size="sm" variant="outline" disabled={relatedLoading||!!relatedError||!related.nextCursor} onClick={()=>{if(related.nextCursor){const nextCursor=related.nextCursor;setCursors(current=>[...current.slice(0,page+1),nextCursor]);changePage(page+1,nextCursor)}}}>Next</Button></div></DialogFooter>
    </DialogContent>
   </Dialog>
  </>

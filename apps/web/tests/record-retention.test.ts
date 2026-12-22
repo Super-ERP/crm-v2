@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import { PgDialect } from "drizzle-orm/pg-core"
 import type { Tx } from "@/db"
 import type { ServerContext } from "@/lib/server-context"
-import { paymentMilestones, dealCosts, contractYears } from "@/db/schema"
+import { paymentMilestones, contractYears } from "@/db/schema"
 
 vi.mock("@/lib/access-scope", () => ({ visibleMemberIds: async () => null }))
 import { createDisabledModuleMap } from "@/lib/module-registry"
@@ -14,7 +14,7 @@ const ctx = { tenantId: "tenant", memberId: "sales", can: () => true } as unknow
 
 describe("retained transactional rows", () => {
   it("stores archive metadata without changing the operational status or amounts", () => {
-    for (const table of [paymentMilestones, dealCosts, contractYears]) {
+    for (const table of [paymentMilestones, contractYears]) {
       expect(table.deletedAt.name).toBe("deleted_at")
       expect(table.deletedAt.notNull).toBe(false)
       expect(table.amount.name).toBe("amount")

@@ -16,6 +16,7 @@ import {
   Trash2Icon,
 } from "lucide-react"
 import { toast } from "sonner"
+import { useAppQuery, useDebouncedState } from "@/hooks/use-app-query"
 
 import {
   purgeResolvedOperatorAlertsAction,
@@ -252,7 +253,7 @@ export function OperatorAlertsPanel({
   // Filters persist smoothly across refreshes & resolutions
   const [severityFilter, setSeverityFilter] = React.useState<Severity | "all">("all")
   const [sourceFilter, setSourceFilter] = React.useState<string>("all")
-  const [searchQuery, setSearchQuery] = React.useState("")
+  const { value: searchQuery, debouncedValue: debouncedSearchQuery, setValue: setSearchQuery } = useDebouncedState("", 150)
   const [unresolvedOnly, setUnresolvedOnly] = React.useState(false)
   const [limit, setLimit] = React.useState(100)
 
@@ -320,17 +321,30 @@ export function OperatorAlertsPanel({
     [severityFilter, sourceFilter, searchQuery, unresolvedOnly, limit, initialResult]
   )
 
-  const initialRenderRef = React.useRef(true)
-  React.useEffect(() => {
-    if (initialRenderRef.current) {
-      initialRenderRef.current = false
-      return
-    }
-    const timer = setTimeout(() => {
-      void fetchAlerts(limit)
-    }, 150)
-    return () => clearTimeout(timer)
-  }, [fetchAlerts, limit])
+  const alertsQueryEnabled =
+    severityFilter !== "all" ||
+    sourceFilter !== "all" ||
+    debouncedSearchQuery.trim().length > 0 ||
+    unresolvedOnly ||
+    limit !== 100
+  useAppQuery({
+    queryKey: ["admin-operator-alerts", severityFilter, sourceFilter, debouncedSearchQuery.trim(), unresolvedOnly, limit],
+    queryFn: async () => {
+      const res = await queryOperatorAlertsAction({
+        severity: severityFilter === "all" ? null : severityFilter,
+        source: sourceFilter === "all" ? null : sourceFilter,
+        search: debouncedSearchQuery.trim() || null,
+        unresolvedOnly,
+        limit,
+        offset: 0,
+      })
+      setFilteredResult(res)
+      return res
+    },
+    enabled: alertsQueryEnabled,
+    staleTime: 0,
+    retry: false,
+  })
 
   const selectedAlerts = React.useMemo(
     () => alerts.filter((a) => selectedIds.has(a.id)),

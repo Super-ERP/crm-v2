@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState, useTransition } from "react"
+import { useRef, useState, useTransition } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
@@ -94,9 +94,6 @@ export function QuotationBillingSchedule({
   const [submitted, setSubmitted] = useState(false)
   const container = useRef<HTMLElement>(null)
   const editButton = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    if (editing) container.current?.querySelector<HTMLElement>('[data-schedule-field]:not(:disabled)')?.focus()
-  }, [editing])
   const [error, setError] = useState("")
   const [pending, start] = useTransition()
   const router = useRouter()
@@ -224,6 +221,9 @@ export function QuotationBillingSchedule({
     setError("")
     setSubmitted(false)
     setEditing(true)
+    requestAnimationFrame(() =>
+      container.current?.querySelector<HTMLElement>("[data-schedule-field]:not(:disabled)")?.focus()
+    )
   }
 
   function save() {

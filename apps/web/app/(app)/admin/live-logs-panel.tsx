@@ -89,6 +89,7 @@ export function LiveLogsPanel({ active }: { active: boolean }) {
   const [clearConfirmOpen, setClearConfirmOpen] = React.useState(false)
   const [clearing, setClearing] = React.useState(false)
 
+  const autoScrollRef = React.useRef(true)
   const pausedRef = React.useRef(false)
   const pendingQueueRef = React.useRef<ServerLogEntry[]>([])
   const viewportRef = React.useRef<HTMLDivElement | null>(null)
@@ -133,6 +134,11 @@ export function LiveLogsPanel({ active }: { active: boolean }) {
             ? next.slice(next.length - MAX_CLIENT_LOGS)
             : next
         })
+        if (autoScrollRef.current) {
+          requestAnimationFrame(() => {
+            if (viewportRef.current) viewportRef.current.scrollTop = viewportRef.current.scrollHeight
+          })
+        }
       } catch {
         // Ignore malformed frame
       }
@@ -155,11 +161,6 @@ export function LiveLogsPanel({ active }: { active: boolean }) {
       return true
     })
   }, [logs, levelFilter, sourceFilter, search])
-
-  React.useEffect(() => {
-    if (!autoScroll || paused || !viewportRef.current) return
-    viewportRef.current.scrollTop = viewportRef.current.scrollHeight
-  }, [filtered, autoScroll, paused])
 
   function handleTogglePause() {
     if (paused) {
@@ -336,7 +337,13 @@ export function LiveLogsPanel({ active }: { active: boolean }) {
               <Switch
                 size="sm"
                 checked={autoScroll}
-                onCheckedChange={setAutoScroll}
+                onCheckedChange={(next) => {
+                  autoScrollRef.current = next
+                  setAutoScroll(next)
+                  if (next && !pausedRef.current && viewportRef.current) {
+                    viewportRef.current.scrollTop = viewportRef.current.scrollHeight
+                  }
+                }}
                 aria-label="Auto-scroll logs"
               />
               Auto-scroll

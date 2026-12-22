@@ -121,6 +121,7 @@ export function HeaderActions() {
   const [hits, setHits] = React.useState<SearchHit[]>([])
   const [pending, startTransition] = React.useTransition()
   const reqId = React.useRef(0)
+  const searchTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const createItems = QUICK_CREATE.filter(
     (i) => (isSuperadmin || perms.has(i.permission)) && (!i.module || modules[i.module])
@@ -141,6 +142,11 @@ export function HeaderActions() {
   // Resets the query on close so the next open starts clean.
   function changeOpen(o: boolean) {
     if (!o) {
+      if (searchTimerRef.current !== null) {
+        clearTimeout(searchTimerRef.current)
+        searchTimerRef.current = null
+      }
+      reqId.current += 1
       setQuery("")
       setHits([])
     }
@@ -160,22 +166,26 @@ export function HeaderActions() {
 
   function changeQuery(v: string) {
     setQuery(v)
-    if (v.trim().length < 2) setHits([])
-  }
-
-  React.useEffect(() => {
-    const q = query.trim()
-    if (q.length < 2) return
+    if (searchTimerRef.current !== null) {
+      clearTimeout(searchTimerRef.current)
+      searchTimerRef.current = null
+    }
+    const q = v.trim()
+    if (q.length < 2) {
+      reqId.current += 1
+      setHits([])
+      return
+    }
     const id = ++reqId.current
-    const t = setTimeout(() => {
+    searchTimerRef.current = setTimeout(() => {
+      searchTimerRef.current = null
       startTransition(async () => {
         const res = await globalSearch(q)
         // Ignore out-of-order responses.
         if (id === reqId.current) setHits(res)
       })
     }, 200)
-    return () => clearTimeout(t)
-  }, [query])
+  }
 
   function go(href: string) {
     changeOpen(false)

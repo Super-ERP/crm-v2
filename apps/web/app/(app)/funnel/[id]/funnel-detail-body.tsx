@@ -223,12 +223,203 @@ export type FunnelDetailData = {
   canViewMilestones?: boolean
 }
 
+const hasOwn = (obj: object, key: string) =>
+  Object.prototype.hasOwnProperty.call(obj, key)
+
+export function applyFunnelPatch(
+  base: FunnelDetailData,
+  patch: Partial<OpportunityInput>,
+  containerPatch: Partial<OpportunityContainerUpdateInput> = {}
+): FunnelDetailData {
+  const aliases: Record<string, string> = {
+    primaryPersonId: "personId",
+    projectNatures: "projectNatureCodes",
+    customFields: "customValues",
+  }
+  const funnel: FunnelDetailData = { ...base }
+  let nextContainer = base.container ? { ...base.container } : null
+
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue
+    if (["vision", "pain", "value", "control"].includes(key)) {
+      if (nextContainer) nextContainer = { ...nextContainer, [key]: value }
+    } else if (key === "customFields" && value && typeof value === "object") {
+      funnel.customValues = {
+        ...base.customValues,
+        ...(value as Record<string, string>),
+      }
+    } else {
+      Object.assign(funnel, { [aliases[key] ?? key]: value })
+    }
+  }
+
+  if (Object.keys(containerPatch).length && nextContainer) {
+    for (const [key, value] of Object.entries(containerPatch)) {
+      if (value === undefined) continue
+      Object.assign(nextContainer, { [key]: value })
+    }
+  }
+  funnel.container = nextContainer
+
+  if (patch.projectNatures !== undefined) {
+    const codes = patch.projectNatures ?? []
+    funnel.projectNatureCodes = codes
+    funnel.projectNatureNames = base.projectNatureCatalog
+      .filter((nature) => codes.includes(nature.code))
+      .map((nature) => nature.name)
+    funnel.projectNatureName = funnel.projectNatureNames.join(", ") || null
+  }
+  if (hasOwn(patch, "primaryPersonId") && patch.primaryPersonId !== undefined) {
+    funnel.personName =
+      base.persons.find((person) => person.id === patch.primaryPersonId)?.name ?? null
+  }
+
+  const hasQualifyingQuote = base.quotations.some(
+    (q) =>
+      !q.deletedAt &&
+      (q.status === "approved" || q.status === "won") &&
+      q.bomSupersededAt === null
+  )
+  const isZeroValueDeal =
+    base.quotedAmount != null && Number(base.quotedAmount) === 0 && hasQualifyingQuote
+  const satisfied = { ...base.gate.satisfied }
+
+  if (hasOwn(patch, "estimatedAmount") && patch.estimatedAmount !== undefined) {
+    satisfied.estimate =
+      (patch.estimatedAmount != null && Number(patch.estimatedAmount) > 0) ||
+      isZeroValueDeal
+  }
+  if (hasOwn(patch, "expectedCloseDate") && patch.expectedCloseDate !== undefined) {
+    satisfied.closeDate = Boolean(patch.expectedCloseDate)
+  }
+  if (hasOwn(patch, "primaryPersonId") && patch.primaryPersonId !== undefined) {
+    satisfied.contact = Boolean(patch.primaryPersonId)
+  }
+  if (hasOwn(patch, "projectNatures") && patch.projectNatures !== undefined) {
+    satisfied.nature = Boolean(patch.projectNatures?.length)
+  }
+  if (hasOwn(patch, "vision") && patch.vision !== undefined) {
+    satisfied.vision = Boolean(patch.vision?.trim())
+  }
+  if (hasOwn(patch, "pain") && patch.pain !== undefined) {
+    satisfied.objective = Boolean(patch.pain?.trim())
+  }
+  if (hasOwn(patch, "value") && patch.value !== undefined) {
+    satisfied.value = Boolean(patch.value?.trim())
+  }
+  if (hasOwn(patch, "control") && patch.control !== undefined) {
+    satisfied.control = Boolean(patch.control?.trim())
+  }
+  if (hasOwn(containerPatch, "ownerContactId") && containerPatch.ownerContactId !== undefined) {
+    satisfied.ownerContact = Boolean(containerPatch.ownerContactId)
+  }
+  if (hasOwn(containerPatch, "ownerBudgetLimit") && containerPatch.ownerBudgetLimit !== undefined) {
+    satisfied.ownerBudgetLimit =
+      containerPatch.ownerBudgetLimit != null &&
+      Number(containerPatch.ownerBudgetLimit) > 0
+  }
+  if (hasOwn(containerPatch, "estimatedBudget") && containerPatch.estimatedBudget !== undefined) {
+    satisfied.oppEstimatedBudget =
+      containerPatch.estimatedBudget != null &&
+      Number(containerPatch.estimatedBudget) > 0
+  }
+  if (hasOwn(containerPatch, "estimatedCloseDate") && containerPatch.estimatedCloseDate !== undefined) {
+    satisfied.oppEstimatedCloseDate = Boolean(containerPatch.estimatedCloseDate)
+  }
+  if (hasOwn(containerPatch, "powerSponsorContactId") && containerPatch.powerSponsorContactId !== undefined) {
+    satisfied.powerSponsorContact = Boolean(containerPatch.powerSponsorContactId)
+  }
+  if (hasOwn(containerPatch, "powerSponsorBudgetLimit") && containerPatch.powerSponsorBudgetLimit !== undefined) {
+    satisfied.powerSponsorBudgetLimit =
+      containerPatch.powerSponsorBudgetLimit != null &&
+      Number(containerPatch.powerSponsorBudgetLimit) > 0
+  }
+  if (hasOwn(patch, "procurementStage") && patch.procurementStage !== undefined) {
+    satisfied.procurementStage = Boolean(patch.procurementStage?.trim())
+  }
+  if (hasOwn(patch, "negotiationDone") && patch.negotiationDone !== undefined) {
+    satisfied.negotiationDone = Boolean(patch.negotiationDone)
+  }
+  if (hasOwn(patch, "negotiationDate") && patch.negotiationDate !== undefined) {
+    satisfied.negotiationDate = Boolean(patch.negotiationDate)
+  }
+  if (
+    (hasOwn(patch, "expectedInvoiceMonth") && patch.expectedInvoiceMonth !== undefined) ||
+    (hasOwn(patch, "expectedInvoiceYear") && patch.expectedInvoiceYear !== undefined)
+  ) {
+    satisfied.expectedInvoice =
+      isZeroValueDeal ||
+      (Boolean(funnel.expectedInvoiceMonth) && Boolean(funnel.expectedInvoiceYear)) ||
+      base.milestones.some(
+        (m) => Boolean(m.expectedInvoiceMonth) && Boolean(m.expectedInvoiceYear)
+      )
+  }
+  if (hasOwn(patch, "projectYear") && patch.projectYear !== undefined) {
+    satisfied.projectYear = patch.projectYear != null
+  }
+  if (hasOwn(patch, "awardDate") && patch.awardDate !== undefined) {
+    satisfied.awardDate = Boolean(patch.awardDate)
+  }
+  if (hasOwn(patch, "purchaseOrderNumber") && patch.purchaseOrderNumber !== undefined) {
+    satisfied.purchaseOrderNumber = Boolean(patch.purchaseOrderNumber?.trim())
+  }
+  if (hasOwn(patch, "contract") && patch.contract !== undefined) {
+    satisfied.contract = Boolean(patch.contract?.trim())
+  }
+  if (patch.customFields) {
+    const defByKey = new Map(base.customFieldDefs.map((d) => [d.key, d]))
+    for (const [key, val] of Object.entries(patch.customFields)) {
+      const def = defByKey.get(key)
+      satisfied[key] =
+        def?.type === "checkbox" ? val === "true" : Boolean(String(val ?? "").trim())
+    }
+  }
+  funnel.gate = { ...base.gate, satisfied }
+  return funnel
+}
+
+type OptimisticEntry = {
+  value: unknown
+  baseProps: FunnelDetailData
+  pending: boolean
+  version: number
+}
+
 /** Two-column detail: a rich details panel on the left, the clickable stage path
  *  plus a tabbed panel of related lists on the right (each top-5 + search). */
 export function FunnelDetailBody(props: FunnelDetailData) {
   const router = useRouter()
+  const [optimisticEntries, setOptimisticEntries] = React.useState<
+    Record<string, OptimisticEntry>
+  >({})
+  const [optimisticContainerEntries, setOptimisticContainerEntries] = React.useState<
+    Record<string, OptimisticEntry>
+  >({})
+  const [pendingSaves, setPendingSaves] = React.useState(0)
+  const saveQueueRef = React.useRef<Promise<void>>(Promise.resolve())
+  const fieldVersionRef = React.useRef<Record<string, number>>({})
+  const containerVersionRef = React.useRef<Record<string, number>>({})
+
+  const effectiveFunnel = React.useMemo(() => {
+    const patch: Record<string, unknown> = {}
+    for (const [key, entry] of Object.entries(optimisticEntries)) {
+      if (entry.pending || entry.baseProps === props) patch[key] = entry.value
+    }
+    const containerPatch: Record<string, unknown> = {}
+    for (const [key, entry] of Object.entries(optimisticContainerEntries)) {
+      if (entry.pending || entry.baseProps === props) containerPatch[key] = entry.value
+    }
+    return Object.keys(patch).length || Object.keys(containerPatch).length
+      ? applyFunnelPatch(
+          props,
+          patch as Partial<OpportunityInput>,
+          containerPatch as Partial<OpportunityContainerUpdateInput>
+        )
+      : props
+  }, [props, optimisticEntries, optimisticContainerEntries])
+
   const editor = useRecordEditor({
-    initial: { funnel: props, patch: {} as Partial<OpportunityInput>, containerPatch: {} as Partial<OpportunityContainerUpdateInput> },
+    initial: { funnel: effectiveFunnel, patch: {} as Partial<OpportunityInput>, containerPatch: {} as Partial<OpportunityContainerUpdateInput> },
     onSave: async (draft) => {
       if (Object.keys(draft.patch).length || Object.keys(draft.containerPatch).length) {
         return updateOpportunity(props.funnelId, { ...draft.patch, opportunityFields: draft.containerPatch })
@@ -286,59 +477,132 @@ export function FunnelDetailBody(props: FunnelDetailData) {
     milestones,
   } = editor.record.funnel
   const canEdit = props.canEdit && editor.editing && !editor.saving
-  const [quickSaving, setQuickSaving] = React.useState(false)
-  const canDirectEdit = props.canEdit && !editor.saving && !quickSaving
+  const canDirectEdit = props.canEdit && !editor.saving
 
   function saveField(patch: Partial<OpportunityInput>) {
-    const aliases: Record<string, string> = { primaryPersonId: "personId", projectNatures: "projectNatureCodes", customFields: "customValues" }
-    const funnel = { ...editor.record.funnel }
-    for (const [key, value] of Object.entries(patch)) {
-      if (["vision", "pain", "value", "control"].includes(key)) {
-        if (funnel.container) funnel.container = { ...funnel.container, [key]: value }
-      } else Object.assign(funnel, { [aliases[key] ?? key]: value })
-    }
-    if (patch.projectNatures) {
-      funnel.projectNatureNames = props.projectNatureCatalog.filter(nature => patch.projectNatures?.includes(nature.code)).map(nature => nature.name)
-      funnel.projectNatureName = funnel.projectNatureNames.join(", ") || null
-    }
-    if ("primaryPersonId" in patch) funnel.personName = props.persons.find(person => person.id === patch.primaryPersonId)?.name ?? null
-    editor.stage({ funnel, patch: { ...editor.record.patch, ...patch } })
+    editor.stage({
+      funnel: applyFunnelPatch(editor.record.funnel, patch),
+      patch: { ...editor.record.patch, ...patch },
+    })
   }
   function saveContainerField(patch: Partial<OpportunityContainerUpdateInput>) {
     editor.stage({
-      funnel: { ...editor.record.funnel, container: container ? { ...container, ...patch } : null },
+      funnel: applyFunnelPatch(editor.record.funnel, {}, patch),
       containerPatch: { ...editor.record.containerPatch, ...patch },
     })
   }
-  async function saveFieldDirect(patch: Partial<OpportunityInput>) {
+  function enqueueDirectSave(
+    patch: Record<string, unknown>,
+    payload: Partial<OpportunityInput> & { opportunityFields?: OpportunityContainerUpdateInput },
+    versionRef: React.MutableRefObject<Record<string, number>>,
+    setEntries: React.Dispatch<React.SetStateAction<Record<string, OptimisticEntry>>>
+  ): Promise<{ ok: boolean }> {
+    const keys = Object.keys(patch)
+    const versions: Record<string, number> = {}
+    const baseProps = props
+    for (const key of keys) {
+      const nextVersion = (versionRef.current[key] ?? 0) + 1
+      versionRef.current[key] = nextVersion
+      versions[key] = nextVersion
+    }
+    setEntries((prev) => {
+      const next = { ...prev }
+      for (const [key, rawValue] of Object.entries(patch)) {
+        const value =
+          key === "customFields" && rawValue && typeof rawValue === "object"
+            ? {
+                ...(prev[key] && (prev[key].pending || prev[key].baseProps === baseProps)
+                  ? (prev[key].value as Record<string, string>)
+                  : baseProps.customValues),
+                ...(rawValue as Record<string, string>),
+              }
+            : rawValue
+        next[key] = { value, baseProps, pending: true, version: versions[key] }
+      }
+      return next
+    })
+    setPendingSaves((count) => count + 1)
+
+    const run = saveQueueRef.current.then(async () => {
+      try {
+        const res = await updateOpportunity(props.funnelId, payload)
+        if (!res.ok) {
+          setEntries((prev) => {
+            const next = { ...prev }
+            let changed = false
+            for (const [key, version] of Object.entries(versions)) {
+              if (prev[key]?.version === version) {
+                delete next[key]
+                changed = true
+              }
+            }
+            return changed ? next : prev
+          })
+          showActionError(res)
+          return { ok: false }
+        }
+        setEntries((prev) => {
+          const next = { ...prev }
+          let changed = false
+          for (const [key, version] of Object.entries(versions)) {
+            if (prev[key]?.version === version) {
+              next[key] = { ...prev[key], pending: false }
+              changed = true
+            }
+          }
+          return changed ? next : prev
+        })
+        toast.success("Saved", { id: "funnel-direct-save" })
+        return { ok: true }
+      } catch (cause) {
+        setEntries((prev) => {
+          const next = { ...prev }
+          let changed = false
+          for (const [key, version] of Object.entries(versions)) {
+            if (prev[key]?.version === version) {
+              delete next[key]
+              changed = true
+            }
+          }
+          return changed ? next : prev
+        })
+        showActionError({
+          ok: false,
+          error: cause instanceof Error ? cause.message : "Could not save changes.",
+        })
+        return { ok: false }
+      } finally {
+        setPendingSaves((count) => Math.max(0, count - 1))
+      }
+    })
+    saveQueueRef.current = run.then(() => undefined, () => undefined)
+    return run
+  }
+  function saveFieldDirect(patch: Partial<OpportunityInput>): Promise<{ ok: boolean }> {
     if (editor.editing) {
       saveField(patch)
-      return
+      return Promise.resolve({ ok: true })
     }
-    setQuickSaving(true)
-    const res = await updateOpportunity(funnelId, patch)
-    setQuickSaving(false)
-    if (!res.ok) {
-      showActionError(res)
-      return
-    }
-    toast.success("Saved")
-    router.refresh()
+    return enqueueDirectSave(
+      patch as Record<string, unknown>,
+      patch,
+      fieldVersionRef,
+      setOptimisticEntries
+    )
   }
-  async function saveContainerFieldDirect(patch: Partial<OpportunityContainerUpdateInput>) {
+  function saveContainerFieldDirect(
+    patch: Partial<OpportunityContainerUpdateInput>
+  ): Promise<{ ok: boolean }> {
     if (editor.editing) {
       saveContainerField(patch)
-      return
+      return Promise.resolve({ ok: true })
     }
-    setQuickSaving(true)
-    const res = await updateOpportunity(funnelId, { opportunityFields: patch })
-    setQuickSaving(false)
-    if (!res.ok) {
-      showActionError(res)
-      return
-    }
-    toast.success("Saved")
-    router.refresh()
+    return enqueueDirectSave(
+      patch as Record<string, unknown>,
+      { opportunityFields: patch },
+      containerVersionRef,
+      setOptimisticContainerEntries
+    )
   }
 
   const contactOptions = React.useMemo(() => {
@@ -640,7 +904,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               type="number"
               label="estimated funnel amount"
               commitMode={fieldCommitMode}
-              onChange={(next) => { void fieldSave({ estimatedAmount: next || null }) }}
+              onChange={(next) => fieldSave({ estimatedAmount: next || null })}
             />
           ) : estimatedAmount ? (
             formatMoney(estimatedAmount, currency)
@@ -656,7 +920,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               type="date"
               label="expected close date"
               commitMode={fieldCommitMode}
-              onChange={(next) => { void fieldSave({ expectedCloseDate: next || null }) }}
+              onChange={(next) => fieldSave({ expectedCloseDate: next || null })}
             />
           ) : (
             formatDate(expectedCloseDate)
@@ -689,7 +953,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               value={container?.vision ?? ""}
               label="vision"
               commitMode={fieldCommitMode}
-              onChange={(next) => { void fieldSave({ vision: next || null }) }}
+              onChange={(next) => fieldSave({ vision: next || null })}
             />
           ) : (
             container?.vision || "—"
@@ -702,7 +966,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               value={container?.pain ?? ""}
               label="objective"
               commitMode={fieldCommitMode}
-              onChange={(next) => { void fieldSave({ pain: next || null }) }}
+              onChange={(next) => fieldSave({ pain: next || null })}
             />
           ) : (
             container?.pain || "—"
@@ -715,7 +979,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               value={container?.value ?? ""}
               label="value"
               commitMode={fieldCommitMode}
-              onChange={(next) => { void fieldSave({ value: next || null }) }}
+              onChange={(next) => fieldSave({ value: next || null })}
             />
           ) : (
             container?.value || "—"
@@ -728,7 +992,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               value={container?.control ?? ""}
               label="control"
               commitMode={fieldCommitMode}
-              onChange={(next) => { void fieldSave({ control: next || null }) }}
+              onChange={(next) => fieldSave({ control: next || null })}
             />
           ) : (
             container?.control || "—"
@@ -762,9 +1026,9 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               type="number"
               label="power sponsor budget limit"
               commitMode={fieldCommitMode}
-              onChange={(next) => {
-                void fieldContainerSave({ powerSponsorBudgetLimit: next || null })
-              }}
+              onChange={(next) =>
+                fieldContainerSave({ powerSponsorBudgetLimit: next || null })
+              }
             />
           ) : (
             (container?.powerSponsorBudgetLimit == null ? "Not set" : formatMoney(container.powerSponsorBudgetLimit, currency))
@@ -796,7 +1060,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               type="number"
               label="opportunity owner budget limit"
               commitMode={fieldCommitMode}
-              onChange={(next) => { void fieldContainerSave({ ownerBudgetLimit: next || null }) }}
+              onChange={(next) => fieldContainerSave({ ownerBudgetLimit: next || null })}
             />
           ) : (
             (container?.ownerBudgetLimit == null ? "Not set" : formatMoney(container.ownerBudgetLimit, currency))
@@ -810,7 +1074,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               type="number"
               label="project budget"
               commitMode={fieldCommitMode}
-              onChange={(next) => { void fieldContainerSave({ estimatedBudget: next || null }) }}
+              onChange={(next) => fieldContainerSave({ estimatedBudget: next || null })}
             />
           ) : (
             (container?.estimatedBudget == null ? "Not set" : formatMoney(container.estimatedBudget, currency))
@@ -824,9 +1088,9 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               type="date"
               label="estimated funnel close date"
               commitMode={fieldCommitMode}
-              onChange={(next) => {
-                void fieldContainerSave({ estimatedCloseDate: next || null })
-              }}
+              onChange={(next) =>
+                fieldContainerSave({ estimatedCloseDate: next || null })
+              }
             />
           ) : (
             formatDate(container?.estimatedCloseDate)
@@ -884,7 +1148,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               type="date"
               label="negotiation date"
               commitMode={fieldCommitMode}
-              onChange={(next) => { void fieldSave({ negotiationDate: next || null }) }}
+              onChange={(next) => fieldSave({ negotiationDate: next || null })}
             />
           ) : formatDate(negotiationDate)
         )
@@ -960,7 +1224,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               step="1"
               label="project / license year"
               commitMode={fieldCommitMode}
-              onChange={(next) => { void fieldSave({ projectYear: next ? Number(next) : null }) }}
+              onChange={(next) => fieldSave({ projectYear: next ? Number(next) : null })}
             />
           ) : projectYear ?? "—"
         )
@@ -972,7 +1236,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               type="date"
               label="award date"
               commitMode={fieldCommitMode}
-              onChange={(next) => { void fieldSave({ awardDate: next || null }) }}
+              onChange={(next) => fieldSave({ awardDate: next || null })}
             />
           ) : formatDate(awardDate)
         )
@@ -983,7 +1247,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               value={purchaseOrderNumber ?? ""}
               label="purchase order number"
               commitMode={fieldCommitMode}
-              onChange={(next) => { void fieldSave({ purchaseOrderNumber: next || null }) }}
+              onChange={(next) => fieldSave({ purchaseOrderNumber: next || null })}
             />
           ) : purchaseOrderNumber || "—"
         )
@@ -994,7 +1258,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
               value={contract ?? ""}
               label="contract"
               commitMode={fieldCommitMode}
-              onChange={(next) => { void fieldSave({ contract: next || null }) }}
+              onChange={(next) => fieldSave({ contract: next || null })}
             />
           ) : contract || "—"
         )
@@ -1040,7 +1304,20 @@ export function FunnelDetailBody(props: FunnelDetailData) {
       {/* Left column — decluttered deal overview */}
       <DetailAside>
         <Card>
-          <DetailCardHeader kind="funnel" eyebrow="Deal Overview" actions={<RecordHeaderActions canEdit={props.canEdit} editing={editor.editing} saving={editor.saving} onEdit={editor.start} onSave={editor.save} onCancel={editor.cancel} voidTarget={props.canEdit ? { type: "funnel", id: funnelId } : undefined} />} />
+          <DetailCardHeader
+            kind="funnel"
+            eyebrow="Deal Overview"
+            actions={
+              <div className="flex items-center gap-2">
+                {pendingSaves > 0 && !editor.editing ? (
+                  <span className="text-xs text-muted-foreground" aria-live="polite">
+                    Saving…
+                  </span>
+                ) : null}
+                <RecordHeaderActions canEdit={props.canEdit} editing={editor.editing} saving={editor.saving} onEdit={editor.start} onSave={editor.save} onCancel={editor.cancel} voidTarget={props.canEdit ? { type: "funnel", id: funnelId } : undefined} />
+              </div>
+            }
+          />
           <CardContent key={editor.session} onChangeCapture={editor.markDirty} className="grid gap-3 text-sm">
             {canEdit ? (
               <FieldRow label="Deal name">
@@ -1277,7 +1554,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   type="date"
                   label="negotiation date"
                   commitMode={editor.editing ? "change" : "blur"}
-                  onChange={(next) => { void saveFieldDirect({ negotiationDate: next || null }) }}
+                  onChange={(next) => saveFieldDirect({ negotiationDate: next || null })}
                 />
               ) : (
                 formatDate(negotiationDate)
@@ -1386,7 +1663,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                         type="date"
                         label="award date"
                         commitMode={editor.editing ? "change" : "blur"}
-                        onChange={(next) => { void saveFieldDirect({ awardDate: next || null }) }}
+                        onChange={(next) => saveFieldDirect({ awardDate: next || null })}
                       />
                     ) : (
                       formatDate(awardDate)
@@ -1398,7 +1675,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                         value={purchaseOrderNumber ?? ""}
                         label="purchase order number"
                         commitMode={editor.editing ? "change" : "blur"}
-                        onChange={(next) => { void saveFieldDirect({ purchaseOrderNumber: next || null }) }}
+                        onChange={(next) => saveFieldDirect({ purchaseOrderNumber: next || null })}
                       />
                     ) : (
                       purchaseOrderNumber || "—"
@@ -1410,7 +1687,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                         value={contract ?? ""}
                         label="contract"
                         commitMode={editor.editing ? "change" : "blur"}
-                        onChange={(next) => { void saveFieldDirect({ contract: next || null }) }}
+                        onChange={(next) => saveFieldDirect({ contract: next || null })}
                       />
                     ) : (
                       contract || "—"
@@ -1424,7 +1701,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                         step="1"
                         label="project / license year"
                         commitMode={editor.editing ? "change" : "blur"}
-                        onChange={(next) => { void saveFieldDirect({ projectYear: next ? Number(next) : null }) }}
+                        onChange={(next) => saveFieldDirect({ projectYear: next ? Number(next) : null })}
                       />
                     ) : (
                       projectYear ?? "—"
@@ -1862,7 +2139,7 @@ function CustomFieldValue({
   value: string
   canEdit: boolean
   commitMode?: "change" | "blur"
-  onSave: (next: string) => Promise<void> | void
+  onSave: (next: string) => Promise<unknown> | void
 }) {
   if (!canEdit) return formatCustomFieldValue(def, value)
 

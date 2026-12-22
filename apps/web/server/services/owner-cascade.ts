@@ -13,7 +13,7 @@ export async function cascadeAccountOwner(
   accountId: string,
   newOwnerMemberId: string,
   opts?: { previousOwnerMemberId?: string | null; accountType?: string | null }
-): Promise<{ childAccounts: number; persons: number; opportunities: number; funnels: number; projects: number; contracts: number; stageApprovals: number; quotationApprovals: number }> {
+): Promise<{ childAccounts: number; persons: number; opportunities: number; funnels: number; contracts: number; stageApprovals: number; quotationApprovals: number }> {
   const isSharedReseller = opts?.accountType === "reseller" && !!opts.previousOwnerMemberId
   const prevOwner = opts?.previousOwnerMemberId ?? null
   const childIds: string[] = []
@@ -141,7 +141,6 @@ export async function cascadeAccountOwner(
     persons: updatedPersons.length,
     opportunities: updatedOpportunities.length,
     funnels: updatedFunnels.length,
-    projects: 0,
     contracts: updatedContracts.length,
     stageApprovals: cancelledStageApprovals.length,
     quotationApprovals: resetQuotations.length,

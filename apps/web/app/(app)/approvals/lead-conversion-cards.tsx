@@ -27,6 +27,7 @@ import {
   listConversionParentOptionsAction,
   type LeadConversionApprovalRow,
 } from "./lead-conversion-actions"
+import { useAppQuery } from "@/hooks/use-app-query"
 
 const STANDALONE_PARENT = "__standalone__"
 
@@ -40,24 +41,22 @@ function ConversionDecision({ row, decision, unavailable = false }: { row: LeadC
   const [existingAccountId, setExistingAccountId] = React.useState<string>(row.inputSnapshot.existingAccountId ?? "")
   const needsNewAccount = accountReview && !existingAccountId
   const [selectedParentId, setSelectedParentId] = React.useState<string>(row.inputSnapshot.parentAccountId ?? "")
-  const [parentOptions, setParentOptions] = React.useState<{ id: string; name: string }[]>(() =>
-    row.inputSnapshot.parentAccountId && row.parentAccountName
-      ? [{ id: row.inputSnapshot.parentAccountId, name: row.parentAccountName }]
-      : []
+  const fallbackParents = React.useMemo(
+    () =>
+      row.inputSnapshot.parentAccountId && row.parentAccountName
+        ? [{ id: row.inputSnapshot.parentAccountId, name: row.parentAccountName }]
+        : [],
+    [row.inputSnapshot.parentAccountId, row.parentAccountName]
   )
+  const parentOptionsQuery = useAppQuery({
+    queryKey: ["conversion-parent-options"],
+    queryFn: () => listConversionParentOptionsAction(),
+    enabled: open && accountReview && typeof listConversionParentOptionsAction === "function",
+    staleTime: 60_000,
+    retry: false,
+  })
+  const parentOptions = parentOptionsQuery.data ?? fallbackParents
   const parentAccountId = selectedParentId || null
-  React.useEffect(() => {
-    if (!open || !accountReview || typeof listConversionParentOptionsAction !== "function") return
-    let active = true
-    listConversionParentOptionsAction()
-      .then((rows) => {
-        if (active) setParentOptions(rows)
-      })
-      .catch(() => {})
-    return () => {
-      active = false
-    }
-  }, [open, accountReview])
   const [newType, setNewType] = React.useState<"client" | "reseller">(row.inputSnapshot.newAccount?.accountType ?? "client")
   const [registrationNumber, setRegistrationNumber] = React.useState(row.inputSnapshot.newAccount?.registrationNumber ?? "")
   const [newPhone, setNewPhone] = React.useState(row.inputSnapshot.newAccount?.phone ?? "")
@@ -280,19 +279,27 @@ type Readiness = { checking: boolean; problem: string | null; recheck: () => voi
 
 /** Runs the server's read-only check for the reviewer's step whenever a pending request is opened. */
 function useConversionReadiness(row: LeadConversionApprovalRow, enabled: boolean): Readiness {
-  const [state, setState] = React.useState<{ key: string; problem: string | null } | null>(null)
-  const [attempt, recheck] = React.useReducer((n: number) => n + 1, 0)
-  const key = `${row.id}:${row.accountConfirmedBy ?? ""}:${attempt}`
-  React.useEffect(() => {
-    if (!enabled) return
-    let current = true
-    leadConversionReadinessAction(row.id)
-      .then(result => { if (current) setState({ key, problem: result.ready ? null : result.problem }) })
-      .catch(() => { if (current) setState({ key, problem: "Could not check this request. Recheck before deciding." }) })
-    return () => { current = false }
-  }, [enabled, row.id, key])
-  const done = state?.key === key
-  return { checking: enabled && !done, problem: enabled && done ? state.problem : null, recheck }
+  const readinessQuery = useAppQuery({
+    queryKey: ["lead-conversion-readiness", row.id, row.accountConfirmedBy ?? ""],
+    queryFn: async () => {
+      try {
+        const result = await leadConversionReadinessAction(row.id)
+        return result.ready ? null : result.problem
+      } catch {
+        return "Could not check this request. Recheck before deciding."
+      }
+    },
+    enabled,
+    staleTime: 0,
+    retry: false,
+  })
+  return {
+    checking: enabled && readinessQuery.isFetching,
+    problem: enabled ? (readinessQuery.data ?? null) : null,
+    recheck: () => {
+      void readinessQuery.refetch()
+    },
+  }
 }
 
 function ReadinessNotice({ readiness }: { readiness: Readiness }) {

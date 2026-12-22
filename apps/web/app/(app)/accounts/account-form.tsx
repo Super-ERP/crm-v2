@@ -140,24 +140,7 @@ function defaults(
   }
 }
 
-export function AccountForm({
-  account,
-  parentOptions,
-  endUserOptions,
-  industries,
-  countries: _countries = [],
-  currencies = [],
-  presets,
-  trigger,
-  open: controlledOpen,
-  onOpenChange,
-  onSaved,
-  embedded = false,
-  onCancel,
-  onDirtyChange,
-  onBusyChange,
-  members,
-}: {
+type AccountFormProps = {
   /** Existing account to edit; omit to create. */
   account?: AccountRow
   /** Selectable parent accounts (already excludes self for edits). */
@@ -182,8 +165,44 @@ export function AccountForm({
   onDirtyChange?: (dirty: boolean) => void
   onBusyChange?: (busy: boolean) => void
   members?: { memberId: string; name: string }[]
-}) {
-  const [open, setOpen] = useDialogOpen(controlledOpen, onOpenChange)
+}
+
+export function AccountForm(props: AccountFormProps) {
+  const [open, setOpen] = useDialogOpen(props.open, props.onOpenChange)
+  if (props.embedded) {
+    return <AccountFormInner {...props} setOpen={setOpen} />
+  }
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      {props.trigger ? <DialogTrigger render={props.trigger as React.ReactElement} /> : null}
+      <DialogContent size="wide">
+        <DialogHeader><DialogTitle>{props.account ? "Edit account" : "New account"}</DialogTitle></DialogHeader>
+        {open ? (
+          <AccountFormInner
+            key={props.account?.id ?? "new"}
+            {...props}
+            setOpen={setOpen}
+          />
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function AccountFormInner({
+  account,
+  parentOptions,
+  endUserOptions,
+  industries,
+  countries: _countries = [],
+  currencies = [],
+  presets,
+  onSaved,
+  embedded = false,
+  onCancel,
+  members,
+  setOpen,
+}: AccountFormProps & { setOpen: (open: boolean) => void }) {
   const editing = !!account
   const canManageCode = usePermissions().has(PERMISSIONS.ACCOUNT_CODE_MANAGE)
 
@@ -193,8 +212,6 @@ export function AccountForm({
   })
 
   const formId = React.useId()
-  React.useEffect(() => { onDirtyChange?.(form.formState.isDirty) }, [onDirtyChange, form.formState.isDirty])
-  React.useEffect(() => { onBusyChange?.(form.formState.isSubmitting) }, [onBusyChange, form.formState.isSubmitting])
 
   // Near-miss duplicate warning (create only): checked when the user leaves
   // the Name field. Warn-only — submitting is still allowed; the exact-match
@@ -207,11 +224,6 @@ export function AccountForm({
     },
     [editing]
   )
-
-  React.useEffect(() => {
-    if (open) form.reset(defaults(account, presets, currencies))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, currencies])
 
   // Parent / end-user options become local state so inline "+ Create" can
   // append the new account and have it immediately selectable.
@@ -624,15 +636,7 @@ export function AccountForm({
 
   return (
     <>
-      {embedded ? content : (
-        <Dialog open={open} onOpenChange={setOpen}>
-          {trigger ? <DialogTrigger render={trigger as React.ReactElement} /> : null}
-          <DialogContent size="wide">
-            <DialogHeader><DialogTitle>{editing ? "Edit account" : "New account"}</DialogTitle></DialogHeader>
-            {content}
-          </DialogContent>
-        </Dialog>
-      )}
+      {content}
 
       <AccountQuickCreate
         open={accountCreate.open}

@@ -48,6 +48,7 @@ import {
 } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { useAppQuery } from "@/hooks/use-app-query"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
@@ -236,8 +237,6 @@ export function DataTable<TData, TValue>({
     [fieldDefinitions]
   )
   const preferenceIdentity=useTablePreferenceIdentity()
-  const currentFields=React.useRef(fieldDefinitions)
-  React.useEffect(()=>{currentFields.current=fieldDefinitions},[fieldDefinitions])
   const advancedEnabled = advancedFilters !== false && !!tableId && tableSupportsAdvancedFilters(tableId)
   const businessTimezone = useBusinessTimezone()
   const columns = React.useMemo<ColumnDef<TData,TValue>[]>(()=>[
@@ -249,12 +248,36 @@ export function DataTable<TData, TValue>({
     })),
   ],[suppliedColumns,fieldDefinitions,businessTimezone])
   const serverMode = !!server
-  const [dynamicOptions,setDynamicOptions]=React.useState<{identity:string;fields:Record<string,{value:string;label:string}[]>}>({identity:'',fields:{}})
-  React.useEffect(()=>{
-    let active=true
-    if(tableId&&advancedEnabled&&serverMode&&fieldDefinitions.some(field=>['stageId','stageName','funnelStageName','stage'].includes(field.id)&&field.type==='enum'))readTableFieldOptions(tableId).then(fields=>{if(active)setDynamicOptions({identity:preferenceIdentity,fields})}).catch(()=>{if(active)setDynamicOptions({identity:preferenceIdentity,fields:{}})})
-    return ()=>{active=false}
-  },[tableId,advancedEnabled,preferenceIdentity,serverMode,fieldDefinitions])
+  const needsDynamicOptions = Boolean(
+    tableId &&
+      advancedEnabled &&
+      serverMode &&
+      fieldDefinitions.some(
+        (field) =>
+          ["stageId", "stageName", "funnelStageName", "stage"].includes(field.id) &&
+          field.type === "enum"
+      )
+  )
+  const dynamicOptionsQuery = useAppQuery({
+    queryKey: ["table-field-options", tableId ?? "", preferenceIdentity],
+    queryFn: async () => {
+      try {
+        return await readTableFieldOptions(tableId!)
+      } catch {
+        return {}
+      }
+    },
+    enabled: needsDynamicOptions,
+    staleTime: 30_000,
+    retry: false,
+  })
+  const dynamicOptions = React.useMemo(
+    () => ({
+      identity: preferenceIdentity,
+      fields: (needsDynamicOptions ? dynamicOptionsQuery.data : undefined) ?? {},
+    }),
+    [preferenceIdentity, needsDynamicOptions, dynamicOptionsQuery.data]
+  )
   const filterFields=React.useMemo(()=>fieldDefinitions.map(field=>{
     const quick=filters?.find(filter=>filter.columnId===field.id)
     const configured=quick&&'options' in quick?quick.options:field.options
@@ -369,10 +392,12 @@ export function DataTable<TData, TValue>({
   const [pagination, setPagination] = React.useState<PaginationState>(
     initial.pagination
   )
-  const [jumpValue, setJumpValue] = React.useState(String(initial.pagination.pageIndex + 1))
-  React.useEffect(() => {
-    setJumpValue(String(pagination.pageIndex + 1))
-  }, [pagination.pageIndex])
+  const [jumpDraft, setJumpDraft] = React.useState<{ pageIndex: number; text: string } | null>(null)
+  const jumpValue =
+    jumpDraft && jumpDraft.pageIndex === pagination.pageIndex
+      ? jumpDraft.text
+      : String(pagination.pageIndex + 1)
+  const setJumpValue = (text: string) => setJumpDraft({ pageIndex: pagination.pageIndex, text })
   const [serverRows, setServerRows] = React.useState(data)
   const [serverTotal, setServerTotal] = React.useState(server?.total ?? data.length)
   const [serverLoading, setServerLoading] = React.useState(false)
@@ -397,28 +422,63 @@ export function DataTable<TData, TValue>({
   const projectionFields=React.useMemo(()=>relatedProjectionFields(fieldDefinitions,columnVisibility,effectiveFilters.tree,sorting),[fieldDefinitions,columnVisibility,effectiveFilters,sorting])
   const relationSignature=JSON.stringify({fields:projectionFields,tree:effectiveFilters.tree})
   const relationRequested=projectionFields.length>0||JSON.stringify(effectiveFilters.tree).includes('related.')
-  const [clientRelations,setClientRelations]=React.useState<{identity:string;signature:string;source:TData[];rows:TData[];error:string}|null>(null)
-  React.useEffect(()=>{
-    if(serverLoadPage||!tableId||!relationRequested)return
-    let active=true
-    const request=JSON.parse(relationSignature) as {fields:string[];tree:FilterGroup}
-    enrichRelatedRows(tableId,data,request.fields,request.tree).then(rows=>{if(active)setClientRelations({identity:preferenceIdentity,signature:relationSignature,source:data,rows,error:''})}).catch(error=>{if(active)setClientRelations({identity:preferenceIdentity,signature:relationSignature,source:data,rows:[],error:error instanceof Error?error.message:'Could not load related fields'})})
-    return ()=>{active=false}
-  },[serverLoadPage,tableId,relationRequested,relationSignature,data,preferenceIdentity])
-  const clientRelationsReady=!relationRequested||!!serverLoadPage||(clientRelations?.identity===preferenceIdentity&&clientRelations.signature===relationSignature&&clientRelations.source===data)
-  const clientRelationError=relationRequested&&!serverLoadPage&&clientRelationsReady?clientRelations?.error:''
-  const relatedClientData=React.useMemo(()=>relationRequested&&!serverLoadPage?(clientRelationsReady?clientRelations?.rows??[]:[]):data,[relationRequested,serverLoadPage,clientRelationsReady,clientRelations,data])
-  const initialDataSynced = React.useRef(false)
-  React.useEffect(() => {
-    if (serverInitialTotal == null) return
-    if (!initialDataSynced.current) {
-      initialDataSynced.current = true
-      return
+  const relationDataKey =
+    !serverLoadPage && Boolean(tableId) && relationRequested
+      ? data.map((row) => relationRecordId(tableId!, row) ?? "").join(",")
+      : ""
+  const clientRelationsQuery = useAppQuery({
+    queryKey: [
+      "table-client-relations",
+      tableId ?? "",
+      preferenceIdentity,
+      relationRequested ? relationSignature : "",
+      relationDataKey,
+    ],
+    queryFn: async () => {
+      const request = JSON.parse(relationSignature) as { fields: string[]; tree: FilterGroup }
+      try {
+        const rows = await enrichRelatedRows(tableId!, data, request.fields, request.tree)
+        return { rows, error: "" }
+      } catch (error) {
+        return {
+          rows: [] as TData[],
+          error: error instanceof Error ? error.message : "Could not load related fields",
+        }
+      }
+    },
+    enabled: !serverLoadPage && Boolean(tableId) && relationRequested,
+    staleTime: 15_000,
+    retry: false,
+  })
+  const clientRelationsReady =
+    !relationRequested ||
+    !!serverLoadPage ||
+    (!clientRelationsQuery.isFetching && clientRelationsQuery.data !== undefined)
+  const clientRelationError =
+    relationRequested && !serverLoadPage && clientRelationsReady
+      ? (clientRelationsQuery.data?.error ?? "")
+      : ""
+  const relatedClientData = React.useMemo(
+    () =>
+      relationRequested && !serverLoadPage
+        ? clientRelationsReady
+          ? (clientRelationsQuery.data?.rows ?? [])
+          : []
+        : data,
+    [relationRequested, serverLoadPage, clientRelationsReady, clientRelationsQuery.data, data]
+  )
+  const [lastSyncedProps, setLastSyncedProps] = React.useState<{
+    data: TData[]
+    total: number | undefined
+  }>({ data, total: serverInitialTotal })
+  if (lastSyncedProps.data !== data || lastSyncedProps.total !== serverInitialTotal) {
+    setLastSyncedProps({ data, total: serverInitialTotal })
+    if (serverInitialTotal != null) {
+      setServerRows(data)
+      setServerTotal(serverInitialTotal)
+      setRefreshKey((key) => key + 1)
     }
-    setServerRows(data)
-    setServerTotal(serverInitialTotal)
-    setRefreshKey((key) => key + 1)
-  }, [data, serverInitialTotal])
+  }
 
   const skipInitialServerLoad = React.useRef(!hasInitialUrlState && !relationRequested)
   React.useEffect(() => {
@@ -595,13 +655,13 @@ export function DataTable<TData, TValue>({
   React.useEffect(() => {
     let cancelled=false
     preferenceLoaded.current=false;layoutChanged.current=false;setPreferencesReady(false)
-    if (!hasInitialUrlState)applyLayout(normalizeTableLayout({},currentFields.current))
+    if (!hasInitialUrlState)applyLayout(normalizeTableLayout({},fieldDefinitions))
     if (!tableId || !tableExists(tableId)) {setPreferencesReady(true);return}
     void readTablePreferences(tableId).then(layout=>{
-      if (!cancelled && layout && !hasInitialUrlState && !layoutChanged.current) applyLayout(normalizeTableLayout(layout,currentFields.current))
+      if (!cancelled && layout && !hasInitialUrlState && !layoutChanged.current) applyLayout(normalizeTableLayout(layout,fieldDefinitions))
     }).catch(()=>{}).finally(()=>{if(!cancelled){preferenceLoaded.current=true;setPreferencesReady(true)}})
     return ()=>{cancelled=true}
-  }, [tableId,preferenceIdentity,hasInitialUrlState,applyLayout])
+  }, [tableId,preferenceIdentity,hasInitialUrlState,applyLayout,fieldDefinitions])
   React.useEffect(() => {
     if (!tableId || !preferencesReady || !preferenceLoaded.current || !layoutChanged.current) return
     const timer=setTimeout(()=>{
@@ -612,7 +672,11 @@ export function DataTable<TData, TValue>({
   const [exporting,setExporting]=React.useState(false)
   const [exportProgress,setExportProgress]=React.useState<{loaded:number;total:number}|null>(null)
   const exportScope=React.useRef<string|null>(preferenceIdentity)
-  React.useEffect(()=>{exportScope.current=preferenceIdentity;return ()=>{exportScope.current=null}},[preferenceIdentity])
+  const attachExportScope=React.useCallback((el:HTMLDivElement|null)=>{
+    if(!el)return
+    exportScope.current=preferenceIdentity
+    return ()=>{exportScope.current=null}
+  },[preferenceIdentity])
   async function exportMatchingRows(){
     if(exporting)return
     setExporting(true)
@@ -770,7 +834,7 @@ export function DataTable<TData, TValue>({
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-3">
+    <div ref={attachExportScope} className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         {leading ? (
           <div className="flex shrink-0 flex-wrap items-center gap-2">

@@ -176,7 +176,7 @@ describe("PPVVC action payload seams", () => {
   })
 
   it("Funnel action submits only changed PPVVC keys and leaves untouched fields to the sync service", async () => {
-    const { tx, updates } = txFixture([[funnel], [], [{ customFunnelFields: [] }], [{ ownerMemberId: ctx.memberId }]])
+    const { tx, updates } = txFixture([[funnel], [{ ownerMemberId: ctx.memberId }]])
     mocks.withTenant.mockImplementation(async (_permission, work) => work(tx, ctx))
     mocks.updateFunnelPpvvc.mockResolvedValue({
       opportunityId: funnel.opportunityId,

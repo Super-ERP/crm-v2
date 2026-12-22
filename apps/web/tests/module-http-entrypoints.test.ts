@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import { funnels, persons, projects } from "@/db/schema"
+import { funnels, persons } from "@/db/schema"
 import { createDisabledModuleMap, type ModuleId } from "@/lib/module-registry"
 
 const mocks = vi.hoisted(() => {
@@ -115,7 +115,6 @@ describe("direct route, file, API, and service entrypoints", () => {
     const tx = readerTx([
       [persons, [[{ person: { id: "person-1" }, accountName: "Acme", accountOwner: "member-1" }]]],
       [funnels, [[{ id: "funnel-1", name: "Deal" }]]],
-      [projects, [[{ id: "project-secret", name: "Secret project" }]]],
     ])
     mocks.withApiTenant.mockImplementation(async (_ctx, _permission, work) =>
       work(tx, {
@@ -132,7 +131,8 @@ describe("direct route, file, API, and service entrypoints", () => {
     )
 
     expect(response.status).toBe(200)
-    expect(await response.json()).toMatchObject({ data: { projects: [] } })
+    const body = (await response.json()) as { data: Record<string, unknown> }
+    expect("projects" in body.data).toBe(false)
   })
 
 })

@@ -12,6 +12,7 @@ import {
   setDefaultView,
   updateView,
 } from "@/app/(app)/_shared/saved-view-actions"
+import { useAppQuery, useAppQueryClient } from "@/hooks/use-app-query"
 import type { SavedView, SavedViewPayload } from "@/lib/saved-views"
 import { showActionError } from "@/lib/show-action-error"
 import {
@@ -65,43 +66,42 @@ export function SavedViewMenu({
   onReset: () => void
 }) {
   const formId = React.useId()
-  const [views, setViews] = React.useState<SavedView[]>([])
+  const queryClient = useAppQueryClient()
   const [selectedId, setSelectedId] = React.useState("")
   const [menuOpen, setMenuOpen] = React.useState(false)
   const [dialogMode, setDialogMode] = React.useState<DialogMode | null>(null)
   const [dialogName, setDialogName] = React.useState("")
   const [deleteConfirmOpen, setDeleteConfirmOpen] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
-  const onApplyRef = React.useRef(onApply)
-  const loadedListKey = React.useRef<string | null>(null)
+  const defaultAppliedKeyRef = React.useRef<string | null>(null)
 
-  React.useEffect(() => {
-    onApplyRef.current = onApply
-  }, [onApply])
-
-  const selected = views.find((view) => view.id === selectedId)
-
-  const refresh = React.useCallback(async () => {
-    try {
+  const viewsQueryKey = React.useMemo(() => ["saved-views", listKey] as const, [listKey])
+  const viewsQuery = useAppQuery<SavedView[]>({
+    queryKey: viewsQueryKey,
+    queryFn: async () => {
       const next = await listSavedViews(listKey)
-      setViews(next)
-      if (applyDefault) {
+      if (applyDefault && defaultAppliedKeyRef.current !== listKey) {
+        defaultAppliedKeyRef.current = listKey
         const defaultView = next.find((view) => view.isDefault)
         if (defaultView) {
           setSelectedId(defaultView.id)
-          onApplyRef.current(defaultView.payload)
+          onApply(defaultView.payload)
         }
       }
-    } catch {
-      // A table remains usable when saved-view loading is unavailable.
-    }
-  }, [applyDefault, listKey])
+      return next
+    },
+    staleTime: 60_000,
+    retry: false,
+  })
+  const views = viewsQuery.data ?? []
+  const selected = views.find((view) => view.id === selectedId)
 
-  React.useEffect(() => {
-    if (loadedListKey.current === listKey) return
-    loadedListKey.current = listKey
-    void refresh()
-  }, [listKey, refresh])
+  const setViews = React.useCallback(
+    (updater: (current: SavedView[]) => SavedView[]) => {
+      queryClient.setQueryData<SavedView[]>(viewsQueryKey, (prev) => updater(prev ?? []))
+    },
+    [queryClient, viewsQueryKey]
+  )
 
   function openDialog(mode: DialogMode, view?: SavedView) {
     setMenuOpen(false)

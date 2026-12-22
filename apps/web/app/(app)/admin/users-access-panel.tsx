@@ -19,6 +19,7 @@ import {
   UserPlusIcon,
 } from "lucide-react"
 import { toast } from "sonner"
+import { useAppQuery } from "@/hooks/use-app-query"
 
 import type { OrgRow } from "@/app/(app)/_shared/entity-actions"
 import { EmptyState } from "@/components/empty-state"
@@ -80,7 +81,6 @@ import type {
 } from "@/server/services/platform-admin"
 import type {
   PlatformOrgRoleOption,
-  PlatformRateLimitRow,
   PlatformUserSessionRow,
 } from "@/server/services/platform-admin-types"
 import {
@@ -181,35 +181,25 @@ export function UsersAccessPanel({
   } | null>(null)
 
   // Auth rate-limit buckets
-  const [rateLimits, setRateLimits] = React.useState<PlatformRateLimitRow[]>([])
-  const [rateLimitsLoading, setRateLimitsLoading] = React.useState(false)
-
-  const loadRateLimits = React.useCallback(async () => {
-    setRateLimitsLoading(true)
-    const res = await listRateLimitsAction()
-    setRateLimitsLoading(false)
-    if (!res.ok) {
-      showActionError(res)
-      return
-    }
-    setRateLimits(res.data)
-  }, [])
-
-  React.useEffect(() => {
-    if (rateLimitCount <= 0) return
-    let cancelled = false
-    void listRateLimitsAction().then((res) => {
-      if (cancelled) return
+  const rateLimitsQuery = useAppQuery({
+    queryKey: ["platform-rate-limits", rateLimitCount],
+    queryFn: async () => {
+      const res = await listRateLimitsAction()
       if (!res.ok) {
         showActionError(res)
-        return
+        throw new Error(res.error)
       }
-      setRateLimits(res.data)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [rateLimitCount])
+      return res.data
+    },
+    enabled: rateLimitCount > 0,
+    staleTime: 0,
+    retry: false,
+  })
+  const rateLimits = rateLimitsQuery.data ?? []
+  const rateLimitsLoading = rateLimitCount > 0 && rateLimitsQuery.isFetching
+  const loadRateLimits = React.useCallback(async () => {
+    await rateLimitsQuery.refetch()
+  }, [rateLimitsQuery])
 
   const visibleRateLimits = rateLimitCount > 0 ? rateLimits : []
 

@@ -7,6 +7,7 @@ import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
+import { useAppQuery } from "@/hooks/use-app-query"
 import { LeadConversionSection } from "@/components/lead-conversion-section"
 import { ApprovalProgress } from "@/app/(app)/approvals/approval-review-parts"
 import { showActionError } from "@/lib/show-action-error"
@@ -74,10 +75,6 @@ export function ConvertForm({
   const [parentAccountId, setParentAccountId] = React.useState<string>("")
   const [opportunityMode, setOpportunityMode] = React.useState<"new" | "existing">("new")
   const [existingOpportunityId, setExistingOpportunityId] = React.useState<string>("")
-  const [loadedOpps, setLoadedOpps] = React.useState<{
-    accountId: string
-    rows: { id: string; code: string | null; name: string }[]
-  } | null>(null)
   const [opportunityName, setOpportunityName] = React.useState(defaultDealName)
   // Mirrors the Opportunity name until the user deliberately diverges it.
   const [funnelName, setFunnelName] = React.useState(defaultDealName)
@@ -98,30 +95,19 @@ export function ConvertForm({
         ? existingAccountId
         : ""
 
+  const oppsQuery = useAppQuery({
+    queryKey: ["opportunities-for-account", targetFamilyAccountId],
+    queryFn: () => listOpportunitiesForAccount(targetFamilyAccountId),
+    enabled:
+      Boolean(targetFamilyAccountId) &&
+      typeof listOpportunitiesForAccount === "function",
+    staleTime: 15_000,
+    retry: false,
+  })
   const parentOpportunities = React.useMemo(
-    () => (targetFamilyAccountId && loadedOpps?.accountId === targetFamilyAccountId ? loadedOpps.rows : []),
-    [loadedOpps, targetFamilyAccountId]
+    () => (targetFamilyAccountId ? (oppsQuery.data ?? []) : []),
+    [targetFamilyAccountId, oppsQuery.data]
   )
-
-  React.useEffect(() => {
-    let active = true
-    if (!targetFamilyAccountId || typeof listOpportunitiesForAccount !== "function") {
-      return () => {
-        active = false
-      }
-    }
-    listOpportunitiesForAccount(targetFamilyAccountId)
-      .then((rows) => {
-        if (!active) return
-        setLoadedOpps({ accountId: targetFamilyAccountId, rows })
-      })
-      .catch(() => {
-        if (active) setLoadedOpps({ accountId: targetFamilyAccountId, rows: [] })
-      })
-    return () => {
-      active = false
-    }
-  }, [targetFamilyAccountId])
 
   const creatingNew = accountMode === "individual" || accountMode === "subaccount"
   const creatingSubaccount = accountMode === "subaccount"

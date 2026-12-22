@@ -14,6 +14,7 @@ import {
   TerminalIcon,
 } from "lucide-react"
 import { toast } from "sonner"
+import { useAppQuery } from "@/hooks/use-app-query"
 
 import { EmptyState } from "@/components/empty-state"
 import { StatusBadge, type StatusTone } from "@/components/status-badge"
@@ -132,11 +133,28 @@ export function ContainersPanel({
     "idle" | "live" | "reconnecting"
   >("idle")
 
+  const autoScrollRef = React.useRef(true)
   const pausedRef = React.useRef(false)
   const queuedRef = React.useRef<ContainerLogLine[]>([])
   const logBoxRef = React.useRef<HTMLDivElement | null>(null)
   const logSectionRef = React.useRef<HTMLDivElement | null>(null)
-  const initialLoadedRef = React.useRef(false)
+
+  const containersQuery = useAppQuery({
+    queryKey: ["admin-containers-snapshot"],
+    queryFn: async () => {
+      const res = await getContainersSnapshotAction()
+      if (!res.ok) {
+        showActionError(res)
+        throw new Error(res.error)
+      }
+      setSnapshot(res.data)
+      return res.data
+    },
+    enabled: active,
+    refetchInterval: active ? 8000 : false,
+    staleTime: 0,
+    retry: false,
+  })
 
   const refreshContainers = React.useCallback(async (silent = false) => {
     if (!silent) setLoading(true)
@@ -148,54 +166,25 @@ export function ContainersPanel({
     }
     setSnapshot(res.data)
   }, [])
-
-  React.useEffect(() => {
-    if (!active) return
-    if (!initialLoadedRef.current) {
-      initialLoadedRef.current = true
-    }
-    let cancelled = false
-    void getContainersSnapshotAction().then((res) => {
-      if (cancelled) return
-      if (res.ok) setSnapshot(res.data)
-      else showActionError(res)
-    })
-
-    const timer = setInterval(() => {
-      void getContainersSnapshotAction().then((res) => {
-        if (!cancelled && res.ok) setSnapshot(res.data)
-      })
-    }, 8000)
-
-    return () => {
-      cancelled = true
-      clearInterval(timer)
-    }
-  }, [active])
+  void containersQuery
 
   // Wait for /api/health recovery after web self-restart
-  React.useEffect(() => {
-    if (!reconnectingWeb) return
-    let cancelled = false
-    const timer = setInterval(() => {
-      void fetch("/api/health", { cache: "no-store" })
-        .then((res) => {
-          if (!cancelled && res.ok) {
-            setReconnectingWeb(false)
-            toast.success("Web container is back online")
-            void refreshContainers(true)
-            onChanged()
-          }
-        })
-        .catch(() => {
-          // Expected while container is restarting
-        })
-    }, 2000)
-    return () => {
-      cancelled = true
-      clearInterval(timer)
-    }
-  }, [reconnectingWeb, refreshContainers, onChanged])
+  useAppQuery({
+    queryKey: ["admin-web-reconnect"],
+    queryFn: async () => {
+      const res = await fetch("/api/health", { cache: "no-store" })
+      if (!res.ok) throw new Error("restarting")
+      setReconnectingWeb(false)
+      toast.success("Web container is back online")
+      void refreshContainers(true)
+      onChanged()
+      return true
+    },
+    enabled: reconnectingWeb,
+    refetchInterval: reconnectingWeb ? 2000 : false,
+    staleTime: 0,
+    retry: false,
+  })
 
   // Live SSE sibling log streaming
   React.useEffect(() => {
@@ -227,6 +216,12 @@ export function ContainersPanel({
           setQueuedCount(queuedRef.current.length)
         } else {
           setLogs((prev) => [...prev, ...incoming].slice(-MAX_LOG_LINES))
+          if (autoScrollRef.current) {
+            requestAnimationFrame(() => {
+              const el = logBoxRef.current
+              if (el) el.scrollTop = el.scrollHeight
+            })
+          }
         }
       } catch {
         // Ignore malformed SSE payload
@@ -258,12 +253,6 @@ export function ContainersPanel({
       es.close()
     }
   }, [active, snapshot?.configured, snapshot?.reachable, selectedService])
-
-  React.useEffect(() => {
-    if (!autoScroll || paused) return
-    const el = logBoxRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [logs, autoScroll, paused])
 
   function togglePause() {
     if (paused) {
@@ -701,7 +690,13 @@ export function ContainersPanel({
                     <Switch
                       id="container-log-autoscroll"
                       checked={autoScroll}
-                      onCheckedChange={setAutoScroll}
+                      onCheckedChange={(next) => {
+                        autoScrollRef.current = next
+                        setAutoScroll(next)
+                        if (next && !pausedRef.current && logBoxRef.current) {
+                          logBoxRef.current.scrollTop = logBoxRef.current.scrollHeight
+                        }
+                      }}
                     />
                     <Label htmlFor="container-log-autoscroll" className="text-xs">
                       Auto-scroll

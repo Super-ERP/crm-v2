@@ -129,19 +129,17 @@ export function PhoneInput({
 }) {
   const standaloneId = React.useId()
   const initialCountry = normalizePhoneCountry(defaultCountry) ?? "MY"
-  const [country, setCountry] = React.useState<string>(initialCountry)
+  const [countryOverride, setCountryOverride] = React.useState<{
+    baseValue: string
+    country: string
+  } | null>(null)
   const [touched, setTouched] = React.useState(false)
 
-  // Detect country from incoming E.164 value and sync to state.
-  const prevValueRef = React.useRef<string | undefined>(undefined)
-  React.useEffect(() => {
-    if (prevValueRef.current === value) return
-    prevValueRef.current = value
-    const detected = normalizePhoneCountry(detectCountry(value ?? ""))
-    if (detected && detected !== country) {
-      setCountry(detected) // eslint-disable-line react-hooks/set-state-in-effect -- intentionally syncing derived country state from incoming E.164 value
-    }
-  }, [value, country])
+  const currentValue = value ?? ""
+  const country =
+    countryOverride && countryOverride.baseValue === currentValue
+      ? countryOverride.country
+      : (normalizePhoneCountry(detectCountry(currentValue)) ?? initialCountry)
 
   const displayValue = React.useMemo(() => {
     if (!value) return value
@@ -156,20 +154,22 @@ export function PhoneInput({
   const handleCountryChange = React.useCallback(
     (nextCountry: string) => {
       const normalized = normalizePhoneCountry(nextCountry) ?? "MY"
-      setCountry(normalized)
-      onCountryChange?.(normalized)
+      let nextValue = currentValue
       // Keep the number and selector in sync: retain the national digits while
       // changing the selected country/calling-code box.
       if (value && onChange) {
         try {
           const parsed = parsePhoneNumber(value, country as Parameters<typeof parsePhoneNumber>[1])
-          onChange(parsed?.nationalNumber ?? value)
+          nextValue = parsed?.nationalNumber ?? value
+          onChange(nextValue)
         } catch {
           // Keep the user text if it cannot be parsed yet.
         }
       }
+      setCountryOverride({ baseValue: nextValue, country: normalized })
+      onCountryChange?.(normalized)
     },
-    [country, onChange, onCountryChange, value]
+    [country, currentValue, onChange, onCountryChange, value]
   )
 
   const isEmpty = !displayValue || displayValue.trim() === ""

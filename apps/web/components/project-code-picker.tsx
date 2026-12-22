@@ -5,11 +5,21 @@ import { Input } from '@/components/ui/input'
 import { Combobox } from '@/components/ui/combobox'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { searchAssignableProjectCodes } from '@/app/(app)/funnel/commit-setup-actions'
+import { useAppQuery, useDebouncedState } from '@/hooks/use-app-query'
 import type { ProjectCodeChoice } from '@/lib/commit-stage'
 
 export function ProjectCodePicker({ funnelId, value, onChange, currentCode, allowManual = false, validationError }: { funnelId: string; value: ProjectCodeChoice | null; onChange: (value: ProjectCodeChoice) => void; currentCode?: string | null; allowManual?: boolean; validationError?: string }) {
- const id=React.useId(),[search,setSearch]=React.useState(''),[codes,setCodes]=React.useState<string[]>([]),[error,setError]=React.useState(''),[loading,setLoading]=React.useState(false)
- React.useEffect(()=>{let live=true;const timer=setTimeout(()=>{setLoading(true);searchAssignableProjectCodes(funnelId,search).then(rows=>{if(live){setCodes(rows);setError('')}}).catch(()=>{if(live)setError('Could not load Project Codes. Try searching again.')}).finally(()=>{if(live)setLoading(false)})},200);return()=>{live=false;clearTimeout(timer)}},[funnelId,search])
+ const id=React.useId()
+ const { debouncedValue: debouncedSearch, setValue: setSearch } = useDebouncedState('', 200)
+ const codesQuery = useAppQuery({
+  queryKey: ['assignable-project-codes', funnelId, debouncedSearch],
+  queryFn: () => searchAssignableProjectCodes(funnelId, debouncedSearch),
+  staleTime: 15_000,
+  retry: false,
+ })
+ const codes = codesQuery.data ?? []
+ const loading = codesQuery.isFetching
+ const error = codesQuery.isError ? 'Could not load Project Codes. Try searching again.' : ''
  const mode=value?.mode??'existing'
  return <div className="grid gap-3">
   {currentCode?<p className="text-sm text-muted-foreground">Current: <span className="font-mono text-foreground">{currentCode}</span></p>:null}

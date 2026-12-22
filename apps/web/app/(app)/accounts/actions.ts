@@ -39,7 +39,6 @@ import {
   funnels,
   opportunities,
   pipelineStages,
-  projects,
   quotations,
   quotationLineItems,
   quotationStatus,
@@ -198,15 +197,6 @@ export async function getAccount(id: string) {
   })
 }
 
-/** One delivery project belonging to an account. */
-export type AccountProjectItem = {
-  id: string
-  projectCode: string
-  name: string
-  status: typeof projects.$inferSelect.status
-}
-
-/** Non-deleted projects for an account, newest first, for the account page. */
 export type AccountOpportunityItem = {
   id: string
   code: string

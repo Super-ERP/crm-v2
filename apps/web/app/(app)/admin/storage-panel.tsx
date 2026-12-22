@@ -11,6 +11,7 @@ import {
   Trash2Icon,
 } from "lucide-react"
 import { toast } from "sonner"
+import { useAppQuery, useDebouncedState } from "@/hooks/use-app-query"
 
 import type { OrgRow } from "@/app/(app)/_shared/entity-actions"
 import { EmptyState } from "@/components/empty-state"
@@ -77,7 +78,7 @@ export function StoragePanel({
   const [snapshot, setSnapshot] = React.useState<PlatformStorageSnapshot | null>(null)
   const [loading, setLoading] = React.useState(false)
   const [tenantFilter, setTenantFilter] = React.useState<string>("all")
-  const [search, setSearch] = React.useState("")
+  const { value: search, debouncedValue: debouncedSearch, setValue: setSearch } = useDebouncedState("", 150)
 
   const [selectedOrphans, setSelectedOrphans] = React.useState<Set<string>>(
     () => new Set()
@@ -97,41 +98,45 @@ export function StoragePanel({
     [organizations]
   )
 
-  const loadStorage = React.useCallback(
-    async (opts?: { search?: string; tenantId?: string }) => {
-      setLoading(true)
+  const storageQuery = useAppQuery({
+    queryKey: ["platform-storage-snapshot", debouncedSearch.trim(), tenantFilter],
+    queryFn: async () => {
       const res = await getStorageSnapshotAction({
-        search: (opts?.search ?? search).trim() || null,
-        tenantId: (opts?.tenantId ?? tenantFilter) === "all" ? null : (opts?.tenantId ?? tenantFilter),
+        search: debouncedSearch.trim() || null,
+        tenantId: tenantFilter === "all" ? null : tenantFilter,
       })
-      setLoading(false)
       if (!res.ok) {
         showActionError(res)
-        return
+        throw new Error(res.error)
       }
       setSnapshot(res.data)
+      return res.data
     },
-    [search, tenantFilter]
+    enabled: active,
+    staleTime: 0,
+    retry: false,
+  })
+  const loadStorage = React.useCallback(
+    async (opts?: { search?: string; tenantId?: string }) => {
+      if (opts?.search !== undefined || opts?.tenantId !== undefined) {
+        setLoading(true)
+        const res = await getStorageSnapshotAction({
+          search: (opts?.search ?? search).trim() || null,
+          tenantId: (opts?.tenantId ?? tenantFilter) === "all" ? null : (opts?.tenantId ?? tenantFilter),
+        })
+        setLoading(false)
+        if (!res.ok) {
+          showActionError(res)
+          return
+        }
+        setSnapshot(res.data)
+        return
+      }
+      const result = await storageQuery.refetch()
+      if (result.data) setSnapshot(result.data)
+    },
+    [search, tenantFilter, storageQuery]
   )
-
-  React.useEffect(() => {
-    if (!active) return
-    let cancelled = false
-    const timer = setTimeout(() => {
-      void getStorageSnapshotAction({
-        search: search.trim() || null,
-        tenantId: tenantFilter === "all" ? null : tenantFilter,
-      }).then((res) => {
-        if (cancelled) return
-        if (res.ok) setSnapshot(res.data)
-        else showActionError(res)
-      })
-    }, 150)
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-    }
-  }, [active, search, tenantFilter])
 
   const eligibleOrphans = React.useMemo(
     () => (snapshot?.orphans ?? []).filter((o) => !o.inGraceWindow),

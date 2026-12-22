@@ -55,34 +55,7 @@ export function ContactQuickCreate({
   defaultName?: string
   onCreated: (rec: { id: string; name: string }) => void
 }) {
-  const formId = React.useId()
-  const form = useForm<FormValues>({
-    resolver: zodResolver(schema),
-    defaultValues: { name: defaultName ?? "" },
-  })
-
-  // Re-seed with the typed text each time the dialog opens.
-  React.useEffect(() => {
-    if (open) form.reset({ name: defaultName ?? "" })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, defaultName])
-
-  async function onSubmit(values: FormValues) {
-    if (!accountId) {
-      toast.error("Pick an account first")
-      return
-    }
-    const res = await createPerson({ accountId, firstName: values.name })
-    if (!res.ok) {
-      showActionError(res)
-      return
-    }
-    toast.success("Contact created")
-    onCreated({ id: res.data.id, name: res.data.firstName })
-    onOpenChange(false)
-  }
-
-  const busy = form.formState.isSubmitting
+  const [busy, setBusy] = React.useState(false)
 
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
@@ -95,37 +68,91 @@ export function ContactQuickCreate({
           </DialogDescription>
         </DialogHeader>
 
-        <Form {...form}>
-          <form id={formId} onSubmit={form.handleSubmit(onSubmit)} className="grid gap-4">
-            <FormField
-              control={form.control}
-              name="name"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel required>Name</FormLabel>
-                  <FormControl>
-                    <Input placeholder="Jane Doe" autoFocus {...field} disabled={busy} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </form>
-        </Form>
-        <DialogFooter>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => onOpenChange(false)}
-            disabled={busy}
-          >
-            Cancel
-          </Button>
-          <Button type="submit" form={formId} disabled={busy}>
-            {busy ? "Creating…" : "Create contact"}
-          </Button>
-        </DialogFooter>
+        {open ? (
+          <ContactQuickCreateForm
+            key={defaultName ?? ""}
+            accountId={accountId}
+            defaultName={defaultName}
+            onBusyChange={setBusy}
+            onCancel={() => onOpenChange(false)}
+            onCreated={(rec) => {
+              onCreated(rec)
+              onOpenChange(false)
+            }}
+          />
+        ) : null}
       </DialogContent>
     </Dialog>
+  )
+}
+
+function ContactQuickCreateForm({
+  accountId,
+  defaultName,
+  onBusyChange,
+  onCancel,
+  onCreated,
+}: {
+  accountId: string
+  defaultName?: string
+  onBusyChange: (busy: boolean) => void
+  onCancel: () => void
+  onCreated: (rec: { id: string; name: string }) => void
+}) {
+  const formId = React.useId()
+  const form = useForm<FormValues>({
+    resolver: zodResolver(schema),
+    defaultValues: { name: defaultName ?? "" },
+  })
+
+  async function onSubmit(values: FormValues) {
+    if (!accountId) {
+      toast.error("Pick an account first")
+      return
+    }
+    onBusyChange(true)
+    try {
+      const res = await createPerson({ accountId, firstName: values.name })
+      if (!res.ok) {
+        showActionError(res)
+        return
+      }
+      toast.success("Contact created")
+      onCreated({ id: res.data.id, name: res.data.firstName })
+    } finally {
+      onBusyChange(false)
+    }
+  }
+
+  const busy = form.formState.isSubmitting
+
+  return (
+    <>
+      <Form {...form}>
+        <form id={formId} onSubmit={form.handleSubmit(onSubmit)} className="grid gap-4">
+          <FormField
+            control={form.control}
+            name="name"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel required>Name</FormLabel>
+                <FormControl>
+                  <Input placeholder="Jane Doe" autoFocus {...field} disabled={busy} />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </form>
+      </Form>
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
+          Cancel
+        </Button>
+        <Button type="submit" form={formId} disabled={busy}>
+          {busy ? "Creating…" : "Create contact"}
+        </Button>
+      </DialogFooter>
+    </>
   )
 }

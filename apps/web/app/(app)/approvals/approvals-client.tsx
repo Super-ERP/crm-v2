@@ -14,6 +14,7 @@ import {formatDate,formatMoney,formatRelativeDistance} from '@/lib/format'
 import {cn} from '@/lib/utils'
 import {APPROVAL_TYPE_LABELS,approvalItemTitle,approvalObjectKind,selectApproval,type ApprovalKind,type LinkedApproval,type ApprovalOrder,type ApprovalQueuePage} from '@/lib/approval-queue'
 import {listApprovalQueue} from './queue-actions'
+import {useAppQuery,useDebouncedState} from '@/hooks/use-app-query'
 import {QuotationApprovalCard} from './quotation-cards'
 import {LeadConversionApprovalCard,leadConversionStatusLabel} from './lead-conversion-cards'
 import {RecordVoidReview} from './record-void-review'
@@ -56,39 +57,37 @@ export function ApprovalsClient({
  const router=useRouter()
  const [navigating,startNavigation]=React.useTransition()
  const [search,setSearch]=React.useState('')
+ const { value: _unused, debouncedValue: debouncedSearch, setValue: setDebouncedSearch } = useDebouncedState('', 180)
  const [type,setType]=React.useState<'all'|ApprovalKind>(initialType)
  const [order,setOrder]=React.useState<ApprovalOrder>('newest')
  const [trail,setTrail]=React.useState<Array<string|null>>([null])
  const [selectedKey,setSelectedKey]=React.useState<string|null>(linked?.key??null)
  const [mobileReview,setMobileReview]=React.useState(!!linked)
- const [retry,setRetry]=React.useState(0)
- const input={tab,search:search.trim(),type,order,cursor:trail[trail.length-1]}
+ const input={tab,search:debouncedSearch.trim(),type,order,cursor:trail[trail.length-1]}
  const queryKey=JSON.stringify(input)
- const firstKey=React.useRef(queryKey)
- const [loaded,setLoaded]=React.useState({source:initialPage,page:initialPage,key:queryKey})
- const [loading,setLoading]=React.useState(false)
- const [error,setError]=React.useState(false)
- const first=React.useRef(true)
+ const [initialKey]=React.useState(()=>JSON.stringify({tab,search:'',type:initialType,order:'newest',cursor:null}))
+ const isInitial = queryKey === initialKey
  const queueRef=React.useRef<HTMLDivElement>(null)
  const reviewBackRef=React.useRef<HTMLButtonElement>(null)
- React.useEffect(()=>{if(mobileReview&&window.matchMedia("(max-width: 1023px)").matches)reviewBackRef.current?.focus()},[mobileReview,selectedKey])
- React.useEffect(()=>{
-  if(first.current){first.current=false;if(queryKey===firstKey.current)return}
-  let cancelled=false
-  const timer=setTimeout(()=>{
-   setLoading(true);setError(false)
-   void listApprovalQueue(JSON.parse(queryKey)).then(page=>{
-    if(!cancelled){setLoaded({source:initialPage,page,key:queryKey});queueRef.current?.scrollTo({top:0})}
-   }).catch(()=>{if(!cancelled)setError(true)}).finally(()=>{if(!cancelled)setLoading(false)})
-  },180)
-  return ()=>{cancelled=true;clearTimeout(timer)}
- },[queryKey,initialPage,retry])
- const page=loaded.page
+ const queueQuery = useAppQuery<ApprovalQueuePage>({
+  queryKey: ['approval-queue', queryKey],
+  queryFn: async () => {
+   const next = await listApprovalQueue(JSON.parse(queryKey))
+   queueRef.current?.scrollTo({ top: 0 })
+   return next
+  },
+  initialData: isInitial ? initialPage : undefined,
+  placeholderData: (prev) => prev,
+  staleTime: 0,
+  retry: false,
+ })
+ const page = queueQuery.data ?? initialPage
  const visibleTypeOptions = APPROVAL_TYPE_OPTIONS.filter(
    (option) => option.value !== 'void' || page.counts.void > 0 || type === 'void'
  )
- const stale=loaded.key!==queryKey||loaded.source!==initialPage
- const busy=loading||(!error&&stale)||navigating
+ const error = queueQuery.isError
+ const stale = queueQuery.isPlaceholderData
+ const busy = queueQuery.isFetching || (!error && stale) || navigating
  const {item:selected,unavailable}=selectApproval(page.items,selectedKey,linked)
  const links=[...(page.links??[]),...(linked?.links??[])]
  const total=Object.values(page.counts).reduce((sum,count)=>sum+count,0)
@@ -100,7 +99,7 @@ export function ApprovalsClient({
   <div className={cn(mobileReview&&'hidden lg:block')}><PageHeader title="Review requests" description="Review the context, then make your decision."><RoutingHelp/></PageHeader></div>
   <Tabs value={tab} onValueChange={value=>startNavigation(()=>router.push(`/approvals?tab=${value}`))} className={cn(mobileReview&&'hidden lg:block')}><TabsList variant="line"><TabsTrigger value="incoming" disabled={navigating}>Needs my review</TabsTrigger><TabsTrigger value="mine" disabled={navigating}>My requests</TabsTrigger></TabsList></Tabs>
   <div className={cn('flex flex-wrap items-center gap-2',mobileReview&&'hidden lg:flex')}>
-   <div className="relative w-full sm:max-w-xs"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden/><Input aria-label="Search approval requests" placeholder="Search requests, customers or requesters…" className="pl-9" value={search} maxLength={200} onChange={event=>{setSearch(event.target.value);resetPage()}}/></div>
+   <div className="relative w-full sm:max-w-xs"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden/><Input aria-label="Search approval requests" placeholder="Search requests, customers or requesters…" className="pl-9" value={search} maxLength={200} onChange={event=>{setSearch(event.target.value);setDebouncedSearch(event.target.value);resetPage()}}/></div>
    <label className="sr-only" htmlFor="approval-type">Request type</label>
    <Select value={type} onValueChange={next=>{if(next){setType(next as typeof type);resetPage()}}} items={visibleTypeOptions}>
     <SelectTrigger id="approval-type" aria-label="Request type" className="min-w-[10.5rem]">
@@ -121,7 +120,7 @@ export function ApprovalsClient({
    </Select>
   </div>
   {mobileReview?<Button ref={reviewBackRef} variant="ghost" className="min-h-11 self-start lg:hidden" onClick={backToQueue}><ArrowLeft/>Back to requests</Button>:null}
-  {error?<div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-destructive/40 p-3 text-sm"><p>Could not load the current requests. Retry before making a decision.</p><Button variant="outline" onClick={()=>setRetry(value=>value+1)}>Retry</Button></div>:null}
+  {error?<div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-destructive/40 p-3 text-sm"><p>Could not load the current requests. Retry before making a decision.</p><Button variant="outline" onClick={()=>void queueQuery.refetch()}>Retry</Button></div>:null}
   <div aria-busy={busy} className={cn('min-w-0 overflow-hidden rounded-lg border lg:grid lg:h-[calc(100dvh-19rem)] lg:min-h-[26rem] lg:grid-cols-[minmax(18rem,0.8fr)_minmax(0,1.8fr)]',mobileReview&&'h-[calc(100dvh-9rem)]')}>
    <div className={cn('flex h-full min-h-0 flex-col lg:border-r',mobileReview&&'hidden lg:flex')}>
     <div role="status" aria-live="polite" className="flex min-h-11 shrink-0 items-center justify-between gap-3 border-b px-4 py-3 text-xs text-muted-foreground"><span>{busy?'Loading requests…':`${total} ${total===1?'request':'requests'}${filtered?' matching filters':tab==='incoming'?' awaiting your review':''}`}</span>{busy?<Loader2 className="size-4 animate-spin" aria-hidden/>:null}</div>
@@ -129,7 +128,7 @@ export function ApprovalsClient({
      {page.items.length?<ul>{page.items.map(item=>{
       const key=`${item.kind}:${item.id}`,active=selected?.kind===item.kind&&selected.id===item.id
       const context=item.kind==='record_void'?item.row.entityType.replaceAll('_',' '):item.kind==='quotation'?item.row.customerName:item.kind==='lead'?item.row.companyName:item.kind==='funnel_create'?[item.row.accountName,item.row.stageName].filter(Boolean).join(' · '):item.kind==='void'?`Keep: ${item.row.retainedName}`:item.kind==='reversal'?`${item.row.kind==='undo_won'?'Undo Won':'Undo invoiced'}${item.row.funnelName?` · ${item.row.funnelName}`:''}`:`${item.row.fromStageName??'—'} → ${item.row.targetStageName}${item.row.won?.quoteNumber?` · Won ${item.row.won.quoteNumber}`:''}`
-      return <li key={key}><button aria-pressed={active} disabled={busy||error} onClick={()=>{setSelectedKey(key);setMobileReview(true)}} className={cn('flex w-full min-w-0 flex-col gap-1.5 border-b p-3 text-left transition-colors hover:bg-muted/50 focus-visible:relative focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-wait',active&&'bg-primary/5 ring-1 ring-inset ring-primary/30')}>
+      return <li key={key}><button aria-pressed={active} disabled={busy||error} onClick={()=>{setSelectedKey(key);setMobileReview(true);requestAnimationFrame(()=>{if(typeof window!=='undefined'&&window.matchMedia('(max-width: 1023px)').matches)reviewBackRef.current?.focus()})}} className={cn('flex w-full min-w-0 flex-col gap-1.5 border-b p-3 text-left transition-colors hover:bg-muted/50 focus-visible:relative focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-wait',active&&'bg-primary/5 ring-1 ring-inset ring-primary/30')}>
        <span className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground"><span className="flex items-center gap-2"><ObjectTile kind={approvalObjectKind(item.kind)} className="size-5" iconClassName="size-3"/>{APPROVAL_TYPE_LABELS[item.kind]}</span><span title={item.row.requestedAt??undefined}>{item.row.requestedAt?(page.asOf?formatRelativeDistance(new Date(item.row.requestedAt),new Date(page.asOf)):formatDate(item.row.requestedAt)):'Date unavailable'}</span></span>
        <span className="flex w-full min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1"><span className="break-words text-sm font-semibold [overflow-wrap:anywhere]">{approvalItemTitle(item)}</span>{item.kind==='quotation'?<span className="text-xs tabular-nums">{formatMoney(item.row.netTotal,item.row.currency)} excl. tax</span>:item.kind==='funnel_create'&&item.row.estimatedAmount?<span className="text-xs tabular-nums">{formatMoney(item.row.estimatedAmount,item.row.currency??undefined)} excl. tax</span>:null}</span>
        <span className="break-words text-sm text-muted-foreground [overflow-wrap:anywhere]">{context}</span>

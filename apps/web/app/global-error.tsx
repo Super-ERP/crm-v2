@@ -15,6 +15,7 @@ export default function GlobalError({
 }) {
   // Report the crash to the operator log so the vendor is notified.
   useEffect(() => {
+    console.error(error)
     reportIncident({
       severity: "critical",
       summary: `Global crash: ${error.message}`,
@@ -23,10 +24,6 @@ export default function GlobalError({
       errorMessage: error.message,
       errorDigest: error.digest,
     }).catch(() => {})
-  }, [error])
-
-  useEffect(() => {
-    console.error(error)
   }, [error])
 
   return (

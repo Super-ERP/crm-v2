@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { QuotationBomSelector } from "@/components/quotation-bom-selector"
 import { showActionError } from "@/lib/show-action-error"
+import { useAppQuery } from "@/hooks/use-app-query"
 import {
   Card,
   CardContent,
@@ -158,7 +159,6 @@ export function QuotationCreateForm({
 }) {
   const fixedOpportunity = !!funnelId
   const [busy, setBusy] = React.useState(false)
-  const [draftReady, setDraftReady] = React.useState(false)
   const [hasRestoredDraft, setHasRestoredDraft] = React.useState(false)
   const draftKey = `crm:quotation-create:draft:${draftNamespace}:${funnelId ?? defaultOpportunityId ?? "new"}`
 
@@ -204,11 +204,6 @@ export function QuotationCreateForm({
     } catch {
       // Session storage may be unavailable in restricted tabs.
     }
-    setDraftReady(true)
-  }, [draftKey, form])
-
-  React.useEffect(() => {
-    if (!draftReady) return
     const subscription = form.watch((values) => {
       try {
         window.sessionStorage.setItem(draftKey, JSON.stringify(values))
@@ -217,39 +212,20 @@ export function QuotationCreateForm({
       }
     })
     return () => subscription.unsubscribe()
-  }, [draftKey, draftReady, form])
+  }, [draftKey, form])
 
   const watchedFunnelId = useWatch({ control: form.control, name: "funnelId" })
   const watchedBillToAccountId = useWatch({ control: form.control, name: "billToAccountId" })
   const rawSelectedBomIds = useWatch({ control: form.control, name: "selectedBomIds" })
   const watchedSelectedBomIds = React.useMemo(() => rawSelectedBomIds ?? [], [rawSelectedBomIds])
-  const [billToAccounts, setBillToAccounts] = React.useState<{ id: string; name: string }[]>(initialBillToAccounts)
-  const [accountFamily, setAccountFamily] = React.useState<QuotationAccountFamilyOption[]>(initialAccountFamily)
-  const [bomItems, setBomItems] = React.useState<QuotationBomItemOption[]>(initialBomItems)
-  const [billingLoading, setBillingLoading] = React.useState(false)
-  const [availableContacts, setAvailableContacts] = React.useState(contacts)
-  const renderedContacts = watchedFunnelId ? availableContacts : []
-  const hasSubaccounts = accountFamily.length > 1
-
-  React.useEffect(() => {
-    let active = true
-    if (!watchedFunnelId) {
-      form.setValue("attentionContactId", NO_CONTACT)
-      form.setValue("selectedBomIds", [])
-      setAccountFamily([])
-      setBomItems([])
-      return () => {
-        active = false
-      }
-    }
-    setBillingLoading(true)
-    React.startTransition(() => {
-      void getQuotationFormMeta(watchedFunnelId, watchedBillToAccountId === "__funnel__" ? null : watchedBillToAccountId).then((meta) => {
-        if (!active) return
-        setBillToAccounts(meta.billToAccounts)
-        setAccountFamily(meta.accountFamily)
-        setAvailableContacts(meta.contacts)
-        setBomItems(meta.bomItems)
+  const metaQuery = useAppQuery({
+    queryKey: ["quotation-create-meta", watchedFunnelId, watchedBillToAccountId],
+    queryFn: async () => {
+      try {
+        const meta = await getQuotationFormMeta(
+          watchedFunnelId,
+          watchedBillToAccountId === "__funnel__" ? null : watchedBillToAccountId
+        )
         if (meta.funnelCurrency) {
           form.setValue("currency", meta.funnelCurrency)
         }
@@ -265,20 +241,27 @@ export function QuotationCreateForm({
         if (!meta.contacts.some((contact) => contact.id === currentContactId)) {
           form.setValue("attentionContactId", meta.defaultAttentionContactId ?? NO_CONTACT)
         }
-      }).catch(() => {
-        if (active) {
-          setAvailableContacts([])
-          setAccountFamily([])
-          setBomItems([])
-          form.setValue("selectedBomIds", [])
-          form.setValue("billToAccountId", "__funnel__")
-          toast.error("Could not load Funnel details")
-        }
-      })
-        .finally(() => { if (active) setBillingLoading(false) })
-    })
-    return () => { active = false }
-  }, [form, watchedFunnelId, watchedBillToAccountId])
+        return meta
+      } catch (err) {
+        form.setValue("selectedBomIds", [])
+        form.setValue("billToAccountId", "__funnel__")
+        toast.error("Could not load Funnel details")
+        throw err
+      }
+    },
+    enabled: Boolean(watchedFunnelId),
+    staleTime: 15_000,
+    retry: false,
+  })
+  const billToAccounts = watchedFunnelId ? (metaQuery.data?.billToAccounts ?? initialBillToAccounts) : initialBillToAccounts
+  const accountFamily = watchedFunnelId ? (metaQuery.data?.accountFamily ?? initialAccountFamily) : []
+  const bomItems = React.useMemo(
+    () => (watchedFunnelId ? (metaQuery.data?.bomItems ?? initialBomItems) : []),
+    [watchedFunnelId, metaQuery.data?.bomItems, initialBomItems]
+  )
+  const renderedContacts = watchedFunnelId ? (metaQuery.data?.contacts ?? contacts) : []
+  const billingLoading = Boolean(watchedFunnelId) && metaQuery.isFetching
+  const hasSubaccounts = accountFamily.length > 1
 
   const selectedBomItems = React.useMemo(() => {
     const selectedSet = new Set(watchedSelectedBomIds)

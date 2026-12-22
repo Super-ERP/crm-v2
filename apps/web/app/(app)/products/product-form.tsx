@@ -77,15 +77,7 @@ function defaults(product?: ProductRow, currencies: string[] = DEFAULT_CURRENCIE
   }
 }
 
-export function ProductForm({
-  product,
-  productCodes,
-  currencies = DEFAULT_CURRENCIES,
-  trigger,
-  open: controlledOpen,
-  onOpenChange,
-  onSaved,
-}: {
+type ProductFormProps = {
   product?: ProductRow
   /** Tenant product taxonomy (category + dependent subcategories). */
   productCodes: ProductCategory[]
@@ -95,8 +87,44 @@ export function ProductForm({
   open?: boolean
   onOpenChange?: (open: boolean) => void
   onSaved?: () => void
+}
+
+export function ProductForm(props: ProductFormProps) {
+  const [open, setOpen] = useDialogOpen(props.open, props.onOpenChange)
+  const [busy, setBusy] = React.useState(false)
+  const editing = !!props.product
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
+      {props.trigger ? <DialogTrigger render={props.trigger as React.ReactElement} /> : null}
+      <DialogContent size="wide">
+        <DialogHeader>
+          <DialogTitle>{editing ? "Edit product" : "New product"}</DialogTitle>
+        </DialogHeader>
+        {open ? (
+          <ProductFormInner
+            key={props.product?.id ?? "new"}
+            {...props}
+            setBusy={setBusy}
+            setOpen={setOpen}
+          />
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function ProductFormInner({
+  product,
+  productCodes,
+  currencies = DEFAULT_CURRENCIES,
+  onSaved,
+  setBusy,
+  setOpen,
+}: ProductFormProps & {
+  setBusy: (busy: boolean) => void
+  setOpen: (open: boolean) => void
 }) {
-  const [open, setOpen] = useDialogOpen(controlledOpen, onOpenChange)
   const formId = React.useId()
   const editing = !!product
 
@@ -105,11 +133,6 @@ export function ProductForm({
     defaultValues: defaults(product, currencies),
   })
   const selectedProductCode = form.watch("productCode")
-
-  React.useEffect(() => {
-    if (open) form.reset(defaults(product, currencies))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open])
 
   // Include the product's stored code even if it's no longer in the picklist so
   // a stale value stays selectable.
@@ -165,24 +188,27 @@ export function ProductForm({
       description: values.description || null,
       isActive: values.isActive,
     }
-    const res = editing
-      ? await updateProduct(product!.id, payload)
-      : await createProduct(payload)
-    if (!res.ok) {
-      showActionError(res)
-      return
+    setBusy(true)
+    try {
+      const res = editing
+        ? await updateProduct(product!.id, payload)
+        : await createProduct(payload)
+      if (!res.ok) {
+        showActionError(res)
+        return
+      }
+      toast.success(editing ? "Product updated" : "Product created")
+      setOpen(false)
+      onSaved?.()
+    } finally {
+      setBusy(false)
     }
-    toast.success(editing ? "Product updated" : "Product created")
-    setOpen(false)
-    onSaved?.()
   }
 
   const busy = form.formState.isSubmitting
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
-      {trigger ? <DialogTrigger render={trigger as React.ReactElement} /> : null}
-      <DialogContent size="wide">
+    <>
         <DialogHeader>
           <DialogTitle>{editing ? "Edit product" : "New product"}</DialogTitle>
         </DialogHeader>
@@ -378,7 +404,6 @@ export function ProductForm({
             {busy ? "Saving…" : editing ? "Save" : "Create product"}
           </Button>
         </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    </>
   )
 }

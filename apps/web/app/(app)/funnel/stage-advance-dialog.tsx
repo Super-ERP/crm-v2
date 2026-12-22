@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { showActionError } from "@/lib/show-action-error"
+import { useAppQuery } from "@/hooks/use-app-query"
 
 import {
   missingFromKeys,
@@ -165,50 +166,46 @@ export function StageAdvanceDialog({
   const target = ordered.find((s) => s.id === targetStageId)
   const from = ordered.find((s) => s.id === currentStageId)
   const rollback = !!from && !!target && isRollbackTransition(from, target)
-  const [movesDirectly, setMovesDirectly] = React.useState(false)
-  React.useEffect(() => {
-    if (!open) return
-    let active = true
-    canMoveStageDirectly().then(direct => { if (active) setMovesDirectly(direct) }).catch(() => {})
-    return () => { active = false }
-  }, [open])
+  const directQuery = useAppQuery({
+    queryKey: ["can-move-stage-directly"],
+    queryFn: () => canMoveStageDirectly(),
+    enabled: open,
+    staleTime: 30_000,
+    retry: false,
+  })
+  const movesDirectly = Boolean(directQuery.data)
   // Top-level approvers apply gated moves themselves, so the dialog must not promise a request.
   const needsApproval = !!from && !!target && requiresApprovalForTransition(from, target, ordered) && !movesDirectly
   const commitRequired = !!from && !!target && !rollback && requiresCommitSetup(from,target,ordered)
-  const [setup,setSetup] = React.useState<Awaited<ReturnType<typeof getCommitSetup>> | null>(null)
   const [attempted,setAttempted] = React.useState(false)
   const [validationError,setValidationError] = React.useState("")
-  const [setupError,setSetupError] = React.useState("")
   const [projectCodeChoice,setProjectCodeChoice] = React.useState<ProjectCodeChoice|null>(null)
   const [billingSchedule,setBillingSchedule] = React.useState<BillingScheduleInput[] | undefined>(undefined)
-  React.useEffect(()=>{
-    if(!open || !commitRequired)return
-    let live=true
-    getCommitSetup(funnelId).then(data=>{if(live){setSetup(data);setProjectCodeChoice(choice=>choice ?? (data.code ? {mode:"existing",code:data.code} : null));setSetupError("")}}).catch(error=>{if(live)setSetupError(error instanceof Error?error.message:"Could not load commit requirements")})
-    return()=>{live=false}
-  },[open,commitRequired,funnelId])
+  const setupQuery = useAppQuery({
+    queryKey: ["commit-setup", funnelId],
+    queryFn: () => getCommitSetup(funnelId),
+    enabled: open && commitRequired,
+    staleTime: 0,
+    retry: false,
+  })
+  const setup = setupQuery.data ?? null
+  const setupError = setupQuery.error instanceof Error ? setupQuery.error.message : setupQuery.isError ? "Could not load commit requirements" : ""
+  const effectiveProjectCodeChoice = projectCodeChoice ?? (setup?.code ? { mode: "existing" as const, code: setup.code } : null)
   const needsContext = gate === undefined
-  const [fetchedContext, setFetchedContext] = React.useState<{ funnelId: string; data: StageAdvanceContext } | null>(null)
-  const [contextError, setContextError] = React.useState("")
+  const contextQuery = useAppQuery<StageAdvanceContext>({
+    queryKey: ["stage-advance-context", funnelId],
+    queryFn: () => getStageAdvanceContext(funnelId),
+    enabled: open && needsContext,
+    staleTime: 0,
+    retry: false,
+  })
+  const fetchedContext = React.useMemo(
+    () => (contextQuery.data ? { funnelId, data: contextQuery.data } : null),
+    [contextQuery.data, funnelId]
+  )
+  const contextError = contextQuery.error instanceof Error ? contextQuery.error.message : contextQuery.isError ? "Could not load stage requirements" : ""
   const contextReady = !needsContext || fetchedContext?.funnelId === funnelId
   const contextLoading = open && needsContext && !contextReady && !contextError
-  React.useEffect(() => {
-    if (!open || !needsContext || fetchedContext?.funnelId === funnelId) return
-    let live = true
-    getStageAdvanceContext(funnelId)
-      .then((data) => {
-        if (live) {
-          setFetchedContext({ funnelId, data })
-          setContextError("")
-        }
-      })
-      .catch((error) => {
-        if (live) setContextError(error instanceof Error ? error.message : "Could not load stage requirements")
-      })
-    return () => {
-      live = false
-    }
-  }, [open, needsContext, funnelId, fetchedContext?.funnelId])
 
   const resolvedGate = gate ?? (fetchedContext?.funnelId === funnelId ? fetchedContext.data.gate : undefined)
   const resolvedEligibleQuotes = React.useMemo(
@@ -270,10 +267,10 @@ export function StageAdvanceDialog({
   const isTerminal = target ? requiresCloseRemarks(target.kind) : false
   const needsReason = !!from && !!target && requiresTransitionReason(from, target)
   const showReason = needsApproval || needsReason
-  const blocked = contextLoading || missing.length > 0 || (needsReason && !reason.trim()) || (commitRequired && (!setup || !projectCodeChoice || (projectCodeChoice.mode==='existing' && !projectCodeChoice.code)))
+  const blocked = contextLoading || missing.length > 0 || (needsReason && !reason.trim()) || (commitRequired && (!setup || !effectiveProjectCodeChoice || (effectiveProjectCodeChoice.mode==='existing' && !effectiveProjectCodeChoice.code)))
 
   const planRows = billingSchedule ?? setup?.rows ?? []
-  const codeMissing = !projectCodeChoice || (projectCodeChoice.mode !== 'new' && !projectCodeChoice.code.trim())
+  const codeMissing = !effectiveProjectCodeChoice || (effectiveProjectCodeChoice.mode !== 'new' && !effectiveProjectCodeChoice.code.trim())
   const fieldErrors: ScheduleErrors = {}
   if(attempted) planRows.forEach((row,index)=>{
     const errors: ScheduleErrors[number] = {}
@@ -294,13 +291,9 @@ export function StageAdvanceDialog({
   function reset() {
     setAttempted(false)
     setValidationError("")
-    setSetupError("")
-    setContextError("")
-    setFetchedContext(null)
     setTargetStageId("")
     setProjectCodeChoice(null)
     setBillingSchedule(undefined)
-    setSetup(null)
     setReason("")
     setApprovalRequestId(null)
     setSubmitting(false)
@@ -345,7 +338,7 @@ export function StageAdvanceDialog({
         targetStageId,
         reason: reason.trim() || undefined,
         skipPpvvc,
-        projectCodeChoice: commitRequired ? projectCodeChoice ?? undefined : undefined,
+        projectCodeChoice: commitRequired ? effectiveProjectCodeChoice ?? undefined : undefined,
         billingSchedule: commitRequired ? billingSchedule : undefined,
       })
       if (!res.ok) {
@@ -522,7 +515,7 @@ export function StageAdvanceDialog({
               <section className="grid gap-3 rounded-lg border p-4" aria-labelledby="commit-code-title">
                 <h3 id="commit-code-title" className="text-sm font-semibold">Project Code <span className="text-destructive">*</span></h3>
                 {setup?.missingAccountCode && <p role="alert" className="text-sm text-destructive"><Link className="underline" href={`/accounts/${setup.accountId}`}>{setup.accountName || "Funnel account"}</Link> needs an Account Code before 4A. Ask Sales Admin to open the account, select Edit, and assign its code.</p>}
-                <ProjectCodePicker funnelId={funnelId} value={projectCodeChoice} onChange={setProjectCodeChoice} currentCode={setup?.code} validationError={attempted && codeMissing ? "Generate a new code or select an existing code." : undefined}/>
+                <ProjectCodePicker funnelId={funnelId} value={effectiveProjectCodeChoice} onChange={setProjectCodeChoice} currentCode={setup?.code} validationError={attempted && codeMissing ? "Generate a new code or select an existing code." : undefined}/>
               </section>
               <section className="grid min-w-0 gap-3 rounded-lg border p-4" aria-labelledby="commit-plan-title">
                 <div className="flex flex-wrap items-center justify-between gap-2"><h3 id="commit-plan-title" className="text-sm font-semibold">Payment Milestones <span className="text-destructive">*</span></h3>{setup?.quote ? <Link className="link text-sm" href={`/quotations/${setup.quote.id}?tab=milestones`} target="_blank">{setup.quote.number} — open payment plan ↗</Link> : null}</div>

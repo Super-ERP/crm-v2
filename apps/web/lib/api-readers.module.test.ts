@@ -11,12 +11,11 @@ import {
   opportunities,
   persons,
   pipelineStages,
-  projects,
   quotations,
   stageApprovalRequests,
 } from "@/db/schema"
 import { createDisabledModuleMap } from "@/lib/module-registry"
-import { accountsList, funnelsFilterOptions, funnelsGet, funnelsList, leadsGet, leadsList, opportunitiesGet, opportunitiesList, personsGet, personsList, quotationsList, quotationsGet } from "@/lib/api-readers"
+import { accountsList, funnelsFilterOptions, funnelsGet, funnelsList, leadsGet, leadsList, opportunitiesGet, opportunitiesList, personsList, quotationsList, quotationsGet } from "@/lib/api-readers"
 import type { QuotationStatus } from "@/lib/quotation-transitions"
 import type { Tx } from "@/db"
 import type { ServerContext } from "@/lib/server-context"
@@ -178,19 +177,6 @@ describe("module-owned nested API readers", () => {
       expect(compiled.sql).toContain('"opportunities"."project_code"')
       expect(compiled.sql).toContain('"opportunities"."deleted_at"')
     }
-  })
-
-  it("does not query or return project rows from a core person detail", async () => {
-    const tx = tableTx([
-      [persons, [[{ person: { id: "person-1" }, accountName: "Acme", accountOwner: "member-1" }]]],
-      [funnels, [[{ id: "funnel-1", name: "Deal" }]]],
-      [projects, [[{ id: "project-secret", name: "Secret project" }]]],
-    ])
-
-    const detail = await personsGet(tx, ctx, "person-1")
-
-    expect(detail?.projects).toEqual([])
-    expect((tx.select as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(2)
   })
 
   it("orders funnel stage views by award/close timeline by default, keeps nulls last on explicit sorts, and broadens search", async () => {
@@ -358,7 +344,6 @@ describe("module-owned nested API readers", () => {
     const selection = (tx.select as ReturnType<typeof vi.fn>).mock.calls[0]![0]
     expect(new PgDialect().sqlToQuery(selection.projectCode).sql).toContain("code_stage.kind = 'OPEN'")
     expect(new PgDialect().sqlToQuery(selection.crossDealProjectCode).sql).toContain("code_stage.kind = 'WON'")
-    expect(tx.joins).not.toContain(projects)
     expect(tx.joins).toContain(opportunities)
   })
 
@@ -373,7 +358,6 @@ describe("module-owned nested API readers", () => {
     const selection = (tx.select as ReturnType<typeof vi.fn>).mock.calls[0]![0]
     expect(new PgDialect().sqlToQuery(selection.projectCode).sql).toContain("code_stage.kind = 'OPEN'")
     expect(new PgDialect().sqlToQuery(selection.crossDealProjectCode).sql).toContain("code_stage.kind = 'WON'")
-    expect(tx.joins).not.toContain(projects)
   })
 
   it("rolls up distinct child codes separately from the opportunity identifier with Projects disabled", async () => {
@@ -388,7 +372,6 @@ describe("module-owned nested API readers", () => {
     expect(query.sql).toContain('array_agg(distinct CASE WHEN')
     expect(query.sql).toContain("coalesce(nullif(\"funnels\".\"project_code\", '')")
     expect(query.sql).toContain('THEN "opportunities"."project_code" ELSE NULL END')
-    expect(tx.joins).not.toContain(projects)
   })
 
   it("applies quotation search and filters before limiting a page", async () => {

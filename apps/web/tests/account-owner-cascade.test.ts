@@ -41,7 +41,7 @@ describe("account owner cascade", () => {
 
     const counts = await cascadeAccountOwner(tx, "tenant-1", "account-1", "member-2")
 
-    expect(counts).toEqual({ childAccounts: 1, persons: 1, opportunities: 1, funnels: 1, projects: 0, contracts: 1, stageApprovals: 1, quotationApprovals: 1 })
+    expect(counts).toEqual({ childAccounts: 1, persons: 1, opportunities: 1, funnels: 1, contracts: 1, stageApprovals: 1, quotationApprovals: 1 })
     expect(updates.map((entry) => entry.table)).toEqual([accounts, accounts, persons, opportunities, funnels, contracts, stageApprovalRequests, quotations])
     for (const entry of updates.slice(2, 6)) {
       expect(entry.values.ownerMemberId).toBe("member-2")
@@ -100,7 +100,7 @@ describe.skipIf(!databaseUrl)("account owner cascade in PostgreSQL", () => {
       await client.unsafe(`INSERT INTO quotations VALUES ($1, 'tenant-1', $2, 'pending_approval', 'old-manager', null, null, now(), null), ($3, 'tenant-1', $4, 'pending_approval', 'old-manager', null, null, now(), null), ($5, 'tenant-1', $2, 'approved', 'old-manager', now(), null, now(), null)`, [randomUUID(), funnelId, randomUUID(), otherFunnelId, randomUUID()])
       const db = drizzle(client, { schema: databaseSchema })
       const counts = await db.transaction(tx => cascadeAccountOwner(tx, "tenant-1", accountId, "new-owner"))
-      expect(counts).toEqual({ childAccounts: 1, persons: 2, opportunities: 1, funnels: 1, projects: 0, contracts: 1, stageApprovals: 1, quotationApprovals: 1 })
+      expect(counts).toEqual({ childAccounts: 1, persons: 2, opportunities: 1, funnels: 1, contracts: 1, stageApprovals: 1, quotationApprovals: 1 })
       for (const table of ["persons", "opportunities", "funnels", "contracts"]) {
         const rows = await client.unsafe(`SELECT account_id, deleted_at, owner_member_id FROM ${table}`)
         expect(rows.filter(row => (row.account_id === accountId || row.account_id === subaccountId) && row.deleted_at === null).every(row => row.owner_member_id === "new-owner")).toBe(true)

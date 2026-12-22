@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { searchLocations } from "@/app/(app)/locations/actions"
+import { useAppQuery, useDebouncedState } from "@/hooks/use-app-query"
 import type { LocationAddress, LocationOption } from "@/server/services/locations"
 
 type LocationFieldProps = {
@@ -16,22 +17,20 @@ export function LocationField(props: LocationFieldProps) {
   return <CatalogueLocationField {...props}/>
 }
 function CatalogueLocationField({ kind, value, onChange, id, required = false, disabled = false, invalid = false, describedBy }: LocationFieldProps) {
-  const [query,setQuery] = React.useState('')
-  const [retry,setRetry] = React.useState(0)
+  const { debouncedValue: debouncedQuery, setValue: setQuery } = useDebouncedState("", 250)
   const country = kind==='country' ? '' : value.country ?? ''
   const state = kind==='city' ? value.state ?? '' : ''
-  const key = JSON.stringify([kind,country,state,query,retry])
-  const [result,setResult] = React.useState<{key:string; rows:LocationOption[]; error?:boolean} | null>(null)
-  React.useEffect(() => {
-    let current=true
-    const timer=setTimeout(() => {
-      searchLocations(kind,country,state,query).then(rows=>{if(current)setResult({key,rows})}).catch(()=>{if(current)setResult({key,rows:[],error:true})})
-    },query ? 250 : 0)
-    return ()=>{current=false;clearTimeout(timer)}
-  },[kind,country,state,query,key])
-  const rows=result?.key===key ? result.rows : []
-  const loading=result?.key!==key
-  const error=result?.key===key && result.error
+  const enabled = kind==='country' || Boolean(country)
+  const locationQuery = useAppQuery<LocationOption[]>({
+    queryKey: ["locations", kind, country, state, debouncedQuery],
+    queryFn: () => searchLocations(kind, country, state, debouncedQuery),
+    enabled,
+    staleTime: 60_000,
+    retry: false,
+  })
+  const rows = locationQuery.data ?? []
+  const loading = enabled && locationQuery.isFetching
+  const error = enabled && locationQuery.isError
   const current=value[kind] ?? ''
   const selected=rows.find(row => kind==='city' && value.locationCityId ? row.id===value.locationCityId : row.name===current || row.id===current)
   const options=rows.map(row=>({value:row.id,label:row.label}))
@@ -53,7 +52,7 @@ function CatalogueLocationField({ kind, value, onChange, id, required = false, d
         else if(kind==='state')onChange({...value,state:row.name,city:'',locationCityId:null})
         else onChange({...value,city:row.name,state:row.stateName || value.state || '',locationCityId:row.id})
       }} />
-    {error ? <div role="status" className="flex items-center gap-2 text-xs text-destructive">Unable to load locations.<Button type="button" size="sm" variant="ghost" onClick={()=>setRetry(n=>n+1)}>Retry</Button></div> : null}
+    {error ? <div role="status" className="flex items-center gap-2 text-xs text-destructive">Unable to load locations.<Button type="button" size="sm" variant="ghost" onClick={()=>void locationQuery.refetch()}>Retry</Button></div> : null}
   </div>
 }
 export function LocationFields({ value,onChange,idPrefix,countryRequired=false,disabled=false,countryError,children }: {

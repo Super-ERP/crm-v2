@@ -15,6 +15,7 @@ import {
   WrenchIcon,
 } from "lucide-react"
 import { toast } from "sonner"
+import { useAppQuery } from "@/hooks/use-app-query"
 
 import { EmptyState } from "@/components/empty-state"
 import { StatusBadge, type StatusTone } from "@/components/status-badge"
@@ -162,13 +163,17 @@ export function BackupsPanel({
 
   // Auto-poll every 3s while backup/restore/prune daemon operation is active.
   const isOperationRunning = snapshot.operation.state !== "idle"
-  React.useEffect(() => {
-    if (!isOperationRunning) return
-    const timer = setInterval(() => {
-      void reload(true)
-    }, 3000)
-    return () => clearInterval(timer)
-  }, [isOperationRunning, reload])
+  useAppQuery({
+    queryKey: ["backup-snapshot-poll", isOperationRunning],
+    queryFn: async () => {
+      await reload(true)
+      return Date.now()
+    },
+    enabled: isOperationRunning,
+    refetchInterval: isOperationRunning ? 3000 : false,
+    staleTime: 0,
+    retry: false,
+  })
 
   async function handleBackupNow() {
     setBusyKey("backup_now")

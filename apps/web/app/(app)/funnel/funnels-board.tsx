@@ -5,6 +5,7 @@ import { RecordReference } from "@/components/record-reference"
 import { DealValue } from "@/components/deal-value"
 import { ProjectCodeLink } from "@/components/project-code-link"
 import * as React from "react"
+import { useAppQuery, useAppQueryClient } from "@/hooks/use-app-query"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
@@ -276,9 +277,12 @@ export function OpportunitiesBoard({
 
   const [activeId, setActiveId] = React.useState<string | null>(null)
   type StagePage = { rows: OpportunityListRow[]; total: number; valueTotalsByCurrency: Array<{currency: string; total: string}>; loadingMore?: boolean; error?: boolean }
-  const [stagePages, setStagePages] = React.useState<Record<string, StagePage>>({})
-  const [reloadKey, setReloadKey] = React.useState(0)
-  const scrollRef = React.useRef<HTMLDivElement>(null)
+  const [extraStagePages, setExtraStagePages] = React.useState<{
+    key: string
+    pages: Record<string, StagePage>
+  }>({ key: "", pages: {} })
+  const scrollRef = React.useRef<HTMLDivElement | null>(null)
+  const queryClient = useAppQueryClient()
   const [scrollEdges, setScrollEdges] = React.useState({ left: false, right: false })
   // Controlled stage-advance dialog, opened when a drop targets a gated stage.
   const [gated, setGated] = React.useState<{
@@ -286,23 +290,6 @@ export function OpportunitiesBoard({
     currentStageId: string
     targetStageId: string
   } | null>(null)
-
-  const loadedCards = React.useMemo(() => Object.values(stagePages).flatMap((page) => page.rows), [stagePages])
-
-  // Optimistic card placement: on drop we move the card immediately and let
-  // advanceStageAction() reconcile via router.refresh(). useOptimistic reverts
-  // to `data` automatically when the transition settles, so a rejected move
-  // (or one that only queued an approval) rolls back on its own.
-  const [optimisticData, moveCard] = React.useOptimistic(
-    loadedCards,
-    (
-      state: OpportunityListRow[],
-      move: { id: string; targetStageId: string }
-    ) =>
-      state.map((o) =>
-        o.id === move.id ? { ...o, stageId: move.targetStageId } : o
-      )
-  )
 
   const defaultFunnel =
     (selectedPipelineId ? pipelines.find((f) => f.id === selectedPipelineId) : undefined) ??
@@ -322,31 +309,89 @@ export function OpportunitiesBoard({
   }), [queryKey])
   const stageIds = stages.map((stage) => stage.id).join(",")
 
-  React.useEffect(() => {
-    let cancelled = false
-    void Promise.all(stageIds.split(",").filter(Boolean).map(async (stageId): Promise<[string, StagePage]> => {
-      try {
-        return [stageId, await listFunnelStagePage({ ...stageQuery, stageId })]
-      } catch {
-        return [stageId, { rows: [], total: 0, valueTotalsByCurrency: [], error: true }]
-      }
-    })).then((pages) => {
-      if (!cancelled) setStagePages(Object.fromEntries(pages))
-    })
-    return () => { cancelled = true }
-  }, [stageIds, stageQuery, reloadKey])
+  const boardQueryKey = React.useMemo(
+    () => JSON.stringify({ stageIds, queryKey }),
+    [stageIds, queryKey]
+  )
+  const stagesQuery = useAppQuery({
+    queryKey: ["funnel-board-stages", stageIds, queryKey],
+    queryFn: async () => {
+      const entries = await Promise.all(
+        stageIds
+          .split(",")
+          .filter(Boolean)
+          .map(async (stageId): Promise<[string, StagePage]> => {
+            try {
+              return [stageId, await listFunnelStagePage({ ...stageQuery, stageId })]
+            } catch {
+              return [stageId, { rows: [], total: 0, valueTotalsByCurrency: [], error: true }]
+            }
+          })
+      )
+      return Object.fromEntries(entries) as Record<string, StagePage>
+    },
+    staleTime: 0,
+  })
+  const stagePages = React.useMemo<Record<string, StagePage>>(
+    () => ({
+      ...(stagesQuery.data ?? {}),
+      ...(extraStagePages.key === boardQueryKey ? extraStagePages.pages : {}),
+    }),
+    [stagesQuery.data, extraStagePages, boardQueryKey]
+  )
+  const loadedCards = React.useMemo(
+    () => Object.values(stagePages).flatMap((page) => page.rows),
+    [stagePages]
+  )
+  // Optimistic card placement: on drop we move the card immediately and let
+  // advanceStageAction() reconcile via router.refresh(). useOptimistic reverts
+  // to `data` automatically when the transition settles, so a rejected move
+  // (or one that only queued an approval) rolls back on its own.
+  const [optimisticData, moveCard] = React.useOptimistic(
+    loadedCards,
+    (
+      state: OpportunityListRow[],
+      move: { id: string; targetStageId: string }
+    ) =>
+      state.map((o) =>
+        o.id === move.id ? { ...o, stageId: move.targetStageId } : o
+      )
+  )
+  const reloadBoard = React.useCallback(() => {
+    setExtraStagePages({ key: "", pages: {} })
+    void queryClient.invalidateQueries({ queryKey: ["funnel-board-stages"] })
+  }, [queryClient])
 
   async function loadMore(stageId: string) {
     const current = stagePages[stageId]
     if (current?.loadingMore) return
-    setStagePages((pages) => ({ ...pages, [stageId]: { ...(pages[stageId] ?? { rows: [], total: 0, valueTotalsByCurrency: [] }), loadingMore: true, error: false } }))
+    setExtraStagePages((prev) => {
+      const base = prev.key === boardQueryKey ? prev.pages : {}
+      const existing = base[stageId] ?? stagePages[stageId] ?? { rows: [], total: 0, valueTotalsByCurrency: [] }
+      return {
+        key: boardQueryKey,
+        pages: { ...base, [stageId]: { ...existing, loadingMore: true, error: false } },
+      }
+    })
     try {
       const page = await listFunnelStagePage({ ...stageQuery, stageId, pageIndex: Math.floor((current?.rows.length ?? 0) / 25) })
-      setStagePages((pages) => ({ ...pages, [stageId]: {
-        ...page, rows: [...(pages[stageId]?.rows ?? []), ...page.rows], loadingMore: false,
-      } }))
+      setExtraStagePages((prev) => {
+        const base = prev.key === boardQueryKey ? prev.pages : {}
+        const priorRows = (base[stageId] ?? stagePages[stageId])?.rows ?? []
+        return {
+          key: boardQueryKey,
+          pages: { ...base, [stageId]: { ...page, rows: [...priorRows, ...page.rows], loadingMore: false } },
+        }
+      })
     } catch {
-      setStagePages((pages) => ({ ...pages, [stageId]: { ...(pages[stageId] ?? { rows: [], total: 0, valueTotalsByCurrency: [] }), loadingMore: false, error: true } }))
+      setExtraStagePages((prev) => {
+        const base = prev.key === boardQueryKey ? prev.pages : {}
+        const existing = base[stageId] ?? stagePages[stageId] ?? { rows: [], total: 0, valueTotalsByCurrency: [] }
+        return {
+          key: boardQueryKey,
+          pages: { ...base, [stageId]: { ...existing, loadingMore: false, error: true } },
+        }
+      })
     }
   }
 
@@ -359,15 +404,21 @@ export function OpportunitiesBoard({
     })
   }, [])
 
-  React.useEffect(() => {
-    const el = scrollRef.current
-    if (!el) return
-    updateScrollEdges()
-    const observer = new ResizeObserver(updateScrollEdges)
-    observer.observe(el)
-    for (const child of el.children) observer.observe(child)
-    return () => observer.disconnect()
-  }, [stages, updateScrollEdges])
+  const attachScrollRef = React.useCallback(
+    (el: HTMLDivElement | null) => {
+      scrollRef.current = el
+      if (!el) return
+      updateScrollEdges()
+      if (typeof ResizeObserver === "undefined") return
+      const observer = new ResizeObserver(updateScrollEdges)
+      observer.observe(el)
+      for (const child of el.children) observer.observe(child)
+      return () => {
+        observer.disconnect()
+      }
+    },
+    [updateScrollEdges]
+  )
 
   function scrollStages(direction: -1 | 1) {
     const el = scrollRef.current
@@ -457,7 +508,7 @@ export function OpportunitiesBoard({
         return
       }
       toast.success(res.data.moved ? "Moved" : "Sent for approval")
-      setReloadKey((key) => key + 1)
+      reloadBoard()
       router.refresh()
     })
   }
@@ -481,7 +532,7 @@ export function OpportunitiesBoard({
       >
         <div className="relative min-w-0 max-w-full">
           <div
-            ref={scrollRef}
+            ref={attachScrollRef}
             role="region"
             aria-label="Sales funnel stages"
             tabIndex={0}
@@ -551,7 +602,7 @@ export function OpportunitiesBoard({
           skipPpvvc={stages.find((s) => s.id === gated.targetStageId)?.kind === "WON"}
           open
           onOpenChange={(o) => {
-            if (!o) { setGated(null); setReloadKey((key) => key + 1) }
+            if (!o) { setGated(null); reloadBoard() }
           }}
         />
       ) : null}

@@ -104,23 +104,10 @@ export const tenantSettings = pgTable("tenant_settings", {
   /** Role name granted to auto-joined users (falls back to "Rep"). */
   autoJoinRole: text("auto_join_role"),
   /**
-   * Explicit allow-list of sibling entity (organization) ids this tenant may
-   * pick as an intercompany handling partner. NULL/empty = legacy behavior
-   * (any entity the acting user belongs to). Once configured, only listed
-   * entities are valid partners — closes the hole where a user's unrelated
-   * membership (consultant, test tenant) counts as a "sibling".
-   */
-  intercompanyPartnerIds: jsonb("intercompany_partner_ids").$type<string[]>(),
-  /**
    * Tenant-managed ISO-4217 currency picklist for accounts, deals, and quotes.
    * NULL/empty = the built-in default set (lib/tenant-defaults.ts).
    */
   currencies: jsonb("currencies").$type<string[]>(),
-  /**
-   * Tenant-managed payment-term picklist for sales-order submissions.
-   * NULL/empty = the built-in defaults (COD, 30/45/60/90 days).
-   */
-  paymentTerms: jsonb("payment_terms").$type<string[]>(),
   /**
    * Default quotation validity in days: prefills "Valid until" on a new quote
    * as today + N days. NULL = no prefill.
@@ -136,14 +123,6 @@ export const tenantSettings = pgTable("tenant_settings", {
   autoCreateProjectOnAccept: boolean("auto_create_project_on_accept")
     .notNull()
     .default(false),
-  /**
-   * Payment-split template auto-seeded onto a new project that has a value:
-   * each entry is a milestone title + percent of the project value. The last
-   * milestone absorbs rounding so the sum always reconciles exactly.
-   */
-  milestoneTemplate: jsonb("milestone_template").$type<
-    { title: string; percent: number }[]
-  >(),
   /**
    * Nudge threshold: an OPEN funnel with no activity for this many days shows
    * on its owner's dashboard as stale. NULL = nudges off.
@@ -173,19 +152,6 @@ export const tenantSettings = pgTable("tenant_settings", {
   /** Optional subscription window start/end controlled manually by operators. */
   subscriptionStartsAt: timestamp("subscription_starts_at", { withTimezone: true }),
   subscriptionEndsAt: timestamp("subscription_ends_at", { withTimezone: true }),
-  /** Invoice reminder schedule: days AFTER the due date for reminder 1, 2, 3…
-   *  NULL = built-in default (lib/tenant-defaults.ts). */
-  invoiceReminderDays: jsonb("invoice_reminder_days").$type<number[]>(),
-  /** Default invoice payment window: dueDate prefills docDate + N days. */
-  invoiceDueDays: integer("invoice_due_days"),
-  /** Automation: move a project to Completed when ALL its milestones are paid. */
-  autoCompleteProjectOnPaid: boolean("auto_complete_project_on_paid")
-    .notNull()
-    .default(false),
-  /** Automation: issuing a customer invoice on an intercompany project
-   *  auto-drafts the mirrored pair (partner sales invoice ↔ origin purchase
-   *  invoice) for the partner share. */
-  intercoAutoMirror: boolean("interco_auto_mirror").notNull().default(true),
   /** Preset country for new account addresses (from the countries picklist). */
   defaultCountry: text("default_country"),
   /** Preset dialing prefix (e.g. "+60 ") prefilled into empty phone fields. */
@@ -194,8 +160,6 @@ export const tenantSettings = pgTable("tenant_settings", {
   leadSources: jsonb("lead_sources").$type<string[]>(),
   /** Deal-lost / lead-disqualify reasons (shared picklist; NULL = defaults). */
   lossReasons: jsonb("loss_reasons").$type<string[]>(),
-  /** Sales-order document kinds (picklist; NULL/empty = built-in defaults). */
-  soDocumentKinds: jsonb("so_document_kinds").$type<string[]>(),
   // ── Company profile — rendered onto customer-facing documents (quotes) ──
   /** Postal address block (multiline). */
   companyAddress: text("company_address"),
@@ -216,9 +180,6 @@ export const tenantSettings = pgTable("tenant_settings", {
   quotePrefix: text("quote_prefix").notNull().default("Q-"),
   quoteNextNumber: integer("quote_next_number").notNull().default(1),
   quotePadWidth: integer("quote_pad_width").notNull().default(4),
-  /** SO numbering config (per entity): {EntityCode}SO-0001. */
-  soNextNumber: integer("so_next_number").notNull().default(1),
-  soPadWidth: integer("so_pad_width").notNull().default(4),
   /** Short code for this entity, used in project codes ({YY}-{Entity}-{Account}-{ProjectNature}-{n}). */
   entityCode: text("entity_code"),
   /** Tenant-level quotation template key; if unset use "default". */

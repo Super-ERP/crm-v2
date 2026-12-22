@@ -2,8 +2,15 @@
 
 import * as React from "react"
 import { checkConversionDuplicates } from "@/app/(app)/leads/conversion-duplicate-actions"
+import { useAppQuery } from "@/hooks/use-app-query"
 
-type Result = { key: string; registrationDuplicate?: boolean; codeDuplicate?: boolean; similarName?: boolean; error?: string }
+type DuplicateCheckValue = {
+  registrationDuplicate?: boolean
+  codeDuplicate?: boolean
+  similarName?: boolean
+  error?: string
+}
+
 export function useConversionDuplicateCheck(
   leadId: string,
   registration: string,
@@ -11,20 +18,30 @@ export function useConversionDuplicateCheck(
   enabled: boolean,
   parentAccountId?: string | null
 ) {
-  const [result, setResult] = React.useState<Result | null>(null)
   const [attempt, retry] = React.useReducer((n: number) => n + 1, 0)
-  // A retry gets a new key, so the old result stops counting without resetting state.
-  const key = JSON.stringify([leadId, registration, code, parentAccountId ?? null, attempt])
-  React.useEffect(() => {
-    if (!enabled) return
-    let current = true
-    const timer = setTimeout(() => {
-      checkConversionDuplicates(leadId, registration, code, parentAccountId).then(value => {
-        if (current) setResult({ key, ...value })
-      }).catch(() => { if (current) setResult({ key, error: "The check could not finish." }) })
-    }, 400)
-    return () => { current = false; clearTimeout(timer) }
-  }, [leadId, registration, code, enabled, parentAccountId, key])
-  const checked = enabled && result?.key === key ? result : null
-  return { retry, checking: enabled && !checked, ...checked, blocked: enabled && (!checked || !!checked.error || !!checked.registrationDuplicate || !!checked.codeDuplicate) }
+  const query = useAppQuery<DuplicateCheckValue>({
+    queryKey: ["conversion-duplicate-check", leadId, registration, code ?? "", parentAccountId ?? "", attempt],
+    queryFn: async () => {
+      try {
+        return await checkConversionDuplicates(leadId, registration, code, parentAccountId)
+      } catch {
+        return { error: "The check could not finish." }
+      }
+    },
+    enabled,
+    staleTime: 0,
+    retry: false,
+  })
+  const checked = enabled && !query.isFetching && query.data ? query.data : null
+  return {
+    retry,
+    checking: enabled && !checked,
+    ...checked,
+    blocked:
+      enabled &&
+      (!checked ||
+        !!checked.error ||
+        !!checked.registrationDuplicate ||
+        !!checked.codeDuplicate),
+  }
 }

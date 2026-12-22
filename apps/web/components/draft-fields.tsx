@@ -43,28 +43,63 @@ export function DraftField({
   title?: string
   className?: string
   commitMode?: "change" | "blur"
-  onChange: (next: string) => void
+  onChange: (next: string) => void | Promise<unknown>
 }) {
   const [draft, setDraft] = React.useState<string | null>(null)
+  const [committed, setCommitted] = React.useState<{
+    value: string
+    baseProp: string
+  } | null>(null)
   if (!editing) return <>{display ?? (value || "—")}</>
   const ariaLabel = label ?? title?.replace(/^Click to (edit|change) /, "")
-  const currentValue = commitMode === "blur" ? (draft ?? value) : value
+  const effectiveCommitted =
+    committed && committed.baseProp === value ? committed.value : null
+  const currentValue =
+    commitMode === "blur" ? (draft ?? effectiveCommitted ?? value) : value
 
   function commitBlur() {
     if (draft === null) return
     const next = draft.trim()
     setDraft(null)
-    if (next === value.trim()) return
+    if (next === (effectiveCommitted ?? value).trim()) return
     if (type === "date" && next) {
       const year = Number(next.slice(0, 4))
       if (!/^\d{4}-\d{2}-\d{2}$/.test(next) || year < 1900 || year > 2100) return
     }
-    onChange(next)
+    setCommitted({ value: next, baseProp: value })
+    const result = onChange(next)
+    if (
+      result &&
+      typeof result === "object" &&
+      "then" in result &&
+      typeof (result as PromiseLike<unknown>).then === "function"
+    ) {
+      ;(result as PromiseLike<unknown>).then(
+        (resolved) => {
+          if (
+            resolved === false ||
+            (typeof resolved === "object" &&
+              resolved !== null &&
+              "ok" in resolved &&
+              (resolved as { ok?: unknown }).ok === false)
+          ) {
+            setCommitted((prev) => (prev && prev.value === next ? null : prev))
+          }
+        },
+        () => {
+          setCommitted((prev) => (prev && prev.value === next ? null : prev))
+        }
+      )
+    }
   }
 
   function handleChange(next: string) {
-    if (commitMode === "blur") setDraft(next)
-    else onChange(next)
+    if (commitMode === "blur") {
+      if (committed !== null) setCommitted(null)
+      setDraft(next)
+    } else {
+      onChange(next)
+    }
   }
 
   if (multiline) {

@@ -371,8 +371,51 @@ function StageDialog({
   customFields: CustomFunnelField[]
   trigger?: React.ReactNode
 }) {
-  const router = useRouter()
   const [saving, setSaving] = React.useState(false)
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
+      {trigger}
+      <DialogContent size="md">
+        <DialogHeader>
+          <DialogTitle>{initial ? "Edit stage" : "New stage"}</DialogTitle>
+          <DialogDescription>Configure this funnel stage.</DialogDescription>
+        </DialogHeader>
+        {open ? (
+          <StageDialogForm
+            key={initial?.id ?? "new"}
+            initial={initial}
+            usedCodes={usedCodes}
+            nextSortOrder={nextSortOrder}
+            customFields={customFields}
+            saving={saving}
+            setSaving={setSaving}
+            onClose={() => onOpenChange(false)}
+          />
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function StageDialogForm({
+  initial,
+  usedCodes,
+  nextSortOrder,
+  customFields,
+  saving,
+  setSaving,
+  onClose,
+}: {
+  initial?: FunnelStageRow
+  usedCodes: StageCode[]
+  nextSortOrder: number
+  customFields: CustomFunnelField[]
+  saving: boolean
+  setSaving: (saving: boolean) => void
+  onClose: () => void
+}) {
+  const router = useRouter()
 
   // Only the tenant's own custom fields can be required at a stage.
   const requirableEntries = React.useMemo(
@@ -402,22 +445,6 @@ function StageDialog({
     },
   })
 
-  React.useEffect(() => {
-    if (open) {
-      form.reset({
-        code: (initial?.code as StageCode) ?? availableCodes[0]?.value ?? "0e",
-        kind: (initial?.kind as StageKind) ?? "OPEN",
-        name: initial?.name ?? "",
-        probability: initial?.probability ?? "0",
-        sortOrder: initial?.sortOrder ?? nextSortOrder,
-        requiresApprovalToEnter: initial?.requiresApprovalToEnter ?? false,
-        includeInForecast: initial?.includeInForecast ?? true,
-        requiredFields: initial?.requiredFields ?? [],
-      })
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open])
-
   async function onSubmit(raw: StageValues) {
     const parsed = stageSchema.parse(raw)
     setSaving(true)
@@ -446,18 +473,12 @@ function StageDialog({
       return
     }
     toast.success(initial ? "Stage updated" : "Stage created")
-    onOpenChange(false)
+    onClose()
     router.refresh()
   }
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
-      {trigger}
-      <DialogContent size="md">
-        <DialogHeader>
-          <DialogTitle>{initial ? "Edit stage" : "New stage"}</DialogTitle>
-          <DialogDescription>Configure this funnel stage.</DialogDescription>
-        </DialogHeader>
+    <>
         <Form {...form}>
           <form id="stage-form" onSubmit={form.handleSubmit(onSubmit)} className={DIALOG_FORM_BODY_CLASS}>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -658,15 +679,14 @@ function StageDialog({
           </form>
         </Form>
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
+          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
           <Button type="submit" form="stage-form" disabled={saving}>
             {saving ? "Saving…" : initial ? "Save changes" : "Create stage"}
           </Button>
         </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    </>
   )
 }
 

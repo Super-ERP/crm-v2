@@ -21,63 +21,58 @@ import {
   type NotificationFeed,
   type NotificationItem,
 } from "@/app/(app)/notifications/actions"
+import { useAppQuery, useAppQueryClient } from "@/hooks/use-app-query"
+
+const EMPTY_FEED: NotificationFeed = { unreadCount: 0, items: [] }
 
 export function NotificationBell() {
   const router = useRouter()
+  const queryClient = useAppQueryClient()
   const [open, setOpen] = React.useState(false)
-  const [feed, setFeed] = React.useState<NotificationFeed>({ unreadCount: 0, items: [] })
-  const [loading, setLoading] = React.useState(false)
-
-  const loadFeed = React.useCallback(async () => {
-    setLoading(true)
-    try {
-      const next = await getNotificationFeed(15)
-      setFeed(next)
-    } catch {
-      // Ignore transient errors inside header chrome
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  React.useEffect(() => {
-    let cancelled = false
-    void getNotificationFeed(15)
-      .then((next) => {
-        if (!cancelled) setFeed(next)
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [])
+  const feedQuery = useAppQuery<NotificationFeed>({
+    queryKey: ["notifications-feed", 15],
+    queryFn: () => getNotificationFeed(15),
+    staleTime: 15_000,
+    retry: false,
+  })
+  const feed = feedQuery.data ?? EMPTY_FEED
+  const loading = feedQuery.isFetching
 
   function handleOpenChange(nextOpen: boolean) {
     setOpen(nextOpen)
     if (nextOpen) {
-      void loadFeed()
+      void feedQuery.refetch()
     }
   }
 
   async function handleItemClick(item: NotificationItem) {
     setOpen(false)
     if (!item.readAt) {
-      setFeed((prev) => ({
-        unreadCount: Math.max(0, prev.unreadCount - 1),
-        items: prev.items.map((row) =>
-          row.id === item.id ? { ...row, readAt: new Date().toISOString() } : row
-        ),
-      }))
+      queryClient.setQueryData<NotificationFeed>(["notifications-feed", 15], (prev) => {
+        const current = prev ?? EMPTY_FEED
+        return {
+          unreadCount: Math.max(0, current.unreadCount - 1),
+          items: current.items.map((row) =>
+            row.id === item.id ? { ...row, readAt: new Date().toISOString() } : row
+          ),
+        }
+      })
       await markNotificationRead(item.id)
     }
     router.push(item.href)
   }
 
   async function handleMarkAllRead() {
-    setFeed((prev) => ({
-      unreadCount: 0,
-      items: prev.items.map((row) => ({ ...row, readAt: row.readAt ?? new Date().toISOString() })),
-    }))
+    queryClient.setQueryData<NotificationFeed>(["notifications-feed", 15], (prev) => {
+      const current = prev ?? EMPTY_FEED
+      return {
+        unreadCount: 0,
+        items: current.items.map((row) => ({
+          ...row,
+          readAt: row.readAt ?? new Date().toISOString(),
+        })),
+      }
+    })
     await markAllNotificationsRead()
   }
 

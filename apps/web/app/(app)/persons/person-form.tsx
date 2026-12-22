@@ -55,16 +55,7 @@ const schema = (country: string) => z.object({
 
 type FormValues = z.infer<ReturnType<typeof schema>>
 
-export function PersonForm({
-  accounts,
-  person,
-  presetAccountId,
-  defaultCountry,
-  trigger,
-  open: controlledOpen,
-  onOpenChange,
-  onSaved,
-}: {
+type PersonFormProps = {
   /** Account options for the select. Omit when presetAccountId is set + locked. */
   accounts?: Option[]
   /** Existing person to edit; omit to create. */
@@ -78,8 +69,47 @@ export function PersonForm({
   open?: boolean
   onOpenChange?: (open: boolean) => void
   onSaved?: () => void
+}
+
+export function PersonForm(props: PersonFormProps) {
+  const [open, setOpen] = useDialogOpen(props.open, props.onOpenChange)
+  const [busy, setBusy] = React.useState(false)
+  const editing = !!props.person
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
+      {props.trigger ? (
+        <DialogTrigger render={props.trigger as React.ReactElement} />
+      ) : null}
+      <DialogContent size="wide">
+        <DialogHeader>
+          <DialogTitle>{editing ? "Edit contact" : "New contact"}</DialogTitle>
+        </DialogHeader>
+        {open ? (
+          <PersonFormInner
+            key={props.person?.id ?? props.presetAccountId ?? "new"}
+            {...props}
+            setBusy={setBusy}
+            setOpen={setOpen}
+          />
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function PersonFormInner({
+  accounts,
+  person,
+  presetAccountId,
+  defaultCountry,
+  onSaved,
+  setBusy,
+  setOpen,
+}: PersonFormProps & {
+  setBusy: (busy: boolean) => void
+  setOpen: (open: boolean) => void
 }) {
-  const [open, setOpen] = useDialogOpen(controlledOpen, onOpenChange)
   const formId = React.useId()
   const editing = !!person
 
@@ -98,23 +128,6 @@ export function PersonForm({
       defaultCountry: defaultCountry ?? "MY",
     },
   })
-
-  React.useEffect(() => {
-    if (open) {
-      form.reset({
-        accountId: person?.accountId ?? presetAccountId ?? "",
-        firstName: person?.firstName ?? "",
-        lastName: person?.lastName ?? "",
-        title: person?.title ?? "",
-        department: person?.department ?? "",
-        email: person?.email ?? "",
-        phone: person ? person.phone ?? "" : "",
-        isPrimary: person?.isPrimary ?? false,
-        defaultCountry: defaultCountry ?? "MY",
-      })
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open])
 
   const accountLocked = !!presetAccountId && !editing
 
@@ -137,31 +150,27 @@ export function PersonForm({
       phone: toPhoneE164(values.phone, values.defaultCountry) || null,
       isPrimary: values.isPrimary,
     }
-    const res = editing
-      ? await updatePerson(person!.id, payload)
-      : await createPerson(payload)
-    if (!res.ok) {
-      showActionError(res)
-      return
+    setBusy(true)
+    try {
+      const res = editing
+        ? await updatePerson(person!.id, payload)
+        : await createPerson(payload)
+      if (!res.ok) {
+        showActionError(res)
+        return
+      }
+      toast.success(editing ? "Contact updated" : "Contact created")
+      setOpen(false)
+      onSaved?.()
+    } finally {
+      setBusy(false)
     }
-    toast.success(editing ? "Contact updated" : "Contact created")
-    setOpen(false)
-    onSaved?.()
   }
 
   const busy = form.formState.isSubmitting
 
   return (
     <>
-    <Dialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
-      {trigger ? (
-        <DialogTrigger render={trigger as React.ReactElement} />
-      ) : null}
-      <DialogContent size="wide">
-        <DialogHeader>
-          <DialogTitle>{editing ? "Edit contact" : "New contact"}</DialogTitle>
-        </DialogHeader>
-
         <Form {...form}>
           <form
             onSubmit={form.handleSubmit(onSubmit)}
@@ -319,8 +328,6 @@ export function PersonForm({
             {busy ? "Saving…" : editing ? "Save changes" : "Create contact"}
           </Button>
         </DialogFooter>
-      </DialogContent>
-    </Dialog>
 
       <AccountQuickCreate
         open={accountCreate.open}

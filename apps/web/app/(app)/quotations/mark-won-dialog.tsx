@@ -25,6 +25,7 @@ import { PERMISSIONS } from "@/lib/permissions"
 import { CloneFunnelDialog } from "@/app/(app)/funnel/clone-funnel-dialog"
 import { createQuotationRevision } from "./actions"
 import { getWonPreflightAction, markQuotationWonAction } from "./won-actions"
+import { useAppQuery, useDebouncedState } from "@/hooks/use-app-query"
 import { swapWon, undoWon, undoWonPreflight } from "@/lib/api-v2/client"
 import type { UndoWonPreflight } from "@/server/services/quotation-won"
 
@@ -107,62 +108,41 @@ export function MarkWonDialog({
   const [file, setFile] = React.useState<File | null>(null)
   const [fileError, setFileError] = React.useState("")
   const [noProof, setNoProof] = React.useState(false)
-  const [noProofReason, setNoProofReason] = React.useState("")
+  const { value: noProofReason, debouncedValue: debouncedNoProofReason, setValue: setNoProofReason, setImmediate: setImmediateNoProofReason } = useDebouncedState("", 300)
   const [nature, setNature] = React.useState("")
   const [codeChoice, setCodeChoice] = React.useState<ProjectCodeChoice | null>(null)
   const [realisationKind, setRealisationKind] = React.useState<RealisationKind | undefined>(undefined)
-  const [preflight, setPreflight] = React.useState<WonPreflight | null>(null)
-  const [preflightError, setPreflightError] = React.useState("")
-  /** The inputs the shown preflight answers; while they differ from the current ones a check is running. */
-  const [checkedKey, setCheckedKey] = React.useState("")
-  const [refreshKey, setRefreshKey] = React.useState(0)
   const [busy, setBusy] = React.useState(false)
-  const requestRef = React.useRef(0)
 
   const usingNoProof = manageAny && noProof
-  const reasonForCheck = usingNoProof ? noProofReason.trim() || null : null
+  const reasonForCheck = usingNoProof ? debouncedNoProofReason.trim() || null : null
   const hasProof = !usingNoProof && !!file
-  const checkKey = JSON.stringify([acceptedOn, hasProof, reasonForCheck, realisationKind ?? "", refreshKey])
-  const checking = checkedKey !== checkKey
 
-  // Re-check on open and whenever the date, file or no-proof reason changes (debounced).
-  React.useEffect(() => {
-    if (!open) return
-    const request = ++requestRef.current
-    const timer = setTimeout(() => {
-      getWonPreflightAction({
+  const preflightQuery = useAppQuery<WonPreflight>({
+    queryKey: ["won-preflight", quotationId, acceptedOn, hasProof, reasonForCheck, realisationKind ?? ""],
+    queryFn: async () => {
+      const res = await getWonPreflightAction({
         quotationId,
         acceptedOn,
         hasProof,
         noProofReason: reasonForCheck,
         ...(realisationKind ? { realisationKind } : {}),
       })
-        .then((res) => {
-          if (request !== requestRef.current) return
-          if (res.ok) {
-            setPreflight(res.data)
-            setPreflightError("")
-          } else {
-            setPreflightError(res.error)
-          }
-        })
-        .catch((err) => {
-          if (request === requestRef.current) setPreflightError(err instanceof Error ? err.message : "Could not check this quotation.")
-        })
-        .finally(() => {
-          if (request === requestRef.current) setCheckedKey(checkKey)
-        })
-    }, 300)
-    return () => clearTimeout(timer)
-  }, [open, quotationId, acceptedOn, hasProof, reasonForCheck, realisationKind, checkKey])
-
-  // Coming back from a fix in another tab (milestones, Funnel fields, account) re-checks.
-  React.useEffect(() => {
-    if (!open) return
-    const onFocus = () => setRefreshKey((key) => key + 1)
-    window.addEventListener("focus", onFocus)
-    return () => window.removeEventListener("focus", onFocus)
-  }, [open])
+      if (!res.ok) throw new Error(res.error)
+      return res.data
+    },
+    enabled: open,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    retry: false,
+  })
+  const preflight = preflightQuery.data ?? null
+  const preflightError = preflightQuery.error instanceof Error
+    ? preflightQuery.error.message
+    : preflightQuery.isError
+      ? "Could not check this quotation."
+      : ""
+  const checking = open && preflightQuery.isFetching
 
   function reset() {
     setAcceptedOn(todayInMalaysia())
@@ -170,13 +150,10 @@ export function MarkWonDialog({
     setFile(null)
     setFileError("")
     setNoProof(false)
-    setNoProofReason("")
+    setImmediateNoProofReason("")
     setNature("")
     setCodeChoice(null)
     setRealisationKind(undefined)
-    setPreflight(null)
-    setPreflightError("")
-    setCheckedKey("")
   }
 
   function onOpenChange(next: boolean) {
@@ -239,7 +216,7 @@ export function MarkWonDialog({
       const res = await markQuotationWonAction(form)
       if (!res.ok) {
         showActionError(res)
-        setRefreshKey((key) => key + 1)
+        void preflightQuery.refetch()
         return
       }
       const { funnelId, outcome, approverName, needsReplan } = res.data
@@ -459,26 +436,20 @@ export function UndoWonDialog({
   const open = isControlled ? controlledOpen : internalOpen
   const [reason, setReason] = React.useState("")
   const [busy, setBusy] = React.useState(false)
-  const [preflight, setPreflight] = React.useState<UndoWonPreflight | null>(null)
-  const [preflightError, setPreflightError] = React.useState("")
-
-  React.useEffect(() => {
-    if (!open) return
-    let active = true
-    void undoWonPreflight<UndoWonPreflight>(quotationId)
-      .then((data) => {
-        if (!active) return
-        setPreflightError("")
-        setPreflight(data)
-      })
-      .catch((err) => {
-        if (active) {
-          setPreflight(null)
-          setPreflightError(err instanceof Error ? err.message : "Could not check Undo Won eligibility.")
-        }
-      })
-    return () => { active = false }
-  }, [open, quotationId])
+  const undoPreflightQuery = useAppQuery<UndoWonPreflight>({
+    queryKey: ["undo-won-preflight", quotationId],
+    queryFn: () => undoWonPreflight<UndoWonPreflight>(quotationId),
+    enabled: open,
+    staleTime: 0,
+    retry: false,
+  })
+  const preflight = open ? (undoPreflightQuery.data ?? null) : null
+  const preflightError =
+    open && undoPreflightQuery.isError
+      ? undoPreflightQuery.error instanceof Error
+        ? undoPreflightQuery.error.message
+        : "Could not check Undo Won eligibility."
+      : ""
 
   function handleOpenChange(next: boolean) {
     if (busy) return
@@ -486,8 +457,6 @@ export function UndoWonDialog({
     onOpenChangeProp?.(next)
     if (!next) {
       setReason("")
-      setPreflight(null)
-      setPreflightError("")
     }
   }
 

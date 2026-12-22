@@ -18,6 +18,7 @@ import {
   XCircleIcon,
 } from "lucide-react"
 import { toast } from "sonner"
+import { useAppQuery } from "@/hooks/use-app-query"
 
 import { EmptyState } from "@/components/empty-state"
 import { StatusBadge } from "@/components/status-badge"
@@ -260,31 +261,40 @@ export function DatabasePanel({ active }: { active: boolean }) {
     setSelectedTable((prev) => prev ?? res.data[0]?.tableName ?? null)
   }, [])
 
-  React.useEffect(() => {
-    if (!active || initialLoadedRef.current) return
-    initialLoadedRef.current = true
-    let cancelled = false
-    void getDatabaseOverviewAction().then((res) => {
-      if (cancelled) return
+  const overviewQuery = useAppQuery({
+    queryKey: ["admin-db-overview"],
+    queryFn: async () => {
+      const res = await getDatabaseOverviewAction()
       if (!res.ok) {
         showActionError(res)
-        return
+        throw new Error(res.error)
       }
       setOverview(res.data)
-    })
-    void listDatabaseTablesAction().then((res) => {
-      if (cancelled) return
+      return res.data
+    },
+    enabled: active,
+    staleTime: 60_000,
+    retry: false,
+  })
+  const tablesQuery = useAppQuery({
+    queryKey: ["admin-db-tables"],
+    queryFn: async () => {
+      const res = await listDatabaseTablesAction()
       if (!res.ok) {
         showActionError(res)
-        return
+        throw new Error(res.error)
       }
       setTables(res.data)
       setSelectedTable((prev) => prev ?? res.data[0]?.tableName ?? null)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [active])
+      return res.data
+    },
+    enabled: active,
+    staleTime: 60_000,
+    retry: false,
+  })
+  void overviewQuery
+  void tablesQuery
+  void initialLoadedRef
 
   const loadSelectedTable = React.useCallback(
     async (
@@ -310,28 +320,28 @@ export function DatabasePanel({ active }: { active: boolean }) {
     [tablePage, tableSearch, sortColumn, sortDir]
   )
 
-  React.useEffect(() => {
-    if (!active || subTab !== "explorer" || !selectedTable) return
-    let cancelled = false
-    void inspectDatabaseTableAction({
-      tableName: selectedTable,
-      page: tablePage,
-      pageSize: 25,
-      search: tableSearch.trim() || null,
-      sortColumn,
-      sortDir,
-    }).then((res) => {
-      if (cancelled) return
+  useAppQuery({
+    queryKey: ["admin-db-table-inspect", selectedTable ?? "", tablePage, tableSearch.trim(), sortColumn ?? "", sortDir],
+    queryFn: async () => {
+      const res = await inspectDatabaseTableAction({
+        tableName: selectedTable!,
+        page: tablePage,
+        pageSize: 25,
+        search: tableSearch.trim() || null,
+        sortColumn,
+        sortDir,
+      })
       if (!res.ok) {
         showActionError(res)
-        return
+        throw new Error(res.error)
       }
       setTableData(res.data)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [active, subTab, selectedTable, tablePage, tableSearch, sortColumn, sortDir])
+      return res.data
+    },
+    enabled: active && subTab === "explorer" && Boolean(selectedTable),
+    staleTime: 0,
+    retry: false,
+  })
 
   const loadMaintenance = React.useCallback(async () => {
     setMaintenanceLoading(true)
@@ -344,21 +354,21 @@ export function DatabasePanel({ active }: { active: boolean }) {
     setMaintenance(res.data)
   }, [])
 
-  React.useEffect(() => {
-    if (!active || subTab !== "maintenance") return
-    let cancelled = false
-    void getDatabaseMaintenanceAction().then((res) => {
-      if (cancelled) return
+  useAppQuery({
+    queryKey: ["admin-db-maintenance"],
+    queryFn: async () => {
+      const res = await getDatabaseMaintenanceAction()
       if (!res.ok) {
         showActionError(res)
-        return
+        throw new Error(res.error)
       }
       setMaintenance(res.data)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [active, subTab])
+      return res.data
+    },
+    enabled: active && subTab === "maintenance",
+    staleTime: 0,
+    retry: false,
+  })
 
   async function handleRunMaintenance(
     action: "vacuum_analyze" | "analyze" | "reindex_table",

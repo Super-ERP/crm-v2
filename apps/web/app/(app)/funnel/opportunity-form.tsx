@@ -41,6 +41,7 @@ import { Combobox } from "@/components/ui/combobox"
 import { AccountQuickCreate } from "@/components/quick-create-account"
 import { ContactQuickCreate } from "@/components/quick-create-contact"
 import { useOpenOnNewParam } from "@/hooks/use-open-on-new-param"
+import { useAppQuery } from "@/hooks/use-app-query"
 import { getProjectNatureOptions } from "./commit-setup-actions"
 import { accountKindLabel, isPureResellerAccount } from "@/lib/account-kind"
 import type { Option, MemberOption, FunnelWithStages } from "@/lib/lookups"
@@ -95,8 +96,21 @@ export function OpportunityForm({
   const router = useRouter()
   const formId = React.useId()
   const [open, setOpen] = React.useState(false)
-  const [natureOptions, setNatureOptions] = React.useState<{ code: string; name: string }[]>([])
-  React.useEffect(() => { if (open) void getProjectNatureOptions().then(setNatureOptions).catch(() => toast.error("Could not load Project Natures")) }, [open])
+  const naturesQuery = useAppQuery({
+    queryKey: ["project-nature-options"],
+    queryFn: async () => {
+      try {
+        return await getProjectNatureOptions()
+      } catch (err) {
+        toast.error("Could not load Project Natures")
+        throw err
+      }
+    },
+    enabled: open,
+    staleTime: 60_000,
+    retry: false,
+  })
+  const natureOptions = naturesQuery.data ?? []
   useOpenOnNewParam(() => setOpen(true), true)
 
   // Resolve the default funnel + its first OPEN stage by sortOrder.

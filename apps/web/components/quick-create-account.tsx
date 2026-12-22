@@ -54,31 +54,8 @@ export function AccountQuickCreate({
   defaultName?: string
   onCreated: (rec: { id: string; name: string; ownerMemberId: string | null }) => void
 }) {
-  const formId = React.useId()
+  const [busy, setBusy] = React.useState(false)
   const canManageCode = usePermissions().has(PERMISSIONS.ACCOUNT_CODE_MANAGE)
-  const form = useForm<FormValues>({
-    resolver: zodResolver(schema),
-    defaultValues: { name: defaultName ?? "", code: "" },
-  })
-
-  // Re-seed with the typed text each time the dialog opens.
-  React.useEffect(() => {
-    if (open) form.reset({ name: defaultName ?? "", code: "" })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, defaultName])
-
-  async function onSubmit(values: FormValues) {
-    const res = await createAccount({ name: values.name, currency: "", code: values.code })
-    if (!res.ok) {
-      showActionError(res)
-      return
-    }
-    toast.success("Account created")
-    onCreated({ id: res.data.id, name: res.data.name, ownerMemberId: res.data.ownerMemberId })
-    onOpenChange(false)
-  }
-
-  const busy = form.formState.isSubmitting
 
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
@@ -90,52 +67,17 @@ export function AccountQuickCreate({
           </DialogDescription>
         </DialogHeader>
 
-        {canManageCode ? (
-          <>
-            <Form {...form}>
-              <form id={formId} onSubmit={form.handleSubmit(onSubmit)} className="grid gap-4">
-                <FormField
-                  control={form.control}
-                  name="name"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel required>Name</FormLabel>
-                      <FormControl>
-                        <Input placeholder="Acme Corp" autoFocus {...field} disabled={busy} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="code"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel required>Account code</FormLabel>
-                      <FormControl>
-                        <Input {...field} maxLength={6} className="uppercase" disabled={busy} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </form>
-            </Form>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => onOpenChange(false)}
-                disabled={busy}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" form={formId} disabled={busy}>
-                {busy ? "Creating…" : "Create account"}
-              </Button>
-            </DialogFooter>
-          </>
+        {canManageCode && open ? (
+          <AccountQuickCreateForm
+            key={defaultName ?? ""}
+            defaultName={defaultName}
+            onBusyChange={setBusy}
+            onCancel={() => onOpenChange(false)}
+            onCreated={(rec) => {
+              onCreated(rec)
+              onOpenChange(false)
+            }}
+          />
         ) : (
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
@@ -145,5 +87,83 @@ export function AccountQuickCreate({
         )}
       </DialogContent>
     </Dialog>
+  )
+}
+
+function AccountQuickCreateForm({
+  defaultName,
+  onBusyChange,
+  onCancel,
+  onCreated,
+}: {
+  defaultName?: string
+  onBusyChange: (busy: boolean) => void
+  onCancel: () => void
+  onCreated: (rec: { id: string; name: string; ownerMemberId: string | null }) => void
+}) {
+  const formId = React.useId()
+  const form = useForm<FormValues>({
+    resolver: zodResolver(schema),
+    defaultValues: { name: defaultName ?? "", code: "" },
+  })
+
+  async function onSubmit(values: FormValues) {
+    onBusyChange(true)
+    try {
+      const res = await createAccount({ name: values.name, currency: "", code: values.code })
+      if (!res.ok) {
+        showActionError(res)
+        return
+      }
+      toast.success("Account created")
+      onCreated({ id: res.data.id, name: res.data.name, ownerMemberId: res.data.ownerMemberId })
+    } finally {
+      onBusyChange(false)
+    }
+  }
+
+  const busy = form.formState.isSubmitting
+
+  return (
+    <>
+      <Form {...form}>
+        <form id={formId} onSubmit={form.handleSubmit(onSubmit)} className="grid gap-4">
+          <FormField
+            control={form.control}
+            name="name"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel required>Name</FormLabel>
+                <FormControl>
+                  <Input placeholder="Acme Corp" autoFocus {...field} disabled={busy} />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name="code"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel required>Account code</FormLabel>
+                <FormControl>
+                  <Input {...field} maxLength={6} className="uppercase" disabled={busy} />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </form>
+      </Form>
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
+          Cancel
+        </Button>
+        <Button type="submit" form={formId} disabled={busy}>
+          {busy ? "Creating…" : "Create account"}
+        </Button>
+      </DialogFooter>
+    </>
   )
 }

@@ -20,7 +20,7 @@ import { AccountDetailBody, type AccountDetailData } from "@/app/(app)/accounts/
 const data = {
   accountId: "sample", canEdit: true, record: { name: "Sample", currency: "MYR", accountType: "client" },
   sections: [{ title: "Account Information", fields: [{ label: "Name", value: "Sample", editKey: "name" }, { label: "Type", value: "Client", editKey: "accountType" }] }],
-  industries: [], parentOptions: [], currencies: ["MYR"], countries: [], members: [], contacts: [], opportunities: [], pipelines: [], projects: [], quotations: [], childAccounts: [], activity: [], documents: [],
+  industries: [], parentOptions: [], currencies: ["MYR"], countries: [], members: [], contacts: [], opportunities: [], pipelines: [], quotations: [], childAccounts: [], activity: [], documents: [],
 } as unknown as AccountDetailData
 function render(canEdit = true) { return renderToStaticMarkup(createElement(AccountDetailBody, {...data, canEdit})) }
 describe("account detail view and edit modes", () => {

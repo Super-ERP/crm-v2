@@ -12,6 +12,7 @@ import {
   type AttachmentRow,
 } from "@/app/(app)/_shared/attachment-actions"
 import { type AttachableType } from "@/app/(app)/_shared/attachment-perms"
+import { useAppQuery } from "@/hooks/use-app-query"
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -33,28 +34,28 @@ export function AttachmentUpload({
   const [file, setFile] = React.useState<File | null>(null)
   const [pending, startTransition] = React.useTransition()
 
-  const [cameraAvailable, setCameraAvailable] = React.useState(false)
   const cameraRef = React.useRef<HTMLInputElement>(null)
-
-  React.useEffect(() => {
-    const media = navigator.mediaDevices
-    if (!allowCamera || !media?.enumerateDevices || !("capture" in document.createElement("input"))) return
-    let active = true
-    async function checkCamera() {
+  const canProbeCamera =
+    allowCamera &&
+    typeof navigator !== "undefined" &&
+    Boolean(navigator.mediaDevices?.enumerateDevices) &&
+    typeof document !== "undefined" &&
+    "capture" in document.createElement("input")
+  const cameraQuery = useAppQuery({
+    queryKey: ["camera-available"],
+    queryFn: async () => {
       try {
-        const devices = await media.enumerateDevices()
-        if (active) setCameraAvailable(devices.some(device => device.kind === "videoinput"))
+        const devices = await navigator.mediaDevices.enumerateDevices()
+        return devices.some((device) => device.kind === "videoinput")
       } catch {
-        if (active) setCameraAvailable(false)
+        return false
       }
-    }
-    void checkCamera()
-    media.addEventListener("devicechange", checkCamera)
-    return () => {
-      active = false
-      media.removeEventListener("devicechange", checkCamera)
-    }
-  }, [allowCamera])
+    },
+    enabled: canProbeCamera,
+    staleTime: Infinity,
+    retry: false,
+  })
+  const cameraAvailable = canProbeCamera ? Boolean(cameraQuery.data) : false
 
   function handleUpload() {
     if (!file) {
