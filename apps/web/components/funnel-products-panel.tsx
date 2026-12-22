@@ -133,6 +133,7 @@ export function FunnelProductsPanel({
   currency,
   canEdit,
   hasAnyQuotation = false,
+  hasWonQuotation = false,
   canCreateQuote = false,
   approvedQuoteNumbers = [],
   unitPriceTaxInclusive = false,
@@ -151,6 +152,7 @@ export function FunnelProductsPanel({
   currency: string
   canEdit: boolean
   hasAnyQuotation?: boolean
+  hasWonQuotation?: boolean
   canCreateQuote?: boolean
   approvedQuoteNumbers?: string[]
   /** Rows synced from a tax-inclusive quotation keep its unit prices; net amounts stay excl. tax. */
@@ -560,6 +562,11 @@ export function FunnelProductsPanel({
               {saving ? "Saving…" : "Save list"}
             </Button>
           </div>
+          {hasWonQuotation ? (
+            <p className="w-full text-xs text-muted-foreground">
+              Adding a new line item automatically creates a separate Draft quotation for the new scope without changing existing Won quotes or invoiced milestones.
+            </p>
+          ) : null}
         </div>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-2">

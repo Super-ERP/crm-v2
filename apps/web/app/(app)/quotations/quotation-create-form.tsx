@@ -71,6 +71,11 @@ const schema = z.object({
 
 type FormValues = z.infer<typeof schema>
 
+function defaultSelectedBomIds(items: QuotationBomItemOption[]): string[] {
+  const unquoted = items.filter((item) => !item.wonQuoteNumber).map((item) => item.id)
+  return unquoted.length > 0 ? unquoted : items.map((item) => item.id)
+}
+
 function isFormDraft(value: unknown): value is FormValues {
   if (!value || typeof value !== "object") return false
   const draft = value as Record<string, unknown>
@@ -175,7 +180,7 @@ export function QuotationCreateForm({
     paymentTerm: quoteDefaults.paymentTerm ?? "",
     billToAccountId: defaultBillToAccountId ?? "__funnel__",
     attentionContactId: defaultAttentionContactId ?? NO_CONTACT,
-    selectedBomIds: initialBomItems.map((item) => item.id),
+    selectedBomIds: defaultSelectedBomIds(initialBomItems),
   }
 
   const form = useForm<FormValues>({
@@ -253,7 +258,7 @@ export function QuotationCreateForm({
         const retained = currentIds.filter((id) => validSet.has(id))
         form.setValue(
           "selectedBomIds",
-          retained.length > 0 ? retained : meta.bomItems.map((i) => i.id),
+          retained.length > 0 ? retained : defaultSelectedBomIds(meta.bomItems),
           { shouldValidate: true }
         )
         const currentContactId = form.getValues("attentionContactId")

@@ -11,6 +11,7 @@ import { shouldShowFunnelStatusBadge } from "@/app/(app)/funnel/stage-badge"
 import { InlineApprovalBar } from "@/app/(app)/funnel/[id]/inline-approval-bar"
 import { ProjectCodeLink } from "@/components/project-code-link"
 import { QuotationBomSelector } from "@/components/quotation-bom-selector"
+import { StagePathView } from "@/components/stage-path-view"
 import { funnelRecordTabs } from "@/lib/crm-record-tabs"
 
 describe("Funnel header status badge deduplication", () => {
@@ -201,5 +202,37 @@ describe("QuotationBomSelector", () => {
     expect(html).toContain("No BOM items on this Funnel yet.")
     expect(html).toContain("Open Funnel BOM")
     expect(html).not.toContain("Quotations always pull their pricing")
+  })
+
+  it("badges BOM items already linked to a Won quotation", () => {
+    const html = renderToStaticMarkup(
+      createElement(QuotationBomSelector, {
+        funnelId: "f-1",
+        currency: "MYR",
+        bomItems: [{ ...baseItem, wonQuoteNumber: "Q-0001" }],
+        selectedIds: ["bom-1"],
+        editable: true,
+      })
+    )
+    expect(html).toContain("Won · Q-0001")
+  })
+})
+
+describe("StagePathView visual hierarchy and selection", () => {
+  it("highlights the inspected chevron and uses calm primary tones", () => {
+    const html = renderToStaticMarkup(
+      createElement(StagePathView, {
+        selectedId: "s2",
+        onStepSelect: vi.fn(),
+        steps: [
+          { id: "s1", label: "0e — Identified", state: "done", clickable: true },
+          { id: "s2", label: "3b — Negotiation", state: "done", clickable: true },
+          { id: "s3", label: "4a — Commit", state: "current", clickable: true },
+        ],
+      })
+    )
+    expect(html).toContain('aria-pressed="true"')
+    expect(html).toContain("bg-primary/15")
+    expect(html).not.toContain("bg-foreground text-background")
   })
 })

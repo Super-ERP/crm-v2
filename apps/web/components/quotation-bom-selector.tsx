@@ -3,6 +3,7 @@
 import Link from "next/link"
 import { ArrowUpRight } from "lucide-react"
 import { Checkbox } from "@/components/ui/checkbox"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { formatMoney } from "@/lib/format"
@@ -192,9 +193,16 @@ export function QuotationBomSelector({
                       <td className="py-2.5 pr-2 pl-2 text-muted-foreground tabular-nums">{i + 1}</td>
                       <td className="py-2.5 pr-2">
                         <div className="font-medium text-foreground whitespace-pre-wrap">{item.description}</div>
-                        {item.productName && item.productName !== item.description ? (
-                          <div className="text-xs text-muted-foreground">{item.productName}</div>
-                        ) : null}
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                          {item.productName && item.productName !== item.description ? (
+                            <span className="text-xs text-muted-foreground">{item.productName}</span>
+                          ) : null}
+                          {editable && item.wonQuoteNumber ? (
+                            <Badge variant="secondary" className="text-[10px]">
+                              Won · {item.wonQuoteNumber}
+                            </Badge>
+                          ) : null}
+                        </div>
                       </td>
                       {hasSubaccounts ? (
                         <td className="py-2.5 pr-2 text-muted-foreground">{item.accountName || "—"}</td>

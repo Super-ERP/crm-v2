@@ -224,11 +224,19 @@ export function evaluateWonChecks(i: WonCheckInput): WonCheck[] {
         `${names} is already Realised on this Funnel. Choose “Subsidiary / partial realisation”, or Undo Won / replace ${existingRealised[0].quoteNumber} first.`
       )
     } else if (realisationKind === "partial" && hasFull) {
-      add(
-        "warning",
-        "existing_realised",
-        `${hasFull.quoteNumber} is already marked Full Realised on this Funnel. Confirm this quotation is part of that BOM (or Undo Won on ${hasFull.quoteNumber} if it was only an estimation).`
-      )
+      if (i.funnelStatus === "won") {
+        add(
+          "info",
+          "existing_realised",
+          `Adds to existing Won quotation ${hasFull.quoteNumber}. Existing Won quotes and invoiced milestones stay untouched.`
+        )
+      } else {
+        add(
+          "warning",
+          "existing_realised",
+          `${hasFull.quoteNumber} is already marked Won on this Funnel. Proceed if this quotation covers additional or split BOM items.`
+        )
+      }
     } else {
       add(
         "info",

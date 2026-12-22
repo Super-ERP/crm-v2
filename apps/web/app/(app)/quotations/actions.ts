@@ -134,6 +134,7 @@ export type QuotationBomItemOption = {
   discountAmount: string
   totalPrice: string
   sortOrder: number
+  wonQuoteNumber?: string | null
 }
 
 export type QuotationHeaderInput = {
@@ -704,6 +705,37 @@ export async function getQuotationFormMeta(funnelId?: string | null, billToAccou
         .leftJoin(accounts, eq(opportunityProducts.accountId, accounts.id))
         .where(and(eq(opportunityProducts.tenantId, ctx.tenantId), eq(opportunityProducts.funnelId, funnelId)))
         .orderBy(asc(opportunityProducts.sortOrder), asc(opportunityProducts.createdAt))
+      const wonByBomId = new Map<string, string>()
+      if (rawBom.length > 0) {
+        const wonLines = await tx
+          .select({
+            opportunityProductId: quotationLineItems.opportunityProductId,
+            quoteNumber: quotations.quoteNumber,
+          })
+          .from(quotationLineItems)
+          .innerJoin(
+            quotations,
+            and(
+              eq(quotationLineItems.quotationId, quotations.id),
+              eq(quotationLineItems.tenantId, quotations.tenantId)
+            )
+          )
+          .where(
+            and(
+              eq(quotations.tenantId, ctx.tenantId),
+              eq(quotations.funnelId, funnelId),
+              eq(quotations.status, "won"),
+              isNull(quotations.deletedAt),
+              sql`${quotationLineItems.opportunityProductId} is not null`
+            )
+          )
+          .orderBy(asc(quotations.createdAt))
+        for (const wl of wonLines) {
+          if (wl.opportunityProductId && !wonByBomId.has(wl.opportunityProductId)) {
+            wonByBomId.set(wl.opportunityProductId, wl.quoteNumber)
+          }
+        }
+      }
       bomItems = rawBom.map((r) => {
         const net = Math.max(0, Math.round((Number(r.quantity) * Number(r.unitPrice) - Number(r.discount ?? 0)) * 100))
         return {
@@ -720,6 +752,7 @@ export async function getQuotationFormMeta(funnelId?: string | null, billToAccou
           discountAmount: r.discount ?? "0",
           totalPrice: r.totalPrice ?? (net / 100).toFixed(2),
           sortOrder: r.sortOrder,
+          wonQuoteNumber: wonByBomId.get(r.id) ?? null,
         }
       })
       let existingBillToAccountId: string | null = null

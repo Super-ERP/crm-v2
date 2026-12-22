@@ -53,7 +53,9 @@ import {
   formatCustomFieldValue,
   groupCustomFields,
   OPPORTUNITY_STAGE_FIELD_KEYS,
+  requiredKeysForStages,
   requirementsFromKeys,
+  stagesRequiredBefore,
   type StageGate,
   type CustomFunnelField,
 } from "@/lib/stage-gate"
@@ -614,18 +616,23 @@ export function FunnelDetailBody(props: FunnelDetailData) {
   const activeReadinessStage = isInspectingOther
     ? stages.find((s) => s.id === inspectedStageId) ?? null
     : nextStage
-  const requiredStages = activeReadinessStage
-    ? stages.filter((s) => s.kind === "OPEN" && s.sortOrder < activeReadinessStage.sortOrder)
+  const isInspectingPassed = Boolean(
+    isInspectingOther &&
+      currentStageObj &&
+      activeReadinessStage &&
+      activeReadinessStage.sortOrder < currentStageObj.sortOrder
+  )
+  const combinedRequiredKeys = activeReadinessStage
+    ? isInspectingOther
+      ? [...new Set(activeReadinessStage.requiredFields ?? [])]
+      : requiredKeysForStages(
+          stagesRequiredBefore(stages, currentStageId, activeReadinessStage.id),
+          { skipPpvvcForWonTransition: activeReadinessStage.kind === "WON" }
+        )
     : []
-  const combinedRequiredKeys = [
-    ...new Set(
-      requiredStages.length > 0
-        ? requiredStages.flatMap((s) => s.requiredFields ?? [])
-        : activeReadinessStage?.requiredFields ?? []
-    ),
-  ]
   const stageRequirements = requirementsFromKeys(combinedRequiredKeys, gate)
   const hasAnyQuotation = quotations.some((q) => !q.deletedAt)
+  const hasWonQuotation = quotations.some((q) => !q.deletedAt && q.status === "won")
   const approvedQuoteNumbers = quotations
     .filter((q) => !q.deletedAt && q.status === "approved" && q.bomSupersededAt === null)
     .map((q) => q.quoteNumber)
@@ -667,6 +674,45 @@ export function FunnelDetailBody(props: FunnelDetailData) {
   const ownerContact = persons.find(
     (person) => person.id === container?.ownerContactId
   )
+
+  function jumpToRequirement(key: string) {
+    if (key === "quote") {
+      if (actionableQuote) {
+        router.push(`/quotations/${actionableQuote.id}`)
+      } else if (products.length > 0 && canCreateQuote) {
+        router.push(`/quotations/new?funnelId=${funnelId}`)
+      } else {
+        setTab("products")
+        tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+      }
+      return
+    }
+    if (key === "expectedInvoice" && milestones.length > 0) {
+      setTab("milestones")
+      tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+      return
+    }
+    if (OPPORTUNITY_STAGE_FIELD_KEYS.has(key)) {
+      setTab("qualification")
+      tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+      return
+    }
+    if (PROCUREMENT_FIELD_KEYS.has(key)) {
+      setProcurementOpen(true)
+      requestAnimationFrame(() =>
+        document.getElementById("procurement")?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+      )
+      return
+    }
+    if (AWARD_FIELD_KEYS.has(key)) {
+      setAwardOpen(true)
+      requestAnimationFrame(() =>
+        document.getElementById("award-closing")?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+      )
+      return
+    }
+    setQuickFillOpen(true)
+  }
 
   function stageField(key: string, label: string, direct = false): React.ReactNode {
     const fieldCanEdit = direct ? canDirectEdit : canEdit
@@ -1626,6 +1672,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
             <StagePath
               currentStageId={currentStageId}
               stages={stages}
+              selectedId={isInspectingOther ? inspectedStageId : null}
               onStageSelect={(stageId) => {
                 setInspectedStage({
                   sourceStageId: currentStageId,
@@ -1640,9 +1687,16 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span className="font-medium text-foreground">
                       {isInspectingOther
-                        ? `Stage criteria · ${activeReadinessStage.name}`
-                        : `Next: ${activeReadinessStage.name}`}
+                        ? activeReadinessStage.kind === "WON"
+                          ? `${activeReadinessStage.name} closing criteria`
+                          : `To exit ${activeReadinessStage.name}`
+                        : `To reach ${activeReadinessStage.name}`}
                     </span>
+                    {isInspectingPassed ? (
+                      <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                        Passed
+                      </span>
+                    ) : null}
                     {stageRequirements.length > 0 ? (
                       missingRequirements.length === 0 ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success">
@@ -1694,37 +1748,38 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   <div className="flex flex-wrap items-center gap-1.5">
                     {(isInspectingOther ? stageRequirements : missingRequirements).map((req) =>
                       req.ok ? (
-                        <span
+                        <button
                           key={req.key}
-                          className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-2 py-1 text-xs text-muted-foreground"
+                          type="button"
+                          onClick={() => jumpToRequirement(req.key)}
+                          title="Open field section"
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                         >
                           <CheckCircle2 className="size-3.5 shrink-0 text-success" />
                           {req.label}
-                        </span>
+                        </button>
                       ) : (
                         <button
                           key={req.key}
                           type="button"
                           onClick={() => {
-                            if (req.key === "quote") {
-                              if (actionableQuote) {
-                                router.push(`/quotations/${actionableQuote.id}`)
-                              } else if (products.length > 0 && canCreateQuote) {
-                                router.push(`/quotations/new?funnelId=${funnelId}`)
-                              } else {
-                                setTab("products")
-                                tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
-                              }
-                            } else if (req.key === "expectedInvoice" && milestones.length > 0) {
-                              setTab("milestones")
-                              tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+                            if (
+                              req.key === "quote" ||
+                              (req.key === "expectedInvoice" && milestones.length > 0)
+                            ) {
+                              jumpToRequirement(req.key)
                             } else {
                               if (PROCUREMENT_FIELD_KEYS.has(req.key)) setProcurementOpen(true)
                               if (AWARD_FIELD_KEYS.has(req.key)) setAwardOpen(true)
                               setQuickFillOpen(true)
                             }
                           }}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-warning/40 bg-warning/10 px-2 py-1 text-xs font-medium text-warning transition-colors hover:bg-warning/20"
+                          className={cn(
+                            "inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors",
+                            isInspectingPassed
+                              ? "border-border bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground"
+                              : "border-warning/40 bg-warning/10 text-warning hover:bg-warning/20"
+                          )}
                           title={
                             req.key === "quote"
                               ? quoteChipTitle
@@ -1849,6 +1904,7 @@ export function FunnelDetailBody(props: FunnelDetailData) {
                   currency={currency}
                   canEdit={(props.canManageDealScope ?? props.canEdit) && status !== "lost"}
                   hasAnyQuotation={hasAnyQuotation}
+                  hasWonQuotation={hasWonQuotation}
                   canCreateQuote={canCreateQuote}
                   approvedQuoteNumbers={approvedQuoteNumbers}
                   catalogProducts={props.catalogProducts ?? []}
