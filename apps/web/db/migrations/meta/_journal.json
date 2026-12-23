@@ -946,6 +946,13 @@
 			"when": 1795219300000,
 			"tag": "0134_operational_reversals_and_integrity",
 			"breakpoints": true
+		},
+		{
+			"idx": 135,
+			"version": "7",
+			"when": 1795219310000,
+			"tag": "0135_normalize_bom_totals_excl_tax",
+			"breakpoints": true
 		}
 	]
 }
